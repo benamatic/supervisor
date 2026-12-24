@@ -1,0 +1,57 @@
+name: Supervisor regression tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Windows regression and protected worker tests
+        shell: pwsh
+        run: |
+          $env:SUPERVISOR_TEST_RUNTIME = Join-Path $env:RUNNER_TEMP 'supervisor-python'
+          @'
+          import os
+          import shutil
+          import sys
+          from pathlib import Path
+
+          source = Path(sys.executable).parent
+          runtime = Path(os.environ['SUPERVISOR_TEST_RUNTIME'])
+          runtime.mkdir()
+          for file in source.iterdir():
+              if file.is_file() and file.suffix.lower() in ('.exe', '.dll'):
+                  shutil.copy2(file, runtime / file.name)
+          for name in ('Lib', 'DLLs'):
+              shutil.copytree(source / name, runtime / name,
+                              ignore=shutil.ignore_patterns('site-packages', '__pycache__', '*.pyc'))
+          '@ | python -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+              python -B -m unittest discover -s supervisor/tests -v
+          } else {
+              Push-Location supervisor/tests
+              python -B -m unittest -v test_native_qa test_change_qa test_qa_evidence test_intelligent_project test_efficiency test_efficiency_regressions test_final_corrections test_routed test_packaging test_atomic_job test_windows_protected_worker test_qa_oversight.OversightTests.test_final_coverage_contract test_qa_oversight.OversightTests.test_final_index_rejects_unexecuted_worker_and_accepts_asserted_nonzero_exit test_qa_oversight.OversightTests.test_idle_and_final
+              $testExit = $LASTEXITCODE
+              Pop-Location
+              exit $testExit
+          }
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Portable regression tests
+        working-directory: supervisor/tests
+        run: python -B -m unittest -v test_native_qa test_change_qa test_qa_evidence test_intelligent_project test_efficiency test_efficiency_regressions test_final_corrections test_governance test_state_schema test_event_stream test_protected_blackbox test_check_artifacts test_demo_deployment test_onboarding test_adoption test_github_issues test_agency_integration test_dashboard test_qa_oversight.OversightTests.test_final_coverage_contract test_qa_oversight.OversightTests.test_final_index_rejects_unexecuted_worker_and_accepts_asserted_nonzero_exit test_qa_oversight.OversightTests.test_idle_and_final

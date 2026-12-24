@@ -1,0 +1,36 @@
+# Agents and prompts
+
+Supervisor invokes fresh Codex contexts for bounded phases. `codex_access.command` builds the CLI and permission profile. `agency.invoke` selects a template and output schema, captures JSONL events and validates the result. The host records observed thread identities and rejects unsafe reuse. Model settings are resolved per invocation.
+
+## Phase responsibilities
+
+| Template in `supervisor/templates/` | Input and result |
+| --- | --- |
+| `plan.txt` | Bounded task packet and goals; select an offered task and hypothesis. |
+| `research.txt` | Task and reference evidence; return cited local observations and recommendation. |
+| `review.txt` | Investigate source and failed hypotheses; return structured findings. |
+| `synthesize.txt` | Evaluate research and findings; choose repair, verify or defer. |
+| `integration.txt` | Implement scoped missing behavior in a stage. Return changes, checks and hypothesis. |
+| `break-fix.txt` | Reproduce and repair a scoped defect. Return changed paths and diagnostics. |
+| `repair.txt` | Repair only supplied findings and preserve a regression check when applicable. |
+| `preflight.txt` | Review actual diff, scope, safety and ownership before candidate validation. |
+| `integrate.txt` | Review whether the staged change may enter candidate validation. |
+| `qa.txt` | Inspect candidate and recorded checks against criteria. |
+| `routed_qa.txt` | Review routed candidate, protected assertions and evidence. |
+| `verify.txt` | Review repair, exact candidate and validation evidence. |
+| `close.txt` | Final evidence-bound coordinator review. |
+| `oversight_qa.txt` | Review immutable checkpoint, approved criteria and proof. Final review supplies per-criterion coverage. |
+| `policy_propose.txt` | Propose bounded data-setting changes using recorded failure evidence. |
+| `policy_critic.txt` | Independently assess a policy proposal and its evidence. |
+
+Each response shape is defined by the corresponding schema or caller. Templates and schemas are operator-controlled inputs. A valid JSON response still needs host-side checks. See [schema fields](schema-fields.md) and [module interfaces](modules.md).
+
+## Intake and planning
+
+Intake uses `adoption.codex_request` with a temporary context file and a fresh read-only Codex invocation. `onboarding_plan` defines scope, supplement and judgment schemas. Supplied matrix IDs are retained directly. Judgment requests bind the response to requested IDs and include bounded evidence. References can be loaded on demand and checked against inventory hashes.
+
+The planner assembles the existing plan and protected checks. A separate review evaluates scope and assertions. Identified failures can receive targeted revisions. The delegated approval record binds the resulting plan hash, source identity, objective and authority. Intake and planning are orchestration responsibilities, with model calls where judgment is needed.
+
+## QA and policy
+
+QA receives candidate identity, criteria and evidence. Native checks and diagnostic proposals are bounded by the approved contract and available provider. The coordinator verifies measured results and admits only reproduced, scoped findings. Final QA uses the complete criterion index. Policy proposals have a separate critic and deterministic comparison; live activation is disabled by default.

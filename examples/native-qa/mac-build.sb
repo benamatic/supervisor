@@ -1,0 +1,18 @@
+; Starting point for operator review on the enrolled Mac.
+; Pin the reviewed file's SHA-256 in the build contract.
+(version 1)
+(deny default)
+(allow process-exec process-fork)
+(allow sysctl-read)
+(allow mach-lookup)
+(allow file-read*
+    (subpath "/System")
+    (subpath "/usr")
+    (subpath "/bin")
+    (subpath "/sbin")
+    (subpath "/Applications/Xcode.app")
+    (subpath "/Library/Developer")
+    (subpath "/private/var/db/dyld")
+    (subpath @WORKSPACE@))
+(allow file-write* (subpath @WORKSPACE@) (literal "/dev/null"))
+(deny network*)

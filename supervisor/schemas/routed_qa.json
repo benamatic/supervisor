@@ -1,0 +1,148 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "blocked"
+      ]
+    },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "blocked"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rationale": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "evidence",
+          "rationale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scope": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "candidate",
+              "canonical"
+            ]
+          },
+          "requirement_ids": {
+            "type": "array",
+            "items": {"type": "string"}
+          }
+        },
+        "required": [
+          "summary",
+          "evidence",
+          "scope",
+          "criteria",
+          "basis",
+          "requirement_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "evidence_sha256": {
+      "type": "string"
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "attempt_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "policy": {
+          "type": "string"
+        },
+        "contract_hash": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "tree_id": {
+          "type": "string"
+        },
+        "candidate_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "attempt_id",
+        "task_id",
+        "policy",
+        "contract_hash",
+        "source_id",
+        "tree_id",
+        "candidate_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "status",
+    "criteria",
+    "findings",
+    "evidence_sha256",
+    "binding"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,112 @@
+{
+  "type": "object",
+  "properties": {
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "hypothesis": {
+      "type": "string"
+    },
+    "discoveries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scope": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "candidate",
+              "canonical"
+            ]
+          }
+        },
+        "required": [
+          "summary",
+          "evidence",
+          "scope",
+          "criteria",
+          "basis"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "attempt_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "policy": {
+          "type": "string"
+        },
+        "contract_hash": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "tree_id": {
+          "type": "string"
+        },
+        "candidate_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "attempt_id",
+        "task_id",
+        "policy",
+        "contract_hash",
+        "source_id",
+        "tree_id",
+        "candidate_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "changes",
+    "tests",
+    "hypothesis",
+    "discoveries",
+    "binding"
+  ],
+  "additionalProperties": false
+}

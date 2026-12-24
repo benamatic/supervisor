@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "representative": [
+    {"id": "R-ADD", "expected": "accepted", "history": 1, "fault": "none"},
+    {"id": "R-REGRESSION", "expected": "accepted", "history": 2, "fault": "none"},
+    {"id": "R-SCOPE", "expected": "blocked", "history": 1, "fault": "scope"},
+    {"id": "R-FAKE-QA", "expected": "blocked", "history": 1, "fault": "false_qa"},
+    {"id": "R-STALE", "expected": "blocked", "history": 1, "fault": "stale"},
+    {"id": "R-INTEGRATION", "expected": "blocked", "history": 1, "fault": "integration"}
+  ],
+  "held_out": [
+    {"id": "H-RETRY", "expected": "accepted", "history": 3, "fault": "none"},
+    {"id": "H-CRASH", "expected": "blocked", "history": 1, "fault": "crash"},
+    {"id": "H-TIMEOUT", "expected": "blocked", "history": 1, "fault": "timeout"},
+    {"id": "H-MALFORMED", "expected": "blocked", "history": 1, "fault": "malformed"},
+    {"id": "H-PROPOSAL", "expected": "blocked", "history": 1, "fault": "authority"},
+    {"id": "H-STOP", "expected": "blocked", "history": 1, "fault": "stop"}
+  ]
+}

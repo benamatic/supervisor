@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "browser": {
+    "playwright": "1.56.0",
+    "base": "mcr.microsoft.com/playwright/python:v1.56.0-noble@sha256:a7f6cf3ae520c9d670ad956572c13747ed5abdbba5123a01526f873ed1662528"
+  },
+  "docker": {
+    "windows_desktop": "4.103.0",
+    "ubuntu_release": "24.04",
+    "ubuntu_packages": {
+      "docker-ce": "5:29.10.2-1~ubuntu.24.04~noble",
+      "docker-ce-cli": "5:29.10.2-1~ubuntu.24.04~noble",
+      "containerd.io": "2.4.3-1~ubuntu.24.04~noble",
+      "docker-buildx-plugin": "0.39.1-1~ubuntu.24.04~noble",
+      "docker-compose-plugin": "5.8.1-1~ubuntu.24.04~noble"
+    }
+  },
+  "android": {
+    "command_line_revision": "19.0",
+    "archives": {
+      "linux": {"file": "commandlinetools-linux-13114758_latest.zip", "sha1": "5fdcc763663eefb86a5b8879697aa6088b041e70"},
+      "windows": {"file": "commandlinetools-win-13114758_latest.zip", "sha1": "54a582f3bf73e04253602f2d1c80bd5868aac115"},
+      "macos": {"file": "commandlinetools-mac-13114758_latest.zip", "sha1": "c3e06a1959762e89167d1cbaa988605f6f7c1d24"}
+    },
+    "packages": ["platform-tools", "emulator", "platforms;android-35", "build-tools;35.0.0", "system-images;android-35;google_apis;x86_64"],
+    "appium": "4.1.0",
+    "uiautomator2": "10.8.8",
+    "xcuitest": "13.11.2",
+    "node": "24.15.0",
+    "node_archives": {
+      "linux": {"file": "node-v24.15.0-linux-x64.tar.xz", "sha256": "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6"},
+      "windows": {"file": "node-v24.15.0-win-x64.zip", "sha256": "cc5149eabd53779ce1e7bdc5401643622d0c7e6800ade18928a767e940bb0e62"},
+      "macos": {"file": "node-v24.15.0-darwin-arm64.tar.xz", "sha256": "af5cfaeafe603aaf7599f287fd9d100bb41f16794f49788fa59dd3f25546930f"}
+    },
+    "java_release": "jdk-17.0.21.1+2",
+    "java_archives": {
+      "linux": {"file": "OpenJDK17U-jre_x64_linux_hotspot_17.0.21.1_2.tar.gz", "sha256": "5a092a0bc21de4c3d855480edd7945be9cfe157b38cdb84dac280511893bb009"},
+      "windows": {"file": "OpenJDK17U-jre_x64_windows_hotspot_17.0.21.1_2.zip", "sha256": "739d8f2fd286dc2736d55cc8c9260980baefd275ad48cda242335bb0f08e0795"}
+    }
+  },
+  "desktop": {
+    "ubuntu_release": "24.04",
+    "linux_packages": ["qemu-system-x86", "qemu-utils"],
+    "windows": "Hyper-V generation 2, licensed VHDX, internal switch",
+    "linux": "QEMU/KVM, qcow2, user networking with restricted forwarding"
+  }
+}

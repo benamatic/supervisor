@@ -1,0 +1,80 @@
+"""Operator-owned model presets, read afresh before each Codex invocation."""
+import json
+from pathlib import Path
+import re
+
+import governance
+
+
+DEFAULT = {"model": "gpt-6-luna", "reasoning_effort": "medium"}
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+MODELS = ("gpt-6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra",
+          "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-5.6-luna",
+          "gpt-5.6-sol", "gpt-5.6-terra")
+# Each area shares a preset across its related execution phases.
+AREAS = {
+    "planning": ("Planning & coordination", ("plan", "synthesize")),
+    "research": ("Research", ("research",)),
+    "integration": ("Integration engineering", ("integration",)),
+    "break-fix": ("Break-fix engineering", ("break-fix", "repair")),
+    "review": ("Code & scope review", ("review", "preflight", "integrate")),
+    "qa": ("Independent QA", ("qa", "routed_qa", "verify", "close")),
+    "oversight_qa": ("QA oversight", ("oversight_qa",)),
+    "policy_propose": ("Policy proposals", ("policy_propose",)),
+    "policy_critic": ("Policy review", ("policy_critic",)),
+}
+PHASE_AREAS = {phase: area for area, (_, phases) in AREAS.items() for phase in phases}
+
+
+def path_for(profile):
+    profile = Path(profile).resolve()
+    return profile.with_name(profile.name + ".agent-settings.json")
+
+
+def validate_preset(value):
+    if not isinstance(value, dict) or set(value) != set(DEFAULT):
+        raise ValueError("Each preset requires a model and reasoning effort")
+    model, effort = value["model"], value["reasoning_effort"]
+    if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}", model):
+        raise ValueError("Enter a valid Codex model ID")
+    if effort not in EFFORTS:
+        raise ValueError("Invalid reasoning effort")
+    return dict(value)
+
+
+def validate(value):
+    if not isinstance(value, dict) or set(value) != {"default", "areas"}:
+        raise ValueError("Agent settings require a default preset and area overrides")
+    areas = value["areas"]
+    if not isinstance(areas, dict) or set(areas) - AREAS.keys():
+        raise ValueError("Unknown agent area")
+    return {"default": validate_preset(value["default"]),
+            "areas": {area: validate_preset(preset) for area, preset in areas.items()}}
+
+
+def load(profile=None):
+    if profile:
+        try:
+            with path_for(profile).open(encoding="utf-8") as file:
+                return validate(json.load(file))
+        except FileNotFoundError:
+            pass
+    return {"default": dict(DEFAULT), "areas": {}}
+
+
+def save(profile, value):
+    settings = validate(value)
+    governance.atomic(path_for(profile), settings)
+    return settings
+
+
+def select(config, phase=None):
+    settings = load(config.get("_config_path"))
+    return settings["areas"].get(PHASE_AREAS.get(phase), settings["default"])
+
+
+def view(settings):
+    return {"settings": settings, "revision": governance.digest(settings),
+            "recommended": DEFAULT, "models": MODELS, "efforts": EFFORTS,
+            "areas": [{"id": area, "name": name, "phases": phases}
+                      for area, (name, phases) in AREAS.items()]}

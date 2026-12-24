@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Supervisor · Engineering operations</title>
+    <link rel="stylesheet" href="/dashboard.css" />
+    <script defer src="/dashboard.js"></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <div>Supervisor<small>Engineering operations</small></div>
+      </div>
+      <div class="nav-label">Workspace</div>
+      <nav aria-label="Dashboard sections">
+        <button class="nav-button selected" data-section="overview">
+          <span aria-hidden="true">▦</span> Overview
+        </button>
+        <button class="nav-button" data-section="roadmap">
+          <span aria-hidden="true">◎</span> Roadmap
+        </button>
+        <button class="nav-button" data-section="sprints">
+          <span aria-hidden="true">▤</span> Sprints
+        </button>
+        <button class="nav-button" data-section="activity">
+          <span aria-hidden="true">◉</span> Agency activity
+        </button>
+        <button class="nav-button" data-section="quality">
+          <span aria-hidden="true">✓</span> Engineering quality
+        </button>
+        <button class="nav-button" data-section="analytics">
+          <span aria-hidden="true">⌁</span> Analytics
+        </button>
+        <button class="nav-button" data-section="checklist">
+          <span aria-hidden="true">☷</span> Requirements
+        </button>
+        <button class="nav-button" data-section="settings">
+          <span aria-hidden="true">⚙</span> Settings
+        </button>
+      </nav>
+      <div class="sidebar-bottom">
+        <span class="connection-dot" id="side-dot"></span
+        ><span id="side-status">Connecting</span
+        ><small>Local workspace</small>
+      </div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div class="breadcrumb">
+          Operations <span>/</span> <strong id="breadcrumb">Overview</strong>
+        </div>
+        <div class="refresh">
+          <span class="connection-dot" id="refresh-dot"></span
+          ><span id="refresh-status">Waiting for records</span
+          ><button class="secondary" id="refresh-button" type="button">
+            Refresh
+          </button>
+        </div>
+      </header>
+      <div class="content">
+        <div class="project-header">
+          <div class="project-heading">
+            <div class="eyebrow">Engineering workspace</div>
+            <h1 id="project-name">Supervisor project</h1>
+            <div id="checkpoint" class="muted">Checkpoint unavailable</div>
+          </div>
+          <div id="project-status" class="chip neutral">Connecting</div>
+        </div>
+        <div id="notice" class="notice" role="status" hidden></div>
+        <section id="overview" class="page-section">
+          <div class="section-intro">
+            <h2>Overview</h2>
+            <p>Current delivery and operational health</p>
+          </div>
+          <div id="overview-metrics" class="metrics-grid"></div>
+          <div class="overview-grid">
+            <article class="panel delivery-panel">
+              <div class="panel-head">
+                <div>
+                  <h3>Requirements delivery</h3>
+                  <p>Current verified checkpoint</p>
+                </div>
+                <span class="tag">Live state</span>
+              </div>
+              <div id="delivery-content"></div>
+            </article>
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h3>Engineering workload</h3>
+                  <p>Recorded attempts by queue</p>
+                </div>
+              </div>
+              <div id="workload-content"></div>
+            </article>
+          </div>
+          <div class="overview-grid">
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h3>Recent sprints</h3>
+                  <p>Latest recorded engineering attempts</p>
+                </div>
+                <button class="text-button" data-go="sprints">
+                  View all →
+                </button>
+              </div>
+              <div id="recent-sprints"></div>
+            </article>
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h3>Agency status</h3>
+                  <p>Role assignments from lifecycle events</p>
+                </div>
+                <button class="text-button" data-go="activity">
+                  View activity →
+                </button>
+              </div>
+              <div id="recent-roles"></div>
+            </article>
+          </div>
+        </section>
+        <section id="roadmap" class="page-section" hidden>
+          <div class="section-intro">
+            <h2>Development roadmap</h2>
+            <p>Approved milestones, feature requirements and dependencies</p>
+          </div>
+          <div id="roadmap-content"></div>
+        </section>
+        <section id="sprints" class="page-section" hidden>
+          <div class="section-intro split">
+            <div>
+              <h2>Sprint tracking</h2>
+              <p>Current and historical engineering attempts</p>
+            </div>
+            <label class="select-label"
+              >Status
+              <select id="sprint-filter">
+                <option value="all">All sprints</option>
+                <option value="active">Active</option>
+                <option value="accepted">Successful</option>
+                <option value="failed">Failed or blocked</option>
+                <option value="interrupted">Interrupted</option>
+              </select></label
+            >
+          </div>
+          <div id="sprints-content"></div>
+        </section>
+        <section id="activity" class="page-section" hidden>
+          <div class="section-intro">
+            <h2>Agency activity</h2>
+            <p>Observed role assignments and last recorded activity</p>
+          </div>
+          <div class="role-grid" id="activity-content"></div>
+        </section>
+        <section id="quality" class="page-section" hidden>
+          <div class="section-intro">
+            <h2>Engineering quality</h2>
+            <p>Protected checks, regression floor and verified promotions</p>
+          </div>
+          <div id="quality-metrics" class="metrics-grid"></div>
+          <div id="quality-content"></div>
+        </section>
+        <section id="analytics" class="page-section" hidden>
+          <div class="section-intro">
+            <h2>Engineering analytics</h2>
+            <p>
+              Historical observations from the lifecycle and retained evidence
+            </p>
+          </div>
+          <div id="analytics-content" class="chart-grid"></div>
+        </section>
+        <section id="checklist" class="page-section" hidden>
+          <div class="section-intro split">
+            <div>
+              <h2>Requirements checklist</h2>
+              <p>Delivery is bound to the verified checkpoint</p>
+            </div>
+            <label class="select-label"
+              >State
+              <select id="requirement-filter">
+                <option value="all">All requirements</option>
+                <option value="planned">Planned</option>
+                <option value="in_progress">In progress</option>
+                <option value="delivered">Delivered</option>
+                <option value="regressed">Regressed</option>
+                <option value="blocked">Blocked</option>
+                <option value="superseded">Superseded</option>
+                <option value="awaiting_verification">
+                  Awaiting verification
+                </option>
+              </select></label
+            >
+          </div>
+          <div id="requirements-content"></div>
+        </section>
+        <section id="settings" class="page-section" hidden>
+          <div class="section-intro">
+            <h2>Settings</h2>
+            <p>Choose the model and reasoning effort for each agent area.</p>
+          </div>
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h3>Agent presets</h3>
+                <p>Saved changes apply to new agent sessions, including during an active run.</p>
+              </div>
+              <button class="secondary" id="reload-settings" type="button">Reload</button>
+            </div>
+            <div id="agent-settings-content"></div>
+            <div class="settings-actions">
+              <button class="primary" id="save-settings" type="button" disabled>Save settings</button>
+              <button class="secondary" id="reset-settings" type="button" disabled>Reset to Luna medium</button>
+              <span id="settings-status" role="status" aria-live="polite"></span>
+            </div>
+          </article>
+        </section>
+        <footer>
+          Supervisor operations dashboard
+        </footer>
+      </div>
+    </main>
+  </body>
+</html>

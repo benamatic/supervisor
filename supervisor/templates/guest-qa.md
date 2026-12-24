@@ -1,0 +1,39 @@
+# Live guest QA guide
+
+Use this guide for any provider. Read the candidate-bound live environment
+report before inspecting the application or choosing an observer. The report
+records observations from the restricted session that will execute the test;
+configuration and provider claims alone do not establish that a capability
+works.
+
+## Inspect and choose
+
+1. Confirm the report's candidate and lease match the supplied acceptance
+   requirement. Read the working launch method, verified inspection and input
+   tools, observed actions, and unavailable capabilities.
+2. Inspect the running application through the methods the report verified.
+   Record the visible or accessible controls, their roles and current values,
+   and any relevant application output. Use a screenshot or another verified
+   inspection method when it adds evidence.
+3. Choose the smallest meaningful interaction that distinguishes the required
+   behavior from a failure. State the initial state, intended action, expected
+   result, and how you will measure it before authoring the observer.
+4. Use only verified launch, inspection and input methods. The observer must
+   operate the actual app and independently read its resulting state. A launch
+   alone or a command that bypasses the interface does not prove GUI behavior.
+
+## Measure and recover
+
+Record the input, before state, action, after state, elapsed time and candidate
+and lease identities. Keep the approved outcome fixed. If an action or locator
+fails, capture the error and obtain a fresh live accessibility tree or screen
+view before deciding what to try next. Use that new evidence to select a
+supported action, retry in the same running app and lease, and record the new
+observation and measured outcome. Do not preload a recovery locator or action
+before the failure. Separate an observer/tool failure from a measured product
+mismatch; route only a measured mismatch through the approved engineering
+repair path.
+
+Report any required capability absent from the environment report as a
+blocker. Preserve the report, selection, observer, raw receipt and measured
+result so a reviewer can inspect each record directly.

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Supervisor task contract version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "run_id", "attempt_id", "task_id", "objective", "baseline", "scope", "resources", "acceptance", "acceptance_id", "acceptance_sha256", "policy", "budgets", "stops", "evidence", "contract_hash"],
+  "properties": {
+    "version": {"const": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "attempt_id": {"type": "string", "minLength": 1},
+    "task_id": {"type": "string", "minLength": 1},
+    "objective": {"type": "string", "minLength": 1},
+    "baseline": {"type": "object", "required": ["source_id", "tree_id", "candidate_id"], "additionalProperties": false, "properties": {"source_id": {"type": "string"}, "tree_id": {"type": "string"}, "candidate_id": {"type": "string"}}},
+    "scope": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "resources": {"type": "array", "uniqueItems": true, "items": {"enum": ["stage", "independent_validation", "read_only_references"]}},
+    "acceptance": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "acceptance_id": {"type": "string", "minLength": 1},
+    "acceptance_sha256": {"$ref": "#/$defs/hash"},
+    "policy": {"type": "string", "minLength": 1},
+    "budgets": {"type": "object", "additionalProperties": false, "required": ["phase_seconds", "task_seconds", "model_calls", "repair_attempts", "infrastructure_retries", "cleanup_seconds"], "properties": {
+      "phase_seconds": {"type": "integer", "minimum": 1, "maximum": 600}, "task_seconds": {"type": "integer", "minimum": 1, "maximum": 7200}, "model_calls": {"type": "integer", "minimum": 1, "maximum": 64}, "repair_attempts": {"type": "integer", "minimum": 1, "maximum": 3}, "infrastructure_retries": {"type": "integer", "minimum": 1, "maximum": 1}, "cleanup_seconds": {"type": "integer", "minimum": 1, "maximum": 210}
+    }},
+    "stops": {"type": "array", "items": {"type": "string"}},
+    "evidence": {"type": "array", "items": {"type": "string"}},
+    "queue": {"enum": ["integration", "break-fix"]},
+    "requirement_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "lineage": {"type": ["object", "null"]},
+    "priority": {"type": "integer"},
+    "dependencies": {"type": "array", "items": {"type": "string"}},
+    "task_revision": {"$ref": "#/$defs/hash"},
+    "contract_hash": {"$ref": "#/$defs/hash"}
+  },
+  "$defs": {"hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}
+}

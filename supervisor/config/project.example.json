@@ -1,0 +1,63 @@
+{
+  "mode": "project",
+  "adapter_module": "adapter",
+  "enabled": false,
+  "objective": "Describe the project milestone",
+  "source_root": "../../workspace/source",
+  "state_dir": "../../workspace/state",
+  "tasks_file": "../../workspace/tasks.json",
+  "codex": [
+    "codex"
+  ],
+  "protected_codex_permissions": true,
+  "codex_read_roots": [],
+  "toolchain_root": "../../workspace/toolchains",
+  "execution_worker": {
+    "root": "../../workspace/toolchains/runtime",
+    "manifest": "../../workspace/runtime-manifest.json",
+    "manifest_sha256": "REPLACE_WITH_MANIFEST_SHA256"
+  },
+  "validation_commands": [],
+  "test_commands": [
+    [
+      "python.exe",
+      "-B",
+      "-m",
+      "unittest",
+      "discover",
+      "-v"
+    ]
+  ],
+  "policy_evolution": {
+    "enabled": false,
+    "allow_live_activation": false
+  },
+  "protected_suite": {
+    "root": "../../workspace/protected-suite",
+    "manifest": "../../workspace/suite-manifest.json",
+    "sha256": "REPLACE_WITH_MANIFEST_SHA256",
+    "checks": [
+      {
+        "argv": [
+          "python.exe",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "{suite}",
+          "-v"
+        ],
+        "pattern": "Ran (\\d+) tests?",
+        "minimum": 1,
+        "expected_tests": [
+          "test_acceptance.py::Acceptance::test_behavior"
+        ],
+        "runner": "blackbox-unittest"
+      }
+    ]
+  },
+  "disposable_stage_retention": null,
+  "observe_unittest_baseline": false,
+  "max_concurrent_engineers": 1
+}

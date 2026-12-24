@@ -1,0 +1,139 @@
+"""Restricted native QA data contracts. Requests never contain commands."""
+import hashlib
+import json
+import re
+import fnmatch
+
+PLATFORMS = ("windows", "linux", "web", "android", "ios")
+OPERATIONS = {
+    "windows": {"launch", "windows", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
+    "linux": {"launch", "windows", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
+    "web": {"navigate", "click", "type", "state", "screenshot", "logs", "assert", "http", "health", "restart"},
+    "android": {"launch", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
+    "ios": {"launch", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
+}
+IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\Z")
+SHA = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                     ensure_ascii=False).encode()).hexdigest()
+
+
+def path_matches(path, pattern):
+    return (pattern.endswith("/") and path.startswith(pattern)) or fnmatch.fnmatchcase(path, pattern)
+
+
+def identifier(value):
+    if not isinstance(value, str) or not IDENTIFIER.fullmatch(value):
+        raise ValueError("Invalid native QA identifier")
+    return value
+
+
+def sha(value):
+    if not isinstance(value, str) or not SHA.fullmatch(value):
+        raise ValueError("Expected SHA-256 identity")
+    return value
+
+
+def candidate_identity(value):
+    if not isinstance(value, dict) or set(value) != {"source_id", "tree_id", "candidate_id"}:
+        raise ValueError("Exact candidate identity required")
+    sha(value["source_id"])
+    sha(value["tree_id"])
+    identifier(value["candidate_id"])
+    return value
+
+
+def action(platform, value):
+    """Validate bounded data before an adapter sees it."""
+    if platform not in OPERATIONS or not isinstance(value, dict):
+        raise ValueError("Invalid native action")
+    op = value.get("operation")
+    if op not in OPERATIONS[platform]:
+        raise ValueError("Operation unavailable on this platform")
+    fields = {
+        "launch": {"app"}, "windows": set(), "elements": set(), "click": {"selector"},
+        "type": {"selector", "text"}, "scroll": {"selector", "direction"},
+        "state": {"selector"}, "screenshot": set(), "logs": set(),
+        "assert": {"selector", "operator", "expected"}, "navigate": {"path"},
+        "http": {"path", "method"}, "health": {"service"}, "restart": {"service"},
+    }[op]
+    if set(value) != fields | {"operation"}:
+        raise ValueError("Unexpected native action fields")
+    for key in fields:
+        v = value[key]
+        if not isinstance(v, str) or len(v) > 4096 or "\x00" in v:
+            raise ValueError("Invalid native action value")
+    if "selector" in value and not value["selector"]:
+        raise ValueError("Selector required")
+    if "app" in value:
+        identifier(value["app"])
+    if "service" in value:
+        identifier(value["service"])
+    if "path" in value and (not value["path"].startswith("/") or value["path"].startswith("//")
+                            or "\\" in value["path"] or ".." in value["path"]):
+        raise ValueError("Only application-relative paths are permitted")
+    if op == "assert" and value["operator"] not in ("equal", "contains", "not_equal"):
+        raise ValueError("Unsupported assertion")
+    if op == "scroll" and value["direction"] not in ("up", "down", "left", "right"):
+        raise ValueError("Unsupported scroll direction")
+    if op == "http" and value["method"] != "GET":
+        raise ValueError("Only approved read-only HTTP requests are supported")
+    return dict(value)
+
+
+def plan(platform, value):
+    if not isinstance(value, list) or not 1 <= len(value) <= 50:
+        raise ValueError("Native plans require 1 to 50 actions")
+    result = [action(platform, item) for item in value]
+    if not any(item["operation"] == "assert" for item in result):
+        raise ValueError("A behavioral assertion is required")
+    return result
+
+
+def observed_results(actions, results, failed=False):
+    """Verify action order and recompute native assertions from observed state."""
+    if not isinstance(results, list) or not results or len(results) > len(actions):
+        return False
+    if not failed and len(results) != len(actions):
+        return False
+    for index, (item, result) in enumerate(zip(actions, results)):
+        if result.get("operation") != item["operation"] or result.get("error"):
+            return False
+        passed = result.get("passed") is True
+        if item["operation"] == "assert":
+            expected = {k: item[k] for k in ("selector", "operator", "expected")}
+            actual = result.get("actual")
+            if result.get("assertion") != expected or not isinstance(actual, str):
+                return False
+            value = item["expected"]
+            measured = {"equal": actual == value, "contains": value in actual,
+                        "not_equal": actual != value}[item["operator"]]
+            if result.get("passed") is not measured:
+                return False
+            passed = measured
+        if failed and index == len(results) - 1:
+            return item["operation"] == "assert" and not passed
+        if not passed:
+            return False
+    return not failed
+
+
+def diagnostic_catalog(check):
+    """Validate optional reviewed vocabulary for temporary behavioral journeys."""
+    platform = check["platform"]
+    actions = check.get("diagnostic_actions", [])
+    assertions = check.get("diagnostic_assertions", {})
+    if not isinstance(actions, list) or len(actions) > 30 or not isinstance(assertions, dict):
+        raise ValueError("Invalid native diagnostic catalog")
+    for item in actions:
+        if action(platform, item)["operation"] in ("assert", "restart"):
+            raise ValueError("Diagnostic actions must be bounded navigation or interaction")
+    for rid, items in assertions.items():
+        if rid not in check["requirements"] or not isinstance(items, list) or not 1 <= len(items) <= 10:
+            raise ValueError("Invalid native diagnostic requirement")
+        for item in items:
+            if action(platform, item)["operation"] != "assert" or not item["expected"]:
+                raise ValueError("A concrete native diagnostic assertion is required")

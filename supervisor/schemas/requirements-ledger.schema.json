@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Supervisor requirements ledger version 2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "history", "active", "verification", "lifecycle"],
+  "properties": {
+    "version": {"const": 2},
+    "active": {"type": "object", "additionalProperties": {"$ref": "#/$defs/definition"}},
+    "history": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/definition"}}},
+    "verification": {"type": "object", "additionalProperties": {"type": "object", "required": ["status", "definition"], "properties": {
+      "status": {"enum": ["open", "verified"]},
+      "definition": {"type": "string"},
+      "candidate": {"type": "object"},
+      "evidence_sha256": {"type": "string"},
+      "gate_sha256": {"type": ["string", "null"]}
+    }}},
+    "lifecycle": {"type": "object", "additionalProperties": {"enum": ["planned", "open", "delivered", "regressed", "superseded"]}}
+  },
+  "$defs": {
+    "definition": {"type": "object", "required": ["id", "text", "version", "origin"], "properties": {
+      "id": {"type": "string"}, "text": {"type": "string"}, "version": {"type": "string"},
+      "origin": {"enum": ["spec", "task"]}, "invariant": {"type": "boolean"}
+    }}
+  }
+}

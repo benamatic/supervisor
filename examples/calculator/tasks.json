@@ -1,0 +1,9 @@
+[
+  {
+    "id": "ADD-001",
+    "summary": "Correct addition in calc.add",
+    "scope": ["calc.py", "test_calc.py"],
+    "evidence": ["test_calc.py"],
+    "criteria": ["add(7, 3) returns 10 and the addition regression passes"]
+  }
+]

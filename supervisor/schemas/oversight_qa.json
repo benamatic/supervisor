@@ -1,0 +1,393 @@
+{
+  "type": "object",
+  "properties": {
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "blocked"
+            ]
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "rationale",
+          "assertions",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "concerns",
+        "blocked"
+      ]
+    },
+    "context_sha256": {
+      "type": "string"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "informational"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "requirement_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "reproduction": {
+            "type": "string"
+          },
+          "remediation": {
+            "type": "string"
+          },
+          "acceptance": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "summary",
+          "requirement_ids",
+          "files",
+          "evidence",
+          "reproduction",
+          "remediation",
+          "acceptance"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "attempt_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "policy": {
+          "type": "string"
+        },
+        "contract_hash": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "tree_id": {
+          "type": "string"
+        },
+        "candidate_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "attempt_id",
+        "task_id",
+        "policy",
+        "contract_hash",
+        "source_id",
+        "tree_id",
+        "candidate_id"
+      ],
+      "additionalProperties": false
+    },
+    "expansions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "probes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "requirement_id": {
+            "type": "string"
+          },
+          "command_id": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "requirement_id",
+          "command_id",
+          "field",
+          "operator",
+          "expected",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "native_requests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "type": "string",
+                  "enum": [
+                    "navigate",
+                    "launch",
+                    "click",
+                    "type",
+                    "scroll",
+                    "state",
+                    "windows",
+                    "elements",
+                    "screenshot",
+                    "logs",
+                    "http",
+                    "health",
+                    "assert",
+                    "assert_contains",
+                    "assert_not_equal"
+                  ]
+                },
+                "selector": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "operation",
+                "selector",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "check_id",
+          "requirement_id",
+          "reason",
+          "steps"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "guest_requests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string"
+          },
+          "requirement_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "job": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "content"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "argv": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "background",
+                  "interactive"
+                ]
+              },
+              "timeout": {
+                "type": "integer"
+              },
+              "observation": {
+                "type": "object",
+                "properties": {
+                  "stream": {
+                    "type": "string",
+                    "enum": [
+                      "stdout",
+                      "stderr",
+                      "exit_code"
+                    ]
+                  },
+                  "operator": {
+                    "type": "string",
+                    "enum": [
+                      "equal",
+                      "contains",
+                      "not_equal"
+                    ]
+                  },
+                  "expected": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "stream",
+                  "operator",
+                  "expected"
+                ],
+                "additionalProperties": false
+              },
+              "probe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "files",
+              "argv",
+              "mode",
+              "timeout",
+              "observation",
+              "probe"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "check_id",
+          "requirement_id",
+          "reason",
+          "job"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "criteria",
+    "status",
+    "context_sha256",
+    "findings",
+    "binding",
+    "expansions",
+    "probes",
+    "native_requests",
+    "guest_requests"
+  ],
+  "additionalProperties": false
+}

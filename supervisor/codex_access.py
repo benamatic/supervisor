@@ -1,0 +1,237 @@
+"""Construct fail-closed Codex permission profiles for disposable workspaces."""
+import hashlib
+import json
+from pathlib import Path
+import re
+
+import agent_settings
+
+
+def verified_native_file(path, state_root):
+    """Grant reviewers only the exact files authenticated by native state."""
+    import sqlite3
+    from native_qa import contracts as c
+    root = (Path(state_root) / "native-qa").resolve()
+    try:
+        relative = path.relative_to(root)
+        parts = relative.parts
+        if len(parts) == 3 and parts[0] == "builds" and parts[2] == "receipt.json":
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return parts[1] == data["key"] == c.digest([data["candidate"], data["recipe"]])
+        if len(parts) != 1 or not (match := re.fullmatch(r"([0-9a-f]{32})(?:-job)?\.json", parts[0])):
+            return False
+        db_path = root / "native.sqlite"
+        with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+            row = db.execute("SELECT digest FROM evidence WHERE id=?", (match[1],)).fetchone()
+        receipt = root / (match[1] + ".json")
+        raw = receipt.read_bytes()
+        if not row or hashlib.sha256(raw).hexdigest() != row[0]:
+            return False
+        if path == receipt:
+            return True
+        job = json.loads(raw).get("job_source", {})
+        return job.get("name") == path.name and hashlib.sha256(path.read_bytes()).hexdigest() == job.get("sha256")
+    except (ValueError, KeyError, OSError, sqlite3.Error):
+        return False
+
+
+def review_artifact(path, cycle_dir, run_root):
+    """Recognize only supervisor-authored review files in this cycle."""
+    if not cycle_dir or not run_root:
+        return False
+    cycle = Path(cycle_dir).resolve()
+    if cycle.parent != Path(run_root).resolve() or not re.fullmatch(r"cycle-\d{6}-[0-9a-f]{8}", cycle.name):
+        return False
+    names = {"changes.json", "changes.patch", "research-sources.json", "task-contract.json", "scope-review.json"}
+    names.update(phase + ".result.json" for phase in ("plan", "research", "review", "synthesize", "repair",
+                                                      "preflight", "integrate", "verify", "qa", "close"))
+    return path.parent == cycle and path.name in names
+
+
+
+
+def candidate_call_log(call, expected):
+    """A completed execution has a log; an operational error may precede log creation."""
+    if not call.get("log_sha256"):
+        if call.get("status") == "inconclusive" and call.get("error") and (
+                not call.get("log") or Path(call["log"]).resolve() == expected.resolve()):
+            return None
+        raise ValueError("Protected candidate call log missing")
+    path = Path(call["log"]).resolve(strict=True)
+    if path != expected.resolve() or hashlib.sha256(path.read_bytes()).hexdigest() != call["log_sha256"]:
+        raise ValueError("Protected candidate call evidence changed")
+    return path
+
+
+def project_check_evidence(summary, cycle_dir):
+    evidence = Path(cycle_dir).resolve(strict=True) / "evidence"
+    summary = Path(summary).resolve(strict=True)
+    if summary.parent != evidence or summary.name not in {"validation_commands.json", "test_commands.json", "protected_commands.json"}:
+        raise ValueError("Invalid project QA summary")
+    document = json.loads(summary.read_text(encoding="utf-8"))
+    files = []
+    for position, result in enumerate(document["results"]):
+        # Sparse reproductions retain the original command index in the worker name.
+        index = result.get("check_index", position)
+        if "worker_record" in result:
+            match = re.fullmatch(re.escape(summary.stem) + r"-(\d+)\.worker\.json",
+                                 Path(result["worker_record"]).name)
+            if not match or ("check_index" in result and index != int(match[1])):
+                raise ValueError("Project QA check identity changed")
+            index = int(match[1])
+        if type(index) is not int or index < 0:
+            raise ValueError("Invalid project check index")
+        stem = summary.stem + "-" + str(index)
+        host_stem = stem
+        argv = result.get("argv", [])
+        if summary.stem == "protected_commands" and "--stems" in argv:
+            pos = argv.index("--stems")
+            stems = argv[pos + 1].split(",") if pos + 1 < len(argv) else []
+            first = (index // 16) * 16
+            expected = [summary.stem + "-" + str(i) for i in range(first, first + len(stems))]
+            if not 1 <= len(stems) <= 16 or stems != expected or stem not in stems:
+                raise ValueError("Project QA batch identity changed")
+            host_stem = summary.stem + "-batch-" + str(first)
+        if result.get("host_stem", host_stem) != host_stem:
+            raise ValueError("Project QA host identity changed")
+        for key, suffix in (("stdout", ".stdout.log"), ("stderr", ".stderr.log"),
+                            ("worker_record", ".worker.json"), ("worker_log", ".worker.log")):
+            if key not in result:
+                continue
+            path = Path(result[key]).resolve(strict=True)
+            expected_stem = host_stem if key in ("stdout", "stderr") else stem
+            if path != evidence / (expected_stem + suffix) or hashlib.sha256(path.read_bytes()).hexdigest() != result[key + "_sha256"]:
+                raise ValueError("Project QA evidence changed")
+            files.append(path)
+        if "worker_record" in result:
+            record = json.loads(Path(result["worker_record"]).read_text(encoding="utf-8"))
+            plan_path = evidence / "project-qa-plan.json"
+            plan_bytes = plan_path.read_bytes()
+            plan = json.loads(plan_bytes)
+            if (record.get("plan_sha256") != hashlib.sha256(plan_bytes).hexdigest()
+                    or plan.get("commands", {}).get(summary.stem + "-" + str(index)) != result.get("project_command")
+                    or record.get("log") != result.get("worker_log")
+                    or record.get("log_sha256") != result.get("worker_log_sha256")
+                    or record.get("candidate_calls", []) != result.get("candidate_calls", [])
+                    or record.get("command") != result.get("project_command")
+                    or record.get("task_id") != document.get("task_id")
+                    or record.get("candidate", {}).get("source_id") != document.get("source_id")
+                    or record.get("candidate", {}).get("tree_id") != document.get("tree_id")):
+                raise ValueError("Project QA worker identity changed")
+        for i, call in enumerate(result.get("candidate_calls", [])):
+            path = candidate_call_log(call, evidence / (stem + "-call-" + str(i) + ".worker.log"))
+            if path is not None:
+                files.append(path)
+    return list(dict.fromkeys(files))
+
+
+def previous_qa_evidence(path, run_root):
+    path = Path(path).resolve(strict=True)
+    cycle = path.parent.parent
+    if (cycle.parent != run_root or not re.fullmatch(r"cycle-\d{6}-[0-9a-f]{8}", cycle.name)
+            or path != cycle / "evidence/qa-decision.json"):
+        raise ValueError("Invalid previous QA location")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if record.get("status") != "fail":
+        raise ValueError("Previous QA is not a failure")
+    files = []
+    for name in ("validation_commands", "test_commands"):
+        report = record["checks"][name]
+        summary = cycle / "evidence" / (name + ".json")
+        if (Path(report["evidence_path"]).resolve() != summary
+                or hashlib.sha256(summary.read_bytes()).hexdigest() != report["sha256"]):
+            raise ValueError("Previous QA evidence changed")
+        results = json.loads(summary.read_text(encoding="utf-8"))["results"]
+        if any("worker_record" in row or row.get("worker_error") for row in results):
+            files.extend(project_check_evidence(summary, cycle))
+        files.append(summary)
+    return files
+
+
+def command(config, stage, *, writable=False, references=None, cycle_dir=None, preset=None):
+    if config.get("mode") == "project" and config.get("protected_codex_permissions") is not True:
+        raise ValueError("Project mode requires protected Codex permissions")
+    selected = agent_settings.validate_preset(preset) if preset is not None else agent_settings.select(config)
+    model_args = ["--model", selected["model"], "-c",
+                  "model_reasoning_effort=" + json.dumps(selected["reasoning_effort"])]
+    if not config.get("protected_codex_permissions"):
+        return config["codex"] + ["exec", "--json", "--sandbox",
+            "workspace-write" if writable else "read-only"] + model_args
+    # The legacy --sandbox flag overrides named permission profiles. Keep the
+    # profile entirely in operator-controlled arguments and forbid escalation.
+    profile = {":root": "deny", ":minimal": "read",
+               ":workspace_roots": {".": "write" if writable else "read",
+                                    ".git": "read", ".codex": "deny"}}
+    for root in config.get("codex_read_roots", []):
+        profile[str(Path(root).resolve(strict=True))] = "read"
+    if not writable and config.get("protected_suite"):
+        from inventory import verify_inventory
+        suite = config["protected_suite"]
+        root = verify_inventory(suite["root"], suite["manifest"], suite["sha256"])
+        from inventory import relative_file
+        for check in suite["checks"]:
+            for test in check.get("expected_tests") or []:
+                profile[str(relative_file(root, test.split("::")[0]))] = "read"
+    if references is not None:
+        pinned = [Path(p).resolve() for p in config.get("reference_roots", [])
+                  if p in config.get("reference_revisions", {})]
+        for root in pinned:
+            profile[str(root)] = "read"
+            profile[str(root / ".git")] = "deny"
+        bases = [Path(config[k]).resolve() for k in ("source_root", "agency_root") if config.get(k)]
+        exact = {Path(config[k]).resolve() for k in ("goal_file", "lab_contract", "handoff_file", "tasks_file", "project_tasks_file") if config.get(k)}
+        if config.get("_config_path"):
+            bases.append(Path(config["_config_path"]).resolve().parent.parent)
+        run_root = (Path(config["state_dir"]).resolve() / "runs") if config.get("state_dir") else None
+        supplied = list(references)
+        if cycle_dir and run_root:
+            for value in list(supplied):
+                path = Path(value)
+                catalog = Path(cycle_dir).resolve() / "evidence/citation-index.json"
+                if path.is_absolute() and path.resolve() == catalog and catalog.is_file():
+                    originals = {(proof["summary"], proof["sha256"]) for proof in
+                                 json.loads(catalog.read_text(encoding="utf-8")).get("retained_proofs", [])}
+                    for value, digest in sorted(originals):
+                        original = Path(value).resolve(strict=True)
+                        if (not original.is_relative_to(run_root)
+                                or hashlib.sha256(original.read_bytes()).hexdigest() != digest):
+                            raise ValueError("Retained QA evidence changed")
+                        supplied.extend([original, *project_check_evidence(original, original.parent.parent)])
+                if (path.is_absolute() and path.name == "qa-decision.json" and path.is_file()
+                        and path.resolve() != Path(cycle_dir).resolve() / "evidence/qa-decision.json"
+                        and path.resolve().is_relative_to(run_root)):
+                    supplied.extend(previous_qa_evidence(path, run_root))
+            for name in ("validation_commands.json", "test_commands.json", "protected_commands.json"):
+                summary = Path(cycle_dir).resolve() / "evidence" / name
+                if any(Path(value).is_absolute() and Path(value).resolve() == summary for value in supplied):
+                    checks = json.loads(summary.read_text(encoding="utf-8"))["results"]
+                    if config["mode"] == "project" or any("worker_record" in c or c.get("worker_error") for c in checks):
+                        supplied.extend(project_check_evidence(summary, cycle_dir))
+        for value in supplied:
+            path = Path(value)
+            if not path.is_absolute() or not path.is_file():
+                continue
+            path = path.resolve()
+            run_evidence = False
+            if run_root and path.is_relative_to(run_root):
+                parts = {part.lower() for part in path.relative_to(run_root).parts}
+                run_evidence = "evidence" in parts and not parts & {"policy", "worker-boundaries"}
+            cycle_artifact = review_artifact(path, cycle_dir, run_root)
+            native_artifact = bool(run_root and verified_native_file(path, run_root.parent))
+            if ((path.suffix.lower() in {".md", ".json", ".txt", ".log"} or cycle_artifact)
+                    and (path in exact or run_evidence or cycle_artifact or native_artifact
+                         or any(path.is_relative_to(base) for base in bases))
+                    and not any(part.lower() in {".git", ".codex", "keys", "credentials", "evaluation"}
+                                for part in path.parts)):
+                profile[str(path)] = "read"
+    # TOML inline tables use '=' between keys and values.
+    def toml_table(values):
+        return "{" + ",".join(json.dumps(k) + "=" + (toml_table(v) if isinstance(v, dict)
+                      else json.dumps(v)) for k, v in values.items()) + "}"
+    inline = toml_table(profile)
+    return [config["codex"][0], "-c", 'approval_policy="never"', "-c", "windows.sandbox=mxc",
+            "-c", 'default_permissions="supervisor-role"',
+            "-c", "permissions.supervisor-role.filesystem=" + inline,
+            "-c", "permissions.supervisor-role.network.enabled=false",
+            "--ask-for-approval", "never", "exec", "--ignore-user-config",
+            "--ignore-rules", "--json"] + model_args

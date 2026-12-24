@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Supervisor state version 1",
+  "type": "object",
+  "required": ["version", "status", "cycle", "checkpoint", "attempts", "decisions", "task_blocks", "last_result", "active", "reconciliation_required", "yield_sha256", "generation", "queue"],
+  "properties": {
+    "version": {"const": 1},
+    "status": {"enum": ["idle", "running", "paused", "stopped", "interrupted", "blocked", "no_work", "completed"]},
+    "cycle": {"type": "integer", "minimum": 0},
+    "generation": {"type": "integer", "minimum": 0},
+    "checkpoint": {"anyOf": [{"$ref": "#/$defs/identity"}, {"type": "null"}]},
+    "attempts": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "object", "required": ["cycle_id", "hypothesis", "outcome"], "properties": {"outcome": {"enum": ["accepted", "failed"]}}}}},
+    "decisions": {"type": "array", "items": {"type": "object", "required": ["task_id", "outcome", "cycle_id", "checkpoint", "proof_path", "task_signature"], "properties": {"outcome": {"const": "accepted"}, "checkpoint": {"$ref": "#/$defs/identity"}}}},
+    "rejections": {"type": "array", "items": {"type": "object", "required": ["outcome", "cycle_id", "reason"], "properties": {"outcome": {"const": "rejected"}, "reason": {"type": "string"}}}},
+    "task_blocks": {"type": "object", "additionalProperties": {"type": "object", "required": ["reason"], "properties": {"reason": {"type": "string"}, "permanent": {"type": "boolean"}, "tree_id": {"type": "string"}}}},
+    "last_result": {"type": ["object", "null"]},
+    "active": {"type": ["object", "null"]},
+    "reconciliation_required": {"type": "boolean"},
+    "yield_sha256": {"type": ["string", "null"]},
+    "queue": {"type": "object"},
+    "queue_dispatch": {"type": "object", "required": ["queue", "count"], "properties": {"queue": {"enum": ["integration", "break-fix"]}, "count": {"type": "integer", "minimum": 1, "maximum": 3}}},
+    "task_revisions": {"type": "object", "additionalProperties": {"type": "object", "required": ["current", "history"], "properties": {"current": {"type": "string"}, "history": {"type": "object", "additionalProperties": {"type": "object", "required": ["attempts", "block"], "properties": {"attempts": {"type": "array"}, "block": {"type": ["object", "null"]}}}}}}},
+    "engineering_claims": {"type": "object", "additionalProperties": {"type": "object", "required": ["active", "task_signature", "state"], "properties": {"active": {"type": "object"}, "task_signature": {"type": "string"}, "state": {"enum": ["assigned", "prepared", "failed"]}}}},
+    "routed_task_status": {"type": "object", "additionalProperties": {"type": "object", "required": ["status", "reason"], "properties": {"status": {"enum": ["superseded"]}, "reason": {"type": "string"}}}},
+    "routed_tasks": {"type": "object", "additionalProperties": {"type": "object", "required": ["id", "queue", "scope", "criteria", "evidence"], "properties": {"id": {"type": "string"}, "queue": {"enum": ["integration", "break-fix"]}, "scope": {"type": "array", "items": {"type": "string"}}, "criteria": {"type": "array", "items": {"type": "string"}}, "evidence": {"type": "array", "items": {"type": "string"}}, "lineage": {"type": "object"}}}}
+  },
+  "$defs": {
+    "identity": {
+      "type": "object",
+      "required": ["candidate_id", "source_id", "tree_id"],
+      "properties": {
+        "candidate_id": {"type": "string", "minLength": 1},
+        "source_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "tree_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

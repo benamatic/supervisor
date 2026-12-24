@@ -1,0 +1,194 @@
+"""Disposable Hyper-V and QEMU/KVM guests with authenticated guest agents."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import time
+
+from . import contracts as c
+from .remote import Node
+from .setup import run
+
+
+def backend_for(vm):
+    backend = vm.get("backend") or ("qemu" if vm.get("qemu") or os.name != "nt" else "hyperv")
+    if backend not in ("qemu", "hyperv"):
+        raise ValueError("Unsupported desktop backend")
+    return backend
+
+
+def file_hash(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        while chunk := f.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class VM:
+    execution_kind = "native"
+
+    def __init__(self, root, platform, backend):
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.platform, self.backend = platform, backend
+
+    def directory(self, lease):
+        return self.root / c.identifier(lease["id"])
+
+    def ps(self, script, **values):
+        env = dict(os.environ, **{"SQA_" + k.upper(): str(v) for k, v in values.items()})
+        return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                               "$ErrorActionPreference='Stop'; " + script],
+                              env=env, capture_output=True, text=True, timeout=120, check=True).stdout.strip()
+
+    def create(self, lease):
+        node = self.boot(lease)
+        result = node.create(lease)
+        cfg = json.loads(lease["config"])
+        return dict(result, vm_template=cfg["vm"]["sha256"])
+
+    def boot(self, lease):
+        cfg = json.loads(lease["config"])
+        vm = cfg["vm"]
+        base = Path(vm["disk"]).resolve(strict=True)
+        if file_hash(base) != c.sha(vm["sha256"]):
+            raise ValueError("VM template checksum differs")
+        directory = self.directory(lease)
+        directory.mkdir()
+        state = {"name": "sqa-" + lease["id"], "endpoint": vm["guest"]}
+        state_path = directory / "vm.json"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        if self.backend == "qemu" and os.name == "nt":
+            from . import qemu
+            process = qemu.launch(directory, state, vm, lease["memory"], state_path, self.platform)
+        elif self.backend == "hyperv":
+            disk = directory / "guest.vhdx"
+            shutil.copyfile(base, disk)
+            self.ps("""
+                $switch = Get-VMSwitch -Name $env:SQA_SWITCH
+                if ($switch.SwitchType -ne 'Internal') { throw 'Internal switch required' }
+                if (Get-VMNetworkAdapter -All | Where-Object SwitchName -eq $env:SQA_SWITCH) {
+                    throw 'Dedicated switch already in use'
+                }
+                New-VM -Name $env:SQA_NAME -Generation 2 -VHDPath $env:SQA_DISK -SwitchName $env:SQA_SWITCH | Out-Null
+                Set-VM -Name $env:SQA_NAME -Notes $env:SQA_NAME -MemoryStartupBytes ([int64]$env:SQA_MEMORY * 1MB) -ProcessorCount 2
+                Start-VM -Name $env:SQA_NAME | Out-Null
+            """, name=state["name"], disk=disk, switch=vm["switch"], memory=lease["memory"])
+        elif self.backend == "qemu":
+            if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+                raise ValueError("KVM access is required")
+            disk = directory / "guest.qcow2"
+            if vm.get("qemu"):
+                from .qemu import tools
+                system, image = tools(vm["qemu"])
+            else:
+                system, image = "qemu-system-x86_64", "qemu-img"
+            run([image, "create", "-f", "qcow2", "-F", "qcow2", "-b", base, disk])
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            state["endpoint"] = dict(vm["guest"], host="127.0.0.1", port=port)
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            run([system, "-name", state["name"], "-machine", "q35,accel=kvm",
+                 "-m", str(lease["memory"]), "-smp", "2", "-drive", f"file={disk},if=virtio,format=qcow2",
+                 "-netdev", f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{port}-:9443",
+                 "-device", "virtio-net-pci,netdev=net0", "-display", "none", "-daemonize",
+                 "-qmp", f"unix:{directory / 'qmp.sock'},server=on,wait=off"], timeout=60)
+        else:
+            raise ValueError("Unsupported VM backend")
+        deadline = min(lease["expires"], time.time() + 180)
+        while time.time() < deadline:
+            if self.backend == "qemu" and os.name == "nt" and process.poll() is not None:
+                raise RuntimeError("Portable QEMU exited: inspect the owned qemu.log")
+            try:
+                if self.backend == "hyperv":
+                    ip = self.ps(r"""
+                        $ips = (Get-VMNetworkAdapter -VMName $env:SQA_NAME).IPAddresses
+                        $ips | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' -and $_ -notlike '169.254.*' } | Select-Object -First 1
+                    """, name=state["name"])
+                    if not ip:
+                        raise RuntimeError("Guest has no address")
+                    state["endpoint"] = dict(vm["guest"], host=ip, port=9443)
+                    state_path.write_text(json.dumps(state), encoding="utf-8")
+                node = Node(state["endpoint"], self.platform)
+                node.request("health", {}, timeout=5)
+                break
+            except (OSError, RuntimeError, ValueError):
+                time.sleep(2)
+        else:
+            raise RuntimeError("Guest boot timed out")
+        return node
+
+    def execute(self, lease, action):
+        state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        return Node(state["endpoint"], self.platform).execute(lease, action)
+
+    def execute_job(self, lease, job, bundle=None):
+        state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        return Node(state["endpoint"], self.platform).execute_job(lease, job, bundle=bundle)
+
+    def ready(self, lease):
+        state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        return Node(state["endpoint"], self.platform).ready(lease)
+
+    def qmp_quit(self, path, name):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(10)
+            sock.connect(str(path))
+            with sock.makefile("rwb", buffering=0) as stream:
+                json.loads(stream.readline())
+                def command(op):
+                    stream.write(json.dumps({"execute": op}).encode() + b"\n")
+                    while True:
+                        value = json.loads(stream.readline())
+                        if "error" in value:
+                            raise RuntimeError("QMP command failed")
+                        if "return" in value:
+                            return value["return"]
+                command("qmp_capabilities")
+                if command("query-name").get("name") != name:
+                    raise ValueError("QEMU ownership mismatch")
+                command("quit")
+
+    def destroy(self, lease):
+        directory = self.directory(lease)
+        path = directory / "vm.json"
+        if not path.exists():
+            return
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if self.backend == "qemu" and os.name == "nt":
+            from . import qemu
+            qemu.stop(state)
+        elif self.backend == "hyperv":
+            self.ps("""
+                $vm = Get-VM -Name $env:SQA_NAME -ErrorAction SilentlyContinue
+                if ($vm) {
+                    if ($vm.Notes -ne $env:SQA_NAME) { throw 'VM ownership mismatch' }
+                    if ($vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+                    Remove-VM -VM $vm -Force
+                }
+            """, name=state["name"])
+        elif (directory / "qmp.sock").exists():
+            self.qmp_quit(directory / "qmp.sock", state["name"])
+        shutil.rmtree(directory)
+
+
+class BuildVM(VM):
+    """Boot a disposable build guest without installing an application."""
+    def create(self, lease):
+        self.boot(lease)
+        return {"platform": self.platform}
+
+    def ready(self, lease):
+        # Build guests have an authenticated agent and no application lease.
+        state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        Node(state["endpoint"], self.platform).request("health", {}, timeout=10)
+        return {"passed": True}
+
+    def build(self, lease_id, payload):
+        state = json.loads((self.directory({"id": lease_id}) / "vm.json").read_text(encoding="utf-8"))
+        return Node(state["endpoint"], self.platform).request("build", payload, timeout=650)

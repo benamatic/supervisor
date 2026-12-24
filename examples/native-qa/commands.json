@@ -1,0 +1,47 @@
+{
+  "test_commands": [["python.exe", "-B", "-m", "unittest", "discover", "-v"]],
+  "validation_commands": [],
+  "change_qa": {
+    "mode": "targeted",
+    "requirements": {
+      "AUDIO-1": {"paths": ["src/audio.py"], "depends_on": ["COMMON"], "complete": true},
+      "DISPLAY-1": {"paths": ["src/display.py"], "depends_on": ["COMMON"], "complete": true},
+      "COMMON": {"paths": ["src/common.py"], "complete": true}
+    }
+  },
+  "native_qa": {
+    "project": "example",
+    "install_root": "C:/Users/OPERATOR/.supervisor/native-qa",
+    "max_active": 2,
+    "max_memory_mb": 8192,
+    "builds": {
+      "web": {
+        "image": "example.invalid/python@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "command": ["python", "build.py"],
+        "output": "dist/app.py",
+        "deployment": {
+          "kind": "web",
+          "runtime_image": "example.invalid/python@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          "entrypoint": ["python", "/app/candidate"],
+          "browser_image": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          "target": {"service": "app", "port": 8080}
+        }
+      }
+    },
+    "required_platforms": {"AUDIO-1": ["web"]},
+    "checks": [
+      {
+        "id": "audio-cancel",
+        "platform": "web",
+        "requirements": ["AUDIO-1"],
+        "paths": ["src/audio.py", "src/common.py"],
+        "actions": [
+          {"operation": "navigate", "path": "/audio"},
+          {"operation": "click", "selector": "role:button:Play"},
+          {"operation": "click", "selector": "role:button:Cancel"},
+          {"operation": "assert", "selector": "testid:playback-status", "operator": "equal", "expected": "Stopped"}
+        ]
+      }
+    ]
+  }
+}

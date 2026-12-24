@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "request_id": {"type": "string"},
+    "verdict": {"type": "string", "enum": ["review", "reject"]},
+    "alternative": {"type": "string"},
+    "benefit": {"type": "string"},
+    "risk": {"type": "string"}
+  },
+  "required": ["request_id", "verdict", "alternative", "benefit", "risk"],
+  "additionalProperties": false
+}

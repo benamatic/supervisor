@@ -1,0 +1,837 @@
+"""Optional native QA scheduling and read-only release verification."""
+import json
+from contextlib import contextmanager
+from pathlib import Path
+import time
+
+from . import contracts as c
+from . import guest_jobs
+from .manager import Manager
+from .web import Compose
+from .remote import Node
+from .vm import VM
+from .setup import host
+from .build import Builds
+
+
+class GuestReadinessError(RuntimeError):
+    """A measured guest readiness probe did not pass."""
+
+
+def check_plan(check):
+    return check.get("guest_job") or check["actions"]
+
+
+def gate_identity(p):
+    import hashlib
+    root = Path(__file__).resolve().parent
+    files = ("contracts.py", "manager.py", "build.py", "local_web.py", "guest_build.py", "mac_build.py", "locking.py", "web.py", "browser_runner.py", "vm.py", "remote.py",
+             "mobile_node.py", "desktop_node.py", "node_server.py", "uia.ps1", "atspi.py",
+             "setup.py", "enrollment.py", "Dockerfile.browser", "requirements-browser.txt", "appium/package-lock.json",
+             "manifest.json", "integration.py", "guest_jobs.py", "guest_test.py", "qemu.py")
+    return c.digest([p, {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files}])
+
+
+def policy(cfg):
+    p = cfg.get("native_qa")
+    if not p:
+        return None
+    if not isinstance(p, dict) or not isinstance(p.get("checks"), list):
+        raise ValueError("Invalid native QA policy")
+    if not p.get("install_root") or not isinstance(p.get("builds"), dict):
+        raise ValueError("Native QA requires an installation root and approved build recipes")
+    c.identifier(p["project"])
+    for rid, platform in p.get("guest_acceptance", {}).items():
+        if not isinstance(rid, str) or platform not in ("windows", "linux") or platform not in p["builds"]:
+            raise ValueError("Guest acceptance requires a desktop build")
+    seen = set()
+    for check in p["checks"]:
+        name = c.identifier(check["id"])
+        if name in seen or check["platform"] not in c.PLATFORMS:
+            raise ValueError("Duplicate or invalid native check")
+        seen.add(name)
+        if not check.get("requirements") or not check.get("paths"):
+            raise ValueError("Native checks require approved requirements and paths")
+        guest_jobs.plan(check["platform"], check_plan(check))
+        fixture_contract(check)
+        c.diagnostic_catalog(check)
+        if check["platform"] not in p["builds"]:
+            raise ValueError("Native check requires a build recipe")
+    for rid, platforms in p.get("required_platforms", {}).items():
+        if not isinstance(rid, str) or not isinstance(platforms, list) or any(x not in c.PLATFORMS for x in platforms):
+            raise ValueError("Invalid required native platform coverage")
+        if any(p.get("guest_acceptance", {}).get(rid) != platform and
+               not any(rid in check["requirements"] and check["platform"] == platform
+                       for check in p["checks"]) for platform in platforms):
+            raise ValueError("Required native platform lacks an approved check")
+    return p
+
+
+def verify_guest_acceptance(cfg, root, candidate, rows, definitions):
+    """Verify QA-selected observations against the installed candidate and policy."""
+    p = policy(cfg)
+    required = {rid: platform for rid, platform in p.get("guest_acceptance", {}).items()
+                if rid in definitions}
+    if len(rows) != len(required):
+        return False
+    seen = set()
+    m = manager(root, p, readonly=True)
+    for row in rows:
+        if row.get("status") != "passed":
+            return False
+        request = row["request"]
+        rid = request["requirement_id"]
+        platform = required.get(rid)
+        if not platform or rid in seen or request["check_id"] != "guest:" + platform:
+            return False
+        seen.add(rid)
+        check, job = diagnostic_plan(p, request, definitions)
+        identity = c.digest(["diagnostic", test_identity(p, check), job])
+        config = environment(p, check, candidate, root)
+        if (row.get("status") != "passed" or row.get("test") != identity or
+                not m.verify(row.get("evidence"), project=p["project"], platform=platform,
+                             candidate=candidate, config=config, test_id=identity, actions=job)):
+            return False
+    return seen == set(required)
+
+
+def manager(root, p, readonly=False):
+    location = Path(root) / "native-qa"
+    providers = {}
+    if not readonly:
+        registered = capabilities(p)
+        if p["builds"].get("web", {}).get("deployment", {}).get("kind") == "static_web":
+            if "static_web" in registered:
+                from .local_web import LocalWeb
+                providers["web"] = LocalWeb(location / "local-web")
+        elif "web" in registered:
+            providers["web"] = Compose(location / "compose")
+        for platform in ("android", "ios"):
+            if (platform in registered and platform in p.get("nodes", {})
+                    and registered[platform].get("endpoint") == c.digest(p["nodes"][platform])):
+                providers[platform] = Node(p["nodes"][platform], platform)
+        if host() in ("windows", "linux"):
+            for platform in ("windows", "linux"):
+                if platform in registered:
+                    from .vm import backend_for
+                    recipe = p["builds"].get(platform, {}).get("deployment", {}).get("config", {}).get("vm", {})
+                    backend = backend_for(recipe)
+                    providers[platform] = VM(location / "vms", platform, backend)
+    return Manager(location, providers, p.get("max_active", 2), p.get("max_memory_mb", 8192), readonly)
+
+
+def capabilities(p):
+    path = Path(p["install_root"]) / "capabilities.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        from .setup import MANIFEST
+        return data.get("registered", {}) if data.get("manifest_version") == MANIFEST["version"] else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def check_capability(p, check):
+    registered = capabilities(p)
+    platform = check["platform"]
+    static = platform == "web" and p["builds"][platform]["deployment"].get("kind") == "static_web"
+    if static:
+        from .local_web import validate_runtime
+        if registered.get("static_web", {}).get("runtime") != p["builds"][platform]["deployment"]["runtime"]:
+            raise ValueError("Local browser runtime is not smoke-checked")
+        validate_runtime(p["builds"][platform]["deployment"]["runtime"])
+        return
+    if platform not in registered:
+        raise ValueError("Native platform is not health-checked: " + platform)
+    if platform == "web" and p["builds"][platform]["deployment"]["browser_image"] != registered[platform]["image"]:
+        raise ValueError("Browser image differs from registered smoke-checked image")
+    if platform in ("android", "ios") and registered[platform].get("endpoint") != c.digest(p.get("nodes", {}).get(platform)):
+        raise ValueError("Native node differs from registered smoke-checked endpoint")
+    if platform in ("windows", "linux"):
+        vm = p["builds"][platform]["deployment"]["config"]["vm"]
+        if registered[platform].get("template") != c.digest(vm):
+            raise ValueError("Desktop template differs from registered smoke-checked template")
+
+
+def environment(p, check, candidate, root, source=None, files=None, stop=lambda: False):
+    check_capability(p, check)
+    return Builds(root).resolve(candidate, p["builds"][check["platform"]], source, files, stop)
+
+
+def prepare_guest_environment(cfg, root, candidate, requirement, platform, source, files, stop=lambda: False):
+    """Launch the candidate and verify Linux GUI inspection/input before QA selection.
+
+    The ready lease is deliberately left open for the selected acceptance job.
+    This is a readiness observation, not product acceptance evidence.
+    """
+    if platform not in ("linux", "windows"):
+        raise ValueError("Live desktop environment probing is unavailable for " + platform)
+    p = policy(cfg)
+    check = {"id": "ENVIRONMENT-" + c.digest([requirement, candidate])[:12],
+             "platform": platform, "requirements": [requirement], "paths": [], "actions": []}
+    config = environment(p, check, candidate, root, source, files, stop)
+    probe = r'''import json,os,signal,subprocess,sys,time
+app=sys.argv[1]
+env=dict(os.environ,GTK_MODULES="gail:atk-bridge",NO_AT_BRIDGE="0")
+p=subprocess.Popen([app,"--appimage-extract-and-run"],env=env,stdout=subprocess.DEVNULL,
+                   stderr=subprocess.PIPE,start_new_session=True)
+try:
+ import pyatspi
+ deadline=time.monotonic()+20
+ rows=[]; editable=None; error=None
+ while time.monotonic()<deadline:
+  rows=[]; editable=None
+  try:
+   desktop=pyatspi.Registry.getDesktop(0)
+   def walk(node,depth=0):
+    global editable
+    if depth>12 or len(rows)>300: return
+    name=node.name or ""; role=node.getRoleName()
+    interfaces=[]
+    for iface,method in (("action","queryAction"),("editable_text","queryEditableText"),("text","queryText")):
+     try: getattr(node,method)(); interfaces.append(iface)
+     except Exception: pass
+    rows.append({"name":name,"role":role,"interfaces":interfaces})
+    if editable is None and "editable_text" in interfaces: editable=node
+    for child in node: walk(child,depth+1)
+   for child in desktop:
+    try: owned=os.getpgid(child.get_process_id())==p.pid
+    except (ProcessLookupError,PermissionError,TypeError,AttributeError): owned=False
+    if owned: walk(child)
+   if rows: break
+  except Exception as exc: error=str(exc)
+  time.sleep(.25)
+ if not rows: raise RuntimeError("AT-SPI inspection returned no controls: "+str(error))
+ inspected=bool(rows)
+ input_result={"available":False,"method":"queryEditableText().setTextContents"}
+ if editable is not None:
+  iface=editable.queryEditableText(); before=iface.getText(0,-1); iface.setTextContents(before)
+  after=editable.queryEditableText().getText(0,-1)
+  input_result.update(available=(before==after),before=before,after=after,control=editable.name)
+ report={"environment_ready":bool(inspected and input_result["available"]),
+  "launch":{"argv":[app,"--appimage-extract-and-run"],"observed":"process started"},
+  "inspection":{"tool":"pyatspi","observed":inspected,"controls":rows},
+  "input":{"tool":"pyatspi queryEditableText","observed":input_result},
+  "unavailable":([] if input_result["available"] else ["editable text input: no editable control or same-value write failed"])}
+ print(json.dumps(report,ensure_ascii=False))
+ if not report["environment_ready"]: sys.exit(2)
+finally:
+ try: os.killpg(p.pid,signal.SIGTERM)
+ except ProcessLookupError: pass
+ try: p.wait(timeout=3)
+ except subprocess.TimeoutExpired:
+  try: os.killpg(p.pid,signal.SIGKILL)
+  except ProcessLookupError: pass
+  p.wait(timeout=3)
+'''
+    argv = ["dbus-run-session", "--", "{python}", "{job}/probe.py", "{app}/application"]
+    if platform == "windows":
+        probe = r'''import json,os,subprocess,sys
+app=sys.argv[1]
+p=subprocess.Popen([app],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+script=r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$condition=New-Object System.Windows.Automation.PropertyCondition(
+ [System.Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$env:SQA_PROBE_PID)
+$until=(Get-Date).AddSeconds(20)
+do {
+ $nodes=[System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+  [System.Windows.Automation.TreeScope]::Descendants,$condition)
+ if ($nodes.Count -eq 0) { Start-Sleep -Milliseconds 250 }
+} while ($nodes.Count -eq 0 -and (Get-Date) -lt $until)
+$rows=@(); $inputResult=@{available=$false; method='ValuePattern.SetValue'}
+foreach ($node in $nodes) {
+ $rows+=@{name=$node.Current.Name; role=$node.Current.ControlType.ProgrammaticName}
+ $pattern=$null
+ if (-not $inputResult.available -and $node.TryGetCurrentPattern(
+  [System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and -not $pattern.Current.IsReadOnly) {
+  $before=$pattern.Current.Value; $pattern.SetValue($before); $after=$pattern.Current.Value
+  $inputResult=@{available=($before -eq $after); method='ValuePattern.SetValue'; before=$before; after=$after}
+ }
+}
+@{environment_ready=($rows.Count -gt 0 -and $inputResult.available);
+ launch=@{observed='process started'}; inspection=@{tool='UI Automation'; controls=$rows};
+ input=$inputResult; unavailable=@()} | ConvertTo-Json -Depth 8 -Compress
+"""
+try:
+ result=subprocess.run(["powershell","-NoProfile","-NonInteractive","-Command",script],
+  env=dict(os.environ,SQA_PROBE_PID=str(p.pid)),capture_output=True,text=True,timeout=30)
+ if result.returncode: raise RuntimeError(result.stderr[-1000:])
+ report=json.loads(result.stdout.strip().splitlines()[-1]); report['launch']['argv']=[app]
+ if not report['environment_ready']: report['unavailable']=['Writable UI Automation value pattern']
+ print(json.dumps(report)); sys.exit(0 if report['environment_ready'] else 2)
+finally:
+ if p.poll() is None:
+  subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True,timeout=10)
+  p.wait(timeout=5)
+'''
+        executable = p["builds"][platform]["deployment"]["config"]["node_app"]["executable"]
+        argv = ["{python}", "{job}/probe.py", "{app}/" + executable]
+    job = {"files": [{"path": "probe.py", "content": probe}],
+           "argv": argv,
+           "mode": "interactive", "timeout": 45,
+           "observation": {"stream": "stdout", "operator": "contains", "expected": '"environment_ready": true'}}
+    m = manager(root, p)
+    lease_id = m.acquire(p["project"], platform, candidate, config, 2048, 600)
+    attempt = None
+    try:
+        identity = c.digest(["environment-readiness", candidate, config, job])
+        attempt = m.begin_attempt(p["project"], platform, candidate, identity, job,
+                                  config=config, purpose="diagnostic")
+        m.bind_attempt(attempt, config)
+        evidence = m.execute(lease_id, identity, job, keep=True, stop=stop,
+                             attempt=attempt, source=source, files=files)
+        m.finish_attempt(attempt, evidence)
+        attempt = None
+        detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
+        receipt = detail["results"][0]["receipt"]
+        if detail["status"] != "passed":
+            raise GuestReadinessError("Live guest readiness probe failed: " + str(evidence) + " " + receipt.get("stderr", "")[-1000:])
+        # AT-SPI may print its registry startup banner to stdout.
+        report = json.loads(receipt["stdout"].splitlines()[-1])
+        report.update(candidate=candidate, platform=platform, lease=lease_id,
+                      evidence=evidence, observed_at=detail["finished"])
+        return report, lease_id
+    except BaseException:
+        if attempt is not None:
+            m.finish_attempt(attempt)
+        try:
+            m.close(lease_id)
+        except Exception:
+            m.recover()
+        raise
+    finally:
+        m.unlock(lease_id)
+
+
+@contextmanager
+def guest_environments(cfg, root, candidate, requirements, source, files, stop):
+    """Keep each verified guest alive through selection; close it on every exit."""
+    reports, leases = {}, {}
+    store = manager(root, policy(cfg))
+    try:
+        for requirement, platform in requirements.items():
+            if platform not in leases:
+                reports[platform], leases[platform] = prepare_guest_environment(
+                    cfg, root, candidate, requirement, platform, source, files, stop)
+                if not store.lock(leases[platform]):
+                    raise RuntimeError("Could not retain the verified guest lease")
+        yield reports, leases
+    finally:
+        for lease in leases.values():
+            try:
+                if store.lease(lease)["state"] == "ready":
+                    store.close(lease)
+            except Exception:
+                store.recover()
+            finally:
+                store.unlock(lease)
+
+
+def test_identity(p, check):
+    return c.digest([gate_identity(p), check])
+
+
+def fixture_contract(check):
+    """Reviewed mutable fixture and reset requirements."""
+    state = check.get("fixture_state")
+    if state is None:
+        return None
+    if (not isinstance(state, dict) or set(state) != {"version", "paths", "reset"}
+            or not isinstance(state["version"], str) or not state["version"].strip()
+            or state["reset"] not in ("fresh", "web_context", "recreate_services", "app_data")
+            or state["reset"] in ("web_context", "recreate_services") and check["platform"] != "web"
+            or state["reset"] == "app_data" and check["platform"] not in ("android", "ios")
+            or not isinstance(state["paths"], list) or any(
+                not isinstance(p, str) or not p or "\\" in p or ":" in p or p.startswith("/")
+                or ".." in p.split("/") or any(x in p for x in "*?[]") for p in state["paths"])):
+        raise ValueError("Invalid native fixture state contract")
+    return state
+
+
+def applicable_checks(p, definitions=None):
+    """A mixed journey is usable only when all its requirements are applicable."""
+    return [check for check in p["checks"] if definitions is None
+            or set(check["requirements"]) <= set(definitions)]
+
+
+def diagnostic_catalog(p, allowed):
+    registered = capabilities(p)
+    static = p["builds"].get("web", {}).get("deployment", {}).get("kind") == "static_web"
+    def ready(platform):
+        return ("static_web" if platform == "web" and static else platform) in registered
+    return {"max_requests": min(2, p.get("max_diagnostics", 2)),
+            "guest_platforms": [platform for platform in ("windows", "linux")
+                                if platform in p["builds"] and ready(platform)],
+            "capabilities": sorted(registered),
+            "criteria": {r: entry.get("text", "") for r, entry in allowed.items()} if isinstance(allowed, dict) else {},
+            "checks": [{"id": x["id"], "platform": x["platform"], "requirements": x["requirements"],
+                        "ready": ready(x["platform"]), "actions": x["actions"],
+                        "guest_job_available": x["platform"] in ("windows", "linux"),
+                        "guest_job": x.get("guest_job"),
+                        "diagnostic_actions": x.get("diagnostic_actions", []),
+                        "diagnostic_assertions": x.get("diagnostic_assertions", {})}
+                       for x in applicable_checks(p, allowed)]}
+
+
+def diagnostic_plan(p, request, allowed):
+    """Compile a bounded journey from the reviewed action and observation catalog."""
+    if "job" in request and request.get("check_id", "").startswith("guest:"):
+        platform = request["check_id"].split(":", 1)[1]
+        rid = request["requirement_id"]
+        if (platform not in ("windows", "linux") or platform not in p["builds"]
+                or rid not in allowed or not request["reason"].strip()):
+            raise ValueError("Guest diagnostic outside approved scope")
+        check = {"id": "GUEST-" + c.digest([rid, platform])[:16], "platform": platform,
+                 "requirements": [rid], "paths": sorted({path for existing in p["checks"]
+                     if rid in existing["requirements"] for path in existing["paths"]}), "actions": []}
+        return check, guest_jobs.session_job(platform, request["job"])
+    check = next((x for x in applicable_checks(p, allowed) if x["id"] == request["check_id"]), None)
+    if (not check or request["requirement_id"] not in check["requirements"]
+            or not request["reason"].strip()):
+        raise ValueError("Native diagnostic outside approved scope")
+    if "job" in request:
+        job = guest_jobs.session_job(check["platform"], request["job"])
+        return check, job
+    steps = request["steps"]
+    if not isinstance(steps, list) or len(steps) > 12:
+        raise ValueError("Native diagnostic action budget exceeded")
+    platform = check["platform"]
+    approved = check["actions"] + check.get("diagnostic_actions", [])
+    assertions = list(check.get("diagnostic_assertions", {}).get(request["requirement_id"], []))
+    if len(check["requirements"]) == 1:
+        assertions += [a for a in check["actions"] if a["operation"] == "assert"]
+    actions = []
+    explicit_assertion = False
+    for index, step in enumerate(steps):
+        op = step["operation"]
+        selector = "" if step["selector"] == "-" else step["selector"]
+        value = "" if step["value"] == "-" and op != "type" else step["value"]
+        operators = {"assert": "equal", "assert_contains": "contains", "assert_not_equal": "not_equal"}
+        if op in operators:
+            match = next((a for a in assertions if a["selector"] == selector and a["expected"] == value
+                          and a["operator"] == operators[op]), None)
+            if index != len(steps) - 1 or not match:
+                raise ValueError("Native diagnostic assertion outside reviewed criterion")
+            actions.append(c.action(platform, match))
+            explicit_assertion = True
+            continue
+        if op == "state" and selector and not value and any(a.get("selector") == selector for a in approved):
+            actions.append(c.action(platform, {"operation": "state", "selector": selector}))
+            continue
+        match = next((a for a in approved if a["operation"] == op and op not in ("assert", "restart")
+                      and a.get("selector", a.get("path", a.get("app", ""))) == selector
+                      and a.get("text", a.get("direction", a.get("method", a.get("service", "")))) == value), None)
+        if not match:
+            raise ValueError("Native diagnostic action outside reviewed scope")
+        actions.append(c.action(platform, match))
+    if not explicit_assertion:
+        if not assertions:
+            raise ValueError("A reviewed requirement observation is required")
+        actions.append(c.action(platform, assertions[-1]))
+    return check, c.plan(platform, actions)
+
+
+def diagnose(cfg, root, candidate, requests, allowed, source, files, stop, purpose="diagnostic",
+             prepared_leases=None, retain_on_miss=False):
+    p = policy(cfg)
+    limit = len(p.get("guest_acceptance", {})) if purpose == "verification" else min(2, p.get("max_diagnostics", 2))
+    if not isinstance(requests, list) or len(requests) > limit:
+        raise ValueError("Native diagnostic request budget exceeded")
+    rows = []
+    for request in requests:
+        check, actions = diagnostic_plan(p, request, allowed)
+        identity = c.digest(["diagnostic", test_identity(p, check), actions])
+        prepared_lease = (prepared_leases or {}).get(request["check_id"].split(":", 1)[-1])
+        row = run_review(cfg, root, candidate, stop=stop, final=True, only=check["id"],
+                         source=source, files=files, purpose=purpose, check_override=check,
+                         diagnostic=(identity, actions), prepared_lease=prepared_lease,
+                         preserve_leases=tuple((prepared_leases or {}).values()),
+                         retain_on_miss=retain_on_miss)[0]
+        row.update(check=check["id"], requirement=request["requirement_id"], test=identity,
+                   temporary=purpose == "diagnostic", request=request, observations=[])
+        if row.get("evidence"):
+            detail = json.loads((Path(root) / "native-qa" / (row["evidence"] + ".json")).read_text(encoding="utf-8"))
+            row["observations"] = detail["results"]
+        rows.append(row)
+    return rows
+
+
+def diagnostic_replay(cfg, root, candidate, request, allowed, source=None, files=None, stop=lambda: False,
+                      purpose="corroboration", expected_config=None):
+    """Execute the exact reviewed diagnostic sequence through the normal runner."""
+    p = policy(cfg)
+    check, actions = diagnostic_plan(p, request, allowed)
+    identity = c.digest(["diagnostic", test_identity(p, check), actions])
+    row = run_review(cfg, root, candidate, stop=stop, final=True, only=check["id"],
+                     source=source, files=files, purpose=purpose, diagnostic=(identity, actions),
+                     expected_config=expected_config, check_override=check)[0]
+    if not row.get("evidence"):
+        raise RuntimeError(row.get("error") or row["status"])
+    evidence = row["evidence"]
+    config = manager(root, p, readonly=True).evidence_config(evidence)
+    return evidence, dict(project=p["project"], platform=check["platform"], candidate=candidate,
+                          config=config, test_id=identity, actions=actions)
+
+
+def diagnostic_findings(cfg, root, candidate, diagnostics, proposals, definitions, path, a, source, files, stop):
+    """Corroborate only the requested original sequence, then admit through normal triage."""
+    p = policy(cfg)
+    records = []
+    m = manager(root, p, readonly=True)
+    for proposal in proposals:
+        name = proposal.get("reproduction", "")
+        if not name.startswith("native-diagnostic:") or proposal.get("severity") not in ("critical", "high", "medium"):
+            continue
+        try:
+            index = int(name.split(":", 1)[1])
+            if index < 0 or any(record["index"] == index for record in records):
+                continue
+            row = diagnostics[index]
+            request = row["request"]
+            check, actions = diagnostic_plan(p, request, definitions)
+            rid = request["requirement_id"]
+            paths = check["paths"]
+            if not paths and request.get("check_id", "").startswith("guest:") and cfg.get("tasks_file"):
+                tasks = json.loads(Path(cfg["tasks_file"]).read_text(encoding="utf-8-sig"))
+                if isinstance(tasks, dict):
+                    tasks = tasks["tasks"]
+                paths = [path for task in tasks if rid in task.get("requirement_ids", [])
+                         for path in task["scope"]]
+            if (row["status"] != "failed" or set(proposal.get("requirement_ids", [])) != {rid}
+                    or not proposal.get("files") or any(not any(c.path_matches(f, pattern) for pattern in paths)
+                                                      or f not in files for f in proposal["files"])):
+                continue
+            config = m.evidence_config(row["evidence"])
+            binding = dict(project=p["project"], platform=check["platform"], candidate=candidate, config=config,
+                           test_id=c.digest(["diagnostic", test_identity(p, check), actions]), actions=actions)
+            if not m.matches(row["evidence"], **binding, failed=True):
+                continue
+            if "corroboration" not in row:
+                try:
+                    repeat, _ = diagnostic_replay(cfg, root, candidate, request, definitions, source, files, stop,
+                                                  expected_config=config)
+                    row["corroboration"] = {"evidence": repeat, "status": m.describe(repeat)["status"]}
+                except (ValueError, OSError, RuntimeError) as exc:
+                    row["corroboration"] = {"status": "unavailable", "error": str(exc)}
+            repeat = row["corroboration"].get("evidence")
+            if row["corroboration"]["status"] == "passed":
+                row["classification"] = "flaky"
+            if not m.matches(repeat, **binding, failed=True):
+                continue
+            first = json.loads((m.root / (row["evidence"] + ".json")).read_text(encoding="utf-8"))
+            second = json.loads((m.root / (repeat + ".json")).read_text(encoding="utf-8"))
+            if len(first["results"]) != len(second["results"]):
+                continue
+            records.append({"index": index, "requirements": [rid], "identities": [name],
+                            "files": proposal["files"], "native_diagnostic": {
+                                "request": request, "identity": binding["test_id"], "evidence": [row["evidence"], repeat]},
+                            "candidate": candidate})
+        except (IndexError, KeyError, ValueError, OSError, RuntimeError):
+            continue
+    if records:
+        a.write_json(path, {"candidate": candidate, "records": records})
+        for record in records:
+            record.update(path=str(path), sha256=a.sha_file(path))
+    return records
+
+
+def validate_diagnostic_record(cfg, root, candidate, record, definitions):
+    p = policy(cfg)
+    request = record["request"]
+    check, actions = diagnostic_plan(p, request, definitions)
+    config = environment(p, check, candidate, root)
+    identity = c.digest(["diagnostic", test_identity(p, check), actions])
+    m = manager(root, p, readonly=True)
+    evidence = record["evidence"]
+    binding = dict(project=p["project"], platform=check["platform"], candidate=candidate, config=config,
+                   test_id=identity, actions=actions)
+    if (identity != record["identity"] or len(set(evidence)) != 2
+            or not all(m.matches(e, **binding, failed=True) for e in evidence)):
+        raise ValueError("Native diagnostic reproduction changed")
+    return identity
+
+
+def matches_failure(cfg, root, candidate, check_id, evidence, config=None):
+    p = policy(cfg)
+    check = next((item for item in p["checks"] if item["id"] == check_id), None)
+    if not check or not isinstance(evidence, list) or len(evidence) != 2 or evidence[0] == evidence[1]:
+        return False
+    try:
+        config = config if config is not None else environment(p, check, candidate, root)
+        m = manager(root, p, readonly=True)
+        valid = all(m.matches(e, project=p["project"], platform=check["platform"], candidate=candidate,
+                             config=config, test_id=test_identity(p, check), actions=check_plan(check), failed=True)
+                   for e in evidence)
+        if not valid:
+            return False
+        outcomes = [json.loads((m.root / (e + ".json")).read_text(encoding="utf-8"))["results"] for e in evidence]
+        return len(outcomes[0]) == len(outcomes[1])
+    except (OSError, ValueError, KeyError, __import__("sqlite3").Error):
+        return False
+
+
+def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=False, only=None,
+               impact=None, source=None, files=None, definitions=None, purpose="verification",
+               expected_config=None, diagnostic=None, check_override=None, prepared_lease=None,
+               preserve_leases=(), retain_on_miss=False):
+    p = policy(cfg)
+    if not p:
+        return []
+    ordinary = purpose == "verification"
+    m = manager(root, p)
+    m.recover(preserve=preserve_leases)
+    results = []
+    bindings = {}
+    lease = None
+    lease_key = None
+    started = __import__("time").monotonic()
+    try:
+        for check in ([check_override] if check_override else applicable_checks(p, definitions)):
+            if only is not None and check["id"] != only:
+                continue
+            from verification import native_selection
+            selection, reason = native_selection(check, impact,
+                (cfg.get("protected_suite") or {}).get("checks", []), final, only)
+            row = {"id": check["id"], "platform": check["platform"], "status": "unavailable",
+                   "selection": reason}
+            results.append(row)
+            attempt = None
+            evidence = None
+            try:
+                identity, actions = diagnostic or (test_identity(p, check), check_plan(check))
+                # An already attempted check needs attention even if normally deferred.
+                if ordinary and selection == "defer" and not m.has_candidate_test(
+                        p["project"], check["platform"], candidate, identity, actions):
+                    row.update(status="deferred", purpose="acceptance", reused=False)
+                    continue
+                attempt = m.begin_attempt(p["project"], check["platform"], candidate, identity,
+                                          actions, config=expected_config, purpose=purpose)
+                if stop():
+                    row["status"] = "cancelled"
+                    m.attempt_error(attempt, "Native review cancelled")
+                    continue
+                phase = time.monotonic()
+                config = environment(p, check, candidate, root, source, files, stop)
+                if expected_config is not None and config != expected_config:
+                    raise ValueError("Native runtime differs from the original observation")
+                row["build_resolution_seconds"] = round(time.monotonic() - phase, 3)
+                m.bind_attempt(attempt, config)
+                fixture = fixture_contract(check)
+                binding = dict(project=p["project"], platform=check["platform"], candidate=candidate,
+                               config=config, test_id=identity, actions=actions)
+                bindings[check["id"]] = binding
+                evidence = m.find_verified(exclude=attempt[0], **binding) if ordinary and not final and only is None else None
+                if evidence:
+                    m.reuse_attempt(attempt)
+                    attempt = None
+                    row.update(status="passed", evidence=evidence, reused=True, observation=m.describe(evidence))
+                    continue
+                key = (check["platform"], c.digest(config), check.get("memory_mb", 2048), check.get("ttl", 600))
+                reusable = (diagnostic is None and
+                            (check["platform"] == "web" and (fixture is None or fixture["reset"] != "fresh")
+                             or bool(fixture and fixture["reset"] == "app_data")))
+                using_prepared = bool(prepared_lease)
+                if prepared_lease:
+                    prepared = m.lease(prepared_lease)
+                    if (prepared["state"] != "ready" or prepared["platform"] != check["platform"]
+                            or json.loads(prepared["candidate"]) != candidate
+                            or json.loads(prepared["config"]) != config):
+                        raise ValueError("Prepared guest lease differs from selected candidate or environment")
+                    if lease and lease != prepared_lease:
+                        m.close(lease)
+                    lease = prepared_lease
+                    lease_key = key
+                    reusable = False
+                    prepared_lease = None
+                elif lease and (key != lease_key or not reusable):
+                    m.close(lease)
+                    lease = None
+                if lease and not using_prepared:
+                    m.reset(lease)
+                elif not lease:
+                    phase = time.monotonic()
+                    lease = m.acquire(p["project"], check["platform"], candidate, config, key[2], key[3])
+                    row["acquisition_seconds"] = round(time.monotonic() - phase, 3)
+                    lease_key = key
+                keep = reusable or (retain_on_miss and using_prepared)
+                evidence = m.execute(lease, identity, actions, keep=keep, stop=stop,
+                                     attempt=attempt, fixture=fixture, source=source, files=files)
+                m.finish_attempt(attempt, evidence)
+                attempt = None
+                if keep and not reusable:
+                    detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
+                    receipt = detail["results"][0].get("receipt", {}) if detail["results"] else {}
+                    if "RECOVERABLE_MISS" in receipt.get("stdout", ""):
+                        row["retained_lease"] = lease
+                    else:
+                        m.close(lease)
+                    keep = False
+                if not keep:
+                    lease = None
+                row["evidence"] = evidence
+                observation = m.describe(evidence)
+                row["status"] = observation["status"]
+                row["observation"] = observation
+            except Exception as exc:
+                row["error"] = str(exc)[:1000]
+                row["classification"] = "infrastructure"
+                row["status"] = "cancelled" if stop() else "unavailable"
+                if attempt is not None:
+                    m.attempt_error(attempt, exc)
+                if lease:
+                    try:
+                        if m.lease(lease)["state"] == "ready":
+                            m.close(lease)
+                        else:
+                            m.unlock(lease)
+                            m.recover()
+                    except Exception as cleanup_error:
+                        row["cleanup_error"] = str(cleanup_error)[:1000]
+                        m.unlock(lease)
+                    lease = None
+            finally:
+                if attempt is not None:
+                    m.finish_attempt(attempt, evidence)
+    finally:
+        if lease:
+            try:
+                m.close(lease)
+            except Exception as exc:
+                for row in results:
+                    if (row.get("observation") or {}).get("lease") == lease:
+                        row.update(status="inconclusive", cleanup_error=str(exc)[:1000])
+    elapsed = round(__import__("time").monotonic() - started, 3)
+    for row in results:
+        if row.get("evidence") and not row.get("retained_lease"):
+            try:
+                row["observation"] = m.describe(row["evidence"])
+                if row["status"] == "passed" and purpose in ("verification", "repair") and not m.verify(
+                        row["evidence"], **bindings[row["id"]]):
+                    row["status"] = "inconclusive"
+                if row["status"] == "failed" and not m.matches(row["evidence"], **bindings[row["id"]], failed=True):
+                    row["status"] = "inconclusive"
+            except (OSError, ValueError, KeyError) as exc:
+                row.update(status="inconclusive", error=str(exc)[:1000])
+        if row["status"] not in ("deferred", "unavailable"):
+            row["classification"] = ("behavioral" if row["status"] == "failed" else
+                                     "verified" if row["status"] == "passed" else "operational")
+        row["review_seconds"] = elapsed
+        row["selected_count"] = sum(r["status"] != "deferred" and not r.get("reused") for r in results)
+        row["available_count"] = len(p["checks"])
+        row["applicable_count"] = len(applicable_checks(p, definitions))
+        row["reused_count"] = sum(bool(r.get("reused")) for r in results)
+        row["executed_count"] = sum(bool(r.get("evidence")) and not r.get("reused") for r in results)
+    return results
+
+
+def corroborate(cfg, root, candidate, rows, proposals, source, files, stop):
+    """Replay only approved failed checks explicitly identified by independent QA."""
+    p = policy(cfg)
+    approved = [{"reproduction": "native:" + check["id"], "severity": check["finding"]["severity"],
+                 "requirement_ids": check["requirements"], "files": check["finding"]["files"]}
+                for check in p["checks"] if check.get("finding")]
+    for proposal in list(proposals) + approved:
+        if proposal.get("severity") not in ("critical", "high", "medium"):
+            continue
+        reproduction = proposal.get("reproduction", "")
+        if not reproduction.startswith("native:"):
+            continue
+        check = next((x for x in p["checks"] if x["id"] == reproduction[7:]), None)
+        row = next((x for x in rows if check and x["id"] == check["id"]), None)
+        if (not check or not row or row.get("status") != "failed" or not row.get("evidence")
+                or set(proposal.get("requirement_ids", [])) != set(check["requirements"])
+                or not proposal.get("files") or any(not any(c.path_matches(f, pattern)
+                    for pattern in check["paths"]) or (files is not None and f not in files)
+                    for f in proposal["files"])):
+            continue
+        if "corroboration" in row:
+            continue
+        m = manager(root, p)
+        pconfig = m.evidence_config(row["evidence"])
+        if pconfig is None or not m.matches(row["evidence"], project=p["project"], platform=check["platform"],
+                candidate=candidate, config=pconfig, test_id=test_identity(p, check),
+                actions=check_plan(check), failed=True):
+            continue
+        repeat = run_review(cfg, root, candidate, stop=stop, final=True, only=check["id"],
+                            source=source, files=files, purpose="corroboration", expected_config=pconfig)
+        prior = repeat[0]
+        row["corroboration"] = {"evidence": prior.get("evidence"), "status": prior["status"]}
+        if prior.get("error"):
+            row["corroboration"]["error"] = prior["error"]
+        if prior["status"] == "passed":
+            row["classification"] = "flaky"
+        repeat_id = prior.get("evidence")
+        if repeat_id and matches_failure(cfg, root, candidate, check["id"], [row["evidence"], repeat_id], config=pconfig):
+            row["reproduction"] = [row["evidence"], repeat_id]
+
+
+def findings(cfg, root, candidate, rows, files, definitions, path, a, proposed=()):
+    """Only operator-scoped, twice-observed assertion failures may enter triage."""
+    p = policy(cfg)
+    proposals, records = [], []
+    for row in rows:
+        check = next((x for x in p["checks"] if x["id"] == row["id"]), None)
+        raw = next((f for f in proposed if check and f.get("reproduction") == "native:" + row["id"]
+                    and f.get("severity") in ("critical", "high", "medium")
+                    and set(f.get("requirement_ids", [])) == set(check["requirements"])
+                    and f.get("files") and all(name in files and any(c.path_matches(name, pattern)
+                        for pattern in check["paths"]) for name in f["files"])), None)
+        if not check or not (check.get("finding") or raw) or not matches_failure(
+                cfg, root, candidate, check["id"], row.get("reproduction")):
+            continue
+        f = raw or check["finding"]
+        if raw:
+            if (set(raw.get("requirement_ids", [])) != set(check["requirements"])
+                    or any(not any(c.path_matches(name, pattern) for pattern in check["paths"])
+                           for name in raw.get("files", []))):
+                continue
+        if (f.get("severity") not in ("critical", "high", "medium") or not f.get("files")
+                or any(name not in files for name in f["files"])
+                or any(r not in definitions for r in check["requirements"])):
+            continue
+        reproduction = "native:" + check["id"]
+        if not raw:
+            proposals.append({"severity": f["severity"], "files": f["files"],
+            "requirement_ids": check["requirements"], "summary": f["summary"],
+            "evidence": "Repeated native assertion failure: " + check["id"],
+            "reproduction": reproduction, "remediation": f["remediation"], "acceptance": f["acceptance"]})
+        records.append({"index": check["id"], "requirements": check["requirements"],
+                        "identities": [reproduction], "native": row["reproduction"],
+                        "files": f["files"]})
+    if records:
+        a.write_json(path, {"candidate": candidate, "records": records})
+        for record in records:
+            record.update(path=str(path), sha256=a.sha_file(path))
+    return proposals, records
+
+
+def release_ready(cfg, root, candidate, rows, definitions=None):
+    p = policy(cfg)
+    if not p:
+        return True
+    try:
+        m = manager(root, p, readonly=True)
+        by_id = {r["id"]: r for r in rows}
+        if len(by_id) != len(rows):
+            return False
+        eligible = applicable_checks(p, definitions)
+        for rid, platforms in p.get("required_platforms", {}).items():
+            if definitions is not None and rid not in definitions:
+                continue
+            if any(p.get("guest_acceptance", {}).get(rid) != platform and
+                   not any(rid in check["requirements"] and check["platform"] == platform
+                           for check in eligible) for platform in platforms):
+                return False
+        for check in eligible:
+            row = by_id.get(check["id"], {})
+            config = environment(p, check, candidate, root)
+            if (row.get("status") != "passed" or row.get("platform") != check["platform"]
+                    or not m.verify(row.get("evidence"), project=p["project"], platform=check["platform"],
+                                    candidate=candidate, config=config, test_id=test_identity(p, check), actions=check_plan(check))):
+                return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError, __import__("sqlite3").Error):
+        return False
+

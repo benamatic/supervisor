@@ -1,0 +1,1546 @@
+"""Serial engineering routing, linked repair admission and requirement verification."""
+from pathlib import Path
+import json
+import shutil
+import time
+import uuid
+from contextlib import contextmanager
+
+import governance as gov
+
+GUEST_REGISTRATION_BLOCK = "Guest provider registration unavailable: "
+
+
+def enabled(cfg):
+    return cfg.get("workflow", "routed" if cfg["mode"] == "project" else "legacy") == "routed"
+
+
+def offered(cfg, state, tasks, *, accepted_dependencies=None):
+    """Only the supervisor admits proposals; dependencies refer to accepted task IDs."""
+    accepted = {d["task_id"] for d in state["decisions"] if d["outcome"] == "accepted"}
+    dependencies = accepted if accepted_dependencies is None else accepted_dependencies
+    pending = {tid: task for tid, task in state.get("routed_tasks", {}).items()
+               if state.get("routed_task_status", {}).get(tid, {}).get("status") not in ("superseded", "needs_reproduction")}
+    parents = {t["id"]: t for t in tasks}
+    for repair in pending.values():
+        lineage = repair.get("lineage")
+        if lineage and repair["id"] not in accepted:
+            parent = parents.get(lineage["parent_task"])
+            if parent is None:
+                state.setdefault("task_blocks", {})[repair["id"]] = {"reason": "Parent contract removed", "permanent": True}
+    suspended = {t["lineage"]["parent_task"] for t in pending.values()
+                 if t.get("lineage") and t["id"] not in accepted and t["id"] not in state.get("task_blocks", {})}
+    result = []
+    seen = set()
+    for task in [*tasks, *pending.values()]:
+        tid = task["id"]
+        if tid in seen:
+            raise ValueError("Duplicate routed task ID: " + tid)
+        seen.add(tid)
+        if task.get("queue", "integration") not in ("integration", "break-fix"):
+            raise ValueError("Unknown task queue")
+        if not task.get("prerequisite") and tid not in suspended and set(task.get("dependencies", [])) <= dependencies:
+            result.append(task)
+    # Explicit priority wins, then canonical break-fix, then stable input order.
+    return sorted(result, key=lambda t: (-int(t.get("priority", 0)), t.get("queue") != "break-fix"))
+
+
+def fair_order(state, tasks):
+    """Bound consecutive dispatches while both queues have eligible work."""
+    dispatch = state.get("queue_dispatch", {})
+    if dispatch.get("count", 0) >= 3 and tasks:
+        tasks.sort(key=lambda task: task.get("queue", "integration") == dispatch.get("queue"))
+
+
+def record_dispatch(state, task):
+    queue = task.get("queue", "integration")
+    previous = state.get("queue_dispatch", {})
+    state["queue_dispatch"] = {"queue": queue, "count": min(3, previous.get("count", 0) + 1)
+                               if previous.get("queue") == queue else 1}
+
+
+def synchronize_task_revisions(state, signatures):
+    """Keep retry budgets attached to the operator's exact task revision."""
+    revisions = state.setdefault("task_revisions", {})
+    for tid, signature in signatures.items():
+        revision = revisions.setdefault(tid, {"current": signature, "history": {}})
+        previous = revision["current"]
+        if previous == signature:
+            continue
+        history = revision["history"]
+        history[previous] = {"attempts": state["attempts"].pop(tid, []),
+                             "block": state["task_blocks"].pop(tid, None)}
+        restored = history.pop(signature, {})
+        if restored.get("attempts"):
+            state["attempts"][tid] = restored["attempts"]
+        if restored.get("block"):
+            state["task_blocks"][tid] = restored["block"]
+        revision["current"] = signature
+
+
+def gate_identity(cfg):
+    if cfg.get("mode") == "project":
+        import project_runner
+        if cfg.get("approved_plan"):
+            import approved_plan
+            approved_plan.verify_profile(cfg)
+        base = project_runner.check_configuration(cfg)
+        if cfg.get("native_qa"):
+            from native_qa.integration import gate_identity
+            return gov.digest([base, gate_identity(cfg["native_qa"])])
+        return base
+    if cfg.get("mode") == "fixture":
+        return gov.digest({key: cfg.get(key) for key in ("validation_commands", "test_commands")})
+    return None
+
+
+def requirement_ids(task):
+    return task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
+
+
+def requirements(cfg, root, task=None, *, current=None, persist=True, planned_tasks=None, retained_ids=()):
+    """Synchronize definitions, preserving the delivered regression floor."""
+    path = root / "requirements.json"
+    ledger = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
+        "version": 2, "history": {}, "active": {}, "verification": {}, "lifecycle": {}}
+    original_digest = gov.digest(ledger) if path.exists() else None
+    if (ledger.get("version") not in (1, 2) or
+            any(not isinstance(ledger.get(key), dict) for key in ("history", "active", "verification"))):
+        raise ValueError("Invalid requirements ledger; preserve it for inspection")
+    lifecycle = ledger.setdefault("lifecycle", {})
+    if (not isinstance(lifecycle, dict) or
+            any(value not in ("planned", "open", "delivered", "regressed", "superseded") for value in lifecycle.values())):
+        raise ValueError("Invalid requirements lifecycle")
+    definitions = ledger["active"]
+    historical_ids = set()
+    if ledger["version"] == 1 and (root / "state.json").is_file():
+        state = json.loads((root / "state.json").read_text(encoding="utf-8"))
+        for decision in state.get("decisions", []):
+            if decision.get("outcome") != "accepted":
+                continue
+            tid = decision["task_id"]
+            contract_path = root / "runs" / decision["cycle_id"] / "task-contract.json"
+            if contract_path.is_file() and contract_path.resolve().is_relative_to((root / "runs").resolve()):
+                contract = json.loads(contract_path.read_text(encoding="utf-8"))
+                if contract.get("contract_hash") == gov.digest({k: v for k, v in contract.items() if k != "contract_hash"}):
+                    historical_ids.update(contract.get("requirement_ids", []))
+            historical_ids.update(rid for rid in definitions if rid.startswith(tid + ":C"))
+    for rid, entry in definitions.items():
+        lifecycle.setdefault(rid, "regressed" if rid in historical_ids else "planned")
+    ledger["version"] = 2
+    spec = cfg.get("requirements_file")
+    if spec:
+        entries = json.loads(Path(spec).read_text(encoding="utf-8-sig"))["requirements"]
+        incoming = {}
+        for entry in entries:
+            if not all(isinstance(entry.get(k), str) and entry[k] for k in ("id", "text", "version")):
+                raise ValueError("Invalid operator requirement")
+            rid = entry["id"]
+            if rid in incoming:
+                raise ValueError("Duplicate requirement")
+            incoming[rid] = dict(entry, origin="spec")
+        for rid, entry in definitions.items():
+            if entry.get("origin") == "spec" and rid not in incoming:
+                lifecycle[rid] = "superseded"
+        for rid, entry in incoming.items():
+            old = definitions.get(rid)
+            if old and old != entry and old["version"] == entry["version"]:
+                raise ValueError("Requirement revision must change version: " + rid)
+            if old != entry or lifecycle.get(rid) == "superseded":
+                lifecycle[rid] = "regressed" if lifecycle.get(rid) in ("delivered", "regressed") else "planned"
+            definitions[rid] = entry
+    ids = []
+    offered_ids = set(retained_ids)
+    offered_text = {}
+    for assignment in [*(planned_tasks or []), *([task] if task else [])]:
+        assignment_ids = requirement_ids(assignment)
+        if assignment is task:
+            ids = assignment_ids
+        if len(assignment_ids) != len(assignment["criteria"]) or len(set(assignment_ids)) != len(assignment_ids):
+            raise ValueError("Requirement IDs must map one-to-one to criteria")
+        for rid, text in zip(assignment_ids, assignment["criteria"]):
+            offered_ids.add(rid)
+            if offered_text.setdefault(rid, text) != text:
+                raise ValueError("Assignments disagree on requirement text: " + rid)
+            entry = definitions.get(rid)
+            if spec and assignment.get("requirement_ids") and not (assignment.get("lineage") and rid.startswith(assignment["id"] + ":C")) and (not entry or entry["text"] != text or lifecycle.get(rid) == "superseded"):
+                raise ValueError("Task requirement differs from operator specification: " + rid)
+            if entry and entry["text"] != text:
+                # Only the operator's implicit, task-owned criteria can be revised here.
+                # Shared and specification-owned IDs require explicit versioned definitions.
+                if (planned_tasks is None or assignment.get("requirement_ids") or
+                        entry.get("origin") != "task"):
+                    raise ValueError("Requirement ID reused with different text: " + rid)
+                definitions[rid] = dict(entry, text=text, version=str(int(entry["version"]) + 1))
+                lifecycle[rid] = "regressed" if lifecycle[rid] in ("delivered", "regressed") else "planned"
+            if not entry:
+                definitions[rid] = {"id": rid, "text": text, "version": "1", "origin": "task"}
+            lifecycle.setdefault(rid, "planned")
+            if lifecycle[rid] == "superseded" and definitions[rid].get("origin") == "task":
+                lifecycle[rid] = "planned"
+                ledger["verification"].pop(rid, None)
+            if assignment is task and lifecycle[rid] == "planned":
+                lifecycle[rid] = "open"
+    if planned_tasks is not None:
+        for rid, entry in definitions.items():
+            if (entry.get("origin") == "task" and rid not in offered_ids and
+                    lifecycle[rid] in ("planned", "open")):
+                lifecycle[rid] = "superseded"
+    gate = gate_identity(cfg)
+    for rid, entry in definitions.items():
+        fingerprint = gov.digest(entry)
+        ledger["history"].setdefault(rid, {})[fingerprint] = entry
+        old = ledger["verification"].get(rid, {})
+        if old.get("definition") != fingerprint or (lifecycle[rid] == "delivered" and (
+                (current and old.get("candidate") != current) or (gate and old.get("gate_sha256") != gate))):
+            if lifecycle[rid] == "delivered":
+                lifecycle[rid] = "regressed"
+            ledger["verification"][rid] = {"status": "open", "definition": fingerprint}
+    if persist and gov.digest(ledger) != original_digest:
+        gov.atomic(path, ledger)
+    return ledger, ids
+
+
+def lifecycle_summary(ledger):
+    counts = {status: sum(value == status for value in ledger["lifecycle"].values())
+              for status in ("planned", "open", "delivered", "regressed", "superseded")}
+    return {**counts, "verified_current": bool(counts["delivered"]) and
+            not any(counts[status] for status in ("planned", "open", "regressed"))}
+
+
+def applicable(ledger, ids):
+    return {rid: entry for rid, entry in ledger["active"].items()
+            if rid in ids or ledger["lifecycle"][rid] in ("delivered", "regressed") or
+            (entry.get("invariant") is True and ledger["lifecycle"][rid] != "superseded")}
+
+
+def record_verification(root, ledger, candidate, evidence, passed, ids, gate=None):
+    for rid, entry in applicable(ledger, ids).items():
+        if passed:
+            ledger["lifecycle"][rid] = "delivered"
+            ledger["verification"][rid] = {"status": "verified", "definition": gov.digest(entry),
+                                            "candidate": candidate, "evidence_sha256": evidence, "gate_sha256": gate}
+        elif ledger["lifecycle"][rid] == "open":
+            ledger["lifecycle"][rid] = "planned"
+    gov.atomic(root / "requirements.json", ledger)
+
+
+CHECK_GROUPS = ("validation_commands", "test_commands", "protected_commands")
+
+
+def behavioral_failure(row):
+    return bool(row.get("exit_code") and not row.get("worker_error") and not row.get("collection_error"))
+
+
+def check_artifacts(row):
+    """Result artifacts recorded by the trusted command runner."""
+    yield from ((row[k], row[k + "_sha256"]) for k in ("worker_record", "worker_log", "stdout", "stderr") if k in row)
+    yield from ((call["log"], call["log_sha256"]) for call in row.get("candidate_calls", []) if call.get("log_sha256"))
+
+
+def check_summaries(a, cycle):
+    for group in CHECK_GROUPS:
+        path = cycle / "evidence" / (group + ".json")
+        if path.is_file():
+            yield group, path, a.load_json(path)
+
+
+def failed_check(a, group, row):
+    """An opaque command failure or a named failing protected assertion."""
+    if not behavioral_failure(row):
+        return None
+    tests = (a.load_json(Path(row["worker_record"])).get("failed_test_identities") or []
+             if group == "protected_commands" and row.get("worker_record") else [])
+    command = row.get("project_command") or row.get("argv")
+    if not command or (group == "protected_commands" and not tests):
+        return None
+    return {"group": group, "command": command, "tests": sorted(tests)}
+
+
+def cited_failures(a, checks, citations):
+    """Resolve reviewer citations against actual failed check results."""
+    citations = set(citations)
+    for group in CHECK_GROUPS:
+        summary = checks.get(group)
+        if not summary:
+            continue
+        for row in summary["results"]:
+            if not behavioral_failure(row):
+                continue
+            paths = {str(summary["path"]), *(path for path, _ in check_artifacts(row))}
+            if citations & paths:
+                check = failed_check(a, group, row)
+                if check:
+                    yield check, row
+
+
+def within_scope(a, scope, parent):
+    for name in scope:
+        if "." in parent:
+            continue
+        if name == ".":
+            return False
+        a.safe_relative(name.rstrip("/"))
+        if name.endswith("/"):
+            if not any(entry.endswith("/") and name.startswith(entry) for entry in parent):
+                return False
+        elif not a.scoped(name, parent):
+            return False
+    return True
+
+
+def verified_discovery(a, task, finding, cycle_dir, base, target, *, fixture=False):
+    """Check assignment scope and bind citations to recorded check evidence."""
+    scope = finding.get("scope", [])
+    if not scope or not finding.get("evidence") or not finding.get("criteria"):
+        raise ValueError("Repair proposal lacks reproduction, scope or criteria")
+    if not within_scope(a, scope, task["scope"]):
+        raise ValueError("Repair proposal exceeds parent scope")
+    if (a.load_json(cycle_dir / "base.json") != a.identity(base) or
+            a.load_json(cycle_dir / "target.json") != a.identity(target)):
+        raise ValueError("Repair evidence identities differ")
+    allowed = {}
+    checks = {}
+    for group, path, summary in check_summaries(a, cycle_dir):
+        if (summary["source_id"] != target["source_id"] or summary["tree_id"] != target["tree_id"]
+                or summary["task_id"] != task["id"]):
+            raise ValueError("Repair evidence belongs to a different candidate")
+        checks[group] = dict(summary, path=str(path))
+        allowed[str(path)] = a.sha_file(path)
+        for row in summary["results"]:
+            for value, digest in check_artifacts(row):
+                item = Path(value)
+                if item.parent != path.parent or a.sha_file(item) != digest:
+                    raise ValueError("Repair evidence changed")
+                allowed[value] = digest
+    if not set(finding["evidence"]) <= allowed.keys():
+        raise ValueError("Repair evidence is not a supervisor-verified result")
+    failed = [check for check, _ in cited_failures(a, checks, finding["evidence"])]
+    if not fixture and not failed:
+        raise ValueError("Repair lacks a reproducible failed check")
+    return {path: allowed[path] for path in finding["evidence"]}, failed
+
+
+def approved_repair_binding(cfg, task, finding):
+    """Automatic repairs inherit approved criteria; findings are diagnostic evidence."""
+    if not cfg.get("approved_plan"):
+        return None
+    definitions = {r["id"]: r for r in json.loads(Path(cfg["requirements_file"]).read_text(encoding="utf-8-sig"))["requirements"]}
+    mapped = finding.get("requirement_ids", [])
+    if not mapped or len(set(mapped)) != len(mapped) or not set(mapped) <= definitions.keys():
+        raise ValueError("Repair requires independently mapped approved requirements")
+    ids = list(dict.fromkeys([*requirement_ids(task), *mapped]))
+    checks = cfg["protected_suite"]["checks"]
+    covered = {rid for check in checks for rid in check.get("requirement_ids", [])
+               if check.get("expected_tests")}
+    if not set(ids) <= covered and not (cfg.get("approved_plan") and
+            any("deferred" in check for check in json.loads(
+                Path(cfg["approved_plan"]["path"]).read_text(encoding="utf-8-sig"))["checks"].values())):
+        raise ValueError("Repair requires an independently approved protected assertion")
+    return {"requirement_ids": ids, "criteria": [definitions[rid]["text"] for rid in ids]}
+
+
+def admit_repair(a, root, state, task, finding, cycle_dir, base, target, *, fixture=False, cfg=None):
+    evidence, failed = verified_discovery(a, task, finding, cycle_dir, base, target, fixture=fixture)
+    scope = finding["scope"]
+    key = gov.digest([task["id"], base["source_id"], target["tree_id"], finding])[:16]
+    tid = "FIX-" + key
+    inventory = cycle_dir / "evidence" / "lineage-inventory.json"
+    gov.atomic(inventory, {"base": base["files"], "candidate": target["files"]})
+    lineage = {"parent_task": task["id"], "parent_cycle": cycle_dir.name,
+               "inventory_sha256": a.sha_file(inventory),
+               "base": a.identity(base), "candidate": a.identity(target),
+               "parent_signature": a.task_signature(task), "parent_scope": task["scope"],
+               "evidence_sha256": evidence}
+    lineage["failed_check"] = failed
+    parent_ids = task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
+    binding = approved_repair_binding(cfg or {}, task, finding)
+    extra = [] if binding else [criterion for criterion in finding["criteria"] if criterion not in task["criteria"]]
+    repair_ids = [*parent_ids, *[tid + ":C" + str(i + 1) for i in range(len(extra))]]
+    repair = {"id": tid, "queue": "break-fix", "summary": finding["summary"],
+              "scope": scope, "criteria": list(dict.fromkeys([*task["criteria"], *finding["criteria"]])),
+              "evidence": finding["evidence"], "priority": task.get("priority", 0),
+              "requirement_ids": repair_ids, "lineage": lineage}
+    if binding:
+        repair.update(binding)
+        repair["repair_observations"] = finding["criteria"]
+    pending = state.setdefault("routed_tasks", {})
+    if tid not in pending:
+        pending[tid] = repair
+        gov.append(root, {"id": gov.digest(["admission", tid]), "event": "repair_admitted",
+                          "task_id": tid, "lineage": lineage, "finding": finding})
+    gov.atomic(root / "state.json", state)
+    return tid
+
+
+def canonical_check_identity(a, cycle, finding):
+    checks = {group: dict(summary, path=str(path)) for group, path, summary in check_summaries(a, cycle)}
+    matches = [check for check, _ in cited_failures(a, checks, finding["evidence"])]
+    if not matches:
+        raise ValueError("Canonical evidence does not identify a failed check")
+    return matches
+
+
+def admit_canonical(a, root, state, task, finding, base, cycle_dir=None, *, cfg=None):
+    if cycle_dir is None:
+        raise ValueError("Canonical repair requires a recorded baseline reproduction")
+    evidence, check_identity = verified_discovery(a, task, finding, cycle_dir, base, base)
+    scope = finding["scope"]
+    binding = approved_repair_binding(cfg or {}, task, finding)
+    gate = gate_identity(cfg) if cfg else None
+    tid = "FIX-" + gov.digest(["canonical", a.identity(base), gate, task["id"], a.task_signature(task),
+                               sorted(scope), sorted(finding["criteria"]), check_identity,
+                               sorted(finding.get("requirement_ids", []))])[:16]
+    pending = state.setdefault("routed_tasks", {})
+    if tid not in pending:
+        pending[tid] = {"id": tid, "queue": "break-fix", "summary": finding["summary"],
+                        "scope": scope, "criteria": finding["criteria"], "evidence": finding["evidence"],
+                        "priority": task.get("priority", 0), "origin": {"canonical": a.identity(base), "parent_task": task["id"],
+                            "parent_signature": a.task_signature(task), "gate": gate, "failed_check": check_identity,
+                            "evidence_sha256": evidence}}
+        if binding:
+            pending[tid].update(binding, repair_observations=finding["criteria"])
+        gov.append(root, {"id": gov.digest(["admission", tid]), "event": "repair_admitted",
+                          "task_id": tid, "baseline": a.identity(base), "finding": finding})
+        gov.atomic(root / "state.json", state)
+    return tid
+
+
+def same_failed_check(expected, observed):
+    return (expected["group"] == observed["group"] and expected["command"] == observed["command"]
+            and (not expected["tests"] or bool(set(expected["tests"]) & set(observed["tests"]))))
+
+
+def repair_check_passed(a, expected, checks):
+    for row in checks.get(expected["group"], {}).get("results", []):
+        if ((row.get("project_command") or row.get("argv")) != expected["command"]
+                or row.get("exit_code") or row.get("worker_error") or row.get("collection_error")):
+            continue
+        if not expected["tests"]:
+            return True
+        if row.get("worker_record"):
+            record = a.load_json(Path(row["worker_record"]))
+            if set(expected["tests"]) <= set(record.get("executed_test_identities") or []):
+                return True
+    return False
+
+
+def reproduce_checks(a, cfg, state, root, base, task, checks, required, stop, provenance):
+    """Run named failed behaviors once on a clean copy of the current baseline."""
+    gate = gate_identity(cfg)
+    frozen = {Path(cfg[key]): a.sha_file(Path(cfg[key])) for key in ("tasks_file", "requirements_file") if cfg.get(key)}
+    groups = {}
+    for group in CHECK_GROUPS:
+        wanted = [check for check in checks if check["group"] == group]
+        if not wanted:
+            continue
+        commands, rules = cfg.get(group, []), None
+        if group == "protected_commands":
+            import project_runner
+            pairs = project_runner.protected_commands(cfg, required)
+            commands, rules = [p[0] for p in pairs], [p[1] for p in pairs]
+        indices, selections = set(), {}
+        for check in wanted:
+            matching = {i for i, command in enumerate(commands) if command == check["command"]}
+            if rules is not None:
+                requested = set(check["tests"])
+                selected_tests = set()
+                for i in matching:
+                    tests = requested & set(rules[i]["expected_tests"] or [])
+                    if tests:
+                        selections.setdefault(i, set()).update(tests)
+                        selected_tests.update(tests)
+                matching &= selections.keys()
+                if not requested or selected_tests != requested:
+                    matching.clear()
+            if not matching:
+                raise ValueError("Failed check changed; independent plan review is required")
+            indices.update(matching)
+        groups[group] = (commands, rules, indices, {i: sorted(tests) for i, tests in selections.items()})
+
+    state["cycle"] += 1
+    cycle = root / "runs" / f"cycle-{state['cycle']:06d}-{uuid.uuid4().hex[:8]}"
+    a.create_cycle(cycle)
+    a.write_json(root / "state.json", state)
+    a.write_json(cycle / "base.json", a.identity(base))
+    a.write_json(cycle / "target.json", a.identity(base))
+    a.write_json(cycle / "reproduction.json", dict(provenance, baseline=a.identity(base), task_id=task["id"]))
+    stage = cycle / "stage"
+    a.make_stage(cfg, base, stage, cycle, stop)
+    stage_cfg = a.stage_config(cfg, stage, base)
+    failures = []
+    # The protected plan must be created with its test selections before any
+    # other isolated command freezes the plan.
+    for group in sorted(groups, key=lambda group: group != "protected_commands"):
+        commands, rules, indices, selections = groups[group]
+        rows, _ = a.run_checks(cfg, state, root, cycle, stage_cfg, base, base, task, stop,
+            group, isolated=cfg["mode"] == "project", commands=commands, count_rules=rules,
+            protected_ids=required, only_indices=indices, continue_on_failure=True,
+            protected_test_selections=selections or None)
+        if len(rows) != len(indices) or any(r.get("worker_error") or r.get("collection_error") for r in rows):
+            raise ValueError("Reproduction worker failed or did not execute the selected checks")
+        for row in rows:
+            check = failed_check(a, group, row)
+            if check:
+                failures.append((check, row.get("worker_record") or row.get("stdout") or
+                                 str(cycle / "evidence" / (group + ".json"))))
+            elif row.get("exit_code"):
+                raise ValueError("Reproduction did not identify the failed assertion")
+    if a.identity(a.snapshot(cfg)) != a.identity(base):
+        raise a.Rejected("Canonical source changed during reproduction", block=True)
+    if (gate_identity(a.config_from(cfg["_config_path"])) != gate or
+            any(a.sha_file(path) != digest for path, digest in frozen.items())):
+        raise a.Rejected("Canonical reproduction configuration changed", block=True)
+    return cycle, failures
+
+
+def reproduce_canonical(a, cfg, state, root, cycle_dir, base, target, task, findings, checks, required, should_stop):
+    """Compare independently cited failures to the accepted baseline."""
+    candidates = [(finding, [check for check, _ in cited_failures(a, checks, finding["evidence"])
+                             if cfg["mode"] != "project" or check["group"] == "protected_commands"])
+                  for finding in findings]
+    candidates = [(finding, failed) for finding, failed in candidates if failed]
+    if not candidates:
+        return
+    if a.identity(target) == a.identity(base):
+        for finding, _ in candidates:
+            try:
+                admit_canonical(a, root, state, task, finding, base, cycle_dir, cfg=cfg)
+            except ValueError:
+                pass
+        return
+
+    try:
+        reproduction, failures = reproduce_checks(a, cfg, state, root, base, task,
+            [check for _, failed in candidates for check in failed], required, should_stop,
+            {"parent_cycle": cycle_dir.name, "candidate": a.identity(target)})
+    except ValueError as exc:
+        raise a.Rejected(str(exc), kind="infrastructure") from exc
+    for finding, expected in candidates:
+        evidence = [path for observed, path in failures
+                    if any(same_failed_check(check, observed) for check in expected)]
+        if evidence:
+            try:
+                admit_canonical(a, root, state, task, dict(finding, evidence=evidence), base, reproduction, cfg=cfg)
+            except ValueError:
+                pass
+
+
+def restore_lineage(a, cfg, root, stage, base, task):
+    lineage = task.get("lineage")
+    if not lineage:
+        return
+    stale = lineage["base"] != a.identity(base)
+    if stale and not lineage.get("inventory_sha256"):
+        raise a.Rejected("Linked candidate baseline is stale; supervisor must re-admit", block=True)
+    cycle = root / "runs" / lineage["parent_cycle"]
+    if cycle.parent != root / "runs" or not cycle.is_dir():
+        raise ValueError("Invalid parent cycle")
+    for value, digest in lineage.get("evidence_sha256", {}).items():
+        path = Path(value)
+        if path.parent != cycle / "evidence" or not path.is_file() or a.sha_file(path) != digest:
+            raise a.Rejected("Linked repair evidence is stale", block=True)
+    original = base
+    if lineage.get("inventory_sha256"):
+        inventory = cycle / "evidence" / "lineage-inventory.json"
+        if a.sha_file(inventory) != lineage["inventory_sha256"]:
+            raise a.Rejected("Linked candidate inventory changed", block=True)
+        recorded = a.load_json(inventory)
+        original = dict(lineage["base"], files=recorded["base"])
+    parent_stage = cycle / "stage"
+    parent = a.snapshot(a.stage_config(cfg, parent_stage, original))
+    if a.identity(parent) != lineage["candidate"] or (
+            lineage.get("inventory_sha256") and parent["files"] != recorded["candidate"]):
+        raise a.Rejected("Linked candidate identity changed", block=True)
+    restored = reapply_inventory(a, cfg, stage, base, original, parent, parent_stage, lineage["parent_scope"])
+    if not stale and a.identity(restored) != lineage["candidate"]:
+        raise a.Rejected("Restored candidate identity differs", block=True)
+    if stale:
+        gov.atomic(stage.parent / "reapplied-lineage.json", {
+            "original_baseline": lineage["base"], "original_candidate": lineage["candidate"],
+            "new_baseline": a.identity(base), "reapplied_candidate": a.identity(restored)})
+
+def reapply_inventory(a, cfg, stage, base, original, parent, parent_stage, scope):
+    """Recreate scoped content changes against the latest canonical inventory."""
+    changed = a.changed_files(original["files"], parent["files"])
+    for name in changed:
+        if not a.scoped(name, scope):
+            raise a.Rejected("Linked candidate exceeds parent scope", block=True)
+        if base["files"].get(name) not in (original["files"].get(name), parent["files"].get(name)):
+            raise a.Rejected("Linked candidate conflicts with newer baseline: " + name, block=True, kind="scheduling")
+    expected = dict(base["files"])
+    for name in changed:
+        dst = a.safe_path(stage, name)
+        if parent["files"].get(name) is None:
+            dst.unlink(missing_ok=True)
+            if cfg["mode"] == "project":
+                expected.pop(name, None)
+            else:
+                expected[name] = None
+        else:
+            src = a.safe_path(parent_stage, name)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            expected[name] = parent["files"][name]
+    restored = a.snapshot(a.stage_config(cfg, stage, base))
+    if restored["files"] != expected:
+        raise a.Rejected("Restored candidate inventory differs", block=True)
+    return restored
+
+
+def qa_budget(required_count, *, investigation=False, engineering=True, proposal=False, review=True):
+    """Reserve one transient retry in addition to every mandatory review batch."""
+    batches = (required_count + 49) // 50 if review else 0
+    calls = batches + (3 if investigation else 0) + int(engineering or proposal) + 1
+    if calls > gov.LIMITS["model_calls"]:
+        raise ValueError(f"Acceptance requires {calls} model calls; split the assignment before dispatch")
+    return {"qa_batches": batches, "reserved_calls": calls}
+
+
+def restore_guest_retry(a, cfg, root, state, base, task, stage):
+    """Reuse an intact engineering candidate when only guest infrastructure failed."""
+    for rejection in reversed(state.get("rejections", [])):
+        if rejection.get("task_id") != task["id"] or rejection.get("baseline") != base["tree_id"]:
+            continue
+        reason = rejection.get("reason", "")
+        if (reason not in ("Required guest observations did not pass", "Required native verification did not pass")
+                and not reason.startswith("Live guest readiness probe failed:")
+                and not reason.startswith(GUEST_REGISTRATION_BLOCK)
+                and not (reason.startswith("Acceptance prerequisites remain:") and
+                         (root / "runs" / rejection["cycle_id"] / "evidence/native-verification.json").is_file())):
+            return None
+        cycle = root / "runs" / rejection["cycle_id"]
+        contract = a.load_json(cycle / "task-contract.json")
+        if contract.get("task_revision") != a.task_signature(task) or contract.get("baseline") != a.identity(base):
+            return None
+        parent_stage = cycle / "stage"
+        candidate = a.snapshot(a.stage_config(cfg, parent_stage, base))
+        if a.identity(candidate) != a.load_json(cycle / "target.json"):
+            raise a.Rejected("Retained guest candidate changed", kind="infrastructure")
+        origin = cycle
+        seen = set()
+        while (origin / "guest-retry.json").is_file():
+            if origin in seen:
+                raise a.Rejected("Cyclic guest retry", kind="infrastructure")
+            seen.add(origin)
+            origin = root / "runs" / a.load_json(origin / "guest-retry.json")["previous_cycle"]
+            if origin.parent != root / "runs":
+                raise a.Rejected("Invalid guest retry origin", kind="infrastructure")
+        result_path = origin / (task.get("queue", "integration") + ".result.json")
+        if task.get("verification_only") and not result_path.is_file():
+            return None
+        result = a.load_json(result_path)
+        if result.get("binding", {}).get("attempt_id") != origin.name or not result.get("tests"):
+            raise a.Rejected("Retained engineering result changed", kind="infrastructure")
+        reapply_inventory(a, cfg, stage, base, base, candidate, parent_stage, task["scope"])
+        gov.atomic(stage.parent / "guest-retry.json", {"candidate": a.identity(candidate),
+                   "previous_cycle": cycle.name, "result_sha256": a.sha_file(result_path)})
+        return dict(result, discoveries=[])
+    return None
+
+
+@contextmanager
+def verified_guest_environment(a, *args):
+    from native_qa.integration import guest_environments, GuestReadinessError
+    try:
+        with guest_environments(*args) as environment:
+            yield environment
+    except GuestReadinessError as exc:
+        raise a.Rejected(str(exc), kind="infrastructure") from exc
+
+
+def reuse_verified_guest(a, cfg, root, cycle_dir, candidate, required, state):
+    """Reuse a completed guest session only for the exact retained candidate."""
+    from native_qa.integration import verify_guest_acceptance
+    retry = cycle_dir / "guest-retry.json"
+    prior = None
+    if retry.is_file():
+        prior = root / "runs" / a.load_json(retry)["previous_cycle"]
+    else:
+        for decision in reversed(state.get("decisions", [])):
+            receipt = decision.get("validation", {}).get("native_verification", {})
+            if (decision.get("outcome") == "accepted" and decision.get("checkpoint") == candidate
+                    and receipt.get("path")):
+                path = Path(receipt["path"])
+                expected = root / "runs" / decision["cycle_id"] / "evidence/native-verification.json"
+                if path != expected or not path.is_file() or a.sha_file(path) != receipt.get("sha256"):
+                    continue
+                prior = expected.parent.parent
+                break
+    if prior is None:
+        return None
+    path = prior / "evidence/native-verification.json"
+    if prior.parent != root / "runs" or not path.is_file():
+        return None
+    data = a.load_json(path)
+    rows = data.get("guest_acceptance", [])
+    if data.get("candidate") != candidate or not verify_guest_acceptance(cfg, root, candidate, rows, required):
+        return None
+    for name, record in data.get("guest_session_records", {}).items():
+        source = Path(record["path"]).resolve()
+        if source != prior / "evidence" / name or a.sha_file(source) != record["sha256"]:
+            raise a.Rejected("Retained guest session evidence changed", kind="infrastructure")
+        shutil.copyfile(source, cycle_dir / "evidence" / name)
+    a.write_json(cycle_dir / "evidence/guest-session-reuse.json",
+                 {"candidate": candidate, "source": str(path), "sha256": a.sha_file(path)})
+    return rows
+
+
+def resolved_guest_prerequisite(cfg, root, state, task, baseline):
+    """Check whether a retained live receipt resolves an obsolete plan blocker."""
+    from native_qa.integration import verify_guest_acceptance
+    binding = cfg.get("approved_plan") or {}
+    if not binding or not cfg.get("native_qa"):
+        return False
+    plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
+    blocked = {rid for rid in requirement_ids(task)
+               if "blocked" in plan.get("checks", {}).get(rid, {})}
+    for rejection in reversed(state.get("rejections", [])):
+        if (rejection.get("task_id") != task["id"] or rejection.get("baseline") != baseline
+                or not rejection.get("reason", "").startswith("Acceptance prerequisites remain:")):
+            continue
+        cycle = root / "runs" / rejection["cycle_id"]
+        path = cycle / "evidence/native-verification.json"
+        if not path.is_file():
+            return False
+        contract = json.loads((cycle / "task-contract.json").read_text(encoding="utf-8"))
+        if contract.get("task_revision") != task_signature(task):
+            return False
+        data = json.loads(path.read_text(encoding="utf-8"))
+        candidate = json.loads((cycle / "target.json").read_text(encoding="utf-8"))
+        rows = data.get("guest_acceptance", [])
+        allowed = {row["request"]["requirement_id"]: {} for row in rows}
+        return bool(blocked and blocked <= set(allowed) and data.get("candidate") == candidate
+                    and verify_guest_acceptance(cfg, root, candidate, rows, allowed))
+    return False
+
+
+def available_guest_prerequisite(cfg, task, reason=""):
+    """Permit a live attempt when the previously missing provider is available.
+
+    Availability only schedules verification. The promotion gate still requires
+    a passing candidate-bound behavioral receipt.
+    """
+    from native_qa.integration import capabilities, policy
+    binding = cfg.get("approved_plan") or {}
+    native = policy(cfg)
+    if native and reason.startswith(GUEST_REGISTRATION_BLOCK):
+        platforms = set(reason.removeprefix(GUEST_REGISTRATION_BLOCK).split(", "))
+        return platforms <= set(native["builds"]) & capabilities(native).keys()
+    if not binding or not native:
+        return False
+    plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
+    blocked = {rid for rid in task.get("requirement_ids", [])
+               if "blocked" in plan.get("checks", {}).get(rid, {})}
+    registered = capabilities(native)
+    return bool(blocked and all(
+        (platform := native.get("guest_acceptance", {}).get(rid)) in registered
+        and platform in native["builds"] for rid in blocked))
+
+
+def require_guest_registration(a, root, cycle_dir, native, guest_required, target, stage, stop):
+    from native_qa.integration import capabilities
+    from native_qa.build import Builds
+
+    missing = sorted(set(guest_required.values()) - capabilities(native).keys())
+    if not missing:
+        return
+    candidate = a.identity(target)
+    builds = {}
+    for platform in missing:
+        recipe = native["builds"][platform]
+        if recipe.get("guest_build"):
+            # The approved build VM is isolated from the desktop QA registration.
+            config = Builds(root).resolve(candidate, recipe, stage, target["files"], stop)
+            receipt = Path(config["artifact"]["path"]).with_name("receipt.json")
+            builds[platform] = {"path": str(receipt), "sha256": a.sha_file(receipt)}
+    a.write_json(cycle_dir / "evidence/guest-provider-block.json", {
+        "candidate": candidate, "platforms": missing, "requirements": guest_required, "builds": builds})
+    raise a.Rejected(GUEST_REGISTRATION_BLOCK + ", ".join(missing), block=True, kind="infrastructure")
+
+
+def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
+    import qa_oversight
+    task = packet["ready_tasks"][0]
+    review_budget = qa_oversight.reserve_review(cfg, task)
+    preview, preview_ids = requirements(cfg, root, task, current=a.identity(base), persist=False)
+    failures = a.failure_count(state, task)
+    claim = state.get("engineering_claims", {}).get(task["id"])
+    started = (claim or {}).get("active", {}).get("started_epoch", state["active"].get("started_epoch", time.time()))
+    reserved = qa_budget(len(applicable(preview, preview_ids)),
+                         investigation=not task.get("verification_only") and (failures >= 2 or task.get("investigate")),
+                         engineering=not task.get("verification_only"), review=review_budget)["reserved_calls"]
+    if gov.LIMITS["task_seconds"] - (time.time() - started) < reserved * a.phase_reserve(cfg, state["active"]):
+        raise a.Rejected("Insufficient time for reserved acceptance phases", kind="scheduling")
+    queue = task.get("queue", "integration")
+    state["active"]["task_id"] = task["id"]
+    a.write_json(root / "state.json", state)
+    stage = cycle_dir / "stage"
+    import concurrent_engineers
+    if claim and getattr(should_stop, "for_assignment", lambda *_: False)(
+            task["id"], claim["active"]["cycle_id"]):
+        concurrent_engineers.clear_claim(a, root, state, task["id"], "Issue changed during proposal")
+        raise a.Rejected("Issue changed during proposal", kind="cancelled")
+    result = concurrent_engineers.consume(a, cfg, state, root, base, task, stage, should_stop)
+    if result is None:
+        a.make_stage(cfg, base, stage, cycle_dir, should_stop)
+        result = restore_guest_retry(a, cfg, root, state, base, task, stage)
+    stage_cfg = a.stage_config(cfg, stage, base)
+    restore_lineage(a, cfg, root, stage, base, task)
+    origin = task.get("origin")
+    replay = (origin or {}).get("diagnostic_replay")
+    if origin and origin.get("gate") and origin["gate"] != gate_identity(cfg):
+        raise a.Rejected("Canonical discovery gate changed; reproduce again", kind="scheduling")
+    if origin and origin.get("canonical") and not task.get("_agency_revalidate"):
+        if origin["canonical"] != a.identity(base):
+            raise a.Rejected("Canonical discovery baseline changed; reproduce again", block=True)
+        if not origin.get("failed_check"):
+            for value, digest in origin.get("evidence_sha256", {}).items():
+                path = Path(value)
+                if not path.is_file() or a.sha_file(path) != digest:
+                    raise a.Rejected("Canonical reproduction evidence changed", block=True)
+    if replay:
+        import change_qa
+        try:
+            change_qa.verify_replay(a, cfg, root, replay)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise a.Rejected("Diagnostic replay requires renewed review", block=True) from exc
+    frozen = packet.get("_frozen_inputs", {})
+    tasks_hash = frozen.get("tasks_file") or (a.sha_file(Path(cfg["tasks_file"])) if cfg.get("tasks_file") else None)
+    specification = frozen.get("requirements_file") or (a.sha_file(Path(cfg["requirements_file"])) if cfg.get("requirements_file") else None)
+    ledger, ids = requirements(cfg, root, task, current=a.identity(base))
+    required = applicable(ledger, ids)
+    native_checks = (cfg.get("native_qa") or {}).get("checks", [])
+    for rid, definition in required.items():
+        for platform in definition.get("native_platforms", []):
+            if (not any(rid in c["requirements"] and c["platform"] == platform for c in native_checks)
+                    and (cfg.get("native_qa") or {}).get("guest_acceptance", {}).get(rid) != platform):
+                raise a.Rejected("Required native acceptance has no approved check: " + rid, kind="infrastructure")
+    a.check_reference_revisions(cfg, cycle_dir, should_stop, "before")
+    policy = state["active"]["policy"]
+    budget = qa_budget(len(required), investigation=not task.get("verification_only") and
+                       (failures >= 2 or task.get("investigate")), engineering=not task.get("verification_only"),
+                       review=review_budget)
+    state["active"]["planned_model_calls"] = budget["reserved_calls"]
+    if claim:
+        proposal_active = claim["active"]
+        proposal_id = proposal_active["cycle_id"]
+        state["active"].update(started_epoch=proposal_active["started_epoch"], proposal_attempt=proposal_id)
+        if gov.phase_count(root, proposal_id) + budget["qa_batches"] > gov.LIMITS["model_calls"]:
+            raise a.Rejected("Proposal leaves insufficient acceptance budget", kind="scheduling")
+
+    bound = gov.contract(dict(task, queue=queue, requirement_ids=ids, task_revision=a.task_signature(task)), a.identity(base),
+                         state["active"]["run_id"], cycle_dir.name, policy=policy["version"],
+                         limits={"phase_seconds": policy["settings"]["phase_seconds"],
+                                 "repair_attempts": policy["settings"]["repair_limit"]})
+    state["active"].update(task_id=task["id"], contract=bound, phase=queue)
+    index = cycle_dir / "evidence" / "requirements-index.json"
+    a.write_json(index, required)
+    index_hash = a.sha_file(index)
+    requirement_packet = {"requirements_index": str(index), "requirements_sha256": index_hash,
+                          "assigned_requirement_ids": ids, "requirement_count": len(required)}
+    a.write_json(cycle_dir / "task-contract.json", bound)
+    gov.transition(root, bound, None, "assigned", "Supervisor assigned scoped task")
+    gov.transition(root, bound, "assigned", "executing", queue)
+    a.write_json(root / "state.json", state)
+    def envelope(phase, target, prior):
+        return {"phase": phase, "cycle_id": cycle_dir.name, "stage_root": str(stage),
+                "identity": a.identity(target), "task": task, "prior": prior,
+                "project": {"objective": packet["objective"], "references": packet["references"]}}
+    plan_config = None
+    if cfg["mode"] == "project":
+        import project_runner
+        plan_config = project_runner.check_configuration(cfg)
+    initial_identity = base if result is not None else a.snapshot(stage_cfg)
+    prior = {"contract": bound, **requirement_packet}
+    if cfg.get("native_qa"):
+        prior["native_build_contracts"] = {platform: recipe["guest_build"]["contract"]
+            for platform, recipe in cfg["native_qa"]["builds"].items() if recipe.get("guest_build")}
+    if cfg.get("observe_unittest_baseline"):
+        import baseline_observation
+        baseline_path = root / "unittest-baseline.json"
+        record = a.load_json(baseline_path)
+        baseline_observation.verify_evidence(a, record)
+        prior["baseline_observation"] = {"path": str(baseline_path), "sha256": a.sha_file(baseline_path)}
+        # Freeze the exception evidence for the independent reviewer.
+        frozen_baseline = cycle_dir / "evidence" / "unittest-baseline.json"
+        a.write_json(frozen_baseline, record)
+        prior["baseline_observation"] = {"path": str(frozen_baseline), "sha256": a.sha_file(frozen_baseline)}
+    failures = a.failure_count(state, task)
+    if not task.get("verification_only") and (failures >= 2 or task.get("investigate")):
+        investigation = {"attempts": task.get("_agency_history", [])}
+        research = a.invoke(cfg, state, root, cycle_dir, "research",
+                            envelope("research", initial_identity, investigation), stage, should_stop)
+        review = a.invoke(cfg, state, root, cycle_dir, "review",
+                          envelope("review", initial_identity, investigation), stage, should_stop)
+        a.check_unchanged(stage_cfg, initial_identity)
+        a.record_research(research, stage, task, packet["references"], cycle_dir)
+        findings = review["findings"]
+        finding_ids = a.unique_ids(findings, "id")
+        synthesis = a.invoke(cfg, state, root, cycle_dir, "synthesize",
+                             envelope("synthesize", initial_identity, {"research": research, "findings": findings}),
+                             stage, should_stop)
+        if synthesis["task_id"] != task["id"] or set(synthesis["finding_ids"]) != set(finding_ids):
+            raise a.Rejected("Investigation synthesis differs from assigned findings", block=True)
+        if synthesis["action"] == "defer":
+            raise a.Rejected("Investigation deferred: " + synthesis["rationale"], block=True)
+        a.check_unchanged(stage_cfg, initial_identity)
+        prior.update(research=str(cycle_dir / "research-sources.json"),
+                     investigation=str(cycle_dir / "synthesize.result.json"))
+    if result is None and task.get("verification_only"):
+        result = {"changes": [], "tests": ["Supervisor-owned deterministic verification and independent QA"],
+                  "hypothesis": "Read-only verification of the current checkpoint", "discoveries": []}
+    if result is None:
+        result = a.invoke(cfg, state, root, cycle_dir, queue,
+                          envelope(queue, initial_identity, prior), stage, should_stop)
+    target = a.snapshot(stage_cfg)
+    if task.get("verification_only") and a.identity(target) != a.identity(initial_identity):
+        raise a.Rejected("Verification-only assignment changed the candidate", block=True)
+    lineage = task.get("lineage")
+    rows = a.change_manifest(cfg, cycle_dir, base, target, stage,
+                             dict(task, scope=lineage["parent_scope"] if lineage else task["scope"]))
+    # Check this engineer's changes against its own scope as well as the parent's.
+    initial = initial_identity
+    if any(not a.scoped(n, task["scope"]) for n in a.changed_files(initial["files"], target["files"])):
+        raise a.Rejected("Engineer changed files outside assignment scope", block=True)
+    if not result["tests"]:
+        raise a.Rejected("Engineer supplied no diagnostic evidence", block=True)
+    # An unchanged candidate is eligible only for the same deterministic and
+    # independent acceptance gates as an edited candidate.
+    for finding in result["discoveries"]:
+        gov.discovery(root, bound, {"summary": finding["summary"], "evidence": finding["evidence"],
+                                    "proposed_scope": finding["scope"]})
+    a.write_json(cycle_dir / "target.json", a.identity(target))
+    gov.transition(root, bound, "executing", "validating", "Candidate ready", candidate=a.identity(target))
+    state["active"]["phase"] = "trusted_checks"
+    a.write_json(root / "state.json", state)
+    isolated = cfg["mode"] == "project"
+    checks = {}
+    groups = ["validation_commands", "test_commands"]
+    if isolated:
+        import project_runner
+        groups.append("protected_commands")
+    impact = None
+    if isolated and (cfg.get("change_qa") or {}).get("mode") == "targeted":
+        import change_qa
+        import qa_oversight
+        outstanding = {r for r, status in ledger["lifecycle"].items()
+                       if status in ("planned", "open", "regressed")}
+        force = None
+        if (task.get("milestone") or task["id"] in qa_oversight.policy(cfg)["milestone_tasks"]
+                or task.get("verification_only") or outstanding <= set(ids)
+                or qa_oversight.policy(cfg)["mode"] == "synchronous"
+                or task.get("origin") or task.get("lineage") or task.get("qa_finding_id")
+                or qa_oversight.high_risk(cfg, a.changed_files(base["files"], target["files"]))):
+            force = "milestone, independent review or completion gate"
+        approved_checks = project_runner.selected_checks(cfg, required)
+        dependents = change_qa.task_dependents(cfg, task, required) - set(ids)
+        impact = change_qa.prepare(a, cfg, root, state, required, approved_checks, base, target, set(ids) | dependents,
+                                   gate_identity(cfg), force)
+        for rid in dependents:
+            impact["reasons"][rid] = ["dependent task"] + [
+                reason for reason in impact["reasons"].get(rid, []) if reason != "assigned requirement"]
+        for check in impact["checks"]:
+            if (set(check["requirements"]) & dependents and not set(check["requirements"]) & set(ids)):
+                check["reasons"] = ["dependent task" if r == "assigned requirement" else r for r in check["reasons"]]
+    stopped_group = None
+    replay_ok = True
+    for group in groups:
+        if stopped_group:
+            summary = cycle_dir / "evidence" / (group + ".json")
+            a.write_json(summary, {"source_id": target["source_id"], "tree_id": target["tree_id"],
+                                   "task_id": task["id"], "results": [], "status": "unexecuted",
+                                   "reason": "Earlier deterministic check failed"})
+            checks[group] = {"results": [], "path": str(summary), "sha256": a.sha_file(summary), "status": "unexecuted"}
+            continue
+        commands = rules = None
+        indices = ({c["index"] for c in impact["checks"] if c["selected"]}
+                   if impact and group == "protected_commands" and not all(c["selected"] for c in impact["checks"])
+                   else None)
+        if group == "protected_commands":
+            pairs = project_runner.protected_commands(cfg, required)
+            commands, rules = [p[0] for p in pairs], [p[1] for p in pairs]
+            if replay:
+                import change_qa
+                compiled = change_qa.probe_rules(cfg, replay["proposals"],
+                    set(required) | {p["requirement_id"] for p in replay["proposals"]})
+                offset = len(commands)
+                commands += [commands[0] for _ in compiled]
+                rules += [{"runner": "blackbox-unittest", "minimum": 1, "expected_tests": [p["identity"]],
+                           "pattern": None} for p in compiled]
+                indices = set(range(offset)) | {offset + replay["index"]}
+        results, _ = a.run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, should_stop,
+                                  group, isolated=isolated, commands=commands, count_rules=rules, protected_ids=required,
+                                  only_indices=indices,
+                                  replay_probes=replay["proposals"] if replay else None,
+                                  continue_on_failure=bool(cfg.get("observe_unittest_baseline") and group == "test_commands"))
+        summary = cycle_dir / "evidence" / (group + ".json")
+        checks[group] = {"results": results, "path": str(summary), "sha256": a.sha_file(summary)}
+        if group == "protected_commands" and replay:
+            import codex_access
+            codex_access.project_check_evidence(summary, cycle_dir)
+            row = next((r for r in results if r.get("check_index") == offset + replay["index"]), {})
+            worker = a.load_json(Path(row["worker_record"])) if row.get("worker_record") else {}
+            expected_calls = 2 if cfg["change_qa"]["probe_commands"][
+                replay["proposals"][replay["index"]]["command_id"]].get("negative_control_argv") else 1
+            replay_ok = (row.get("exit_code") == 0 and not row.get("worker_error") and not row.get("collection_error")
+                and bool(row.get("worker_record")) and a.sha_file(Path(row["worker_record"])) == row.get("worker_record_sha256")
+                and worker.get("candidate") == a.identity(target) and worker.get("worker_released") is True
+                and worker.get("exit_code") == 0 and not worker.get("collection_error")
+                and not worker.get("failed_test_identities")
+                and worker.get("expected_tests") == [replay["identity"]]
+                and worker.get("executed_test_identities") == [replay["identity"]]
+                and worker.get("calls_by_test", {}).get(replay["identity"]) == expected_calls)
+        if any(r.get("exit_code") or r.get("worker_error") or r.get("collection_error") for r in results):
+            if not (group == "test_commands" and cfg.get("observe_unittest_baseline")):
+                stopped_group = group
+    if impact:
+        change_qa.finish(a, impact, approved_checks, checks["protected_commands"]["path"], root, cfg)
+    valid = replay_ok and bool(checks["test_commands"]["results"])
+    baseline_rows = None
+    if isolated:
+        protected_required = bool(project_runner.selected_checks(cfg, required))
+        valid = valid and (not protected_required or bool(checks["protected_commands"]["results"]) or bool(
+            impact and impact["checks"] and all(c["status"] == "carried_forward" for c in impact["checks"])))
+    if isolated and cfg.get("observe_unittest_baseline"):
+        import baseline_observation
+        outstanding = {rid for rid, status in ledger["lifecycle"].items()
+                       if status in ("planned", "open", "regressed")}
+        baseline_rows = baseline_observation.evaluate(a, cfg, root, base, target, checks["test_commands"]["results"],
+                                                       complete=outstanding <= set(ids))
+        # Baseline policy replaces only the unittest exit-code decision.
+        # Replay and all other mandatory checks remain independent conditions.
+        baseline_ok = baseline_rows is not None and not any(
+            r.get("worker_error") or r.get("collection_error") for r in checks["test_commands"]["results"])
+        valid = valid and baseline_ok
+    valid = valid and len(checks["validation_commands"]["results"]) == len(cfg.get("validation_commands", []))
+    if isolated and not impact:
+        expected = len(project_runner.selected_checks(cfg, required))
+        indices = {r.get("check_index", i) for i, r in enumerate(checks["protected_commands"]["results"])}
+        valid = valid and set(range(expected)) <= indices
+    for group, data in checks.items():
+        if group == "test_commands" and isolated and cfg.get("observe_unittest_baseline"):
+            continue
+        valid = valid and data.get("status") != "unexecuted" and all(
+            r.get("exit_code") == 0 and not r.get("worker_error") and not r.get("collection_error")
+            for r in data["results"])
+    if impact and impact["checks"]:
+        covered = {r for c in impact["checks"] if c["status"] in ("executed", "carried_forward")
+                   for r in c["requirements"]}
+        native_ids = {rid for check in (cfg.get("native_qa") or {}).get("checks", [])
+                      for rid in check["requirements"]}
+        native_ids.update((cfg.get("native_qa") or {}).get("guest_acceptance", {}))
+        valid = (valid and set(required) <= covered | native_ids and
+                 all(c["status"] in ("executed", "carried_forward") for c in impact["checks"]))
+    if valid and cfg.get("native_qa"):
+        from native_qa.integration import (run_review, release_ready, diagnostic_catalog,
+                                           diagnose, verify_guest_acceptance, manager)
+        native_policy = cfg["native_qa"]
+        guest_required = {rid: platform for rid, platform in native_policy.get("guest_acceptance", {}).items()
+                          if rid in required}
+        guest_rows = []
+        if guest_required:
+            require_guest_registration(a, root, cycle_dir, native_policy, guest_required, target, stage, should_stop)
+            retained_rows = reuse_verified_guest(a, cfg, root, cycle_dir, a.identity(target), required, state)
+            if retained_rows is not None:
+                guest_rows = retained_rows
+                a.write_json(cycle_dir / "evidence/guest-acceptance-attempt.json", guest_rows)
+            else:
+                with verified_guest_environment(a, cfg, root, a.identity(target), guest_required, stage,
+                                        target["files"], should_stop) as (environment_reports, prepared_leases):
+                    environment_ready_at = time.time()
+                    context_path = cycle_dir / "evidence/guest-selection-context.json"
+                    guest_guide = (Path(__file__).resolve().parent / "templates" / "guest-qa.md").read_text(encoding="utf-8")
+                    provider_guides = {platform: (Path(__file__).resolve().parent / "templates" /
+                                      (platform + "-guest-qa.md")).read_text(encoding="utf-8")
+                                       for platform in environment_reports
+                                       if (Path(__file__).resolve().parent / "templates" /
+                                           (platform + "-guest-qa.md")).is_file()}
+                    a.write_json(context_path, {"definitions": required, "guest_acceptance": guest_required,
+                                               "native_catalog": diagnostic_catalog(native_policy, required),
+                                               "guest_qa_guide": guest_guide,
+                                               "provider_guides": provider_guides,
+                                               "live_environment_reports": environment_reports,
+                                               "environment_verified_at": environment_ready_at,
+                                               "guest_applications": {platform: native_policy["builds"][platform]
+                                                   ["deployment"]["config"]["node_app"]["executable"]
+                                                   for platform in guest_required.values()},
+                                               "candidate": a.identity(target)})
+                    retry_path = cycle_dir / "guest-retry.json"
+                    if retry_path.is_file():
+                        retry = a.load_json(retry_path)
+                        previous = root / "runs" / retry["previous_cycle"]
+                        if retry["candidate"] != a.identity(target) or previous.parent != root / "runs":
+                            raise a.Rejected("Guest retry candidate differs", kind="infrastructure")
+                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
+                        attempts = a.load_json(attempt_path) if attempt_path.is_file() else []
+                        context = a.load_json(context_path)
+                        from native_qa.integration import manager
+                        store = manager(root, native_policy, readonly=True)
+                        context["previous_guest_attempts"] = []
+                        for row in attempts:
+                            detail = store.describe(row["evidence"]) if row.get("evidence") else {}
+                            receipt = a.load_json(Path(detail["artifact"])) if detail.get("artifact") else {}
+                            context["previous_guest_attempts"].append({"request": row["request"],
+                                "observation": detail, "results": receipt.get("results"),
+                                "classification": row.get("classification")})
+                        a.write_json(context_path, context)
+                    context_hash = a.sha_file(context_path)
+                    selection = None
+                    if retry_path.is_file():
+                        previous = root / "runs" / a.load_json(retry_path)["previous_cycle"]
+                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
+                        binding_path = previous / "evidence/guest-selection-binding.json"
+                        selection_path = previous / "oversight_qa.guest_selection.result.json"
+                        previous_context = previous / "evidence/guest-selection-context.json"
+                        if all(p.is_file() for p in (attempt_path, binding_path, selection_path, previous_context)):
+                            old_binding = a.load_json(binding_path)
+                            old_selection = a.load_json(selection_path)
+                            old_rows = a.load_json(attempt_path)
+                            if (old_binding.get("candidate") == a.identity(target)
+                                    and old_binding.get("context_sha256") == a.sha_file(previous_context)
+                                    and all(row.get("status") == "passed" for row in old_rows)
+                                    and old_selection.get("binding", {}).get("tree_id") == target["tree_id"]
+                                    and old_selection.get("guest_requests") == [row["request"] for row in old_rows]):
+                                selection = old_selection
+                                a.write_json(cycle_dir / "evidence/guest-selection-reuse.json",
+                                             {"candidate": a.identity(target), "path": str(selection_path),
+                                              "sha256": a.sha_file(selection_path)})
+                    if selection is None:
+                        selection = a.invoke(cfg, state, root, cycle_dir, "oversight_qa",
+                        {"phase": "oversight_qa", "cycle_id": cycle_dir.name, "stage_root": str(stage),
+                         "identity": a.identity(target), "task": {"id": task["id"]},
+                         "prior": {"citation_index": str(context_path), "context_sha256": context_hash,
+                                   "guest_selection": True},
+                         "project": {"objective": cfg.get("objective", ""), "references": []}},
+                        stage, should_stop, invocation_label="oversight_qa.guest_selection")
+                    # The supervisor owns the context digest. Model transcription of a
+                    # hexadecimal digest is unreliable and provides no integrity check.
+                    if a.sha_file(context_path) != context_hash:
+                        raise a.Rejected("Guest selection context changed", kind="infrastructure")
+                    a.write_json(cycle_dir / "evidence/guest-selection-binding.json",
+                                 {"context_sha256": context_hash, "candidate": a.identity(target)})
+                    requests = selection["guest_requests"]
+                    if (len(requests) != len(guest_required) or
+                            {r["requirement_id"]: r["check_id"] for r in requests} !=
+                            {rid: "guest:" + platform for rid, platform in guest_required.items()}):
+                        raise a.Rejected("Independent QA did not select the required guest observations", kind="infrastructure")
+                    a.write_json(cycle_dir / "evidence/guest-selection-order.json",
+                                 {"environment_reports": {platform: {"evidence": report["evidence"],
+                                   "observed_at": report["observed_at"], "lease": report["lease"]}
+                                   for platform, report in environment_reports.items()},
+                                  "selection_path": str(cycle_dir / "oversight_qa.guest_selection.result.json"),
+                                  "selection_recorded_at": time.time(), "candidate": a.identity(target)})
+                    prior_rows = []
+                    if retry_path.is_file():
+                        previous = root / "runs" / a.load_json(retry_path)["previous_cycle"]
+                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
+                        prior_rows = a.load_json(attempt_path) if attempt_path.is_file() else []
+                    if (prior_rows and [r["request"] for r in prior_rows] == requests
+                            and verify_guest_acceptance(cfg, root, a.identity(target), prior_rows, required)):
+                        guest_rows = [dict(row, reused=True) for row in prior_rows]
+                    else:
+                        guest_rows = diagnose(cfg, root, a.identity(target), requests, required, stage,
+                                              target["files"], should_stop, purpose="verification",
+                                              prepared_leases=prepared_leases, retain_on_miss=True)
+                    retained = [row for row in guest_rows if row.get("retained_lease")]
+                    if retained:
+                        # The first observer must leave the app and its session alive and
+                        # include the fresh live state in its RECOVERABLE_MISS output.
+                        recovery_path = cycle_dir / "evidence/guest-recovery-context.json"
+                        a.write_json(recovery_path, {"candidate": a.identity(target),
+                            "guest_qa_guide": guest_guide, "provider_guides": provider_guides,
+                            "live_environment_reports": environment_reports,
+                            "definitions": required, "initial_requests": requests,
+                            "failed_observations": retained, "observed_at": time.time()})
+                        recovery_hash = a.sha_file(recovery_path)
+                        recovery = a.invoke(cfg, state, root, cycle_dir, "oversight_qa",
+                            {"phase": "oversight_qa", "cycle_id": cycle_dir.name, "stage_root": str(stage),
+                             "identity": a.identity(target), "task": {"id": task["id"]},
+                             "prior": {"citation_index": str(recovery_path), "context_sha256": recovery_hash,
+                                       "guest_recovery": True},
+                             "project": {"objective": cfg.get("objective", ""), "references": []}},
+                            stage, should_stop, invocation_label="oversight_qa.guest_recovery")
+                        if a.sha_file(recovery_path) != recovery_hash:
+                            raise a.Rejected("Guest recovery context changed", kind="infrastructure")
+                        replacements = recovery["guest_requests"]
+                        expected = {row["request"]["requirement_id"]: row["request"]["check_id"] for row in retained}
+                        if (len(replacements) != len(expected) or
+                                {r["requirement_id"]: r["check_id"] for r in replacements} != expected):
+                            raise a.Rejected("QA did not select the required recovery", kind="infrastructure")
+                        recovered = diagnose(cfg, root, a.identity(target), replacements, required, stage,
+                            target["files"], should_stop, purpose="verification", prepared_leases=prepared_leases)
+                        a.write_json(cycle_dir / "evidence/guest-recovery-result.json", {
+                            "initial": retained, "replacement": recovered, "context_sha256": recovery_hash,
+                            "selection_path": str(cycle_dir / "oversight_qa.guest_recovery.result.json"),
+                            "recorded_at": time.time()})
+                        guest_rows = [row for row in guest_rows if not row.get("retained_lease")] + recovered
+                    a.write_json(cycle_dir / "evidence/guest-acceptance-attempt.json", guest_rows)
+                    if not verify_guest_acceptance(cfg, root, a.identity(target), guest_rows, required):
+                        store = manager(root, native_policy, readonly=True)
+                        for row in guest_rows:
+                            if row.get("status") == "failed" and row.get("evidence"):
+                                detail = store.describe(row["evidence"])
+                                receipt = a.load_json(Path(detail["artifact"]))
+                                output = receipt["results"][0].get("receipt", {})
+                                if output.get("exit_code") == 0 and "BEHAVIOR_MISMATCH" in output.get("stdout", ""):
+                                    raise a.Rejected("Guest observer measured an application mismatch: " + row["evidence"],
+                                        attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
+                                                 "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+                        raise a.Rejected("Required guest observations did not pass", kind="infrastructure")
+        native_rows = run_review(cfg, root, a.identity(target), stop=should_stop, final=True,
+                                 source=stage, files=target["files"], definitions=required)
+        if not release_ready(cfg, root, a.identity(target), native_rows, required):
+            raise a.Rejected("Required native verification did not pass", kind="infrastructure")
+        native_path = cycle_dir / "evidence/native-verification.json"
+        session_records = {}
+        if guest_required:
+            for name in ("guest-selection-context.json", "guest-selection-order.json",
+                         "guest-recovery-context.json", "guest-recovery-result.json"):
+                path = cycle_dir / "evidence" / name
+                if path.is_file():
+                    session_records[name] = {"path": str(path), "sha256": a.sha_file(path)}
+        a.write_json(native_path, {"candidate": a.identity(target), "rows": native_rows, "guest_acceptance": guest_rows,
+                                   "guest_session_records": session_records,
+                                   "plans": (cfg["native_qa"]["checks"])})
+        checks["native_verification"] = {"results": [], "path": str(native_path), "sha256": a.sha_file(native_path)}
+    # Every repair runs the ordinary acceptance floor. The original failing
+    # behavior must also be present and pass, even under a baseline exception.
+    repair_checks = (origin or lineage or {}).get("failed_check", [])
+    if valid and any(not repair_check_passed(a, check, checks) for check in repair_checks):
+        raise a.Rejected("Original failed check did not pass", attempt={
+            "hypothesis": result["hypothesis"], "source_id": target["source_id"],
+            "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+    if not valid:
+        failures = [(group, row) for group, data in checks.items() for row in data["results"]
+                    if row.get("exit_code") or row.get("worker_error") or row.get("collection_error")]
+        if any(row.get("worker_error") or row.get("collection_error") for _, row in failures):
+            raise a.Rejected("Isolated check infrastructure failed; inspect check evidence", kind="infrastructure")
+        # One bounded diagnostic review may classify the actual failed check.
+        # A failing candidate can never enter the acceptance path.
+        if not failures:
+            raise a.Rejected("Required checks were not executed", kind="infrastructure")
+    diagnostic_replay = (task.get("origin") or {}).get("native_diagnostic_replay")
+    if diagnostic_replay and valid:
+        from native_qa.integration import diagnostic_replay as run_diagnostic, policy as native_policy, diagnostic_plan, test_identity
+        from native_qa import contracts as native_contracts
+        from native_qa.manager import Manager
+        p = native_policy(cfg)
+        request = diagnostic_replay["request"]
+        allowed = {r: {} for r in next(c for c in p["checks"] if c["id"] == request["check_id"])["requirements"]}
+        check, actions = diagnostic_plan(p, request, allowed)
+        identity = native_contracts.digest(["diagnostic", test_identity(p, check), actions])
+        if identity != diagnostic_replay["identity"]:
+            raise a.Rejected("Native diagnostic contract changed", kind="infrastructure")
+        evidence, binding = run_diagnostic(cfg, root, a.identity(target), request, allowed, stage, target["files"],
+                                           should_stop, purpose="repair")
+        m = Manager(root / "native-qa", {}, readonly=True)
+        if not m.verify(evidence, **binding):
+            raise a.Rejected("Original native diagnostic did not pass", kind="infrastructure")
+        path = cycle_dir / "evidence/native-diagnostic-replay.json"
+        a.write_json(path, {"candidate": a.identity(target), "identity": identity, "evidence": evidence})
+        checks["native_replay"] = {"results": [], "path": str(path), "sha256": a.sha_file(path)}
+    native_replay = (task.get("origin") or {}).get("native_replay")
+    if native_replay and valid:
+        from native_qa.integration import policy as native_policy, run_review, test_identity
+        p = native_policy(cfg)
+        check = next((c for c in (p or {}).get("checks", []) if c["id"] == native_replay["id"]), None)
+        if not check or test_identity(p, check) != native_replay["identity"]:
+            raise a.Rejected("Native repair contract changed; renewed review required", kind="infrastructure")
+        rows = run_review(cfg, root, a.identity(target), stop=should_stop, final=True, only=check["id"],
+                          source=stage, files=target["files"], purpose="repair")
+        if len(rows) != 1 or rows[0]["status"] != "passed":
+            raise a.Rejected("Native repair replay did not pass", kind="infrastructure")
+        path = cycle_dir / "evidence/native-replay.json"
+        a.write_json(path, {"candidate": a.identity(target), "check": native_replay, "rows": rows})
+        checks["native_replay"] = {"results": [], "path": str(path), "sha256": a.sha_file(path)}
+    impact_ref = None
+    if impact:
+        impact_path = cycle_dir / "evidence" / "change-qa.json"
+        a.write_json(impact_path, impact)
+        impact_ref = {"path": str(impact_path), "sha256": a.sha_file(impact_path)}
+    evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
+                                "candidate": a.identity(target), "contract": bound["contract_hash"],
+                                "requirements": required, "checks": checks,
+                                "baseline_observation": prior.get("baseline_observation"),
+                                "suite": (cfg.get("protected_suite") or {}).get("sha256"),
+                                "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")})
+    prior = {**prior, **requirement_packet, "checks": {name: {"path": group["path"], "sha256": group["sha256"]}
+                                                   for name, group in checks.items()}, "evidence_sha256": evidence_hash,
+             "changes": str(cycle_dir / "changes.json"), "diff": str(cycle_dir / "changes.patch")}
+    allowed = {group["path"]: group["sha256"] for group in checks.values()}
+    if impact_ref:
+        prior["change_qa"] = impact_ref["path"]
+    proof_paths = {checks["protected_commands" if isolated else "test_commands"]["path"]}
+    assertion_paths = set()
+    criterion_proofs = {}
+    binding = cfg.get("approved_plan") or {}
+    deferred = bool(binding and json.loads(Path(binding["path"]).read_text(
+        encoding="utf-8-sig")).get("adoption", {}).get("version") == 3)
+    for group in checks.values():
+        for check in group["results"]:
+            for key in ("stdout", "stderr", "worker_record", "worker_log"):
+                if key in check:
+                    allowed[check[key]] = check[key + "_sha256"]
+                    if isolated and group is checks["protected_commands"] and key in ("worker_record", "worker_log"):
+                        proof_paths.add(check[key])
+            for call in check.get("candidate_calls", []):
+                if call.get("log_sha256"):
+                    allowed[call["log"]] = call["log_sha256"]
+                    proof_paths.add(call["log"])
+    if isolated and deferred:
+        tests = checks["test_commands"]
+        for row in tests["results"]:
+            paths = [row[k] for k in ("worker_record", "worker_log") if k in row]
+            proof_paths.update(paths)
+            for rid in required:
+                criterion_proofs.setdefault(rid, []).append(
+                    {"kind": "project", "assertions": [tests["path"]], "results": paths})
+    elif isolated:
+        suite = cfg["protected_suite"]
+        for i, check in enumerate(project_runner.selected_checks(cfg, required)):
+            assertions = set()
+            check_results = checks["protected_commands"]["results"]
+            row = next((r for j, r in enumerate(check_results) if r.get("check_index", j) == i), {})
+            if impact and impact["checks"][i]["status"] == "carried_forward":
+                proof = impact["proofs"][gov.digest(check)]
+                # prepare() already validated this original result. Keep its
+                # recorded hashes for the post-review evidence check.
+                allowed[proof["summary"]] = proof["sha256"]
+                original = a.load_json(Path(proof["summary"]))["results"]
+                row = next(r for r in original if r.get("check_index") == proof["index"])
+            result_paths = {row[key] for key in ("worker_record", "worker_log") if key in row}
+            result_paths.update(call["log"] for call in row.get("candidate_calls", []) if call.get("log_sha256"))
+            if impact and impact["checks"][i]["status"] == "carried_forward":
+                allowed.update(check_artifacts(row))
+                proof_paths.update(result_paths)
+            for test in check.get("expected_tests") or []:
+                path = str(Path(suite["root"]) / test.split("::")[0])
+                assertion_paths.add(path)
+                assertions.add(path)
+                allowed[path] = a.sha_file(Path(path))
+            for rid in set(check.get("requirement_ids", required)) & set(required):
+                criterion_proofs.setdefault(rid, []).append({"kind": "protected", "assertions": sorted(assertions), "results": sorted(result_paths)})
+    if "native_verification" in checks:
+        from native_qa.integration import policy as native_policy
+        p = native_policy(cfg)
+        native_summary = Path(checks["native_verification"]["path"])
+        native_rows = a.load_json(native_summary)["rows"]
+        native_checks = {c["id"]: c for c in p["checks"]}
+        for row in native_rows:
+            check = native_checks[row["id"]]
+            receipt_path = root / "native-qa" / (row["evidence"] + ".json")
+            allowed[str(receipt_path)] = a.sha_file(receipt_path)
+            proof_paths.add(str(receipt_path))
+            for rid in set(check["requirements"]) & set(required):
+                criterion_proofs.setdefault(rid, []).append(
+                    {"kind": "native", "assertions": [str(native_summary)], "results": [str(receipt_path)]})
+    catalog = cycle_dir / "evidence" / "citation-index.json"
+    retained = [impact["proofs"][gov.digest(check)] for item, check in zip(impact["checks"], approved_checks)
+                if item["status"] == "carried_forward"] if impact else []
+    a.write_json(catalog, {"allowed": allowed, "protected_results": sorted(proof_paths),
+                           "retained_proofs": retained,
+                           "protected_assertions": sorted(assertion_paths), "criterion_proofs": criterion_proofs})
+    catalog_hash = a.sha_file(catalog)
+    prior["citation_index"] = str(catalog)
+    failed_requirements = []
+    if isolated and "protected_commands" in checks:
+        selected = project_runner.selected_checks(cfg, required)
+        for position, row in enumerate(checks["protected_commands"]["results"]):
+            i = row.get("check_index", position)
+            if (row.get("exit_code") or row.get("worker_error")) and i < len(selected):
+                failed_requirements.extend(selected[i].get("requirement_ids") or ids)
+    import qa_oversight
+    qa_mode = qa_oversight.policy(cfg)["mode"]
+    qa_required = qa_mode == "synchronous" or (qa_mode == "asynchronous" and
+        (bool(task.get("qa_finding_id")) or
+         qa_oversight.high_risk(cfg, a.changed_files(base["files"], target["files"]))))
+    if not qa_required and not valid:
+        record_verification(root, ledger, a.identity(target), evidence_hash, False, ids, gate_identity(cfg))
+        raise a.Rejected("Deterministic validation failed", attempt={
+            "hypothesis": result["hypothesis"], "source_id": target["source_id"],
+            "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+    if qa_required:
+        review_ids = list(required) if valid else [rid for rid in dict.fromkeys(
+            [*failed_requirements, *ids, *required]) if rid in required][:50]
+        batches = [review_ids[i:i + 50] for i in range(0, len(review_ids), 50)]
+        assessments = []
+        batch_hashes = {}
+        assessment_hashes = {}
+        for number, batch in enumerate(batches):
+            batch_requirements = {rid: required[rid] for rid in batch}
+            batch_index = index if valid and len(batches) == 1 else cycle_dir / "evidence" / f"requirements-batch-{number}.json"
+            if batch_index != index:
+                a.write_json(batch_index, batch_requirements)
+            batch_hashes[batch_index] = a.sha_file(batch_index)
+            batch_prior = dict(prior, diagnostic_only=not valid,
+                               check_status={name: (data.get("status") or
+                                   ("failed" if any(r.get("exit_code") or r.get("worker_error") for r in data["results"]) else "passed"))
+                                   for name, data in checks.items()}, requirements_index=str(batch_index),
+                               requirements_sha256=batch_hashes[batch_index], requirement_count=len(batch))
+            if cfg["mode"] == "fixture":
+                batch_prior["requirements"] = batch_requirements
+            label = None if len(batches) == 1 else f"routed_qa.batch{number}"
+            assessment = a.invoke(cfg, state, root, cycle_dir, "routed_qa", envelope("routed_qa", target, batch_prior),
+                                  stage, should_stop, invocation_label=label)
+            if (assessment["evidence_sha256"] != evidence_hash or len(assessment["criteria"]) != len(batch)
+                    or {criterion["id"] for criterion in assessment["criteria"]} != set(batch)):
+                raise a.Rejected("QA evidence or requirement coverage differs",
+                                 attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
+                                          "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+            assessments.append(assessment)
+            for output in cycle_dir.glob((label or "routed_qa") + "*.result.json"):
+                if output.is_file() and output.stat().st_size:
+                    assessment_hashes[output] = a.sha_file(output)
+    else:
+        assessments, batch_hashes, assessment_hashes = [], {}, {}
+    a.check_unchanged(stage_cfg, target)
+    if prior.get("baseline_observation"):
+        baseline_ref = prior["baseline_observation"]
+        if a.sha_file(Path(baseline_ref["path"])) != baseline_ref["sha256"]:
+            raise a.Rejected("Baseline exception evidence changed", block=True)
+    if a.sha_file(index) != index_hash or any(a.sha_file(path) != digest for path, digest in batch_hashes.items()):
+        raise a.Rejected("Requirement index changed", block=True)
+    criteria = [criterion for assessment in assessments for criterion in assessment["criteria"]]
+    qa = {"status": "pass" if all(assessment["status"] == "pass" for assessment in assessments) else
+          "blocked" if any(assessment["status"] == "blocked" for assessment in assessments) else "fail",
+          "criteria": criteria, "findings": [finding for assessment in assessments for finding in assessment["findings"]],
+          "evidence_sha256": evidence_hash}
+    a.check_reference_revisions(cfg, cycle_dir, should_stop, "after")
+    if isolated:
+        import isolated_worker
+        if isolated_worker.pending(cycle_dir):
+            raise a.Rejected("Unreleased worker boundary", block=True)
+        fresh = a.config_from(cfg["_config_path"])
+        if project_runner.check_configuration(fresh) != plan_config:
+            raise a.Rejected("Protected worker configuration changed", block=True)
+        project_runner.runtime(fresh)
+        plan = cycle_dir / "evidence" / "project-qa-plan.json"
+        plan_hash = a.sha_file(plan)
+        for group in checks.values():
+            for check in group["results"]:
+                if "worker_record" in check and a.load_json(Path(check["worker_record"]))["plan_sha256"] != plan_hash:
+                    raise a.Rejected("QA plan changed", block=True)
+    # The citation catalog contains the current summaries, worker records,
+    # logs and retained evidence. Check that inventory once after review.
+    if any(a.sha_file(path) != digest for path, digest in assessment_hashes.items()):
+        raise a.Rejected("Independent QA report changed", block=True)
+    if a.sha_file(catalog) != catalog_hash or any(a.sha_file(Path(path)) != digest for path, digest in allowed.items()):
+        raise a.Rejected("Citation evidence changed", block=True)
+    def cited_criterion(criterion):
+        cited = set(criterion["evidence"])
+        proofs = criterion_proofs.get(criterion["id"], [])
+        matched = [bool(cited & set(p["assertions"]) and cited & set(p["results"])) for p in proofs]
+        if deferred:
+            return any(matched)
+        return (bool(proofs) and all(ok for p, ok in zip(proofs, matched) if p.get("kind") == "native")
+                and (not any(p.get("kind") == "protected" for p in proofs)
+                     or any(ok for p, ok in zip(proofs, matched) if p.get("kind") == "protected")))
+
+    passed = valid and qa["status"] == "pass" and all(
+        c["status"] == "pass" and c["evidence"] and all(
+            e in allowed for e in c["evidence"])
+        and bool(set(c["evidence"]) & proof_paths)
+        and (not isolated or cited_criterion(c)) for c in criteria)
+    if not qa_required:
+        qa["status"] = "not_run"
+        passed = valid
+    qstate = state.get("independent_qa", {})
+    definitions = ledger.get("active", {})
+    if not task.get("qa_finding_id") and qa_oversight.blocked_paths(qstate, a.changed_files(base["files"], target["files"]),
+                                  base["files"], definitions):
+        raise a.Rejected("An independently verified critical finding blocks this scope", kind="scheduling")
+    candidate_findings = [f for f in qa["findings"] if f["basis"] == "candidate"]
+    for finding in qa["findings"]:
+        if cfg.get("approved_plan") and (not finding.get("requirement_ids") or
+                len(set(finding["requirement_ids"])) != len(finding["requirement_ids"]) or
+                not set(finding["requirement_ids"]) <= set(required)):
+            raise a.Rejected("Finding lacks an applicable approved requirement", block=True)
+        gov.discovery(root, bound, {"summary": finding["summary"], "evidence": finding["evidence"],
+                                    "proposed_scope": finding["scope"]})
+    if qa["findings"]:
+        passed = False
+    canonical_findings = [finding for finding in qa["findings"] if finding["basis"] == "canonical"
+                          and finding["evidence"] and set(finding["evidence"]) <= set(allowed)]
+    if canonical_findings:
+        reproduce_canonical(a, cfg, state, root, cycle_dir, base, target, task, canonical_findings,
+                            checks, required, should_stop)
+    qa_path = cycle_dir / "evidence" / ("qa-decision.json" if qa_required else "engineering-verification.json")
+    a.write_json(qa_path, dict(qa, candidate=a.identity(target), contract_hash=bound["contract_hash"],
+                              passed=bool(passed), assessment_hashes={str(path): digest for path, digest in assessment_hashes.items()}))
+    qa_hash = a.sha_file(qa_path)
+    verification_hash = gov.digest({"check_evidence_sha256": evidence_hash, "qa_sha256": qa_hash})
+    if not passed:
+        record_verification(root, ledger, a.identity(target), verification_hash, False, ids, gate_identity(cfg))
+        # Only independently corroborated candidate failures may create repair tasks.
+        # Canonical discoveries require a separate baseline reproduction.
+        verified = {group["path"] for name, group in checks.items() if name in CHECK_GROUPS}
+        verified.update(path for name, group in checks.items() if name in CHECK_GROUPS
+                        for row in group["results"] for path, _ in check_artifacts(row))
+        confirmed = []
+        for finding in candidate_findings:
+            paths = set(finding["evidence"])
+            citations = paths & verified
+            if citations and paths <= set(allowed) and (not isolated or any(cited_failures(a, checks, citations))):
+                confirmed.append(dict(finding, evidence=sorted(citations)))
+        if queue == "integration" and confirmed and len(confirmed) == len(candidate_findings):
+            combined = {"summary": "; ".join(f["summary"] for f in confirmed),
+                        "scope": list(dict.fromkeys(n for f in confirmed for n in f["scope"])),
+                        "criteria": list(dict.fromkeys(c for f in confirmed for c in f["criteria"])),
+                        "requirement_ids": list(dict.fromkeys(r for f in confirmed for r in f.get("requirement_ids", []))),
+                        "evidence": list(dict.fromkeys(e for f in confirmed for e in f["evidence"]))}
+            tid = admit_repair(a, root, state, task, combined, cycle_dir, base, target, fixture=not isolated, cfg=cfg)
+            raise a.Rejected("Integration routed to " + tid,
+                             attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
+                                      "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+        raise a.Rejected("Independent QA or required checks failed",
+                         attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
+                                  "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+    if tasks_hash and a.sha_file(Path(cfg["tasks_file"])) != tasks_hash:
+        raise a.Rejected("Task contracts changed during verification", block=True)
+    if specification and a.sha_file(Path(cfg["requirements_file"])) != specification:
+        raise a.Rejected("Specification changed during verification", block=True)
+    if should_stop():
+        from runner import Interrupted
+        raise Interrupted("Control or assignment cancellation requested")
+    gov.admission(expected=a.identity(target), observed=a.identity(a.snapshot(stage_cfg)),
+                  scoped=True, reviewed=True, validated=passed, stopped=should_stop())
+    promotion_task = dict(task, scope=lineage["parent_scope"]) if lineage else task
+    if a.sha_file(qa_path) != qa_hash:
+        raise a.Rejected("Final QA decision report changed", block=True)
+    if cfg.get("adapter_module") == "github_issues" and not task.get("internal_verification"):
+        import github_issues
+        if not github_issues.eligible(cfg, task["id"], state):
+            raise a.Rejected("Issue changed or became ineligible before promotion")
+    binding = cfg.get("approved_plan") or {}
+    if binding:
+        import qa_coverage
+        try:
+            plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
+            resolved = {row["request"]["requirement_id"] for row in guest_rows
+                        if row.get("status") == "passed"} if cfg.get("native_qa") else set()
+            qa_coverage.require_available(plan, ids, resolved=resolved)
+        except (ValueError, OSError, KeyError) as exc:
+            raise a.Rejected(str(exc), kind="infrastructure") from exc
+    checkpoint = a.promote(cfg, state, root, cycle_dir, base, target, stage, promotion_task, None, should_stop)
+    if baseline_rows is not None:
+        baseline_observation.advance(root, checkpoint, baseline_rows, target["files"])
+    record_verification(root, ledger, checkpoint, verification_hash, True, ids, gate_identity(cfg))
+    state["queue"]["requirements"] = lifecycle_summary(ledger)
+    if qa_required:
+        import qa_oversight
+        checks["completion_binding"] = qa_oversight.completion_binding(cfg, ledger, checkpoint)
+    if impact_ref:
+        checks["change_qa"] = impact_ref
+    checks["independent_qa" if qa_required else "engineering_verification"] = {
+        "path": str(qa_path), "sha256": qa_hash, "evidence_sha256": verification_hash}
+    if lineage:
+        parent_id = lineage["parent_task"]
+        state["decisions"].append({"task_id": parent_id, "test_id": parent_id, "outcome": "accepted",
+            "cycle_id": cycle_dir.name, "checkpoint": checkpoint, "proof_path": str(cycle_dir),
+            "task_signature": lineage["parent_signature"], "validation": checks})
+    return {"task_id": task["id"], "test_id": task.get("test_id") or task["id"], "outcome": "accepted",
+            "engineering_outcome": ("verification_only" if task.get("verification_only") else
+                                    "already_satisfied" if a.identity(target) == a.identity(initial_identity) else "changed"),
+            "cycle_id": cycle_dir.name, "validation": checks, "checkpoint": checkpoint,
+            "proof_path": str(cycle_dir), "attempt": None, "task_signature": a.task_signature(task)}

@@ -1,0 +1,91 @@
+﻿"""Switch a quiescent profile to a separately approved compiled plan."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "supervisor"))
+import agency
+import approved_plan
+import project_runner
+
+
+def migrate(profile, workspace, fingerprint, allow_assertion_revision=False):
+    profile = Path(profile).resolve(strict=True)
+    workspace = Path(workspace).resolve(strict=True)
+    compiled = workspace / "agency/compiled"
+    plan = workspace / "agency/plan.json"
+    approved_plan.verify(plan, fingerprint, compiled)
+    cfg = agency.config_from(profile)
+    root = Path(cfg["state_dir"])
+    with agency.ownership(cfg, root):
+        state = agency.read_state(root)
+        if state.get("active") or state.get("engineering_claims") or state.get("reconciliation_required"):
+            raise ValueError("Reconcile active work before migration")
+        ledger_path = root / "requirements.json"
+        ledger = agency.load_json(ledger_path) if ledger_path.exists() else {}
+        incoming = {r["id"]: r for r in agency.load_json(compiled / "requirements.json")["requirements"]}
+        previous_binding = cfg.get("approved_plan")
+        previous_plan = None
+        if previous_binding:
+            approved_plan.verify(previous_binding["path"], previous_binding["sha256"], previous_binding["compiled"])
+            previous_plan = agency.load_json(Path(previous_binding["path"]))
+        incoming_plan = agency.load_json(plan)
+        assertion_revision = bool(allow_assertion_revision and previous_plan
+            and {k: v for k, v in previous_plan.items() if k != "checks"}
+                == {k: v for k, v in incoming_plan.items() if k != "checks"}
+            and previous_plan["checks"].keys() == incoming_plan["checks"].keys()
+            and all(previous_plan["checks"][r]["test"] == incoming_plan["checks"][r]["test"]
+                    for r in previous_plan["checks"]))
+        for rid, status in ledger.get("lifecycle", {}).items():
+            old = ledger["active"][rid]
+            if old.get("origin") != "spec":
+                continue
+            if status in ("delivered", "regressed") and rid not in incoming:
+                raise ValueError("Delivered requirements must remain in the plan: " + rid)
+            if status in ("delivered", "regressed") and previous_plan:
+                previous = next((r for r in previous_plan["requirements"] if r["id"] == rid), None)
+                if (previous != incoming.get(rid) or
+                        (not assertion_revision and previous_plan["checks"].get(rid) != incoming_plan["checks"].get(rid))):
+                    raise ValueError("Preserve delivered requirements and their protected assertions; add a new ID: " + rid)
+            if rid in incoming and old["version"] == incoming[rid]["version"] and any(
+                    old.get(k) != v for k, v in incoming[rid].items() if k != "origin"):
+                raise ValueError("Changed requirement needs a new version: " + rid)
+        suite = compiled / "suite"
+        manifest = workspace / "agency" / ("suite-manifest-" + fingerprint + ".json")
+        inventory = {p.relative_to(suite).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                     for p in suite.rglob("*") if p.is_file()}
+        if manifest.exists():
+            if agency.load_json(manifest) != inventory:
+                raise ValueError("Existing suite manifest differs")
+        else:
+            agency.write_json(manifest, inventory)
+        changes = {"tasks_file": str(compiled / "tasks.json"),
+                   "requirements_file": str(compiled / "requirements.json"),
+                   "approved_plan": {"path": str(plan), "sha256": fingerprint, "compiled": str(compiled)},
+                   "protected_suite": {"root": str(suite), "manifest": str(manifest),
+                       "sha256": agency.sha_file(manifest), "checks": agency.load_json(compiled / "checks.json")},
+                   "objective": json.loads(plan.read_text(encoding="utf-8-sig"))["brief"]}
+        updated = dict(cfg, **changes)
+        project_runner.validate(updated)
+        original = agency.load_json(profile)
+        revision = root / "plan-migrations" / uuid.uuid4().hex
+        agency.write_json(revision / "before.json", original)
+        agency.write_json(revision / "after.json", dict(original, **changes))
+        agency.write_json(profile, dict(original, **changes))
+        agency.write_json(revision / "committed.json", {"plan_sha256": fingerprint, "at": agency.now()})
+    print("Migrated profile. Resume to revalidate the delivered regression floor.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--profile", required=True, type=Path)
+    parser.add_argument("--workspace", required=True, type=Path)
+    parser.add_argument("--approve", required=True, help="Reviewed plan SHA256")
+    parser.add_argument("--allow-assertion-revision", action="store_true",
+                        help="Approve assertion source changes with unchanged requirements, tasks and test identities")
+    args = parser.parse_args()
+    migrate(args.profile, args.workspace, args.approve, args.allow_assertion_revision)

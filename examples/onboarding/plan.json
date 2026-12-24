@@ -1,0 +1,40 @@
+{
+  "brief": "A minimal local tally library for a single user.",
+  "design": "Implement a Python Tally class in tally.py with an instance counter.",
+  "roadmap": "1. Deliver and verify the in-memory tally. Persistence is outside this release.",
+  "requirements": [
+    {
+      "id": "TALLY-001",
+      "text": "A tally starts at zero and increment() returns the new count.",
+      "version": "1"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "BUILD-001",
+      "summary": "Implement the in-memory tally",
+      "scope": [
+        "tally.py",
+        "test_tally.py"
+      ],
+      "evidence": [
+        "test_tally.py"
+      ],
+      "criteria": [
+        "A tally starts at zero and increment() returns the new count."
+      ],
+      "requirement_ids": [
+        "TALLY-001"
+      ],
+      "queue": "integration",
+      "priority": 1,
+      "dependencies": []
+    }
+  ],
+  "checks": {
+    "TALLY-001": {
+      "test": "TallyTest::test_increment",
+      "python": "import unittest\nfrom supervisor_blackbox import check\n\nclass TallyTest(unittest.TestCase):\n    def test_increment(self):\n        r = check(['python.exe', '-B', '-c', 'from tally import Tally; t=Tally(); print(t.increment(), t.increment())'])\n        self.assertEqual(r.exit_code, 0)\n        self.assertEqual(r.output.strip(), '1 2')\n"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Playback cancellation</title>
+<button id="cancel">Cancel</button>
+<div id="status" role="status">Playing</div>
+<script src="playback.js"></script>
+<script>
+const playback = createPlayback({stop() {}});
+document.querySelector("#cancel").addEventListener("click", () => {
+    playback.cancel();
+    document.querySelector("#status").textContent = playback.snapshot().state;
+});
+</script>
+</html>

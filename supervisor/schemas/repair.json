@@ -1,0 +1,74 @@
+{
+  "type": "object",
+  "properties": {
+    "finding_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "hypothesis": {
+      "type": "string"
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "attempt_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "policy": {
+          "type": "string"
+        },
+        "contract_hash": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "tree_id": {
+          "type": "string"
+        },
+        "candidate_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "attempt_id",
+        "task_id",
+        "policy",
+        "contract_hash",
+        "source_id",
+        "tree_id",
+        "candidate_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "finding_ids",
+    "changes",
+    "tests",
+    "hypothesis",
+    "binding"
+  ],
+  "additionalProperties": false
+}

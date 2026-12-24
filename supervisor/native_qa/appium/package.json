@@ -1,0 +1,10 @@
+{
+  "name": "supervisor-native-appium",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "appium": "4.1.0",
+    "appium-uiautomator2-driver": "10.8.8",
+    "appium-xcuitest-driver": "13.11.2"
+  }
+}

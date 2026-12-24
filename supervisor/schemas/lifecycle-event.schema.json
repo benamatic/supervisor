@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Supervisor lifecycle event version 1",
+  "type": "object",
+  "required": ["version", "id", "at", "event"],
+  "properties": {
+    "version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "at": {"type": "string", "format": "date-time"},
+    "previous": {"type": ["string", "null"]},
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "event": {"enum": ["legacy_import", "transition", "phase_started", "phase_finished", "discovery", "repair_admitted"]},
+    "run_id": {"type": "string"}, "task_id": {"type": "string"}, "attempt_id": {"type": "string"},
+    "from": {"type": ["string", "null"]},
+    "to": {"enum": ["assigned", "executing", "validating", "prepared", "transferred", "accepted", "failed", "blocked", "quarantined", "interrupted"]}
+  }
+}
