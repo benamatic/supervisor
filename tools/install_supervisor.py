@@ -51,7 +51,8 @@ def inventory(source):
     names = set(public_docs)
     public_tools = {"adoption.py", "install_supervisor.py", "supervisor.py", "onboard.py", "onboarding_plan.py",
                     "product_discovery.py", "prepare.py", "native_companion.py", "native_node.py", "native_setup.py",
-                    "install_apple_node.py", "deploy_demo.py", "migrate_plan.py", "provision_runtime.py"}
+                    "install_apple_node.py", "deploy_demo.py", "migrate_plan.py", "provision_runtime.py",
+                    "build_linux_seed.py"}
     for directory in ("supervisor", "documentation/reference", "examples"):
         base = source / directory
         if base.is_dir():

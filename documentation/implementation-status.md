@@ -8,4 +8,8 @@ The repository includes focused tests for onboarding, execution, recovery, prote
 
 See the [roadmap](roadmap.md) for planned work and [native QA](native-qa.md) for operational prerequisites.
 
-The current release candidate remains on hold for Linux graphical acceptance. A compatible authorized sealed Linux base with a working QEMU Guest Agent channel and graphical session is required to verify the changed host visual path.
+The Linux graphical release hold was cleared by the Debian 12 host-QMP proof described below.
+
+### Linux visual acceptance
+
+The Debian 12 standard-kernel QEMU base passed managed setup, restricted build and observer readiness, and a host-QMP GTK before/click/after proof. The retained receipt rejected a false marker, the lease closed, its overlay was removed and capacity was released. Root-only repair reused the verified template without booting. This covers Windows/WHPX with host OCR. Live typing, renewal and other Linux hosts remain unverified. Earlier Windows and ordinary-project evidence applies to its recorded configuration.

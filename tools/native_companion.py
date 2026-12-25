@@ -105,9 +105,13 @@ def linux_fixture(root):
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
-w = Gtk.Window(); box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-status = Gtk.Label(label="Playing"); button = Gtk.Button(label="Cancel")
-button.connect("clicked", lambda *_: status.set_text("Cancelled"))
+w = Gtk.Window(title="Supervisor fixture"); w.set_default_size(480, 240)
+w.set_position(Gtk.WindowPosition.CENTER)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+box.set_border_width(24)
+status = Gtk.Label(); status.set_markup('<span size="24000">Playing</span>')
+button = Gtk.Button(label="Cancel")
+button.connect("clicked", lambda *_: status.set_markup('<span size="24000">Cancelled</span>'))
 box.pack_start(status, True, True, 0); box.pack_start(button, True, True, 0)
 w.add(box); w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
 ''', encoding="utf-8")
@@ -116,8 +120,23 @@ w.add(box); w.connect("destroy", Gtk.main_quit); w.show_all(); Gtk.main()
     # A minimal SVG is sufficient for appimagetool's desktop icon.
     (app / "fixture.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="blue"/></svg>')
     (app / ".DirIcon").write_bytes((app / "fixture.svg").read_bytes())
+    # The authorized tool is itself a type-2 x86-64 AppImage. Its ELF
+    # runtime can package the fixture without downloading a runtime in the guest.
+    import struct
+    image = Path(tool).read_bytes()
+    if (image[:4] != b"\x7fELF" or image[4:6] != b"\x02\x01"
+            or image[8:11] != b"AI\x02" or struct.unpack_from("<H", image, 18)[0] != 62):
+        raise ValueError("appimagetool must be a type-2 x86-64 AppImage")
+    section_offset = struct.unpack_from("<Q", image, 40)[0]
+    section_size, section_count = struct.unpack_from("<HH", image, 58)
+    offset = section_offset + section_size * section_count
+    if not 0 < offset < len(image) or image[offset:offset + 4] != b"hsqs":
+        raise ValueError("Cannot identify the AppImage runtime boundary")
+    runtime = root / "fixture-runtime"
+    runtime.write_bytes(image[:offset])
     artifact = root / "fixture.AppImage"
-    run([tool, app, artifact], env=dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1"), timeout=180)
+    run([tool, "--runtime-file", runtime, app, artifact],
+        env=dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1"), timeout=180)
     return artifact, {"extension": "AppImage", "executable": "application"}
 
 

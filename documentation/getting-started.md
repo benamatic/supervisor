@@ -48,3 +48,5 @@ python -B supervisor/agency.py --config "$Demo/project.json" status
 ```
 
 The demo copies the failing calculator and pins a protected check. A bounded cycle is useful for inspection. Use the normal onboarding workflow for a full roadmap.
+
+For Linux desktop acceptance, follow the [Debian 12 graphical base recipe](native-qa.md#debian-12-graphical-qemu-base) and select the verified installation with `--native-qa-root` during onboarding.

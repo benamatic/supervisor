@@ -642,8 +642,9 @@ def enrolled_probe(root, platform, args):
         config["vm"] = vm
     actions = [{"operation": "launch", "app": "fixture"},
                {"operation": "click", "selector": "Cancel" if platform == "linux" else "cancel"},
-               {"operation": "assert", "selector": "Cancelled" if platform == "linux" else "screen",
-                "operator": "equal" if platform == "linux" else "contains", "expected": "Cancelled"}]
+               {"operation": "assert", "selector": "Cancelled" if platform == "linux" and host() != "windows" else "screen",
+                "operator": "equal" if platform == "linux" and host() != "windows" else "contains",
+                "expected": "Cancelled"}]
     return {"project": "setup", "endpoint": endpoint, "config": config, "actions": actions,
             "build_role": build_role,
             "memory_mb": 4096, "managed_node": True}
@@ -793,6 +794,10 @@ def setup_inputs(component, args, *, legacy_linux=False, legacy_coordinator=Fals
         files.append(("tools/native_companion.py", sha(p)))
         p = HERE.parents[1] / "tools/native_node.py"
         files.append(("tools/native_node.py", sha(p)))
+    if component == "linux":
+        for name in ("tools/build_linux_seed.py", "supervisor/native_qa/linux-base.json"):
+            p = HERE.parents[1] / name
+            files.append((name, sha(p) if p.is_file() else None))
     manifest = {k: MANIFEST[k] for k in {
         "windows": ("windows_image", "windows_csharp", "desktop"),
         "linux": ("desktop",), "android": ("android",), "ios": ("android",),
@@ -827,9 +832,9 @@ def setup_inputs(component, args, *, legacy_linux=False, legacy_coordinator=Fals
     return digest(inputs)
 
 
-REQUEST_PATHS = ("qemu_root", "windows_install_iso", "windows_virtio_iso", "guest_python_zip",
+REQUEST_PATHS = ("qemu_root", "windows_install_iso", "windows_virtio_iso", "guest_python_zip", "guest_linux_tools",
                  "packer_cache", "vm_disk", "managed_image", "probe_config")
-REQUEST_VALUES = ("windows_install_sha256", "guest_python_sha256", "windows_image_index", "vm_sha256",
+REQUEST_VALUES = ("windows_install_sha256", "guest_python_sha256", "guest_linux_tools_sha256", "windows_image_index", "vm_sha256",
                   "refresh_managed_role", "vm_switch", "vm_host_address")
 
 
@@ -1031,9 +1036,14 @@ def select_registration(root, component, requested_args=None):
     if not registration:
         raise ValueError("No verified " + component + " registration; run native_setup repair")
     args = requested_args or setup_parser().parse_args(["repair", "--root", str(root)])
-    if component == "windows" and requested_args is None:
+    if component in ("windows", "linux") and requested_args is None:
         pending = pending_request(root, component)
-        restore_request(args, {"setup_request": pending.get("request", recover_windows_request(root, registration))})
+        saved = pending.get("request") or registration.get("setup_request")
+        if not saved and component == "windows":
+            saved = recover_windows_request(root, registration)
+        if component == "linux" and not saved and not pending:
+            return registration  # Existing externally enrolled registration.
+        restore_request(args, {"setup_request": saved or {}})
     if not compatible_registration(root, component, registration, args):
         raise ValueError("Requested " + component + " infrastructure is pending or incompatible; run native_setup repair")
     return registration
@@ -1272,6 +1282,12 @@ def _main(parser, args, root):
             registration = json.loads(saved_path.read_text(encoding="utf-8")).get("registered", {}).get("windows", {})
             pending = pending_request(root, "windows")
             restore_request(args, {"setup_request": pending.get("request", recover_windows_request(root, registration))})
+    if "linux" in selected and not any((args.vm_disk, args.guest_linux_tools, args.guest_linux_tools_sha256)):
+        saved_path = root / "capabilities.json"
+        if saved_path.is_file():
+            registration = json.loads(saved_path.read_text(encoding="utf-8")).get("registered", {}).get("linux", {})
+            pending = pending_request(root, "linux")
+            restore_request(args, {"setup_request": pending.get("request") or registration.get("setup_request", {})})
     if bool(args.windows_install_iso) != bool(args.windows_install_sha256) or args.image_install_timeout < 1 or args.windows_image_index < 1:
         parser.error("Windows installation requires the ISO and its SHA-256, and a positive timeout")
     if args.windows_install_iso and args.vm_disk:
@@ -1373,7 +1389,7 @@ def _main(parser, args, root):
                 receipt = history / (registered[component]["setup_inputs"] + ".json")
                 if not receipt.exists():
                     save(receipt, registered[component])
-            if component == "windows":
+            if component in ("windows", "linux"):
                 if requested_args.vm_disk and not requested_args.managed_image:
                     from .enrollment import save
                     from .contracts import digest
@@ -1383,7 +1399,7 @@ def _main(parser, args, root):
                     if not receipt.exists():
                         save(receipt, registered[component])
                     registered[component]["setup_request"] = setup_request(requested_args)
-                elif not registered[component].get("setup_request"):
+                elif component == "windows" and not registered[component].get("setup_request"):
                     registered[component]["setup_request"] = recover_windows_request(root, registered[component])
             registered[component]["verification_inputs"] = verification_identity(component)
             registered[component]["setup_inputs"] = inputs
@@ -1418,7 +1434,7 @@ def _main(parser, args, root):
             receipt = history / (previous_registration.get("setup_inputs", "legacy") + ".json")
             if not receipt.exists():
                 save(receipt, previous_registration)
-        if component == "windows":
+        if component in ("windows", "linux"):
             state["requests"][component] = {"inputs": inputs, "request": setup_request(requested_args)}
         unavailable[component] = "Setup interrupted or verification pending"
         publish()
@@ -1545,7 +1561,7 @@ def _main(parser, args, root):
             state["errors"][component] = failure["summary"]
             print(failure["summary"], file=__import__("sys").stderr, flush=True)
         if component in state["components"]:
-            if component == "windows":
+            if component in ("windows", "linux"):
                 state["components"][component]["setup_request"] = setup_request(requested_args)
             state["components"][component]["verification_inputs"] = verification_identity(component)
             state["components"][component]["setup_inputs"] = setup_inputs(component, requested_args)

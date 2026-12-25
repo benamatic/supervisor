@@ -182,7 +182,11 @@ def prepare_desktop(root, args, platform):
                 z.write(path, "bundle/supervisor/native_qa/" + path.relative_to(HERE).as_posix())
         for name in ("native_node.py", "native_companion.py", "install_apple_node.py"):
             z.write(ROOT / "tools" / name, "bundle/tools/" + name)
-        z.write(script, script.name)
+        if platform == "linux":
+            # Windows working trees can contain CRLF shell scripts.
+            z.writestr(script.name, script.read_bytes().replace(b"\r\n", b"\n"))
+        else:
+            z.write(script, script.name)
         z.write(runtime, "python.zip" if platform == "windows" else "tools.zip")
     port = qemu.port()
     state = {"name": "sqa-prepare-" + uuid.uuid4().hex, "endpoint": {}}
@@ -232,6 +236,11 @@ def prepare_desktop(root, args, platform):
                     detail = agent.read_small("/var/lib/supervisor-native/setup-result")
                 except RuntimeError:
                     detail = "Guest setup result unavailable"
+                try:
+                    diagnostic = agent.read_small("/var/lib/supervisor-native/companion.log", count=16384)
+                    (stage / "companion.log").write_text(diagnostic, encoding="utf-8")
+                except (OSError, ValueError, RuntimeError):
+                    pass
                 raise RuntimeError(str(exc) + "; " + detail + "; inspect linux_setup.sh") from exc
         # guest-shutdown has no success response in the QGA protocol.
         agent.stream.write(b'{"execute":"guest-shutdown","arguments":{"mode":"powerdown"}}\n')

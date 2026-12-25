@@ -299,3 +299,65 @@ idle. For installed-candidate readiness, no editable source bundle is needed.
 The desktop report records available observation and input capabilities,
 including non-text interfaces, and independent QA uses the applicable measured
 behavior for each criterion.
+
+
+## Debian 12 graphical QEMU base
+
+The pinned Debian 12 generic amd64 recipe uses a standard kernel, 2 vCPUs,
+4096 MiB RAM and an 8 GiB sparse qcow2 disk. The seed installs QEMU Guest
+Agent, Xorg, LightDM, minimal Xfce, GTK/AT-SPI and the role prerequisites.
+The managed installer configures the restricted runner and separate observer,
+network isolation and authenticated companion. Keep the base, backing files,
+enrollment and evidence private and available for repair.
+
+Use the image URL and SHA-512 and the PyCdlib wheel SHA-256 in
+`supervisor/native_qa/linux-base.json`. Download the official dated image and
+the PyCdlib 1.23.0 wheel into a dedicated workspace and verify both hashes
+before use. The image checksum was checked against Debian's published list.
+A separate signature verification of that list was not established.
+
+From the checkout, create the credential-free NoCloud seed with the verified
+wheel. Set the variables to your authorized local paths.
+
+```powershell
+python -B tools/build_linux_seed.py --wheel $Wheel --output $Seed
+& "$QemuRoot/qemu-img.exe" create -f qcow2 -F qcow2 -b $DebianImage $Gold 8G
+```
+
+The seed is for cold OS preparation only. Boot the new disk with QEMU/WHPX
+(or KVM on Linux), two CPUs, 4096 MiB, standard VGA, virtio disk and network,
+the read-only seed CD and a loopback QGA virtio-serial channel. For example,
+on Windows with unused loopback port numbers in `$QgaPort` and `$QmpPort`:
+
+```powershell
+& "$QemuRoot/qemu-system-x86_64.exe" -accel whpx -machine q35 -cpu host -smp 2 -m 4096 -display none -vga std -drive "file=$Gold,if=virtio,format=qcow2" -drive "file=$Seed,media=cdrom,readonly=on" -netdev user,id=net0 -device virtio-net-pci,netdev=net0 -device virtio-serial-pci -chardev "socket,id=qga,host=127.0.0.1,port=$QgaPort,server=on,wait=off" -device virtserialport,chardev=qga,name=org.qemu.guest_agent.0 -qmp "tcp:127.0.0.1:$QmpPort,server=on,wait=off"
+```
+
+This temporary outbound network permits Debian package installation. Do not
+forward guest services or run candidate code during cold preparation. Wait
+for the QGA frontend and a successful guest-ping. Through the guest agent,
+wait for `cloud-init status --wait`, verify
+`/var/lib/supervisor-packages-ready`, the Xfce session file and required
+commands, and record package versions and root filesystem size. Disable
+further cloud-init with `touch /etc/cloud/cloud-init.disabled`, clean the
+APT cache with `apt-get clean`, and request guest-agent powerdown. Wait for
+QEMU to exit before removing the seed or hashing the disk. Retain the
+verified backing chain and persistent DHCP configuration. No seed credentials
+are needed.
+
+Supply the sealed disk's measured SHA-256 and an authorized ZIP containing
+only the trusted x86-64 type-2 `appimagetool` executable. The fixture uses
+the tool's embedded runtime for offline packaging. Supply its verified
+SHA-256 as well.
+
+```powershell
+python -B tools/native_setup.py install --components linux --root $NativeRoot --qemu-root $QemuRoot --vm-disk $Gold --vm-sha256 $GoldSha256 --guest-linux-tools $ToolsZip --guest-linux-tools-sha256 $ToolsSha256 --authorize --accept-licenses
+python -B tools/native_setup.py repair --components linux --root $NativeRoot --authorize --accept-licenses
+```
+
+The installer prepares and verifies an owned role overlay, then uses
+restricted disposable leases without QGA or outbound package access.
+Root-only repair restores the saved inputs and reuses a compatible sealed
+template. Keep the referenced resources in place. Host QMP visual acceptance
+requires Windows OCR and a visible Xorg framebuffer. Other host configurations
+and product-specific acceptance still require their own verification.

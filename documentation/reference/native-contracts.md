@@ -134,7 +134,9 @@ input, ambiguous text, unavailable OCR or an incompatible provider blocks
 visual acceptance. Linux interactive isolation still requires a separately
 provisioned secure display and is not established by a shared X session.
 
-Linux QEMU visual observation also requires a graphical session visible on
-the emulated display. The prepared text-console template did not meet this
-prerequisite. Role refresh needs a working QEMU Guest Agent frontend. Enabling
-LightDM in role setup has not yet been verified on a compatible base.
+Linux QEMU visual observation requires a graphical session visible on
+the emulated display. The Debian 12 generic base recipe supplies Xorg,
+LightDM and Xfce, with QEMU Guest Agent available during role preparation.
+The managed request retains the base and tools identities for root-only
+repair. The Windows/WHPX host-QMP fixture passed on this base. Other hosts
+and product-specific checks require their own evidence.

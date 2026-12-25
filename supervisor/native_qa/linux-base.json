@@ -1,0 +1,11 @@
+{
+  "distribution": "Debian 12 Bookworm generic amd64",
+  "image_url": "https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.qcow2",
+  "image_sha512": "f06282cbd7cff52406d93e1bf205ec41c0d841bbac9664fc32044b148bb96033fff736655b5dff045f887927c41973ba7a697198af8ed6a6bca4ff38872f9ef9",
+  "wheel": "pycdlib-1.23.0-py3-none-any.whl",
+  "wheel_sha256": "c45d8b18b49a9845e1548c697441632dbd87b29f20ecee819837577f11724a77",
+  "recipe": "tools/build_linux_seed.py",
+  "disk_virtual_gib": 8,
+  "vcpus": 2,
+  "memory_mib": 4096
+}

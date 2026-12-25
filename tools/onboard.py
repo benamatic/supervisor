@@ -301,7 +301,7 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
     plan = read(a / "plan.json")
     from native_qa.setup import registered_capabilities
     def registration_for(platform):
-        if platform == "windows":
+        if platform in ("windows", "linux"):
             sys.path.insert(0, str(ROOT / "supervisor"))
             from native_qa.setup import select_registration
             return select_registration(static_root, platform)

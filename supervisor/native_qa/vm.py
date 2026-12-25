@@ -171,6 +171,17 @@ class VM:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Host visual observation deadline exceeded")
                 result = host_visual.execute(state, action, deadline)
+                # Linux AppImage launch returns before its GTK window is mapped.
+                # Wait for the initial visible assertion within the job budget.
+                if self.platform == "linux" and not results and action["operation"] == "assert":
+                    visible_deadline = min(deadline, time.monotonic() + 15)
+                    while time.monotonic() < visible_deadline:
+                        actual, expected = result["actual"], action["expected"]
+                        if {"equal": actual == expected, "contains": expected in actual,
+                                "not_equal": actual != expected}[action["operator"]]:
+                            break
+                        time.sleep(0.5)
+                        result = host_visual.execute(state, action, deadline)
                 result["action_sha256"] = c.digest(action)
                 results.append(result)
                 if action["operation"] == "assert":

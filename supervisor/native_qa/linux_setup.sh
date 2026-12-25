@@ -70,7 +70,8 @@ chmod 755 /opt/supervisor-tools/isolate
 /opt/supervisor-tools/isolate
 step=session
 install -d /etc/lightdm/lightdm.conf.d
-printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\n' "$user" > /etc/lightdm/lightdm.conf.d/60-supervisor.conf
+[ -f /usr/share/xsessions/xfce.desktop ] || { step="missing Xfce session"; exit 1; }
+printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\nuser-session=xfce\nautologin-session=xfce\n' "$user" > /etc/lightdm/lightdm.conf.d/60-supervisor.conf
 step=companion
 export PATH="/opt/supervisor-tools:/usr/local/bin:/usr/bin:/bin"
 export APPIMAGE_EXTRACT_AND_RUN=1
@@ -93,7 +94,8 @@ config = {"allow_approved_build_contracts": True, "build_account": {"name": "sup
 pathlib.Path(__import__("sys").argv[1]).write_text(json.dumps(config))
 PY
 python3 -B "$bootstrap/bundle/tools/native_companion.py" install --root "$base/node" \
-    --restricted-config "$base/restricted.json" --prepare-guest --authorize --accept-licenses
+    --restricted-config "$base/restricted.json" --prepare-guest --authorize --accept-licenses \
+    > "$base/companion.log" 2>&1
 cp "$bootstrap/bundle/supervisor/native_qa/atspi.py" /opt/supervisor-tools/atspi.py
 chmod 644 /opt/supervisor-tools/atspi.py
 step=service
