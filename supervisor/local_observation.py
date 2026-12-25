@@ -1,5 +1,7 @@
 """Independent, bounded local observations of an exact staged candidate."""
 import ast
+import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import sys
 
@@ -18,6 +20,8 @@ def pin_python(request, config):
         import project_runner
         root = Path(config["execution_worker"]["root"])
         executable = project_runner.executable(root, "python.exe")
+        if Path(argv[0]).parent != Path(".") and Path(argv[0]).resolve() != executable.resolve():
+            raise ValueError("Observation names an unapproved Python interpreter")
         argv = [str(executable), *argv[1:]]
         if "-m" in argv and argv[argv.index("-m") + 1:argv.index("-m") + 2] == ["unittest"] and "-v" not in argv:
             argv.insert(argv.index("-m") + 2, "-v")
@@ -25,10 +29,100 @@ def pin_python(request, config):
     return request
 
 
-def measurement_matches(actual, request, exit_code):
+def pytest_args(argv):
+    """Recognize only interpreter module invocations."""
+    if Path(argv[0]).name.lower() not in ("python", "python.exe", "python3", "python3.exe"):
+        return None
+    args = list(argv[1:])
+    while args and args[0] in ("-B", "-u"):
+        args.pop(0)
+    return args[2:] if args[:2] == ["-m", "pytest"] else None
+
+
+def pytest_selections(request, files=None):
+    from pathlib import PurePosixPath
+    from project_scope import canonical_scope
+    args = pytest_args(request["argv"])
+    if args is None:
+        return None
+    selected = []
+    while args:
+        arg = args.pop(0)
+        if arg in ("-q", "-v", "-vv", "--quiet", "--verbose"):
+            continue
+        if arg == "-p" and args[:1] == ["no:cacheprovider"]:
+            args.pop(0)
+            continue
+        filename, *nodes = arg.split("::")
+        canonical_scope([filename])
+        if (not filename.endswith(".py") or filename != PurePosixPath(filename).as_posix()
+                or filename.startswith("-") or len(nodes) > 2
+                or any(not re.fullmatch(r"[A-Za-z_]\w*(?:\[[^\r\n]+\])?", node) for node in nodes)):
+            raise ValueError("Unsupported pytest option or test selection: " + arg)
+        name = (PurePosixPath(request["cwd"]) / filename).as_posix()
+        if files is not None and not files.get(name):
+            raise ValueError("Pytest selection is not an inventoried candidate file: " + name)
+        selected.append(arg)
+    if not selected or len(selected) > 20 or len(set(selected)) != len(selected):
+        raise ValueError("Pytest requires distinct bounded file or node selections")
+    return selected
+
+
+def pytest_report(path):
+    if path.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError("Pytest report exceeds limit")
+    root = ET.parse(path).getroot()
+    if root.tag not in ("testsuites", "testsuite"):
+        raise ValueError("Invalid pytest result report")
+    cases = []
+    for case in root.iter("testcase"):
+        outcomes = [child for child in case if child.tag in ("failure", "error", "skipped")]
+        outcome = outcomes[0].tag if outcomes else "passed"
+        if outcome == "skipped" and outcomes[0].get("type") == "pytest.xfail":
+            outcome = "xfail"
+        cases.append({"file": case.get("file", ""), "class": case.get("classname", ""),
+                      "name": case.get("name", ""), "outcome": outcome})
+    if not cases or len(cases) > 20000 or any(not c["name"] for c in cases):
+        raise ValueError("Pytest report has no bounded test identities")
+    return cases
+
+
+def pytest_node_id(case):
+    filename = case["file"].replace("\\", "/")
+    module = filename.removesuffix(".py").replace("/", ".")
+    classname = case["class"]
+    if classname == module:
+        return filename + "::" + case["name"]
+    if classname.startswith(module + "."):
+        return filename + "::" + classname[len(module) + 1:].replace(".", "::") + "::" + case["name"]
+    return None
+
+
+def pytest_passed(request, worker):
+    selected = pytest_selections(request)
+    cases = worker.get("pytest_cases") or []
+    report = Path(worker.get("pytest_report", ""))
+    import hashlib
+    if (not report.is_file() or report.parent != Path(worker["log"]).parent
+            or report.stat().st_size > 8 * 1024 * 1024
+            or hashlib.sha256(report.read_bytes()).hexdigest() != worker.get("pytest_report_sha256")
+            or pytest_report(report) != cases):
+        return False
+    def covers(selection, case):
+        node = pytest_node_id(case)
+        return bool(node and (node == selection or node.startswith(selection + "::")
+                              or node.startswith(selection + "[")))
+    return bool(cases and all(c["outcome"] == "passed" for c in cases)
+                and all(any(covers(s, c) for c in cases) for s in selected)
+                and all(any(covers(s, c) for s in selected) for c in cases))
+
+
+def measurement_matches(actual, request, exit_code, worker=None):
     if exit_code != request["exit_code"] or not matches(actual, request):
         return False
     argv = request["argv"]
+    if pytest_args(argv) is not None:
+        return exit_code == 0 and bool(worker) and pytest_passed(request, worker) and not re.search(r"\b[1-9][0-9]* (?:xpassed|xfailed|skipped|deselected)\b", actual)
     if "-m" in argv and argv[argv.index("-m") + 1:argv.index("-m") + 2] == ["unittest"]:
         import unittest_observation
         args = argv[argv.index("-m") + 2:]
@@ -67,6 +161,8 @@ def validate_entrypoint(request, files):
     cwd = PurePosixPath(request["cwd"])
     names = set(files)
     argv = request["argv"]
+    if pytest_selections(request, files) is not None:
+        return
     modules = set()
     # A trailing filename is not proof that the command executes it. Admit
     # script entry points only in the executable or script position.
@@ -122,17 +218,49 @@ def validate_entrypoint(request, files):
     raise ValueError("Independent observation must reference actual candidate code or tests")
 
 
+def retained_summary(a, state, root, cycle, name, hash_key):
+    link = cycle / "staged-reuse.json"
+    if not link.is_file():
+        return None
+    previous = root / "runs" / a.load_json(link)["previous_cycle"]
+    if previous.resolve().parent != (root / "runs").resolve() or previous.name >= cycle.name:
+        return None
+    rejection = next((r for r in reversed(state.get("rejections", [])) if r["cycle_id"] == previous.name), {})
+    path = previous / "evidence" / name
+    try:
+        if a.sha_file(path) == rejection.get(hash_key):
+            return path, a.load_json(path)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, stop):
     import project_runner
     from isolated_worker import pending
     evidence = cycle / "evidence"
     candidate = a.identity(target)
     rows = []
+    summary = evidence / "local-verification.json"
+    configuration = project_runner.check_configuration(cfg)
+    retained = retained_summary(a, state, root, cycle, "local-verification.json", "local_verification_sha256")
     if len(requests) > 50 or len({r.get("requirement_id") for r in requests}) != len(requests):
         raise ValueError("Local observation budget exceeded or duplicate requirement")
     for number, request in enumerate(requests):
         validate(request, allowed)
         validate_entrypoint(request, target["files"])
+        if retained and retained[1].get("candidate") == candidate:
+            path, document = retained
+            prior_row = next((r for r in document["rows"] if r["request"] == request and r["passed"]), None)
+            if prior_row:
+                try:
+                    verify_row(a, prior_row, path.parent.parent, candidate, allowed, configuration)
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+                else:
+                    rows.append(dict(prior_row, reused_from={"path": str(path), "sha256": a.sha_file(path)}))
+                    a.write_json(summary, {"candidate": candidate, "rows": rows})
+                    continue
         stem = "local-observation-" + str(number)
         plan = evidence / (stem + "-plan.json")
         a.write_json(plan, {"candidate": candidate, "task_id": task["id"], "configuration_sha256": project_runner.check_configuration(cfg),
@@ -150,23 +278,71 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
         worker = a.load_json(path)
         log = Path(worker["log"])
         if (worker.get("candidate") != candidate or worker.get("command") != request["argv"]
-                or worker.get("plan_sha256") != plan_sha or worker.get("worker_released") is not True or worker.get("collection_error")
+                or worker.get("plan_sha256") != plan_sha or worker.get("worker_released") is not True 
                 or log.parent != evidence or a.sha_file(log) != worker.get("log_sha256")):
             raise ValueError("Independent local observation worker binding differs")
         if log.stat().st_size > 1024 * 1024:
             raise ValueError("Independent local observation output exceeds limit")
         actual = log.read_text(encoding="utf-8", errors="replace").strip()
-        verdict = measurement_matches(actual, request, worker["exit_code"])
-        rows.append({"requirement_id": request["requirement_id"], "request": request,
+        verdict = not worker.get("collection_error") and measurement_matches(actual, request, worker["exit_code"], worker)
+        status = "passed" if verdict else "collection_unavailable" if worker.get("collection_error") else "assertion_mismatch"
+        if (not verdict and pytest_args(request["argv"]) is not None and worker.get("exit_code") == 0
+                and not worker.get("collection_error")):
+            status = "insufficient_execution"
+        rows.append({"status": status, "requirement_id": request["requirement_id"], "request": request,
                      "plan": str(plan), "plan_sha256": plan_sha, "worker_record": str(path),
                      "worker_record_sha256": a.sha_file(path), "log": str(log), "log_sha256": worker["log_sha256"],
-                     "actual": actual[:8192], "exit_code": worker["exit_code"], "passed": verdict})
-    path = evidence / "local-verification.json"
-    a.write_json(path, {"candidate": candidate, "rows": rows})
-    return {"path": str(path), "sha256": a.sha_file(path), "results": []}, rows
+                     "actual": actual[:8192], "exit_code": worker["exit_code"], "passed": verdict,
+                     "collection_error": bool(worker.get("collection_error")),
+                     "integrity_error": worker.get("integrity_error"),
+                     "command_exit_code": worker.get("command_exit_code", worker["exit_code"]),
+                     **{k: worker[k] for k in ("pytest_report", "pytest_report_sha256") if k in worker}})
+        a.write_json(summary, {"candidate": candidate, "rows": rows})
+    return {"path": str(summary), "sha256": a.sha_file(summary), "results": []}, rows
 
 
-def verify(a, ref, cycle, candidate, allowed):
+def verify_row(a, row, cycle, candidate, allowed, configuration=None):
+    request = validate(row["request"], allowed)
+    if row["requirement_id"] != request["requirement_id"] or not row["passed"]:
+        raise ValueError("Missing passing independent local observation")
+    if "reused_from" in row:
+        ref = row["reused_from"]
+        path = Path(ref["path"]).resolve(strict=True)
+        prior = path.parent.parent
+        if (prior.parent != cycle.parent or prior.name >= cycle.name
+                or path != prior / "evidence/local-verification.json" or a.sha_file(path) != ref["sha256"]):
+            raise ValueError("Invalid retained local observation origin")
+        data = a.load_json(path)
+        if data.get("candidate") != candidate:
+            raise ValueError("Retained observation candidate differs")
+        original = next((r for r in data["rows"] if r["request"] == request), None)
+        if original is None or {k:v for k,v in original.items() if k != "reused_from"} != {
+                k:v for k,v in row.items() if k != "reused_from"}:
+            raise ValueError("Retained observation differs")
+        verify_row(a, original, prior, candidate, allowed, configuration)
+        return
+    path = cycle / "evidence/local-verification.json"
+    plan, worker_path, log = (Path(row[k]).resolve() for k in ("plan", "worker_record", "log"))
+    if any(p.parent != path.parent for p in (plan, worker_path, log)) or any(
+            a.sha_file(p) != row[k] for p, k in ((plan, "plan_sha256"), (worker_path, "worker_record_sha256"), (log, "log_sha256"))):
+        raise ValueError("Independent local observation changed")
+    worker = a.load_json(worker_path)
+    plan_data = a.load_json(plan)
+    validate_entrypoint(request, plan_data["files"])
+    if log.stat().st_size > 1024 * 1024:
+        raise ValueError("Independent local observation output exceeds limit")
+    actual = log.read_text(encoding="utf-8", errors="replace").strip()
+    if (worker.get("candidate") != candidate or worker.get("worker_released") is not True or worker.get("collection_error")
+            or worker.get("plan_sha256") != row["plan_sha256"] or worker.get("command") != request["argv"]
+            or worker.get("log_sha256") != row["log_sha256"] or Path(worker["log"]).resolve() != log
+            or plan_data.get("observation") != request or plan_data.get("candidate") != candidate
+            or (configuration is not None and plan_data.get("configuration_sha256") != configuration)
+            or any(row.get(k) != worker.get(k) for k in ("pytest_report", "pytest_report_sha256"))
+            or not measurement_matches(actual, request, worker.get("exit_code"), worker)):
+        raise ValueError("Independent local observation failed its recorded assertion")
+
+
+def verify(a, ref, cycle, candidate, allowed, configuration=None):
     path = Path(ref["path"]).resolve()
     if path != cycle / "evidence/local-verification.json" or a.sha_file(path) != ref["sha256"]:
         raise ValueError("Local observation summary changed")
@@ -175,25 +351,9 @@ def verify(a, ref, cycle, candidate, allowed):
         raise ValueError("Local observation candidate differs")
     result = {}
     for row in data["rows"]:
-        request = validate(row["request"], allowed)
-        rid = request["requirement_id"]
-        if rid in result or row["requirement_id"] != rid or not row["passed"]:
-            raise ValueError("Missing passing independent local observation")
-        plan, worker_path, log = (Path(row[k]).resolve() for k in ("plan", "worker_record", "log"))
-        if any(p.parent != path.parent for p in (plan, worker_path, log)) or any(
-                a.sha_file(p) != row[k] for p, k in ((plan, "plan_sha256"), (worker_path, "worker_record_sha256"), (log, "log_sha256"))):
-            raise ValueError("Independent local observation changed")
-        worker = a.load_json(worker_path)
-        plan_data = a.load_json(plan)
-        validate_entrypoint(request, plan_data["files"])
-        if log.stat().st_size > 1024 * 1024:
-            raise ValueError("Independent local observation output exceeds limit")
-        actual = log.read_text(encoding="utf-8", errors="replace").strip()
-        if (worker.get("candidate") != candidate or worker.get("worker_released") is not True or worker.get("collection_error")
-                or worker.get("plan_sha256") != row["plan_sha256"] or worker.get("command") != request["argv"]
-                or worker.get("log_sha256") != row["log_sha256"] or Path(worker["log"]).resolve() != log
-                or plan_data.get("observation") != request or plan_data.get("candidate") != candidate
-                or not measurement_matches(actual, request, worker.get("exit_code"))):
-            raise ValueError("Independent local observation failed its recorded assertion")
+        rid = row["request"]["requirement_id"]
+        if rid in result:
+            raise ValueError("Duplicate independent local observation")
+        verify_row(a, row, cycle, candidate, allowed, configuration)
         result[rid] = row
     return result

@@ -316,5 +316,3 @@ Source description: Prepare an operator-owned project profile and pin a separate
 - [66–230](../../tools/prepare.py#L66) `main()`
   - Pins runtime and suite file inventories, writes the profile and verifies any approved-plan binding.
   - Calls include `argparse.ArgumentParser`, `parser.add_subparsers`, `sub.add_parser`, `p.add_argument`, `parser.parse_args`, `args.workspace.resolve`, `args.runtime.resolve`, `shutil.which`, `roots.append`.
-
-<a id="tools-prepare-winfall-coverage-revision-py"></a>

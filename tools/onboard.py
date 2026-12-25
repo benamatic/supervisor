@@ -27,7 +27,11 @@ def dump(p, obj):
 
 def native_root(work, selected=None):
     """Retain the installation choice across guided and delegated continuation."""
+    progress = work / "agency/onboarding.json"
+    bound = read(progress).get("native_resource_binding") if progress.exists() else None
     selection = work / "agency/native-qa-install.json"
+    if bound:
+        selection = work / "agency/native-resource-bindings" / bound["identity"] / "install.json"
     if not selected and not selection.exists():
         configured = os.environ.get("SUPERVISOR_NATIVE_QA_ROOT")
         if configured and (Path(configured) / "capabilities.json").is_file():
@@ -214,12 +218,15 @@ def bind_desktop_recipe(recipe, registration):
     if registration.get("vm"):
         vm = registration["vm"]
         existing = result.get("deployment", {}).get("config", {}).get("vm")
-        build_vm = result.get("guest_build", {}).get("vm")
-        if any(value and value != vm for value in (existing, build_vm)):
+        if existing and existing != vm:
             raise ValueError("Approved desktop recipe is bound to a different verified template")
         result.setdefault("deployment", {}).setdefault("config", {}).setdefault("vm", vm)
         if result.get("guest_build"):
             result["guest_build"].setdefault("vm", vm)
+            guest = result["guest_build"]
+            if guest["vm"] != vm and (not guest.get("name") or not guest.get("contract")
+                                      or guest.get("platform") != result.get("deployment", {}).get("kind")):
+                raise ValueError("Separate build role requires a compatible named build contract")
     return result
 
 
@@ -233,6 +240,8 @@ def compile_plan(work, approved, runtime, *, evidence=None):
     if progress.exists():
         state = read(progress)
         if state.get("mode") in ("brief", "adopt"):
+            if plan.get("desktop_scope") != state.get("desktop_scope"):
+                raise ValueError("Plan desktop scope differs from the saved intake")
             import adoption
             if evidence is None:
                 evidence = adoption.intake_evidence(state)
@@ -490,13 +499,18 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
 
 
 def doctor(work=None, runtime=None, commands=None):
-    results = {"windows": os.name == "nt", "git": shutil.which("git"), "codex": shutil.which("codex")}
-    if results["codex"]:
-        try:
-            result = subprocess.run([results["codex"], "login", "status"], capture_output=True, timeout=15)
-            results["codex_login_status_ok"] = result.returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            results["codex_login_status_ok"] = False
+    import engines
+    import engine_settings
+    settings = work / "agency" if work else Path.cwd() / "agency"
+    roles = ["onboarding", *engine_settings.ROLES[1:]]
+    checked, readiness = {}, {}
+    for role in roles:
+        selection = engine_settings.resolve(settings, role)
+        key = tuple(sorted(selection.items()))
+        if key not in checked:
+            checked[key] = engines.readiness(settings, role, probe=True)
+        readiness[role] = checked[key]
+    results = {"windows": os.name == "nt", "git": shutil.which("git"), "engines": readiness}
     import adoption
     results["containing_windows_job"] = adoption.in_windows_job()
     results["appcontainer"] = "Validated by the trusted runner during execution"
@@ -524,13 +538,12 @@ def doctor(work=None, runtime=None, commands=None):
         results["project"] = {"engineering_ready": not blockers, "command_prerequisites": blockers,
                               "acceptance_prerequisites": "Unknown until the project plan is compiled"}
     print(json.dumps(results, indent=2))
-    return bool(results["windows"] and results["git"] and results["codex"]
-                and results.get("codex_login_status_ok")
+    return bool(results["windows"] and results["git"] and all(r["ready"] for r in results["engines"].values())
                 and results.get("project", {}).get("engineering_ready", True))
 
 def discovery_turn(work, answer):
-    """Run a read-only Codex turn and persist its structured response on the host."""
-    import codex_access
+    """Run a fresh read-only onboarding role and persist its response."""
+    import engines
     a = work / "agency"
     if not (a / "discovery.json").is_file():
         raise ValueError("Initialize the workspace first")
@@ -561,10 +574,11 @@ def discovery_turn(work, answer):
               "and native_builds only when an approved isolated build recipe is available. "
               "Do not approve or implement anything.\nCurrent discovery: " + json.dumps(current) +
               "\nClient answer: " + answer + "\nPlan example: " + json.dumps(example))
-    cfg = {"mode": "project", "protected_codex_permissions": True, "codex": [shutil.which("codex") or "codex"]}
+    cfg = {"mode": "project", "protected_codex_permissions": True, "_config_path": str(a),
+           "codex": [shutil.which("codex") or "codex"]}
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "response.json"
-        codex_access.planning_request(cfg, work, output, prompt, timeout=240)
+        engines.planning_request(cfg, "onboarding", Path(tmp), output, prompt, timeout=240)
         result = read(output)
     if not isinstance(result.get("discovery"), dict) or not isinstance(result.get("questions"), list):
         raise ValueError("Invalid discovery response")
@@ -598,7 +612,7 @@ def structured_discovery(work, args):
         "Ask only consequential questions about missing intent or authority. Offer reasonable defaults. "
         "Return an empty questions list when the milestone is sufficiently defined. Never invent facts.",
         {"discovery": current, "answer": args.discovery_turn, "request": state["objective"]},
-        planning.obj(discovery=planning.obj(**fields), questions=planning.STRINGS))
+        planning.obj(discovery=planning.obj(**fields), questions=planning.STRINGS), settings_root=a)
     updated = result["discovery"]
     updated["open_questions"] = result["questions"]
     adoption.save(a / "discovery.json", updated)
@@ -632,6 +646,8 @@ def main():
     p.add_argument("--opaque-tracked-secrets", action="store_true",
                    help="Authorize fingerprinting tracked sensitive files without including their contents in planning evidence")
     p.add_argument("--objective", help="Client request or brief")
+    p.add_argument("--target-platform", choices=("windows", "linux"), help="Restrict this project's native acceptance to one desktop target")
+    p.add_argument("--allowed-platforms", nargs="+", choices=("windows", "linux"), help="Allowed desktop targets for a scoped intake")
     p.add_argument("--spec", type=Path, help="Complete client specification or roadmap for brief or adoption intake")
     p.add_argument("--handoff", type=Path, help="Concise session handoff with project identity, progress and constraints")
     p.add_argument("--reference", type=Path, action="append", default=[],
@@ -643,11 +659,28 @@ def main():
     p.add_argument("--prepare-only", action="store_true", help="Prepare and verify the approved profile without dispatch")
     p.add_argument("--continue-onboarding", action="store_true", help="Continue the saved onboarding stage")
     p.add_argument("--commands-file", type=Path, help="Operator-owned pinned command configuration")
+    p.add_argument("--rebind-native-resources", action="store_true", help="Review a pre-profile native resource replacement")
+    p.add_argument("--binding-review", type=Path, help="Explicit resource replacement identity review")
     p.add_argument("--native-qa-root", "--native-static-root", dest="native_static_root", type=Path,
                    help="Smoke-checked native QA installation with project build templates")
     p.add_argument("--clarification", help="Add a client answer before delegated planning is approved")
     p.add_argument("--cycles", type=int, help="Bound the first delegated launch for a trial; omit for continuous project execution")
     args = p.parse_args()
+    if args.rebind_native_resources:
+        if not args.binding_review or not args.commands_file or not args.native_static_root:
+            p.error("Resource rebind requires --binding-review, --commands-file and --native-qa-root")
+        from preprofile_binding import rebind
+        rebind(args.workspace.resolve(), args.binding_review.resolve(), args.commands_file.resolve(),
+               args.native_static_root.resolve())
+        return
+    if args.allowed_platforms and not args.target_platform:
+        p.error("--allowed-platforms requires --target-platform")
+    if args.target_platform:
+        from desktop_scope import validate
+        try:
+            validate({"target": args.target_platform, "allowed": args.allowed_platforms or [args.target_platform]})
+        except ValueError as exc:
+            p.error(str(exc))
     work = select_workspace(args)
     if (args.spec or args.acceptance_matrix or args.handoff or args.reference) and not (args.mode or args.continue_onboarding):
         p.error("Intake documents must be supplied during brief or adoption onboarding")

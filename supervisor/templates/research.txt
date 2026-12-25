@@ -4,7 +4,7 @@ relevant public behavior evidence, pinned reference implementation or durable
 handoff and the staged source as needed. Return up to six existing local file
 paths and a concise observation for each, plus a recommendation. Cite paths
 relative to the supplied stage or exact paths listed in the packet. Separate
-observed facts from hypotheses. Do not edit files or run commands.
+observed facts from hypotheses. Use read-only file inspection within the supplied scope when needed. Do not edit files or run commands that mutate state. If authorized evidence is unavailable, return no sources and explain the unresolved finding in the recommendation.
 
 Work only within the supplied stage and listed read-only references. Never
 operate the host desktop, devices, credentials, security settings or external

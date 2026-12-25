@@ -13,8 +13,8 @@
 | `tasks_file`, `requirements_file` | Operator-owned task and optional requirement definitions. Approved profiles bind these to compiled artifacts. |
 | `adapter_module` | Trusted importable module implementing `snapshot` and `make_packet`. Defaults to the built-in adapter. |
 | `source_excludes` | Relative tooling directories excluded from source inventory. Tracked product files cannot be excluded this way. |
-| `codex` | Nonempty executable argument prefix for fresh sandboxed Codex calls. |
-| `protected_codex_permissions`, `codex_read_roots` | Project mode requires protected permissions. Read roots grant access to specifically selected resources. |
+| `codex` | Optional executable argument prefix for fresh sandboxed Codex calls. Supply it when the executable cannot be resolved automatically. |
+| `protected_codex_permissions`, `codex_read_roots` | Codex project execution requires protected permissions. Read roots grant access to specifically selected resources. |
 | `reference_roots`, `reference_revisions` | Reference directories and optional root-to-full-Git-commit pins. |
 | `toolchain_root`, `execution_worker` | Allowed toolchain parent and pinned `root`, `manifest`, `manifest_sha256` of the execution runtime. |
 | `test_commands`, `validation_commands` | Arrays of argv arrays. First argument resolves within the pinned runtime. Test commands are required in project mode. |
@@ -34,6 +34,8 @@
 | `project_qa.read_roots` | Pinned read-only dependencies with `path`, `manifest`, `sha256`. |
 | `check_artifacts` | Declares trusted transfer of outputs between check commands. See `check_artifacts.declarations`. |
 | `policy_evolution` | Optional bounded policy proposal settings. The prepared default disables evolution and live activation. |
+
+Engine and provider selections are stored separately in the revisioned operator settings described in [native execution engines](engines.md). Non-Codex routes do not require a Codex executable.
 
 Do not place secrets in profiles or task text. Paths and manifests can reveal private infrastructure. Protect the control directory and keep credentials in the operator's established credential store.
 
@@ -66,7 +68,7 @@ Delegated adoption preserves every supplied acceptance ID and records evidence p
 | `max_findings` | 8 | Finding limit |
 | `max_open_repairs` | 4 | Open repair limit |
 
-`change_qa.mode` defaults to full. Targeted mode accepts `requirements` keyed by ID with relative `paths`, `depends_on`, `complete` and optional `invariant`. Complete is an operator assertion that the boundary is closed. An optional `dependency_manifest` has `path` and `sha256` and supplies additional requirements. `max_probes` defaults to 2 and accepts 0–5. `probe_commands` maps IDs to reviewed commands with requirement ID and assertion. Unknown inputs widen verification. See the retained change-aware design.
+`change_qa.mode` defaults to full. Targeted mode accepts `requirements` keyed by ID with relative `paths`, `depends_on`, `complete` and optional `invariant`. Complete is an operator assertion that the boundary is closed. An optional `dependency_manifest` has `path` and `sha256` and supplies additional requirements. `max_probes` defaults to 2 and accepts 0–5. `probe_commands` maps IDs to reviewed commands with requirement ID and assertion. Unknown inputs widen verification. See [execution and evidence](execution.md).
 
 ## Additional operator contracts
 
@@ -147,3 +149,75 @@ wrapper distribution and dependency verification inputs. The worker uses
 offline or locked restore and a private cache copy. Missing inputs require
 operator preparation. Live .NET, Cargo and Gradle execution remains dependent
 on the corresponding pinned toolchains and verified caches.
+
+
+## Engine settings
+
+`engine_settings.py` validates the default and per-role native engine,
+provider, model and reasoning selection. The settings revision is a digest of
+the validated settings. Updates require the current revision. Settings are
+read for new invocations and native credentials remain outside project records.
+See the [dashboard API](dashboard.md) for settings and infrastructure routes.
+
+## Restricted execution resources
+
+The optional `project_qa.scratch_root` is an existing canonical, operator-owned
+local fixed-drive directory. Use a dedicated directory outside the source,
+state, credentials, runtime and pinned resources. Without it, the existing
+per-cycle evidence workspace remains the default.
+
+`project_qa.system_tools` contains objects with an absolute `path`, its
+`sha256`, and optional literal `probe_args` (default `["--version"]`).
+Names must be unique. Optional `project_qa.command_probes` maps a command's
+first argument to literal probe arguments for a pinned toolchain executable.
+The default probe for non-Python command executables is `--version`.
+Host executable ACLs are left unchanged. A tool that
+needs access to an owned installation can use an inventoried
+`project_qa.read_roots` directory. Each entry has `path`, `manifest` and
+`sha256` for the manifest. Keep inventories outside the resource directory.
+The existing `execution_worker.toolchains`, `locked_dependencies` and
+`npm_dependencies` contracts remain supported.
+
+Supply these fields in the operator's `--commands-file` during preparation.
+Paths in that file resolve relative to the file. For example, the following
+fragment supplements the literal command arrays.
+
+```json
+{
+  "project_qa": {
+    "scratch_root": "C:/OwnedQA/ProjectA",
+    "system_tools": [
+      {
+        "path": "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+        "sha256": "REPLACE_WITH_REVIEWED_FILE_SHA256",
+        "probe_args": ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]
+      }
+    ]
+  }
+}
+```
+
+For a stopped prepared profile, use `tools/bind_execution.py --profile PROFILE
+--review REVIEW.json`. The review contains `profile_sha256`, `gate`,
+`plan_sha256`, `checkpoint`, `resources`, `resources_sha256` and `reason`.
+The gate is `routed.gate_identity`, the checkpoint is the current source
+identity, and the resource digest uses `governance.digest`. The review may
+replace only execution resource fields listed in the tool. The tool acquires
+ownership, checks the prior identities, validates the replacement and probes
+the restricted boundary before atomically replacing the profile. Its history
+retains the previous profile. Stop or reconcile active work first. Resume the
+same profile with `serve --resume`. Changed gates require fresh applicable
+evidence through normal reconciliation.
+
+### Disposable generated files
+
+The operator may declare exact candidate-relative newly generated file paths
+under `project_qa.generated_outputs`, keyed by check stem (for example
+`test_commands-0`). Each entry has `path` and integer `max_bytes` (0 to
+1 MiB). A variable filename may instead use a canonical dedicated `directory`,
+a bounded `filename_pattern` applied only to immediate basenames, `max_files`
+(1?16), and `max_bytes`. The worker retains size, hash and copied evidence before deleting the
+disposable file. Existing candidate inventory remains immutable. Undeclared
+outputs or changed candidate content produce a separate integrity error while
+retaining the command exit code. Prefer declared scratch artifact outputs for
+tools that support them.

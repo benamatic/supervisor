@@ -1,33 +1,92 @@
-# Dashboard and HTTP API
+﻿# Dashboard and HTTP API
 
-Start `python -B supervisor/agency.py --config PROFILE dashboard`. The server prints its loopback URL, normally `http://127.0.0.1:8765/`. Use `--port 0` for an available port. Stop it with Ctrl+C. It can run beside the coordinator.
+Start `python -B supervisor/tools/supervisor.py serve` in the product folder.
+Open the printed **Operator dashboard** link. It expires after ten minutes
+and can be used once. Run `python -B supervisor/tools/supervisor.py operator-link`
+to request another link from the running service. Keep these links private.
+Stop the foreground service with Ctrl+C. Legacy profile launchers attach to
+the same listener and retain the original profile and control state.
 
 ## Views
 
-The overview summarizes current requirement delivery and recorded activity. Roadmap maps approved text and explicit IDs to tasks when available. Sprints show attempt outcomes and durations. Agency activity shows observed role phases. Engineering quality separates command results, protected checks and independent QA. Analytics uses recorded history and reports missing measurements as unavailable. Checklist expands requirements, criteria and task links.
-
-`dashboard_data.SnapshotReader` reads state, requirements, lifecycle events and retained evidence. It caches unchanged records and marks inconsistent or stale observations. Detailed history and several metrics use a recent-cycle window; aggregate usage uses available lifecycle records. The projection does not execute product code or authorize release.
-
-## API
-
-| Method and path | Result |
+| View | Records and controls |
 | --- | --- |
-| GET or HEAD `/` | Bundled dashboard HTML |
-| GET or HEAD `/dashboard.css`, `/dashboard.js` | Bundled static assets |
-| GET or HEAD `/api/snapshot` | Sanitized current projection, excluding raw evidence |
-| GET or HEAD `/api/history?offset=0&limit=50` | Paginated recorded cycles, limit 1–200 |
-| GET or HEAD `/api/evidence/<cycle-id>` | Known retained cycle summary with validated evidence |
-| GET or HEAD `/api/agent-settings` | Current settings, revision, suggestions and role areas |
-| PUT `/api/agent-settings` | Validate and save settings if revision still matches |
+| Onboarding | Objective, saved jobs, prerequisites, clarification and exact-plan approval |
+| Supervisor | Coordinator state, lifecycle controls, milestones and requirements |
+| Engineering Teams | Role assignments, task board and attempt evidence |
+| Independent QA | Requirement status, review requests and linked attempt evidence |
+| Infrastructure | Owned instances, lease cancellation, image inventory and recipe controls |
+| KPIs | Delivery series, metric samples and invocation cohorts |
+| Settings | Default and role overrides, named native connections and connection checks |
 
-The PUT body is JSON with `settings` and `revision` from the GET response. A settings object contains `default` with `model` and `reasoning_effort`, and `areas` mapping area IDs to overrides of the same shape. A stale revision returns 409. Invalid bodies return 400, an unsupported content type 415, and unsupported mutations 405. Unknown routes return 404. Local Host and Origin checks reject nonlocal requests with 403.
+Settings changes apply to subsequent invocations. Unsaved form edits are
+retained while navigating views. Record details and the evidence endpoints
+expose bounded summaries. Historical observations and current verification
+can differ after a candidate or gate changes. Unknown usage and costs remain
+unknown.
 
-The Settings view edits defaults and per-area overrides. `agent_settings.py` validates model IDs and effort values and stores settings beside the profile as `project.json.agent-settings.json`. Selection is read for the next invocation. Running phases retain their launch settings. Available models depend on the installed Codex CLI and account.
+KPI filters select a UTC date window and a role, engine, provider, connection,
+model or settings revision. The chart and tables use the same filtered response.
+Named connections can reference operator environment variable names through
+the Settings editor. Never enter credential values in that editor.
 
-The server binds to loopback. It exposes allowlisted summaries and assets, with no raw file endpoint. Keep private information out of operator-authored descriptions and requirements. Local users and processes can access the listener.
+## Routes
 
-## Frontend implementation
+| Route | Purpose |
+| --- | --- |
+| GET / | Read-only browser shell |
+| GET /api/status, /api/snapshot | Coordinator, onboarding and project projections |
+| GET /api/history?offset=0&limit=50 | Paginated cycle history |
+| GET /api/evidence/ID | Retained attempt evidence summary |
+| GET /api/kpis | Metric cohort projection |
+| GET /api/settings, /api/catalog | Revisioned settings and provider catalog |
+| GET /api/connections | Connection-test history |
+| GET /api/infrastructure, /api/agency-leases | Native inventory and actionable project leases |
+| GET /api/session | Local session information |
+| POST /api/control | Operator mutation |
+| POST /control | Bearer-authenticated machine control |
 
-`dashboard_static/index.html` defines the navigation, filters and settings controls. `dashboard.css` styles the responsive layout. In `dashboard.js`, `refresh` fetches the snapshot every five seconds and `showState` updates connection and checkpoint indicators. `navigate` and `renderSection` choose the visible view. The overview, roadmap, sprints, activity, quality, checklist and analytics functions render their respective projections. `chart` and `drawChart` render recorded series on canvas.
+Browser mutations require an operator session, matching Origin and
+`X-Supervisor-CSRF`. Send JSON containing `action`, `data` and a unique
+32-character lowercase hexadecimal `request_id`. Reuse the same ID only for
+a retry of the identical request. Settings and infrastructure mutations bind
+to their displayed revision. Stale revisions return HTTP 409. Plan approval
+binds to the displayed plan hash. The dispatcher rejects unknown actions.
+Machine clients use the restricted endpoint file in the canonical control
+directory. Do not share its bearer token.
 
-`loadAgentSettings`, `renderAgentSettings` and `saveAgentSettings` manage the settings editor and revision-checked PUT. Reset changes the editor until saved. Text is placed into DOM nodes with `textContent`. A failed refresh retains the last view with a stale notice.
+The KPI endpoint accepts `since`, `until`, `role`, `engine`, `provider`,
+`connection`, `model` and `settings_revision` as single-valued query
+parameters. The end date is exclusive. Resume requests made while a prior
+coordinator is draining must be retried after that process exits.
+
+## Implementation
+
+`local_service.py` owns the listener, discovery, jobs and lifecycle dispatch.
+`service_web.py` owns browser projections and mutation routing.
+`dashboard_data.py` projects lifecycle and evidence records. Static assets
+live in `dashboard_static/`. Settings are validated by `engine_settings.py`.
+Native operations use the operator-selected installation.
+
+## KPI filters
+
+`/api/kpis` accepts UTC `since` and `until` bounds and optional
+`role`, `engine`, `provider`, `connection`, `model` and
+`settings_revision` values. Invocation filters apply to usage and cost
+cohorts. Current scope and platform coverage remain current. The end
+of a time window is exclusive. Missing usage and cost remain unknown.
+Observed blocker intervals are partial between scheduler observations.
+
+Task, queue, attempt and outcome filters select the historical cohort. Task
+and queue also constrain current scope. Revision history remains available
+for retry calculations when an attempt or outcome filter is selected.
+Service-level observations retain their separate service cohort.
+
+### QA observation diagnostics
+
+The cycle evidence projection includes the recorded QA rejection reason,
+local observation ID, measured disposition, original command exit code,
+workspace integrity reason and whether a result was reused. Collection and
+integrity failures are classified as unavailable checks in the current metric
+projection. A missing or invalid selection and incomplete independent review
+have their own blocker categories.

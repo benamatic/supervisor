@@ -18,6 +18,48 @@ from .build import relative, sha
 from .remote import MAX_ARTIFACT
 
 
+# Executed under the configured restricted guest account.
+WINDOWS_BUILD_WORKER = r"""import json,os,pathlib,subprocess,sys,tempfile
+spec=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+env=spec['env']
+for key in ('USERPROFILE','APPDATA','LOCALAPPDATA','USERNAME','HOMEDRIVE','HOMEPATH','COMSPEC','WINDIR','PATHEXT','DOTNET_ROOT','DOTNET_ROOT_X64'):
+    if key in os.environ:
+        env.setdefault(key,os.environ[key])
+diagnostic={}
+try:
+    with tempfile.TemporaryFile(dir=spec['cwd']) as errors, tempfile.TemporaryFile(dir=spec['cwd']) as messages:
+        output=open(spec['output'],'xb') if spec['output'] else messages
+        try:
+            result=subprocess.run(spec['argv'],cwd=spec['cwd'],env=env,stdout=output,stderr=errors,timeout=spec['timeout'])
+            diagnostic['exit_code']=result.returncode
+        finally:
+            if spec['output']:
+                output.close()
+        for label, stream in (('stderr', errors), ('stdout', messages)):
+            stream.seek(0,2)
+            stream.seek(max(0,stream.tell()-2048))
+            diagnostic[label]=stream.read(2048).decode('utf-8',errors='replace')
+except subprocess.TimeoutExpired:
+    diagnostic={'timeout':True}
+except (OSError,subprocess.SubprocessError) as exc:
+    diagnostic={'launch_error':type(exc).__name__}
+with open(spec['diagnostic'],'x',encoding='utf-8') as f:
+    json.dump(diagnostic,f)
+sys.exit(0 if diagnostic.get('exit_code') == 0 else 190)
+"""
+
+def safe_diagnostic(detail):
+    """Return bounded child diagnostics without environment or credential values."""
+    import re
+    result = {k: detail[k] for k in ("exit_code", "timeout", "launch_error") if k in detail}
+    for stream, limit in (("stderr", 400), ("stdout", 200)):
+        text = str(detail.get(stream, ""))[-2048:]
+        lines = [line for line in text.splitlines() if not re.search(
+            r"(?i)password|passwd|secret|token|credential|authorization|api.?key|connection.?string|bearer", line)]
+        result[stream] = "\n".join(lines)[-limit:]
+    return json.dumps(result, ensure_ascii=True)[:1800]
+
+
 def build(config, request):
     if config.get("disposable_guest") is not True or config["platform"] not in ("windows", "linux"):
         raise ValueError("Native builds require a disposable desktop guest")
@@ -102,23 +144,7 @@ def build(config, request):
             subprocess.run(["icacls", str(control), "/grant", account["name"] + ":(OI)(CI)RX"],
                            check=True, capture_output=True, timeout=30)
             worker = control / "run.py"
-            worker.write_text("""import json,os,pathlib,subprocess,sys
-spec=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
-env=spec['env']
-for key in ('USERPROFILE','APPDATA','LOCALAPPDATA','USERNAME','HOMEDRIVE','HOMEPATH','COMSPEC','WINDIR','PATHEXT','DOTNET_ROOT','DOTNET_ROOT_X64'):
-    if key in os.environ:
-        env.setdefault(key,os.environ[key])
-try:
-    if spec['output']:
-        with pathlib.Path(spec['output']).open('xb') as output:
-            result=subprocess.run(spec['argv'],cwd=spec['cwd'],env=env,stdout=output,stderr=subprocess.DEVNULL,timeout=spec['timeout'])
-    else:
-        result=subprocess.run(spec['argv'],cwd=spec['cwd'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=spec['timeout'])
-except (OSError, subprocess.SubprocessError):
-    sys.exit(190)
-# Distinguish a child failure from failure to start this worker.
-sys.exit(0 if result.returncode == 0 else 100 + min(89, abs(result.returncode)))
-""", encoding="utf-8")
+            worker.write_text(WINDOWS_BUILD_WORKER, encoding="utf-8")
         else:
             import pwd
             user = pwd.getpwnam(account["name"])
@@ -131,14 +157,15 @@ sys.exit(0 if result.returncode == 0 else 100 + min(89, abs(result.returncode)))
         if os.name == "nt":
             env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
 
-        def run_as(argv, timeout, capture=False, destination=None, capture_limit=65536):
+        def run_as(argv, timeout, capture=False, destination=None, capture_limit=65536, stage="command"):
             if not isinstance(argv, list) or not argv or any(not isinstance(v, str) or not v for v in argv):
                 raise ValueError("Invalid approved guest command")
             if os.name == "nt":
                 from .guest_test import read_windows_restricted_bytes
                 request_file = control / "command.json"
                 output = work / (".sqa-output-" + uuid.uuid4().hex)
-                request_file.write_text(json.dumps({"argv": argv, "cwd": str(work), "env": env,
+                diagnostic = work / (".sqa-diagnostic-" + uuid.uuid4().hex)
+                request_file.write_text(json.dumps({"diagnostic": str(diagnostic), "argv": argv, "cwd": str(work), "env": env,
                     "output": str(output) if capture or destination is not None else None, "timeout": timeout}), encoding="utf-8")
                 spec = control / "launch.json"
                 spec.write_text(json.dumps({"exe": config["build_python"],
@@ -178,7 +205,11 @@ sys.exit(0 if result.returncode == 0 else 100 + min(89, abs(result.returncode)))
                 result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                                         env=launch_env, capture_output=True, timeout=timeout + 20)
                 if result.returncode:
-                    raise RuntimeError(f"Restricted guest command failed (exit {result.returncode})")
+                    try:
+                        detail = json.loads(read_windows_restricted_bytes(account, diagnostic, 8192))
+                        raise RuntimeError("Restricted guest " + stage + " failed (" + c.digest(argv)[:16] + "): " + safe_diagnostic(detail))
+                    except (OSError, ValueError, KeyError):
+                        raise RuntimeError(f"Restricted guest {stage} worker failed (exit {result.returncode})") from None
                 if destination is not None:
                     return read_windows_restricted_bytes(account, output, MAX_ARTIFACT, destination)
                 return read_windows_restricted_bytes(account, output, capture_limit) if capture else b""
@@ -188,7 +219,8 @@ sys.exit(0 if result.returncode == 0 else 100 + min(89, abs(result.returncode)))
                                     subprocess.PIPE if capture else subprocess.DEVNULL,
                                     stderr=subprocess.PIPE, timeout=timeout)
             if result.returncode:
-                raise RuntimeError("Restricted guest command failed: " + result.stderr.decode(errors="replace")[-2000:])
+                raise RuntimeError("Restricted guest " + stage + " failed (" + c.digest(argv)[:16] + "): " + safe_diagnostic(
+                    {"exit_code": result.returncode, "stderr": result.stderr[-2048:].decode(errors="replace")}))
             return result.stdout if capture else b""
 
         # Verify the restricted identity cannot read the agent sentinel or reach a fenced endpoint.
@@ -214,11 +246,11 @@ else:
     sys.exit(3)
 """
         python = config["build_python"]
-        run_as([python, "-I", "-c", probe, sentinel, probe_host, str(probe_port)], 15)
-        version = run_as(recipe["toolchain_command"], 30, True).decode("utf-8", errors="replace").strip()
+        run_as([python, "-I", "-c", probe, sentinel, probe_host, str(probe_port)], 15, stage="isolation probe")
+        version = run_as(recipe["toolchain_command"], 30, True, stage="toolchain probe").decode("utf-8", errors="replace").strip()
         if version != recipe["toolchain"]:
             raise ValueError("Guest toolchain differs")
-        run_as(recipe["command"], min(600, int(recipe.get("timeout", 300))))
+        run_as(recipe["command"], min(600, int(recipe.get("timeout", 300))), stage="build")
         # Read output as the restricted account, avoiding privileged reads of candidate paths.
         reader = """import pathlib,sys,shutil
 root=pathlib.Path.cwd().resolve()

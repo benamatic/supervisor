@@ -78,3 +78,26 @@ acceptance-only work even when that provider is available. A compatible compiled
 plan or prepared profile is reused on continuation. Incomplete preparations
 remain available for inspection and may be retried without repeating planning.
 Pinned read-only intake copies preserve the supplied document context for QA.
+## Desktop target scope
+
+Scoped adoption can select `--target-platform windows` or
+`--target-platform linux` with optional `--allowed-platforms windows linux`.
+The selected target is bound to the saved intake and approved plan. Conflicting
+native acceptance remains an explicit scope conflict for review. Provider
+selection is restricted to the selected target.
+
+## Reviewed pre-profile resource replacement
+
+An approved workspace without a profile can replace its native installation
+and deployment VM through `tools/onboard.py --rebind-native-resources`.
+Supply `--workspace`, `--binding-review`, `--commands-file` and
+`--native-qa-root`. The review pins the source, plan, prior command and
+installation identities, new command hash, installation and template.
+The separate build contract and project commands must remain unchanged.
+An explicitly reviewed replacement build VM additionally requires
+`build_vm_sha256` for the normalized VM object in the review. Its
+authenticated build role must authorize the same contract.
+The authenticated build-role check runs before the selection is committed.
+The old selection and failed attempts remain in the workspace.
+Continue with `--continue-onboarding --prepare-only` after the rebind.
+Prepared profiles use the existing reviewed profile binding workflow.

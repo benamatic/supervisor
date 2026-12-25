@@ -16,7 +16,6 @@ import agency
 import agent_settings
 import codex_access
 import governance
-from dashboard import DashboardServer
 from dashboard_data import HISTORY_LIMIT, SnapshotReader
 
 
@@ -70,6 +69,11 @@ class DashboardTests(unittest.TestCase):
                 self.write(cycle / "evidence/protected_commands.json", {"results": [{"exit_code": 0, "test_count": 1, "stdout": "C:/private/raw.log"}]})
                 self.write(cycle / "result.json", {"outcome": "accepted"})
                 (cycle / "routed_qa.prompt.txt").write_text("SECRET-TRANSCRIPT", encoding="utf-8")
+                self.state["decisions"][0]["validation"] = {
+                    key: {"sha256": hashlib.sha256((cycle / "evidence" / filename).read_bytes()).hexdigest()}
+                    for key, filename in (("independent_qa", "qa-decision.json"),
+                                          ("protected_commands", "protected_commands.json"))}
+        self.write(self.state_root / "state.json", self.state)
         plan = {"roadmap": "1. Initial feature T1 R1\n2. Unmapped future work"}
         self.plan = self.root / "plan.json"
         self.write(self.plan, plan)
@@ -147,102 +151,49 @@ class DashboardTests(unittest.TestCase):
             self.assertIsNone(view["metrics"][key], key)
         self.assertEqual(view["history"], [])
 
-    def test_http_only_exposes_sanitized_known_records(self):
-        self.config["objective"] = "Example token=ghp_12345678901234567890 C:\\private\\file.txt"
+    def test_projection_omits_private_evidence(self):
+        self.config["objective"] = "Example token=ghp_12345678901234567890 C:/private/file.txt"
         self.write(self.profile, self.config)
-        with DashboardServer(self.profile, 0) as server:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            def request(method, path, headers=None):
-                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
-                try:
-                    connection.request(method, path, headers=headers or {})
-                    response = connection.getresponse()
-                    return response.status, dict(response.getheaders()), response.read().decode()
-                finally:
-                    connection.close()
-            try:
-                status, headers, body = request("GET", "/api/snapshot")
-                self.assertEqual(status, 200)
-                self.assertEqual(headers["Cache-Control"], "no-store")
-                self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
-                for secret in ("ghp_12345678901234567890", "private", "transcript", "secret.log", "raw.log", "proof_path", "codex"):
-                    self.assertNotIn(secret, body)
-                self.assertEqual(request("GET", "/")[0], 200)
-                self.assertEqual(request("GET", "/dashboard.js")[0], 200)
-                self.assertEqual(request("GET", f"/api/evidence/{self.accepted}")[0], 200)
-                for path in ("/api/evidence/../state.json", "/state.json", "/api/evidence/unknown", "/api/snapshot?file=secret"):
-                    self.assertEqual(request("GET", path)[0], 404)
-                self.assertEqual(request("GET", "/api/snapshot", {"Host": "untrusted.example"})[0], 403)
-                self.assertEqual(request("GET", "/api/snapshot", {"Origin": "https://untrusted.example"})[0], 403)
-                self.assertEqual(request("POST", "/api/snapshot")[0], 405)
-                self.assertEqual(json.loads((self.state_root / "state.json").read_text()), self.state)
-            finally:
-                server.shutdown()
-                thread.join(timeout=3)
+        view = SnapshotReader(self.profile).snapshot()
+        encoded = json.dumps(view)
+        for secret in ("ghp_12345678901234567890", "SECRET-TRANSCRIPT", "secret.log", "raw.log", "proof_path"):
+            self.assertNotIn(secret, encoded)
 
-    def test_agent_settings_save_and_live_role_resolution(self):
-        original_profile = self.profile.read_bytes()
-        original_state = (self.state_root / "state.json").read_bytes()
-        cfg = {"_config_path": str(self.profile), "codex": ["codex"], "mode": "project",
-               "protected_codex_permissions": True}
-        with DashboardServer(self.profile, 0) as server:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
+    def test_engine_settings_revision_and_legacy_migration(self):
+        import engine_settings
+        import engines
+        legacy = {"default": {"model": "gpt-6-luna", "reasoning_effort": "low"},
+                  "areas": {"qa": {"model": "gpt-6-sol", "reasoning_effort": "high"}}}
+        agent_settings.save(self.profile, legacy)
+        settings = engine_settings.read_settings(self.root)
+        self.assertEqual(settings["areas"]["qa"]["engine"], "codex")
+        revision = governance.digest(settings)
+        settings["default"] = {"engine": "claude", "provider": "anthropic", "model": "test", "reasoning_effort": None}
+        engine_settings.update_settings(self.root, settings, revision)
+        with self.assertRaises(engine_settings.RevisionConflict):
+            engine_settings.update_settings(self.root, settings, revision)
+        self.assertEqual(engine_settings.resolve(self.root, "routed_qa")["model"], "gpt-6-sol")
+        self.assertEqual(engine_settings.resolve(self.root, "onboarding")["engine"], "claude")
 
-            def request(method, body=None, headers=None):
-                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
-                try:
-                    connection.request(method, "/api/agent-settings",
-                                       body=json.dumps(body) if body is not None else None,
-                                       headers=headers or {"Content-Type": "application/json"})
-                    response = connection.getresponse()
-                    return response.status, json.loads(response.read())
-                finally:
-                    connection.close()
-
-            try:
-                status, initial = request("GET")
-                self.assertEqual(status, 200)
-                self.assertEqual(initial["settings"], {"default": agent_settings.DEFAULT, "areas": {}})
-                self.assertEqual(agent_settings.select(cfg, "integration"), agent_settings.DEFAULT)
-                argv = codex_access.command(cfg, self.root / "source")
-                self.assertEqual(argv[argv.index("--model") + 1], "gpt-6-luna")
-                self.assertIn('model_reasoning_effort="medium"', argv)
-                overrides = {
-                    "default": {"model": "gpt-6-luna", "reasoning_effort": "low"},
-                    "areas": {"integration": {"model": "gpt-6-sol", "reasoning_effort": "high"},
-                              "qa": {"model": "gpt-6.3-astra", "reasoning_effort": "medium"}}}
-                payload = {"settings": overrides, "revision": initial["revision"]}
-                self.assertEqual(request("PUT", payload, {"Origin": "https://untrusted.example",
-                                                        "Content-Type": "application/json"})[0], 403)
-                self.assertEqual(request("PUT", payload, {"Content-Type": "text/plain"})[0], 415)
-                invalid = {"default": {"model": "--dangerously-skip", "reasoning_effort": "high"}, "areas": {}}
-                self.assertEqual(request("PUT", dict(payload, settings=invalid))[0], 400)
-                invalid = dict(overrides, areas={"unrecognized": agent_settings.DEFAULT})
-                self.assertEqual(request("PUT", dict(payload, settings=invalid))[0], 400)
-                self.assertFalse(agent_settings.path_for(self.profile).exists())
-                status, updated = request("PUT", payload)
-                self.assertEqual(status, 200)
-                self.assertEqual(updated["settings"], overrides)
-                self.assertEqual(request("GET")[1], updated)
-                self.assertEqual(request("PUT", payload)[0], 409)
-                self.assertEqual(agent_settings.select(cfg, "routed_qa"), overrides["areas"]["qa"])
-                self.assertEqual(agent_settings.select(cfg, "research"), overrides["default"])
-                argv = codex_access.command(cfg, self.root / "source", preset=agent_settings.select(cfg, "integration"))
-                self.assertEqual(argv[argv.index("--model") + 1], "gpt-6-sol")
-                self.assertIn('model_reasoning_effort="high"', argv)
-                self.assertIn('approval_policy="never"', argv)
-                self.assertIn("--ignore-user-config", argv)
-                self.assertIn("permissions.supervisor-role.network.enabled=false", argv)
-                self.assertEqual(request("PUT", {"settings": initial["settings"],
-                                                 "revision": updated["revision"]})[0], 200)
-                self.assertEqual(agent_settings.select(cfg, "integration"), agent_settings.DEFAULT)
-                self.assertEqual(self.profile.read_bytes(), original_profile)
-                self.assertEqual((self.state_root / "state.json").read_bytes(), original_state)
-            finally:
-                server.shutdown()
-                thread.join(timeout=3)
+    def test_retry_cohort_keeps_unknown_usage_and_bound_qa(self):
+        aid = "cycle-000000-retry"
+        accepted_contract = json.loads((self.state_root / "runs" / self.accepted / "task-contract.json").read_text())
+        task = dict(self.tasks[0], task_revision=accepted_contract["acceptance_sha256"])
+        bound = governance.contract(task, self.base, "run", aid)
+        governance.transition(self.state_root, bound, None, "assigned", "retry fixture")
+        governance.transition(self.state_root, bound, "assigned", "executing", "integration")
+        governance.append(self.state_root, {"id": "retry-native", "event": "phase_finished",
+            "attempt_id": aid, "phase": "integration", "engine": "claude",
+            "provider": "anthropic", "model": "test", "usage": None})
+        governance.transition(self.state_root, bound, "executing", "failed", "behavioral failure")
+        self.write(self.state_root / "runs" / aid / "task-contract.json", bound)
+        view = SnapshotReader(self.profile).snapshot()
+        self.assertEqual(view["requirements"][0]["status"], "delivered")
+        self.assertEqual(view["evidence"][self.accepted]["qa"], "pass")
+        self.assertGreater(view["metrics"]["retry_rate"], 0)
+        cohort = next(c for c in view["engine_metrics"] if c["engine"] == "claude")
+        self.assertEqual(cohort["unknown_usage"], 1)
+        self.assertEqual(cohort["unknown_cost"], 1)
 
     def test_resource_totals_and_incremental_projection(self):
         cycle = self.state_root / "runs" / self.accepted

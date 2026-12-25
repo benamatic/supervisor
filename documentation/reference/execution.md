@@ -139,3 +139,58 @@ Final review may publish a supervisor-owned verification index under
 `verification-index`. Its provenance binds the candidate, gate, receipt and
 decision. The index and rendered input hashes are checked on reuse after
 normal proof validation. Release checks remain read-only.
+
+## Restricted workspace and resource readiness
+
+On Windows the independent runner uses an AppContainer and a non-breakaway
+job. An optional dedicated scratch root receives unique per-call children.
+The ownership journal lives under the cycle's `evidence/scratch-ownership`,
+and boundary records under `evidence/worker-boundaries`. Only the dedicated
+parent receives a non-inheriting directory grant. Runtime and inventoried
+read roots receive temporary read/execute grants. Reconciliation checks the
+recorded identity and process state before revoking grants. Unknown ownership
+remains protected. Retention accounts for owned external children and keeps
+artifact transfers required by evidence.
+
+The worker sets temporary paths within scratch. A Windows Python startup hook
+preserves inherited scratch ACLs for mode-0700 directory creation inside that
+workspace. Other paths retain normal behavior, including paths on another
+drive. Python isolated mode ignores the startup hook. Subprocesses that use
+normal Python startup inherit it. This compatibility behavior targets Windows
+Python versions that apply private ACLs to mode-0700 directories.
+
+Configured execution resources are checked before dispatch. The trusted
+probe launches pinned Python and selected literal tool probes inside the
+actual boundary. Its log is linked from the packet's independent-runner
+status. Model shell access remains unverified and may differ. Missing or
+changed resources produce resource blockers while the coordinator continues
+eligible work. A passing probe establishes infrastructure readiness only.
+Candidate assertions and approval gates remain required.
+
+### Deferred local pytest evidence
+
+Independent QA can request a bounded pinned-Python pytest invocation with explicit
+inventoried file or node selections. The restricted project worker retains a
+bounded JUnit report with test case identities, outcomes, log hash, command and
+plan identity. Aggregate project pytest checks retain the same reporting format.
+Skipped and missing selections cannot establish a passing local assertion.
+The coordinator reviews measurements against the complete approved criterion;
+the selected assertion alone does not promote a blocked criterion. Empty native
+verification groups contribute zero native observations.
+
+The first reviewer receives the outstanding requirement IDs and mapped proof.
+Correction records distinguish invalid requests from omitted requests and keep
+already valid selections. A distinct sufficiency review cites the local plan
+and worker receipt after measurement. QA-only rejection retains an engineering
+stage and a passing check checkpoint when compatible. Recovery validates the
+candidate and gate and links reused summaries to their original receipts.
+
+Each QA checkpoint binds task, baseline, candidate, gate and configuration.
+The rejection history records checkpoint and selection/measurement hashes.
+A compatible retry retains validated request selections, asks only for missing
+or unavailable selections, and reuses exact passing observation rows with
+their original worker receipt. A changed or corrupt receipt requires renewed
+measurement. Check reuse is currently limited to full ordinary check groups
+without change-QA impact/replay or declared inter-check artifact transfers.
+The receipt ancestry is validated during final coverage and release checks.
+Operator-reviewed reopening uses the existing ownership and task history.

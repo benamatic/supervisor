@@ -14,13 +14,12 @@ def policy_role(a, cfg, root, directory, role, packet, should_stop):
     prompt.write_text(template.replace("{packet}", json.dumps(packet, ensure_ascii=False)), encoding="utf-8")
     output = directory / (role + ".result.json")
     events = directory / (role + ".events.jsonl")
-    preset = a.agent_settings.select(cfg, role)
-    argv = a.codex_access.command(cfg, work, preset=preset) + ["--skip-git-repo-check",
-                           "-C", str(work), "--output-schema", str(schema),
-                           "--output-last-message", str(output), "-"]
+    preset = a.engine_settings.resolve(a.engines.settings_root(cfg), role)
+    argv = a.engines.build_command(cfg, role, work, schema, output)
     a.write_json(directory / (role + ".invocation.json"), {"prompt_sha256": a.sha_file(prompt),
                "schema_sha256": a.sha_file(schema), "fresh": True, "sandbox": "read-only",
-               "requested_model": preset["model"], "reasoning_effort": preset["reasoning_effort"]})
+               "selection": preset, "requested_model": preset["model"],
+               "reasoning_effort": preset["reasoning_effort"]})
     try:
         code = a.run_owned(argv, cwd=work, stdin_path=prompt, stdout_path=events,
                          stderr_path=directory / (role + ".stderr.log"),

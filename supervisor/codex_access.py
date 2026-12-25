@@ -11,6 +11,12 @@ import agent_settings
 
 def failure_kind(stderr):
     text = (stderr or "").lower()
+    if "database" in text and any(s in text for s in ("session table", "migration", "corrupt")):
+        return "local-database"
+    if any(s in text for s in ("unknown option", "unrecognized option", "unexpected argument")):
+        return "unsupported-cli"
+    if "executable unavailable" in text or "not recognized as" in text:
+        return "missing-cli"
     if any(word in text for word in ("rate limit", "429", "too many requests", "usage limit")):
         return "rate-limited"
     if any(word in text for word in ("unauthorized", "expired_secret_key", "not logged in", "authentication", "401")):
@@ -42,7 +48,7 @@ class PlanningInvocationError(RuntimeError):
     def __init__(self, returncode, stderr):
         self.kind = failure_kind(stderr)
         self.returncode = returncode
-        super().__init__(f"Codex planning {self.kind} (exit {returncode})")
+        super().__init__(f"Native planning {self.kind} (exit {returncode})")
 
 
 def planning_request(config, workspace, output, prompt, *, schema_args=(), timeout=300, should_stop=lambda: False):
@@ -131,6 +137,18 @@ def project_check_evidence(summary, cycle_dir):
     if summary.parent != evidence or summary.name not in {"validation_commands.json", "test_commands.json", "protected_commands.json"}:
         raise ValueError("Invalid project QA summary")
     document = json.loads(summary.read_text(encoding="utf-8"))
+    if "reused_from" in document:
+        ref = document["reused_from"]
+        prior = Path(ref["path"]).resolve(strict=True)
+        prior_cycle = prior.parent.parent
+        if (prior_cycle.parent != evidence.parent.parent or prior_cycle.name >= evidence.parent.name
+                or prior.name != summary.name or hashlib.sha256(prior.read_bytes()).hexdigest() != ref["sha256"]):
+            raise ValueError("Invalid retained check origin")
+        old = json.loads(prior.read_text(encoding="utf-8"))
+        if {k: v for k, v in old.items() if k != "reused_from"} != {
+                k: v for k, v in document.items() if k != "reused_from"}:
+            raise ValueError("Retained check summary differs")
+        return [prior, *project_check_evidence(prior, prior_cycle)]
     files = []
     for position, result in enumerate(document["results"]):
         # Sparse reproductions retain the original command index in the worker name.
@@ -180,6 +198,21 @@ def project_check_evidence(summary, cycle_dir):
                     or record.get("candidate", {}).get("source_id") != document.get("source_id")
                     or record.get("candidate", {}).get("tree_id") != document.get("tree_id")):
                 raise ValueError("Project QA worker identity changed")
+            if record.get("pytest_report"):
+                from local_observation import pytest_report
+                report = Path(record["pytest_report"]).resolve(strict=True)
+                if (report != evidence / (stem + ".pytest.xml")
+                        or hashlib.sha256(report.read_bytes()).hexdigest() != record["pytest_report_sha256"]
+                        or pytest_report(report) != record["pytest_cases"]):
+                    raise ValueError("Project pytest report changed")
+                files.append(report)
+            for i, item in enumerate(record.get("generated_outputs", [])):
+                artifact = Path(item["artifact"]).resolve(strict=True)
+                if (artifact != evidence / (stem + ".generated-" + str(i))
+                        or artifact.stat().st_size != item["size"]
+                        or hashlib.sha256(artifact.read_bytes()).hexdigest() != item["sha256"]):
+                    raise ValueError("Generated output evidence changed")
+                files.append(artifact)
         for i, call in enumerate(result.get("candidate_calls", [])):
             path = candidate_call_log(call, evidence / (stem + "-call-" + str(i) + ".worker.log"))
             if path is not None:
@@ -213,9 +246,12 @@ def previous_qa_evidence(path, run_root):
 def command(config, stage, *, writable=False, references=None, cycle_dir=None, preset=None):
     if config.get("mode") == "project" and config.get("protected_codex_permissions") is not True:
         raise ValueError("Project mode requires protected Codex permissions")
-    selected = agent_settings.validate_preset(preset) if preset is not None else agent_settings.select(config)
-    model_args = ["--model", selected["model"], "-c",
-                  "model_reasoning_effort=" + json.dumps(selected["reasoning_effort"])]
+    selected = agent_settings.validate_preset(
+        dict(preset, reasoning_effort=preset.get("reasoning_effort") or "medium")) if preset is not None else agent_settings.select(config)
+    effort = preset.get("reasoning_effort") if preset is not None else selected["reasoning_effort"]
+    model_args = ["--model", selected["model"]]
+    if effort is not None:
+        model_args += ["-c", "model_reasoning_effort=" + json.dumps(effort)]
     if not config.get("protected_codex_permissions"):
         return config["codex"] + ["exec", "--json", "--sandbox",
             "workspace-write" if writable else "read-only"] + model_args
@@ -280,7 +316,14 @@ def command(config, stage, *, writable=False, references=None, cycle_dir=None, p
                 run_evidence = "evidence" in parts and not parts & {"policy", "worker-boundaries"}
             cycle_artifact = review_artifact(path, cycle_dir, run_root)
             native_artifact = bool(run_root and verified_native_file(path, run_root.parent))
-            if ((path.suffix.lower() in {".md", ".json", ".txt", ".log"} or cycle_artifact)
+            pytest_artifact = False
+            if run_evidence and path.name.endswith(".pytest.xml"):
+                record = path.with_name(path.name.removesuffix(".pytest.xml") + ".worker.json")
+                if record.is_file():
+                    data = json.loads(record.read_text(encoding="utf-8"))
+                    pytest_artifact = (data.get("pytest_report") == str(path)
+                                       and data.get("pytest_report_sha256") == hashlib.sha256(path.read_bytes()).hexdigest())
+            if ((path.suffix.lower() in {".md", ".json", ".txt", ".log"} or cycle_artifact or pytest_artifact)
                     and (path in exact or run_evidence or cycle_artifact or native_artifact
                          or any(path.is_relative_to(base) for base in bases))
                     and not any(part.lower() in {".git", ".codex", "keys", "credentials", "evaluation"}

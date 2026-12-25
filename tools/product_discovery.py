@@ -25,11 +25,29 @@ def discover(evidence):
     names = set(evidence.get("files", []))
     excerpts = evidence.get("excerpts", {})
     found = []
+    excluded = []
+    prerequisites = []
+    # CI often builds unrelated release utilities, documentation and web assets.
+    # A root build system is stronger evidence of the product's entry point.
+    root_system = ("cmake" if "CMakeLists.txt" in names else
+                   "autotools" if {"configure.ac", "Makefile.am"} <= names else None)
+    if root_system == "cmake":
+        prerequisites.append({"source": "CMakeLists.txt", "kind": "cmake", "cwd": ".",
+            "target": evidence.get("desktop_target") or evidence.get("target_platform"),
+            "reason": "Configure the root CMake build with its platform toolchain and dependencies before running CTest"})
+    elif root_system == "autotools":
+        prerequisites.append({"source": "configure.ac", "kind": "autotools", "cwd": ".",
+            "target": evidence.get("desktop_target") or evidence.get("target_platform"),
+            "reason": "Configure the root Autotools build with its dependencies before running make check"})
     def add(argv, ref, cwd=".", kind="test", platform=None):
         if not argv or cwd.startswith(("/", "\\")) or ".." in P(cwd).parts:
             return
-        row = dict(argv=argv, cwd=cwd, kind=kind, ref=ref, platform=platform)
-        if not any((x["argv"], x["cwd"]) == (argv, cwd) for x in found):
+        row = dict(argv=argv, cwd=cwd, kind=kind, ref=ref, platform=platform,
+                   source_id=evidence.get("source_id"),
+                   target=evidence.get("target_platform") or evidence.get("desktop_target"))
+        def canonical(args):
+            return [args[0], *args[2:]] if len(args) > 2 and args[0] in ("npm", "pnpm", "yarn") and args[1] == "run" else args
+        if not any((canonical(x["argv"]), x["cwd"]) == (canonical(argv), cwd) for x in found):
             found.append(row)
 
     def consider(command, name, lines, i):
@@ -52,14 +70,48 @@ def discover(evidence):
                 break
             if re.match(r"^\s*-\s", following):
                 break
+        if cwd == ".":
+            # Locate the enclosing job's run defaults without leaking
+            # working directories from preceding jobs.
+            for j in range(i - 1, -1, -1):
+                line = lines[j]
+                if re.match(r"^  [\w-]+:\s*(?:#.*)?$", line):
+                    break
+                if re.match(r"^\s+defaults:\s*(?:#.*)?$", line):
+                    break
+                if re.match(r"^\s+steps:\s*(?:#.*)?$", line):
+                    continue
+                m = re.match(r"^\s+working-directory:\s*([^#]+)", line)
+                if m:
+                    # Only defaults before the steps list apply here.
+                    if any(re.match(r"^\s+steps:\s*$", x) for x in lines[j:i]):
+                        cwd = m.group(1).strip().strip("'\x22")
+                        break
         tool = P(argv[0].replace("\\", "/")).name.lower()
         args = " ".join(argv[1:]).lower()
+        # A hybrid product can have independently configured components. A CI
+        # command is evidence for one only when its working directory has the
+        # corresponding manifest. A CI helper alone is insufficient.
+        prefix = "" if cwd == "." else cwd.rstrip("/") + "/"
+        manifests_for_tool = {
+            "go": ("go.mod",), "cargo": ("Cargo.toml",),
+            "npm": ("package.json",), "pnpm": ("package.json",), "yarn": ("package.json",),
+            "python": ("pyproject.toml", "pytest.ini", "setup.py", "tox.ini"),
+            "python3": ("pyproject.toml", "pytest.ini", "setup.py", "tox.ini"),
+            "pytest": ("pyproject.toml", "pytest.ini", "setup.py", "tox.ini"),
+        }
+        hybrid = any(prefix + manifest in names for manifest in manifests_for_tool.get(tool, ()))
+        if root_system and not hybrid and tool not in ({"cmake", "ctest", "msbuild"} if root_system == "cmake"
+                                                       else {"make", "cmake", "ctest"}):
+            excluded.append({"argv": argv, "source": name, "cwd": cwd,
+                             "reason": "CI command is outside the root product build system"})
+            return
         if tool.startswith("gradlew"):
             kind = ("test" if re.search(r"(?:^|[:\s])(?:test\w*|\w*unittest\w*|connected\w*test\w*)(?:\s|$)", args)
                     else "build" if re.search(r"assemble|bundle|build", args) else "other")
         else:
             kind = ("test" if tool == "go" or re.search(r"(?:^|\s)test(?:[:\w.-]*)(?:\s|$)", args)
-                    or tool in ("ctest", "pytest", "phpunit") else
+                    or tool in ("ctest", "pytest", "phpunit") or "--target check" in args else
                     "build" if re.search(r"\b(build|msbuild|assemble)\b", command, re.I) else "test")
         if kind != "other":
             add(argv, name, cwd, kind)
@@ -100,11 +152,19 @@ def discover(evidence):
             add(["dotnet", "test", P(name).name], name, str(P(name).parent))
         elif any(n.endswith(".vcxproj") for n in names):
             add(["msbuild", P(name).name], name, str(P(name).parent), "build")
-    for name in root_first([n for n in manifests("go.mod") if P(n).name == "go.mod"]):
+    for name in ([] if root_system else root_first([n for n in manifests("go.mod") if P(n).name == "go.mod"])):
         add(["go", "test", "./..."], name, str(P(name).parent))
-    for name in root_first([n for n in manifests("Cargo.toml") if P(n).name == "Cargo.toml"]):
+    for name in ([] if root_system else root_first([n for n in manifests("Cargo.toml") if P(n).name == "Cargo.toml"])):
         add(["cargo", "test"], name, str(P(name).parent))
-    for name in root_first([n for n in manifests("package.json") if P(n).name == "package.json"]):
+    package_names = [n for n in manifests("package.json") if P(n).name == "package.json"]
+    if root_system:
+        workflow_text = "\n".join(excerpts.get(n, "") for n in names if n.startswith(".github/workflows/"))
+        package_names = [n for n in package_names if str(P(n).parent) != "." and
+                         re.search(r"working-directory:\s*['\x22]?" + re.escape(str(P(n).parent)) +
+                                   r"['\x22]?(?:\s|$)", workflow_text)]
+    else:
+        package_names = root_first(package_names)
+    for name in package_names:
         try:
             scripts = json.loads(excerpts.get(name, "{}")).get("scripts", {})
         except (ValueError, AttributeError):
@@ -118,7 +178,7 @@ def discover(evidence):
     root_tests = sorted(n for n in names if P(n).name.startswith("test_") and n.endswith(".py")
                         and ("/" not in n or P(n).parts[0] in ("test", "tests")))
     unconfigured_js_tests = any(re.search(r"\.(?:test|spec)\.[cm]?[jt]sx?$", n) for n in names)
-    python_root = python_manifest or (bool(root_tests) and not unconfigured_js_tests)
+    python_root = not root_system and (python_manifest or (bool(root_tests) and not unconfigured_js_tests))
     other_product = any(n in names for n in ("go.mod", "Cargo.toml", "gradlew", "gradlew.bat")) or any(
         "/" not in n and n.endswith((".sln", ".slnx", ".vcxproj")) for n in names)
     if python_root and not other_product:
@@ -140,7 +200,7 @@ def discover(evidence):
                 add(argv, matches[0])
     # Nested Python products have their own working directory. Avoid treating
     # test files belonging to another nested manifest as tests for this one.
-    python_manifests = [n for n in names if P(n).name in ("pyproject.toml", "pytest.ini", "setup.py")]
+    python_manifests = [] if root_system else [n for n in names if P(n).name in ("pyproject.toml", "pytest.ini", "setup.py")]
     for manifest in sorted(python_manifests):
         parent = P(manifest).parent
         if str(parent) == "." or any(P(n).parent == parent and n < manifest for n in python_manifests):
@@ -165,4 +225,4 @@ def discover(evidence):
                     argv.extend(["-t", "."])
                 add(argv, manifest, str(parent))
     tests = [r for r in found if r["kind"] == "test"]
-    return {"entries": found, "tests": tests}
+    return {"entries": found, "tests": tests, "prerequisites": prerequisites, "excluded": excluded}

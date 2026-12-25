@@ -2,6 +2,8 @@
 
 Supervisor is a Codex-powered software engineering agency governed by Python. Start with Getting started for setup and the project workflows guide for planning, execution, and release checks.
 
+Start with the [public documentation](public/index.md), [capability status](public/capabilities.md) and [release notes](../RELEASE-NOTES.md).
+
 ## Start here
 
 | Reader | Reading path |

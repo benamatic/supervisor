@@ -67,7 +67,7 @@ def windows_git_modes(root, files):
     if os.name != "nt" or not (root / ".git").exists():
         return {}
     raw = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root),
-                                   "ls-files", "-z", "--stage"], timeout=60, env=git_environment())
+                                   "ls-files", "-z", "--stage", "--recurse-submodules"], timeout=60, env=git_environment())
     modes = {}
     for row in raw.decode("utf-8", "surrogateescape").split("\0"):
         if not row:
@@ -76,9 +76,11 @@ def windows_git_modes(root, files):
         mode, _, stage = metadata.split()
         if stage != "0":
             raise ValueError("Resolve Git index conflicts before supervision")
-        if mode not in ("100644", "100755"):
+        if mode not in ("100644", "100755", "120000"):
             raise ValueError("Unsupported Git topology: " + name)
-        if mode == "100755" and files.get(name) is not None:
+        # Windows may check out a Git symlink as a regular file containing its
+        # target. Preserve that index mode alongside the materialized content.
+        if mode in ("100755", "120000") and files.get(name) is not None:
             modes[name] = mode
     return modes
 

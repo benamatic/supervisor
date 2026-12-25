@@ -228,3 +228,7 @@ authorized product root. `--commands-file` remains available for explicit
 command selection; ordinary supported projects may use discovered commands.
 `SUPERVISOR_TOOLCHAIN_ROOTS` supplies a path-separated list of authorized local
 toolchain installations for discovery and manifest pinning.
+
+## Reviewed QA recovery
+
+Use `python supervisor/agency.py --config PROFILE qa-recover --task ID --acknowledge` at a reconciled boundary. Inspect the saved rejection, candidate, worker evidence and task identity first. Historical omitted-local-observation failures are eligible; generic infrastructure, scope and behavioral blocks keep their existing recovery paths. The original block and rejection remain in history.

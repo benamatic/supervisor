@@ -1,29 +1,41 @@
 # Supervisor
 
-An AI software engineering agency powered by Codex. Supervisor turns a requested roadmap into scoped work, coordinates engineering and independent QA, and preserves approved goals through Python governance.
+Supervisor helps your AI coding assistant finish software projects. It organizes the work, coordinates coding agents, and independently checks whether the software works.
 
-## Start with an existing project
+## Get started
 
-With Git, Python and Codex installed, run from the product root.
+On a Windows computer, install Git and Python 3.12 or later, and authenticate your chosen native coding CLI. Open a terminal in the folder containing your software project and run these two commands.
 
 ```powershell
 git clone https://github.com/benamatic/supervisor.git supervisor
-python -B supervisor/tools/onboard.py
+python -B supervisor/tools/supervisor.py serve
 ```
 
-Open the product root in Codex and ask the session agent to complete the full roadmap using Supervisor. The agent should supply the project context and delegate local execution when authorized. Project execution requires a supported Windows environment and a pinned runtime.
+This is the local v0.3.0 release candidate. Review the [capability status](documentation/public/capabilities.md) before configuring execution.
 
-## Documentation
+Leave Supervisor running and open the **Operator dashboard** link printed in the terminal. The link is single use and expires after ten minutes. Run `python -B supervisor/tools/supervisor.py operator-link` from the same project folder to obtain another link. Keep the link private. Open your project in your coding assistant and give it a request like this.
 
-- [Documentation index](documentation/README.md)
-- [Product goals](documentation/product-goals.md)
-- [Prioritized roadmap](documentation/roadmap.md)
-- [Implementation status](documentation/implementation-status.md)
-- [Repository file reference](documentation/reference/files.md)
-- [Getting started](documentation/getting-started.md)
+> Use Supervisor running for this project. Finish the remaining work on my roadmap and independently verify that the application works. Ask me if you need a decision or permission.
 
-The implementation status distinguishes inspected capabilities from demonstrated results. Native QA requires separately provisioned, authorized infrastructure.
+Supervisor will guide your AI through project setup, report any missing runtime or VM requirements, and show progress. You can review the plan or delegate the work, pause it, and resume later.
 
-## License
+## Supported platforms
 
-[MIT](LICENSE) · [Notices](NOTICE.md)
+| What you want to build | Support |
+| --- | --- |
+| Windows applications | Supported, with a configured Windows VM |
+| Linux applications | Supported, with a configured Linux VM |
+| Android and iOS applications | Experimental and incomplete |
+
+The supported coordinator host is Windows. Codex is the verified execution engine. Settings also expose experimental, unverified Claude Code, OpenCode and GitHub Copilot CLI routes. Provider availability depends on the selected engine, native authentication and model. Execution also requires a pinned Windows Python runtime and the relevant configured VM and toolchains. The Infrastructure view exposes owned VM and image controls when a native installation is configured.
+
+The dashboard and control API share the Python service. Onboarding, Supervisor, Engineering Teams, Independent QA, Infrastructure and KPIs show project records. Use Settings to choose a default engine and model, configure named native connections or override individual roles. Review onboarding and approval requests before starting work. Live provider and VM readiness must be verified for your installation. The local follow-up remains under release review.
+
+## Learn more
+
+- [Quickstart and setup](documentation/public/quickstart.md)
+- [Project workflows](documentation/public/adopt.md)
+- [Windows and Linux VM setup](documentation/native-qa.md)
+- [All documentation](documentation/public/index.md)
+
+Released under the [MIT License](LICENSE).

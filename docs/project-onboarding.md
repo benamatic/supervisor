@@ -105,7 +105,7 @@ isolated working copy is requested.
 
 If a compatible profile already exists, use `status` and `inspect` with that
 profile. Verify its checkpoint and requirements against the current request.
-Resume existing work or use the reviewed plan migration workflow
+Resume existing work or use the [reviewed plan migration workflow](../documentation/architecture.md#onboarding-review)
 for an intentional roadmap change. When switching releases, first check profile
 compatibility and supported migrations. Keep the old state available for recovery.
 For a fresh profile, use the full adoption flow below. Reusing a benchmark's
@@ -233,7 +233,7 @@ and the appropriate permissions before dispatch. Pin a Git reference with
 `codex_read_roots` as well. A reference listed in a packet is not itself a
 filesystem permission. Use `--codex-read-root` with direct preparation or edit
 the operator-owned prepared profile before launch. Check the actual accessible
-reference files and pinned command dependencies. See architecture.
+reference files and pinned command dependencies. See [architecture](../documentation/architecture.md).
 
 ## 5. Execute and monitor the full project
 
@@ -312,3 +312,13 @@ restrict engineering to particular relative files or directories. A compatible
 approved preparation is reusable. Live desktop acceptance becomes a separate
 verification assignment after local engineering, so unavailable infrastructure
 does not block that initial local sprint.
+
+## Optional restricted execution resources
+
+An operator can provide `project_qa` in the commands file for a dedicated
+Windows QA scratch directory, individually hashed host executables and
+inventoried offline read roots. See the [configuration reference](../documentation/reference/contracts.md#restricted-execution-resources)
+for fields and an example. Preparation checks the declarations. The
+independent runner measures availability through AppContainer before work
+is dispatched. A stopped profile can use the reviewed execution-resource
+binding tool and resume without repeating adoption.

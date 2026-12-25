@@ -32,16 +32,40 @@ def compatible(saved, current):
 def record(a, root, cycle, base, target, task, gate, cfg):
     result = cycle / (task.get("queue", "integration") + ".result.json")
     if not result.is_file():
-        return
+        reuse = cycle / "staged-reuse.json"
+        if not reuse.is_file():
+            return
+        original = a.load_json(reuse)
+        result_sha = original["result_sha256"]
+    else:
+        result_sha = a.sha_file(result)
     gov.atomic(cycle / "staged-candidate.json", {
         "version": 2, "task_signature": a.task_signature(task), "gate": gate,
         "engineering_binding": engineering_binding(cfg),
-        "baseline": base, "target": target, "result_sha256": a.sha_file(result)})
+        "baseline": base, "target": target, "result_sha256": result_sha})
+
+
+QA_RECOVERY_PREFIXES = ("Independent QA omitted required local observations",
+                        "Independent QA observation selection:", "Independent local observation",
+                        "Independent QA evidence insufficient:", "Independent QA sufficiency review differs",
+                        "Missing mapped native evidence:", "QA review interrupted",
+                        "Independent QA review protocol unavailable:", "Independent QA reviewer unavailable:")
+
+
+def qa_recoverable(reason):
+    return reason.startswith(QA_RECOVERY_PREFIXES)
 
 
 def find(a, cfg, root, state, base, task, gate):
     for rejection in reversed(state.get("rejections", [])):
-        if rejection.get("task_id") != task["id"] or rejection.get("classification") != "staged":
+        if rejection.get("task_id") != task["id"]:
+            continue
+        if rejection.get("classification") == "behavioral":
+            break
+        if (
+                rejection.get("classification") != "staged" and not
+                (rejection.get("classification") == "infrastructure" and
+                 qa_recoverable(rejection.get("reason", "")))):
             continue
         name = rejection.get("cycle_id", "")
         cycle = root / "runs" / name
@@ -50,6 +74,11 @@ def find(a, cfg, root, state, base, task, gate):
         path = cycle / "staged-candidate.json"
         if not path.is_file():
             continue
+        from isolated_worker import pending
+        if pending(cycle):
+            continue
+        if rejection.get("staged_candidate_sha256") and a.sha_file(path) != rejection["staged_candidate_sha256"]:
+            raise a.Rejected("Retained stage checkpoint changed", kind="infrastructure")
         saved = a.load_json(path)
         if saved["task_signature"] != a.task_signature(task):
             continue
@@ -76,12 +105,21 @@ def restore(a, cfg, root, state, base, task, stage, gate):
     original, target = saved["baseline"], saved["target"]
     old_stage = cycle / "stage"
     observed = a.snapshot(a.stage_config(cfg, old_stage, original))
-    result_path = cycle / (task.get("queue", "integration") + ".result.json")
+    origin = cycle
+    seen = set()
+    while (origin / "staged-reuse.json").is_file():
+        if origin in seen:
+            raise a.Rejected("Cyclic retained candidate ancestry", kind="infrastructure")
+        seen.add(origin)
+        origin = root / "runs" / a.load_json(origin / "staged-reuse.json")["previous_cycle"]
+        if origin.resolve().parent != (root / "runs").resolve():
+            raise a.Rejected("Invalid retained candidate ancestry", kind="infrastructure")
+    result_path = origin / (task.get("queue", "integration") + ".result.json")
     if (observed["files"] != target["files"] or a.identity(observed) != a.identity(target)
             or a.sha_file(result_path) != saved["result_sha256"]):
         raise a.Rejected("Retained staged candidate changed", kind="infrastructure")
     result = a.load_json(result_path)
-    if result.get("binding", {}).get("attempt_id") != cycle.name or not result.get("tests"):
+    if result.get("binding", {}).get("attempt_id") != origin.name or not result.get("tests"):
         raise a.Rejected("Retained engineering result changed", kind="infrastructure")
     routed.reapply_inventory(a, cfg, stage, base, original, target, old_stage, task["scope"])
     gov.atomic(stage.parent / "staged-reuse.json", {"previous_cycle": cycle.name,

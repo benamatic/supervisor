@@ -47,13 +47,14 @@ def inventory(source):
                    "documentation/development.md", "documentation/getting-started.md",
                    "documentation/native-qa.md", "documentation/operations.md",
                    "documentation/technology-stack.md", "documentation/user-guide.md",
-                   "docs/project-onboarding.md"}
+                   "docs/project-onboarding.md", "docs/native-qa.md", "mkdocs.yml",
+                   "requirements-docs.txt", "RELEASE-NOTES.md"}
     names = set(public_docs)
     public_tools = {"adoption.py", "install_supervisor.py", "supervisor.py", "onboard.py", "onboarding_plan.py",
                     "product_discovery.py", "prepare.py", "native_companion.py", "native_node.py", "native_setup.py",
                     "install_apple_node.py", "deploy_demo.py", "migrate_plan.py", "provision_runtime.py",
-                    "build_linux_seed.py"}
-    for directory in ("supervisor", "documentation/reference", "examples"):
+                    "build_linux_seed.py", "preprofile_binding.py", "bind_execution.py"}
+    for directory in ("supervisor", "documentation/reference", "documentation/public", "examples"):
         base = source / directory
         if base.is_dir():
             names.update(p.relative_to(source).as_posix() for p in base.rglob("*") if p.is_file())

@@ -68,6 +68,13 @@ def policy(cfg):
         raise ValueError("Invalid native QA policy")
     if not p.get("install_root") or not isinstance(p.get("builds"), dict):
         raise ValueError("Native QA requires an installation root and approved build recipes")
+    if p.get("desktop_scope"):
+        from desktop_scope import check_platforms
+        platforms = set(p["builds"]) | set(p.get("guest_acceptance", {}).values())
+        platforms.update(c["platform"] for c in p["checks"])
+        for values in p.get("required_platforms", {}).values():
+            platforms.update(values)
+        check_platforms(p["desktop_scope"], platforms)
     c.identifier(p["project"])
     for rid, platform in p.get("guest_acceptance", {}).items():
         if not isinstance(rid, str) or platform not in ("windows", "linux") or platform not in p["builds"]:
@@ -140,7 +147,8 @@ def manager(root, p, readonly=False):
                 providers[platform] = Node(p["nodes"][platform], platform)
         if host() in ("windows", "linux"):
             for platform in ("windows", "linux"):
-                if platform in registered:
+                if platform in registered and (not p.get("desktop_scope") or
+                        platform == p["desktop_scope"]["target"]):
                     from .vm import backend_for
                     recipe = p["builds"].get(platform, {}).get("deployment", {}).get("config", {}).get("vm", {})
                     backend = backend_for(recipe)

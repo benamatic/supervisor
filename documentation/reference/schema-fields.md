@@ -290,6 +290,14 @@ Structured Codex response schema.
 | Field | Type or allowed values | Required | Constraints |
 | --- | --- | --- | --- |
 | `status` | enum pass, fail, blocked | yes |  |
+| `local_requests` | array of object | yes | One request per outstanding criterion, with grouped explicit assertions when needed. |
+| `local_requests[].requirement_id` | string | yes | Required outstanding ID. |
+| `local_requests[].argv` | array of string | yes | Pinned command and explicit candidate entry point or selected pytest file/node IDs. |
+| `local_requests[].cwd` | string | yes | Candidate-relative working directory. |
+| `local_requests[].exit_code` | integer | yes | Expected command exit. |
+| `local_requests[].operator` | equal, contains | yes | Expected log assertion. |
+| `local_requests[].expected` | string | yes | Nonempty assertion value. |
+| `local_requests[].rationale` | string | yes | Assertion scope and relevance. |
 | `criteria` | array of object | yes |  |
 | `criteria[].id` | string | yes |  |
 | `criteria[].status` | enum pass, fail, blocked | yes |  |

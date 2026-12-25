@@ -23,6 +23,24 @@ import governance as gov
 from inventory import verify_plain_tree
 
 
+# Python 3.13+ applies a private Windows ACL for mkdir(mode=0o700).
+# Only inherit the owned scratch ACL for directories within that workspace.
+_PYTHON_STARTUP = """import os
+_mkdir = os.mkdir
+_root = os.path.normcase(os.path.realpath(os.environ['SUPERVISOR_WORKER_SCRATCH']))
+def _worker_mkdir(path, mode=0o777, *, dir_fd=None):
+    if dir_fd is None and mode == 0o700:
+        try:
+            p = os.path.normcase(os.path.realpath(os.fsdecode(path)))
+            inside = os.path.commonpath([_root, p]) == _root
+        except (ValueError, TypeError, OSError):
+            inside = False
+        if inside:
+            mode = 0o777
+    return _mkdir(path, mode, dir_fd=dir_fd)
+os.mkdir = _worker_mkdir
+"""
+
 def clean_environment(env, scratch, readonly=()):
     allowed = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "PATH", "PATHEXT", "COMSPEC",
                "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA",
@@ -38,7 +56,7 @@ def clean_environment(env, scratch, readonly=()):
     out.update(TEMP=str(scratch), TMP=str(scratch), HOME=str(scratch), USERPROFILE=str(scratch),
                APPDATA=str(scratch), LOCALAPPDATA=str(scratch), DOTNET_CLI_HOME=str(scratch / "dotnet"),
                CARGO_HOME=str(scratch / "cargo"), NUGET_PACKAGES=str(scratch / "nuget"),
-               SUPERVISOR_WORKER_SCRATCH=str(scratch), GIT_CONFIG_NOSYSTEM="1",
+               PYTEST_DEBUG_TEMPROOT=str(scratch), SUPERVISOR_WORKER_SCRATCH=str(scratch), GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_OPTIONAL_LOCKS="0")
     if "PYTHONPATH" in env:
         paths = env["PYTHONPATH"].split(os.pathsep)
@@ -63,8 +81,12 @@ def clean_environment(env, scratch, readonly=()):
 
 def _acl(path, *args):
     exe = Path(os.environ["SystemRoot"]) / "System32" / "icacls.exe"
-    subprocess.run([str(exe), str(path), *args], check=True, capture_output=True,
-                   creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        subprocess.run([str(exe), str(path), *args], check=True, capture_output=True, timeout=120,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        step = args[0] if args else "operation"
+        raise RuntimeError(f"Worker ACL {step} failed for {path} ({type(exc).__name__})") from exc
 
 
 def pending(directory):
@@ -138,7 +160,7 @@ def _plan_mapping(root):
 
 
 @contextlib.contextmanager
-def container(readonly, scratch, directory_metadata=(), fixture_root=None):
+def container(readonly, scratch, directory_metadata=(), fixture_root=None, boundary_dir=None):
     if os.name != "nt":
         raise RuntimeError("Candidate execution requires Windows AppContainer")
     from ctypes import wintypes as w
@@ -155,7 +177,7 @@ def container(readonly, scratch, directory_metadata=(), fixture_root=None):
     kernel.LocalFree.argtypes = [w.HLOCAL]
     adv.FreeSid.argtypes = [w.LPVOID]
     name = "SupervisorWorker." + uuid.uuid4().hex
-    record_path = scratch.parent / "worker-boundaries" / (name.split(".")[1] + ".json")
+    record_path = (Path(boundary_dir) if boundary_dir else scratch.parent / "worker-boundaries") / (name.split(".")[1] + ".json")
     record = {"version": 1, "name": name, "state": "creating", "sid": None, "pid": None,
               "scratch": str(scratch), "grants": [str(Path(p).resolve(strict=True)) for p in readonly] + [str(scratch)],
               "directory_grants": [str(Path(p).resolve(strict=True)) for p in directory_metadata]}
@@ -175,14 +197,14 @@ def container(readonly, scratch, directory_metadata=(), fixture_root=None):
         record.update(state="granting", sid=text)
         gov.atomic(record_path, record)
         for path, permission in [(Path(p).resolve(strict=True), "(OI)(CI)RX") for p in readonly] + [(scratch, "(OI)(CI)M")]:
-            _acl(path, "/grant", "*" + text + ":" + permission)
             granted.append(path)
+            _acl(path, "/grant", "*" + text + ":" + permission)
         for path in directory_metadata:
             path = Path(path).resolve(strict=True)
             # Pytest stats the stage's parent while collecting. This grant does
             # not inherit to the parent directory's files or children.
-            _acl(path, "/grant", "*" + text + ":(RX)")
             metadata_granted.append(path)
+            _acl(path, "/grant", "*" + text + ":(RX)")
         # The supervisor's new scratch directory may inherit Modify without
         # WRITE_OWNER. Setting its integrity label requires that right.
         whoami = Path(os.environ["SystemRoot"]) / "System32/whoami.exe"
@@ -263,6 +285,17 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
     directory_grants = [Path(p).resolve(strict=True) for p in record.get("directory_grants", [])]
     project_scratch = (scratch.parent == cycle / "evidence" and
                        re.fullmatch(r"project-worker-[a-z0-9_-]+", scratch.name))
+    external_root = ((config or {}).get("project_qa") or {}).get("scratch_root")
+    external = bool(external_root and scratch.parent == Path(external_root).resolve()
+                    and re.fullmatch(r"project-worker-[a-z0-9_-]+-[a-f0-9]{32}", scratch.name))
+    if external:
+        import project_scratch
+        token = scratch.name.rsplit("-", 1)[1]
+        owned_path, _ = project_scratch.owned(cycle / "evidence" / "scratch-ownership" / (token + ".json"),
+                                               config, cycle / "evidence")
+        if owned_path != scratch:
+            raise ValueError("External scratch ownership differs")
+    project_scratch = project_scratch or external
     if (scratch not in (cycle / "evidence" / "worker", cycle / "evidence" / "project-worker")
             and not project_scratch) or scratch not in grants or len(set(grants)) != len(grants):
         raise ValueError("Invalid worker scratch")
@@ -274,6 +307,7 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
         if plan.get("configuration_sha256") != project_runner.check_configuration(config):
             raise ValueError("Current configuration differs from the recorded worker plan")
         approved.add(project_runner.runtime(config))
+        approved.update(Path(t["root"]).resolve() for t in config["execution_worker"].get("toolchains", []))
         suite = config.get("protected_suite")
         if suite:
             approved.add(verify_inventory(suite["root"], suite["manifest"], suite["sha256"]))
@@ -285,7 +319,7 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
         if not (grant == scratch or grant in approved or grant in (cycle / "stage", cycle / "evidence" / "build", cycle / "worker-powershell")
                 or grant.is_relative_to(Path(toolchain_root).resolve() if toolchain_root else root / "toolchains")):
             raise ValueError("Worker grant is outside the approved locations")
-    if directory_grants not in ([], [cycle]):
+    if directory_grants not in ([], [cycle]) and not (external and directory_grants == [scratch.parent]):
         raise ValueError("Worker directory grant is outside the approved location")
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
@@ -348,7 +382,7 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
 
 
 def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metadata=(), fixture_root=None,
-        writable_cwd=False, metrics=None):
+        writable_cwd=False, metrics=None, boundary_dir=None):
     """Launch suspended, attach a non-breakaway job, and wait within a deadline."""
     started = time.monotonic()
     if os.name != "nt":
@@ -394,7 +428,7 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
         fn = getattr(k, name)
         fn.argtypes, fn.restype = args, result
 
-    with container(readonly, scratch, directory_metadata, fixture_root) as (sid, record_path, record), open(os.devnull, "rb") as stdin, Path(log).open("xb") as output:
+    with container(readonly, scratch, directory_metadata, fixture_root, boundary_dir) as (sid, record_path, record), open(os.devnull, "rb") as stdin, Path(log).open("xb") as output:
         if metrics is not None:
             metrics["setup_seconds"] = metrics.get("setup_seconds", 0) + round(time.monotonic() - started, 3)
         command_started = time.monotonic()
@@ -430,6 +464,13 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
             checked(k.UpdateProcThreadAttribute(attrs, 0, 0x0002000D, jobs, ctypes.sizeof(jobs), None, None))
             command = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(a) for a in argv]))
             environment = clean_environment(env, scratch, readonly)
+            # Child Python processes inherit the same scratch-only compatibility hook.
+            if os.name == "nt":
+                startup = scratch / "python-startup"
+                startup.mkdir(exist_ok=True)
+                (startup / "sitecustomize.py").write_text(_PYTHON_STARTUP, encoding="utf-8")
+                existing = environment.get("PYTHONPATH")
+                environment["PYTHONPATH"] = str(startup) + (os.pathsep + existing if existing else "")
             if fixture_root is not None:
                 environment.update(SUPERVISOR_TEST_ROOT=str(fixture_root),
                                    SUPERVISOR_TEST_DRIVE=record["fixture_mapping"]["drive"])

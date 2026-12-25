@@ -140,3 +140,27 @@ LightDM and Xfce, with QEMU Guest Agent available during role preparation.
 The managed request retains the base and tools identities for root-only
 repair. The Windows/WHPX host-QMP fixture passed on this base. Other hosts
 and product-specific checks require their own evidence.
+
+## Owned interruption recovery
+
+Console reconciliation holds the installation lock. For interrupted manual
+instances it verifies the recorded QEMU name and overlay, then checks QMP
+and authenticated health. A missing QMP endpoint alone never releases
+capacity. Process exit must be confirmed. Unknown ownership retains the charge.
+
+Prior isolated Linux lifecycle checks demonstrated lease cancellation and cleanup. Coordinator-driven drain and compatible historical rollback require live verification.
+
+## Restricted build errors
+
+The native client checks authenticated response status and content type
+before reading a binary header. It also recognizes older JSON error envelopes
+without a content type. Restricted build diagnostics retain the child exit
+or timeout and bounded, filtered output, along with the stage and command
+digest. Failed builds do not publish an artifact receipt. Successful transfers
+still verify the artifact digest and candidate/recipe binding. Build attempts
+and lease cleanup remain governed by the existing native evidence paths.
+
+An empty native verification group carries no native observations. An approved
+native obligation requires the mapped, verified candidate-bound receipt even
+when local observations of related behavior pass. Derived local engineering
+criteria and their original acceptance IDs retain distinct approved scope.

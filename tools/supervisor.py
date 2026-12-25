@@ -1,4 +1,4 @@
-"""Common local entry point for onboarding, preparation and project control."""
+﻿"""Common local entry point for onboarding, preparation and project control."""
 import argparse
 from pathlib import Path
 import runpy
@@ -7,10 +7,17 @@ import sys
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("onboard", "prepare", "agency", "install"))
+    parser.add_argument("command", choices=("serve", "operator-link", "status", "submit", "job", "clarify", "approve",
+                                            "pause", "resume", "stop", "release-check",
+                                            "onboard", "prepare", "agency", "install", "_worker"))
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    if args.command not in ("onboard", "prepare", "agency", "install"):
+        sys.path.insert(0, str(root))
+        from supervisor.local_service import main as service_main
+        service_main(args.command, args.arguments)
+        return
     entry = {"onboard": root / "tools/onboard.py", "prepare": root / "tools/prepare.py",
              "agency": root / "supervisor/agency.py", "install": root / "tools/install_supervisor.py"}[args.command]
     sys.path[:0] = [str(entry.parent), str(root / "supervisor")]

@@ -34,3 +34,23 @@ The planner assembles the existing plan and protected checks. A separate review 
 ## QA and policy
 
 QA receives candidate identity, criteria and evidence. Native checks and diagnostic proposals are bounded by the approved contract and available provider. The coordinator verifies measured results and admits only reproduced, scoped findings. Final QA uses the complete criterion index. Policy proposals have a separate critic and deterministic comparison; live activation is disabled by default.
+
+## Scoped research
+
+Research uses the read-only role sandbox and may inspect files in the supplied
+stage and authorized references. Cite existing paths with observations,
+separating hypotheses from facts. The coordinator records file hashes and
+rejects missing, duplicate or unlisted external citations. Return an
+unresolved recommendation with no sources when authorized evidence is
+unavailable. Reviewed repair context travels through task evidence and the
+candidate-bound prior research, investigation and citation records. Generic
+engineering templates remain project independent.
+
+### Bounded local observation review
+
+The routed QA packet includes outstanding IDs, pinned Python executable and mapped
+criterion proofs. Use explicit pytest file or node selectors, optionally with
+quiet or verbose output and disabled cache. Request grouped assertions for a
+compound local criterion. The coordinator executes them inside the approved worker.
+The measured-review packet requires a complete independent assessment with exact
+plan and result citations. Keep incomplete or native-dependent criteria blocked.

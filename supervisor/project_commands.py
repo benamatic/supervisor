@@ -34,6 +34,12 @@ def load(path):
     resolve_fields(data.get("npm_dependencies") or {}, ("cache", "cache_manifest", "node", "npm_cli"))
     for item in data.get("locked_dependencies", []):
         resolve_fields(item, ("cache", "cache_manifest"))
+    qa = data.get("project_qa") or {}
+    resolve_fields(qa, ("scratch_root",))
+    for item in qa.get("system_tools", []):
+        resolve_fields(item, ("path",))
+    for item in qa.get("read_roots", []):
+        resolve_fields(item, ("path", "manifest"))
     if "toolchain_roots" in data:
         if not isinstance(data["toolchain_roots"], list) or any(not isinstance(p, str) for p in data["toolchain_roots"]):
             raise ValueError("toolchain_roots must list explicitly selected runtime directories")

@@ -38,6 +38,11 @@ def identifier(value):
     return value if isinstance(value, str) and IDENTIFIER.fullmatch(value) and text(value) == value else None
 
 
+def model_identifier(value):
+    return value if (isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,160}", value)
+                     and not re.search(r"(?i)(?:sk-|ghp_|github_pat_)", value)) else None
+
+
 def text(value, limit=600):
     """Only use this on operator-facing task/spec text, never on agent logs."""
     if not isinstance(value, str):
@@ -112,7 +117,13 @@ def blocker_category(record):
     if category:
         return category
     reason = str(obj(record).get("reason", "")).lower()
-    for words, category in (("retry budget|unsuccessful fixes|repair limit|deadline|budget exhausted", "Retry or time budget exhausted"),
+    for words, category in (("observation selection:|observation request", "QA observation selection incomplete"),
+                             ("qa review protocol unavailable|qa reviewer unavailable", "QA reviewer unavailable"),
+                             ("observation collection unavailable|observation unavailable", "QA observation execution unavailable"),
+                             ("observation measured an application mismatch", "Independent assertion mismatch"),
+                             ("evidence insufficient|sufficiency review", "QA evidence incomplete"),
+                             ("missing mapped native evidence", "Required native proof pending"),
+                             ("retry budget|unsuccessful fixes|repair limit|deadline|budget exhausted", "Retry or time budget exhausted"),
                              ("dependen", "Unmet dependency"), ("issue|tracker", "Tracker unavailable or issue changed"),
                              ("specification|contract|planning input|supersed", "Plan or contract changed"),
                              ("reconciliation|ownership|worker boundary|lease", "Recovery or reconciliation required"),
@@ -222,6 +233,7 @@ class SnapshotReader:
         self.event_groups = defaultdict(list)
         self.cycle_projections = {}
         self.resource_projections = {}
+        self.kpi_inputs = None
 
     def read(self, path, *, limit=FILE_LIMIT, loader=None):
         path = Path(path)
@@ -426,6 +438,42 @@ class SnapshotReader:
         for req in reqs.values():
             if req["status"] == "planned" and req["tasks"] and all(task_map[t]["status"] == "blocked" for t in req["tasks"]):
                 req["status"] = "blocked"
+        # Only a hash-bound review of this checkpoint and gate supplies platform proof.
+        native = obj(config.get("native_qa"))
+        review = obj(obj(state.get("independent_qa")).get("last"))
+        coverage = {}
+        if gate and review.get("checkpoint") == current and review.get("status") == "pass":
+            directory = Path(review.get("directory", "")).resolve()
+            if directory.parent == (root / "runs").resolve() and CYCLE.fullmatch(directory.name):
+                result_path = directory / "evidence/oversight-result.json"
+                context_path = directory / "evidence/oversight-context.json"
+                result = obj(self.read(result_path))
+                context = obj(self.read(context_path))
+                if (self.cache.get(result_path, (None, None, None))[2] == review.get("result_sha256")
+                        and self.cache.get(context_path, (None, None, None))[2] == result.get("context_sha256")):
+                    index = obj(context.get("coverage"))
+                    if index.get("checkpoint") == current and index.get("gate") == gate:
+                        coverage = obj(index.get("requirements"))
+        matrix = []
+        for rid, req in reqs.items():
+            if req["status"] == "superseded":
+                continue
+            platforms = set(obj(definitions.get(rid)).get("native_platforms", []))
+            platforms.update(obj(native.get("required_platforms")).get(rid, []))
+            platforms.update(c["platform"] for c in rows(native.get("checks"))
+                             if rid in ids(c.get("requirements")) and c.get("platform"))
+            if native.get("guest_acceptance", {}).get(rid):
+                platforms.add(native["guest_acceptance"][rid])
+            entry = obj(coverage.get(rid))
+            valid = req["status"] == "delivered" and entry.get("definition") == governance.digest(definitions[rid])
+            proofs = rows(list(obj(entry.get("proofs")).values())) if valid else []
+            for platform in sorted(platforms or {"host"}):
+                matched = [p for p in proofs if (p.get("platform") == platform if platform != "host"
+                                                  else not p.get("platform"))]
+                matrix.append({"criterion": rid, "title": req["text"], "platform": platform,
+                               "status": "verified" if matched else "awaiting_verification",
+                               "candidate": identifier(current.get("candidate_id")),
+                               "proofs": len(matched), "requirement_status": req["status"]})
         grouped = dict(self.event_groups)
         for decision in decisions + rows(state.get("rejections")):
             aid = decision.get("cycle_id")
@@ -464,7 +512,13 @@ class SnapshotReader:
                 status = status if status in TERMINAL | {"assigned", "executing", "validating", "prepared"} else "unknown"
                 start = stamp(history[0].get("at")) if history else stamp(active.get("started_at"))
                 end = stamp(last.get("at")) if status in TERMINAL else now if aid in active_cycles and aid not in dead_cycles else stamp(history[-1].get("at")) if aid in dead_cycles and history else None
+                queue_wait = None
+                assigned = next((stamp(e.get("at")) for e in transition if e.get("to") == "assigned"), None)
+                executing = next((stamp(e.get("at")) for e in transition if e.get("to") == "executing"), None)
+                if assigned is not None and executing is not None and executing >= assigned:
+                    queue_wait = round(executing - assigned, 1)
                 phases, totals, calls = {}, {key: [] for key in usage_fields}, 0
+                invocations = []
                 for event in history:
                     phase = event.get("phase")
                     role = phase_role(phase)
@@ -475,6 +529,28 @@ class SnapshotReader:
                             phases[phase]["requested_model"] = identifier(event.get("requested_model"))
                             phases[phase]["reasoning_effort"] = identifier(event.get("reasoning_effort"))
                     elif event.get("event") == "phase_finished":
+                        usage = obj(event.get("usage"))
+                        invocations.append({
+                            "role": identifier(event.get("role")) or role or "unknown",
+                            "engine": identifier(event.get("engine")) or "unknown",
+                            "provider": identifier(event.get("provider")) or "unknown",
+                            "observed_provider": identifier(event.get("observed_provider")),
+                            "terminal": event.get("terminal") if type(event.get("terminal")) is bool else None,
+                            "model": model_identifier(event.get("model")) or "unknown",
+                            "observed_model": model_identifier(event.get("observed_model") or event.get("model")),
+                            "engine_version": identifier(event.get("tool_version")),
+                            "connection_revision": identifier(event.get("connection_revision")),
+                            "requested_model": model_identifier(event.get("requested_model") or obj(event.get("selection")).get("model")),
+                            "connection": identifier(event.get("connection") or obj(event.get("selection")).get("connection")),
+                            "settings_revision": identifier(event.get("settings_revision")),
+                            "session": identifier(event.get("session_id")),
+                            "phase": identifier(phase),
+                            "finished": iso(stamp(event.get("at"))),
+                            "candidate": identifier(event.get("candidate_id")),
+                            "attempt": aid,
+                            "usage": {k: number(usage.get(k)) for k in usage_fields},
+                            "cost": number(event.get("cost_usd")),
+                        })
                         for key in usage_fields:
                             value = number(obj(event.get("usage")).get(key))
                             if value is not None:
@@ -490,9 +566,13 @@ class SnapshotReader:
                     phase["phase"] = phase["phase"].split(".", 1)[0]
                     contributions.append(dict(phase, task=task_id, sprint=aid, sprint_status=status))
                 sprint = {"id": aid, "task": task_id, "status": status, "started": iso(start), "finished": iso(end) if status in TERMINAL else None,
+                          "assignment_wait_seconds": queue_wait,
+                          "revision": identifier(decision.get("task_signature") or last.get("contract_hash")),
+                          "candidate": identifier(decision.get("checkpoint", {}).get("candidate_id") if isinstance(decision.get("checkpoint"), dict) else last.get("candidate_id")),
+                          "classification": identifier(rejection_records.get(aid, {}).get("classification")),
                           "seconds": elapsed(start, end), "queue": task_map.get(task_id, {}).get("queue"),
                           "model_calls": calls if history else None, "tokens": {k: sum(v) if v else None for k, v in totals.items()},
-                          "contributions": list(phases.values())}
+                          "contributions": list(phases.values()), "invocations": invocations}
                 if status in TERMINAL and aid not in active_cycles:
                     self.cycle_projections[aid] = (cache_key, (sprint, start, end, contributions, totals, calls))
             if sprint["status"] in TERMINAL and history:
@@ -512,6 +592,17 @@ class SnapshotReader:
             sprints.append(dict(sprint))
         # The event ledger counts proposal work once. Serial verification cycles retain provenance for display.
         recent = sprints[-HISTORY_LIMIT:]
+        # Revision identity belongs to the approved contract, including older
+        # attempts outside the recent detail window.
+        for sprint in sprints[:-HISTORY_LIMIT]:
+            contract = obj(self.state_file(root, "runs", sprint["id"], "task-contract.json"))
+            sprint["revision"] = identifier(contract.get("task_revision")) or identifier(contract.get("acceptance_sha256")) or sprint.get("revision")
+            sprint["task"] = identifier(contract.get("task_id")) or sprint.get("task")
+            sprint["requirements"] = ids(contract.get("requirement_ids"))
+            lineage = obj(contract.get("lineage"))
+            sprint["lineage"] = {k: identifier(lineage.get(k)) for k in ("parent_task", "parent_signature", "parent_cycle")}
+            if contract.get("queue") in ("integration", "break-fix"):
+                sprint["queue"] = contract["queue"]
         evidence = {}
         seen_delivered = set()
         history_points = []
@@ -525,6 +616,7 @@ class SnapshotReader:
             result = read("result.json")
             validation = obj(decision_records.get(aid, {}).get("validation"))
             qa = self.evidence_record(root, aid, "qa-decision.json", obj(validation.get("independent_qa")).get("sha256"))
+            qa_bound = bool(obj(validation.get("independent_qa")).get("sha256"))
             index = read("evidence", "requirements-index.json")
             proposal = read("engineering-proposal.json")
             if isinstance(proposal.get("proposal_cycle"), str) and CYCLE.fullmatch(proposal["proposal_cycle"]):
@@ -535,7 +627,9 @@ class SnapshotReader:
             sprint["task"] = identifier(contract.get("task_id")) or sprint["task"]
             sprint["objective"] = text(contract.get("objective")) or task_map.get(sprint["task"], {}).get("title", "")
             sprint["requirements"] = ids(contract.get("requirement_ids"))
-            sprint["revision"] = (identifier(contract.get("task_revision")) or identifier(contract.get("acceptance_sha256"))
+            lineage = obj(contract.get("lineage"))
+            sprint["lineage"] = {k: identifier(lineage.get(k)) for k in ("parent_task", "parent_signature", "parent_cycle")}
+            sprint["revision"] = (identifier(contract.get("task_revision")) or identifier(contract.get("acceptance_sha256")) or sprint.get("revision")
                                   or identifier(obj(decision_records.get(aid)).get("task_signature")))
             sprint["blocked"] = sprint["task"] in blocks
             sprint["blocker"] = blocker_category(rejection_records.get(aid)) or task_map.get(sprint["task"], {}).get("blocker")
@@ -547,7 +641,7 @@ class SnapshotReader:
                 summary = self.evidence_record(root, aid, group + ".json", obj(validation.get(group)).get("sha256"))
                 for i, check in enumerate(rows(summary.get("results"))):
                     code = check.get("exit_code")
-                    outcome = "unavailable" if check.get("worker_error") or type(code) is not int else "pass" if code == 0 else "fail"
+                    outcome = "unavailable" if check.get("worker_error") or check.get("collection_error") or check.get("integrity_error") or type(code) is not int else "pass" if code == 0 else "fail"
                     if outcome == "pass":
                         checks_passed += 1
                         if group != "validation_commands":
@@ -556,7 +650,10 @@ class SnapshotReader:
                         checks_failed += 1
                         if group != "validation_commands":
                             test_failed += 1
-                    item = {"group": group, "number": i + 1, "status": outcome, "test_count": number(check.get("test_count"))}
+                    item = {"group": group, "number": i + 1, "status": outcome, "test_count": number(check.get("test_count")),
+                            "command_exit_code": check.get("command_exit_code", code),
+                            "integrity_error": text(check.get("integrity_error")),
+                            "collection_error": bool(check.get("collection_error"))}
                     if group == "protected_commands":
                         worker = self.evidence_record(root, aid, f"{group}-{i}.worker.json", check.get("worker_record_sha256"))
                         expected = ids(worker.get("expected_tests"))
@@ -576,20 +673,29 @@ class SnapshotReader:
             failed = {c["id"] for c in criteria if c["status"] == "fail"}
             regression = len(failed & seen_delivered) if criteria else None
             observed_regressions += regression or 0
-            if sprint["status"] == "accepted" and qa.get("passed") is True and index and criteria:
+            if sprint["status"] == "accepted" and qa_bound and qa.get("passed") is True and index and criteria:
                 seen_delivered.update(c["id"] for c in criteria if c["status"] == "pass")
                 sprint["verified_requirements"] = [rid for rid in seen_delivered if rid in index and rid in reqs and
                                                     governance.digest(index[rid]) == governance.digest(definitions[rid])]
             else:
                 sprint["verified_requirements"] = []
             test_runs = [c for c in summaries if c["group"] != "validation_commands" and c["status"] in ("pass", "fail")]
-            history_points.append({"label": aid.split("-")[1], "sprint": aid, "verified": len(sprint["verified_requirements"]) if sprint["status"] == "accepted" and qa.get("passed") is True and index and criteria else None,
+            history_points.append({"label": aid.split("-")[1], "sprint": aid, "verified": len(sprint["verified_requirements"]) if sprint["status"] == "accepted" and qa_bound and qa.get("passed") is True and index and criteria else None,
                                    "test_rate": percentage(sum(c["status"] == "pass" for c in test_runs), len(test_runs)), "regressions": regression,
                                    "seconds": sprint["seconds"] if sprint["status"] in TERMINAL else None,
                                    "tokens": sum(sprint["tokens"][k] or 0 for k in ("input_tokens", "output_tokens")) if any(sprint["tokens"][k] is not None for k in ("input_tokens", "output_tokens")) else None,
                                    "accepted": 1 if sprint["status"] == "accepted" else 0 if sprint["status"] in ("failed", "blocked") else None,
                                    "queue": sprint["queue"], "status": sprint["status"]})
-            evidence[aid] = {"id": aid, "qa": sprint["qa"], "criteria": criteria, "checks": summaries,
+            rejection = rejection_records.get(aid, {})
+            local_ref = obj(validation.get("local_verification")).get("sha256") or rejection.get("local_verification_sha256")
+            local = self.evidence_record(root, aid, "local-verification.json", local_ref) if local_ref else {}
+            observations = [{"id": identifier(row.get("requirement_id")), "status": row.get("status"),
+                             "command_exit_code": row.get("command_exit_code", row.get("exit_code")),
+                             "integrity_error": text(row.get("integrity_error")), "reused": bool(row.get("reused_from"))}
+                            for row in rows(local.get("rows"))]
+            evidence[aid] = {"id": aid, "qa": sprint["qa"], "qa_reason": text(rejection.get("reason")),
+                             "local_observations": observations, "qa_binding": "verified" if qa_bound and qa else "unbound",
+                             "criteria": criteria, "checks": summaries,
                              "delivery": sprint["status"] == "accepted", "result_recorded": bool(result)}
         resources = Counter()
         for _, values in self.resource_projections.values():
@@ -714,6 +820,7 @@ class SnapshotReader:
                                                  for row in context.get("native_qa", [])]
             native_view["required"] = [{"id": x["id"], "platform": x["platform"]} for x in native.get("checks", [])]
         view = {"change_qa": change_view, "native_qa": native_view, "independent_qa": qa_oversight.view(state, now),
+                "qa_matrix": matrix,
                 "available": True, "stale": owner_missing, "observed_at": iso(now), "notice": notice,
                 "project": text(config.get("objective"), 160) or "Supervisor project", "status": supervisor_status,
                 "control": control.get("signal") if control.get("signal") in ("run", "pause", "stop") else None,
@@ -751,6 +858,31 @@ class SnapshotReader:
                 "requirements": list(reqs.values()), "tasks": list(task_map.values()), "milestones": milestones,
                 "sprints": list(reversed(recent)), "roles": view_roles, "history": history_points, "evidence": evidence}
         metrics = view["metrics"]
+        cohorts = {}
+        for sprint in sprints:
+            for call in sprint.get("invocations", []):
+                key = tuple(call[k] for k in ("engine", "provider", "model", "role"))
+                cohort = cohorts.setdefault(key, {"calls": 0, "known_cost": 0, "unknown_cost": 0,
+                    "cost_usd": None, "usage": {}, "unknown_usage": 0})
+                cohort["calls"] += 1
+                cost = call["cost"]
+                if cost is None:
+                    cohort["unknown_cost"] += 1
+                else:
+                    cohort["known_cost"] += 1
+                    cohort["cost_usd"] = (cohort["cost_usd"] or 0) + cost
+                if any(v is None for v in call["usage"].values()):
+                    cohort["unknown_usage"] += 1
+                for field, value in call["usage"].items():
+                    if value is not None:
+                        cohort["usage"][field] = cohort["usage"].get(field, 0) + value
+        view["engine_metrics"] = [dict(zip(("engine", "provider", "model", "role"), key), **value)
+                                  for key, value in sorted(cohorts.items())]
+        view["cohort_scope"] = "Recorded finished invocations across retained lifecycle history"
+        from kpi_projection import project as project_kpis
+        self.kpi_inputs = (sprints, list(reqs.values()), list(task_map.values()), evidence, state, now, matrix)
+        view["kpis"] = project_kpis(sprints, list(reqs.values()), list(task_map.values()), evidence,
+                                    state=state, now=now, matrix=matrix)
         if not state:
             metrics["active_assignments"] = None
         if not state and not events:
@@ -796,7 +928,10 @@ class SnapshotReader:
                 for i, check in enumerate(rows(summary.get("results"))):
                     code = check.get("exit_code")
                     checks.append({"group": group, "number": i + 1, "test_count": number(check.get("test_count")),
-                                   "status": "unavailable" if check.get("worker_error") or type(code) is not int
+                                   "command_exit_code": check.get("command_exit_code", code),
+                                   "integrity_error": text(check.get("integrity_error")),
+                                   "collection_error": bool(check.get("collection_error")),
+                                   "status": "unavailable" if check.get("worker_error") or check.get("collection_error") or check.get("integrity_error") or type(code) is not int
                                    else "pass" if code == 0 else "fail"})
             if not qa and not checks:
                 return None
@@ -809,3 +944,14 @@ class SnapshotReader:
         with self.lock:
             return {"offset": offset, "total": len(self.history_pages),
                     "items": self.history_pages[offset:offset + limit]}
+
+    def kpi_page(self, since=None, until=None, dimensions=None, scope=None):
+        self.snapshot()
+        with self.lock:
+            if self.kpi_inputs is None:
+                return {"version": 1, "metrics": [], "series": [], "invocations": [],
+                        "limitations": ["No consistent project records are available"]}
+            attempts, requirements, tasks, evidence, state, now, matrix = self.kpi_inputs
+            from kpi_projection import project
+            return project(attempts, requirements, tasks, evidence, state=state, now=now, since=since, until=until,
+                           matrix=matrix, dimensions=dimensions, scope=scope)

@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "supervisor"))
 from inventory import sha, verify_plain_tree
+import engine_settings
 
 
 def python_overlay(spec, workspace, runtime):
@@ -187,6 +188,7 @@ def main():
         p.add_argument("--workspace", required=True, type=Path, help="New operator-owned directory")
         p.add_argument("--runtime", required=True, type=Path, help="Provisioned standalone toolchain directory")
         p.add_argument("--codex", default="codex", help="Authorized Codex CLI executable")
+        p.add_argument("--settings-root", type=Path, help="Operator-owned engine settings directory")
         p.add_argument("--codex-read-root", action="append", default=[], type=Path,
                        help="Additional directory the Codex sandbox may read")
         if kind == "project":
@@ -218,7 +220,12 @@ def main():
     if not runtime.is_dir() or workspace.exists() or workspace.is_relative_to(runtime):
         parser.error("Use a new workspace outside the runtime")
     codex = shutil.which(args.codex)
-    if not codex:
+    settings_root = (args.settings_root.resolve() if args.settings_root else
+                     workspace.parent if workspace.name == "profile" and workspace.parent.name == "agency"
+                     else workspace)
+    settings = engine_settings.read_settings(settings_root)
+    uses_codex = any(p["engine"] == "codex" for p in [settings["default"], *settings["areas"].values()])
+    if uses_codex and not codex:
         parser.error("Codex CLI was not found")
     roots = [p.resolve(strict=True) for p in args.codex_read_root]
     git = shutil.which("git")
@@ -321,7 +328,8 @@ def main():
     config = {
         "mode": "project", "enabled": True, "objective": objective,
         "source_root": str(source), "state_dir": str(workspace / "state"), "tasks_file": str(tasks),
-        "codex": [str(Path(codex).resolve())], "protected_codex_permissions": True,
+        **({"codex": [str(Path(codex).resolve())]} if uses_codex and codex else {}),
+        "engine_settings_root": str(settings_root), "protected_codex_permissions": True,
         "codex_read_roots": list(dict.fromkeys(map(str, roots))), "toolchain_root": str(runtime.parent),
         "execution_worker": {"root": str(runtime), "manifest": str(inventory),
             "manifest_sha256": hashlib.sha256(inventory.read_bytes()).hexdigest()},
@@ -333,6 +341,19 @@ def main():
     }
     if directories and any(cwd != "." for rows in directories.values() for cwd in rows):
         config["command_working_directories"] = directories
+    if commands.get("project_qa"):
+        import project_scratch
+        import project_runner
+        qa = commands["project_qa"]
+        if not isinstance(qa, dict) or set(qa) - {"scratch_root", "system_tools", "read_roots", "command_probes", "generated_outputs"}:
+            raise ValueError("Invalid project_qa configuration")
+        config.setdefault("project_qa", {}).update(qa)
+        project_scratch.root_for(config)
+        project_runner.system_tools(config)
+        project_runner.generated_outputs(config)
+        for item in qa.get("read_roots", []):
+            from inventory import verify_inventory
+            verify_inventory(item["path"], item["manifest"], item["sha256"])
     if toolchains:
         config["execution_worker"]["toolchains"] = toolchains
         config["toolchain_roots"] = [item["root"] for item in toolchains]
@@ -345,6 +366,9 @@ def main():
     locked = locked_dependencies(commands.get("locked_dependencies", []), source)
     if locked:
         config["locked_dependencies"] = locked
+    if commands.get("project_qa"):
+        import project_scratch
+        project_scratch.root_for(config)
     if args.kind == "project" and source_excludes:
         config["source_excludes"] = source_excludes
     if args.kind == "project" and args.approved_plan:
@@ -384,6 +408,9 @@ def main():
         import approved_plan
         if not args.approved_plan or not args.plan_sha256:
             parser.error("An approved plan requires its path and SHA256")
+        plan = json.loads(args.approved_plan.read_text(encoding="utf-8-sig"))
+        if plan.get("desktop_scope") and config.get("native_qa"):
+            config["native_qa"]["desktop_scope"] = plan["desktop_scope"]
         binding = {"path": str(args.approved_plan.resolve(strict=True)), "sha256": args.plan_sha256,
                    "compiled": str(tasks.parent)}
         if args.delegation_record:

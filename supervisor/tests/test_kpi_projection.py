@@ -1,0 +1,71 @@
+"""Focused cohort checks for the manager projection."""
+import sys
+from pathlib import Path
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from kpi_projection import project
+from queue_measurements import observe
+
+
+class CohortTest(unittest.TestCase):
+    def test_observed_blocker_intervals(self):
+        state = {}
+        observe(state, [{"id": "T1", "kind": "resource"}], "2026-12-25T00:00:00Z")
+        observe(state, [], "2026-12-25T00:01:00Z")
+        result = project([], [], [], {}, state=state, since="2026-12-25T00:00:30Z")
+        metric = next(m for m in result["metrics"] if m["id"] == "queue_resource")
+        self.assertEqual(metric["value"], 30)
+        self.assertEqual(metric["coverage"], "partial")
+
+    def test_dimension_filters_apply_to_usage_and_cost(self):
+        calls = [
+            {"attempt": "a", "role": "QA", "model": "one", "cost": 2, "usage": {"input_tokens": 5}},
+            {"attempt": "a", "role": "Engineer", "model": "two", "cost": None, "usage": {}},
+        ]
+        attempts = [{"id": "a", "status": "accepted", "finished": "2026-12-25T00:00:00Z",
+                     "invocations": calls}]
+        result = project(attempts, [], [], {}, dimensions={"role": "QA"})
+        metrics = {m["id"]: m for m in result["metrics"]}
+        self.assertEqual(metrics["cost"]["value"], 2)
+        self.assertEqual(metrics["cost"]["denominator"], 1)
+        self.assertEqual(metrics["input_tokens"]["value"], 5)
+        self.assertEqual(result["invocations"][0]["calls"], 1)
+        with self.assertRaises(ValueError):
+            project(attempts, [], [], {}, dimensions={"unsupported": "value"})
+
+    def test_task_scope_keeps_revision_history(self):
+        attempts = [
+            dict(id="a", task="T", revision="v", queue="integration", status="failed",
+                 started="2026-12-24T00:00:00Z", finished="2026-12-24T01:00:00Z"),
+            dict(id="b", task="T", revision="v", queue="integration", status="accepted",
+                 started="2026-12-25T00:00:00Z", finished="2026-12-25T01:00:00Z"),
+        ]
+        result = project(attempts, [], [{"id": "T", "queue": "integration"}], {},
+                         scope={"task": "T", "outcome": "accepted"})
+        metrics = {m["id"]: m for m in result["metrics"]}
+        self.assertEqual(metrics["retry_rate"]["value"], 100)
+
+    def test_retry_window_and_unknown_usage(self):
+        def attempt(identity, status, day, **extra):
+            return dict(id=identity, task="T1", revision="rev1", status=status,
+                        started=f"2026-12-{day}T00:00:00+00:00",
+                        finished=f"2026-12-{day}T01:00:00+00:00", **extra)
+        calls = [{"attempt": "b", "role": "QA", "engine": "claude", "provider": "anthropic",
+                  "model": "test", "connection": "work", "settings_revision": "r1",
+                  "usage": {"input_tokens": 20, "output_tokens": None}, "cost": None}]
+        attempts = [attempt("a", "failed", "01"), attempt("sys", "blocked", "02", classification="infrastructure"),
+                    attempt("b", "accepted", "03", invocations=calls)]
+        requirements = [{"id": "R1", "status": "delivered"}]
+        result = project(attempts, requirements, [], {"b": {"checks": [{"status": "pass"}]}},
+                         since="2026-12-03T00:00:00Z", until="2026-12-04T00:00:00Z",
+                         matrix=[{"criterion": "R1", "status": "verified"}])
+        metrics = {m["id"]: m for m in result["metrics"]}
+        self.assertEqual(metrics["throughput"]["value"], 1)
+        self.assertEqual(metrics["retry_rate"]["value"], 100)
+        self.assertIsNone(metrics["cost"]["value"])
+        self.assertEqual(metrics["cost_coverage"]["value"], 0)
+        self.assertEqual(metrics["input_tokens"]["value"], 20)
+        self.assertIsNone(metrics["output_tokens"]["value"])
+        self.assertEqual(metrics["criterion_coverage"]["value"], 100)
+        self.assertEqual(result["invocations"][0]["connection"], "work")

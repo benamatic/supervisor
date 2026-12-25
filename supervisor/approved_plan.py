@@ -37,6 +37,8 @@ def validate_check(check):
 
 
 def render(plan, fingerprint):
+    from desktop_scope import check_plan
+    check_plan(plan)
     req = plan["requirements"]
     ids = [r["id"] for r in req]
     if not ids or len(set(ids)) != len(ids):
@@ -55,12 +57,16 @@ def render(plan, fingerprint):
     commands = plan.get("project_commands")
     if commands is not None:
         if (not isinstance(commands, dict) or not {"test_commands", "validation_commands"} <= set(commands)
-                or set(commands) - {"test_commands", "validation_commands", "command_working_directories", "toolchain_roots"}
+                or set(commands) - {"test_commands", "validation_commands", "command_working_directories", "toolchain_roots", "dependency_prerequisites"}
                 or not commands["test_commands"] or any(not isinstance(commands[key], list)
                                                          for key in ("test_commands", "validation_commands"))
                 or any(not isinstance(argv, list) or not argv or not all(isinstance(arg, str) and arg for arg in argv)
                        for key in ("test_commands", "validation_commands") for argv in commands[key])):
             raise ValueError("Invalid proposed project command configuration")
+        for item in commands.get("dependency_prerequisites", []):
+            if (not isinstance(item, dict) or set(item) != {"kind", "directory", "reason"}
+                    or not all(isinstance(v, str) and v.strip() for v in item.values())):
+                raise ValueError("Invalid project dependency prerequisite")
         from project_commands import working_directories
         working_directories(commands)
     tasks = plan["tasks"]
@@ -290,12 +296,14 @@ def verify_profile(config):
     if actual != wanted or suite["checks"] != json.loads(expected["checks.json"]):
         raise ValueError("Profile protected suite differs from approved plan")
     plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
+    if config.get("native_qa") and (config["native_qa"].get("desktop_scope") != plan.get("desktop_scope")):
+        raise ValueError("Native provider scope differs from the approved plan")
     if plan.get("adoption", {}).get("version") == 3 and (
             config.get("objective", plan["brief"]) != plan["brief"]
             or delegation and record.get("authority") != plan["brief"]):
         raise ValueError("Profile objective or delegated authority differs from the approved milestone")
     if plan.get("project_commands") and any(config.get(group, []) != argv
-                                            for group, argv in plan["project_commands"].items()):
+            for group, argv in plan["project_commands"].items() if group != "dependency_prerequisites"):
         raise ValueError("Project commands differ from the approved plan")
     if plan.get("native_checks") and (config.get("native_qa") or {}).get("checks") != plan["native_checks"]:
         raise ValueError("Profile native checks differ from approved plan")

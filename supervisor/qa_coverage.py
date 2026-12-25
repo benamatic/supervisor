@@ -158,6 +158,8 @@ def build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
             folders.extend((cycle, cycle / "evidence"))
             retry = cycle / "guest-retry.json"
             if not retry.is_file():
+                retry = cycle / "staged-reuse.json"
+            if not retry.is_file():
                 break
             cycle = (Path(root) / "runs" / json.loads(retry.read_text(encoding="utf-8"))["previous_cycle"]).resolve(strict=True)
             if cycle.parent != (Path(root) / "runs").resolve():
@@ -334,12 +336,19 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         raise ValueError("Unsupported final review profile")
     if "local_verification" in checks:
         import local_observation
-        observations = local_observation.verify(a, checks["local_verification"], cycle, checkpoint, definitions)
+        observations = local_observation.verify(a, checks["local_verification"], cycle, checkpoint, definitions,
+                                                project_runner.check_configuration(cfg))
+        reviewed = {c["id"]: c for c in receipt_data.get("criteria", [])}
         for rid, row in observations.items():
+            criterion = reviewed.get(rid, {})
+            if (criterion.get("status") != "pass" or
+                    not {row["plan"], row["worker_record"]} <= set(criterion.get("evidence", []))):
+                raise ValueError("Missing complete independent observation review: " + rid)
             index.setdefault(rid, []).append({"assertion": "local-observation:" + gov.digest(row["request"]),
                 "source": row["plan"], "source_sha256": row["plan_sha256"], "result": row["worker_record"],
                 "result_sha256": row["worker_record_sha256"], "log": row["log"], "log_sha256": row["log_sha256"],
-                "criterion_review": row["request"]["rationale"]})
+                "criterion_review": criterion["rationale"],
+                **{k: row[k] for k in ("pytest_report", "pytest_report_sha256") if k in row}})
     output = {}
     for rid, definition in definitions.items():
         proof = ledger.get("verification", {}).get(rid, {})
@@ -361,12 +370,15 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     origin = cycle
     seen = set()
     expected_result_hash = None
-    while (origin / "guest-retry.json").is_file():
+    while (origin / "guest-retry.json").is_file() or (origin / "staged-reuse.json").is_file():
         if origin in seen:
             raise ValueError("Cyclic engineering evidence")
         seen.add(origin)
-        retry = json.loads((origin / "guest-retry.json").read_text(encoding="utf-8"))
-        if retry["candidate"] != checkpoint:
+        link = origin / "guest-retry.json"
+        if not link.is_file():
+            link = origin / "staged-reuse.json"
+        retry = json.loads(link.read_text(encoding="utf-8"))
+        if retry.get("candidate", retry.get("original_candidate")) != checkpoint:
             raise ValueError("Engineering retry candidate differs")
         expected_result_hash = retry["result_sha256"]
         origin = (Path(root) / "runs" / retry["previous_cycle"]).resolve()
@@ -504,7 +516,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
                 (deferred and plan.get("checks", {}).get(rid) == {"deferred": True}
                  and not any(p.get("criterion_review") or p.get("protected") or p["assertion"].startswith("native:")
                              or p["assertion"].startswith("release:observation:") for p in proofs)) or
-                ((definitions[rid].get("native_platforms") or any(
+                ((definitions[rid].get("native_platforms") or rid in plan.get("guest_acceptance", {}) or any(
                     rid in c["requirements"] for c in (cfg.get("native_qa") or {}).get("checks", [])))
                  and not any(p["assertion"].startswith("native:") for p in proofs))):
             raise ValueError("Missing required verification proof: " + rid)

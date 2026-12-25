@@ -26,3 +26,7 @@ Fixtures use the current protected contracts. The affected focused checks passed
 locally; the normal hosted workflow must confirm the revised release commit.
 Existing Linux and Windows role verification remains tied to the original
 observed candidates and native inputs.
+
+## v0.3.0 local candidate
+
+The unified service has six project views and Settings. A real Codex-operated neutral project passed restricted scoped pytest against project quiet/addopts configuration, both cases of its compound criterion, and final candidate-bound independent review. A reviewed execution binding corrected a missing runtime executable and retained the same approved plan and candidate. Historical QA-only omission recovery was exercised on a neutral historical-format fixture. Alternate engines and providers remain unverified and are outside the approved supported engine scope for this candidate. Native and complex-project acceptance remain subject to current live proof.

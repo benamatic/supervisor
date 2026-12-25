@@ -182,11 +182,9 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`tools/onboard.py`](../../tools/onboard.py)
 - [`tools/onboarding_plan.py`](../../tools/onboarding_plan.py)
 - [`tools/prepare.py`](../../tools/prepare.py)
-- [`tools/prepare_winfall_coverage_revision.py`](../../tools/prepare_winfall_coverage_revision.py)
 - [`tools/product_discovery.py`](../../tools/product_discovery.py)
 - [`tools/provision_runtime.py`](../../tools/provision_runtime.py)
 - [`tools/supervisor.py`](../../tools/supervisor.py)
-- [`tools/verify_winfall_coverage_revision.py`](../../tools/verify_winfall_coverage_revision.py)
 
 ## Documentation
 

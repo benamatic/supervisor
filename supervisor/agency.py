@@ -20,6 +20,8 @@ from pathlib import Path, PurePosixPath
 
 import codex_access
 import agent_settings
+import engine_settings
+import engines
 import governance as gov
 import policy_evolution as policies
 from runner import Interrupted, run_owned
@@ -228,6 +230,14 @@ def config_from(path, *, validate=True):
                         and not any(requirement["id"] in check["requirements"] and check["platform"] == platform
                                     for check in native.get("checks", []))):
                     raise AgencyError("Required native platform lacks an approved check: " + requirement["id"])
+    qa = cfg.get("project_qa") or {}
+    if qa.get("generated_outputs"):
+        import project_runner
+        project_runner.generated_outputs(cfg)
+    if qa.get("scratch_root"):
+        qa["scratch_root"] = str((path.parent / qa["scratch_root"]).absolute())
+    for item in qa.get("system_tools", []):
+        item["path"] = str((path.parent / item["path"]).absolute())
     for item in (cfg.get("project_qa") or {}).get("read_roots", []):
         for key in ("path", "manifest"):
             item[key] = str((path.parent / item[key]).resolve())
@@ -261,11 +271,11 @@ def config_from(path, *, validate=True):
                 or len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision)
                 or Path(name).resolve() not in {Path(p).resolve() for p in roots}):
             raise AgencyError("Each reference revision must pin a listed absolute reference root")
-    for k in ("codex",):
-        if not isinstance(cfg.get(k), list) or not cfg[k] or not all(isinstance(x, str) and x for x in cfg[k]):
-            raise AgencyError(f"Invalid argv {k}")
+    if "codex" in cfg and (not isinstance(cfg["codex"], list) or not cfg["codex"]
+                           or not all(isinstance(x, str) and x for x in cfg["codex"])):
+        raise AgencyError("Invalid Codex argv")
     if any(arg.lower() in {"exec", "resume", "fork"} or "danger-full-access" in arg.lower()
-           or arg.lower().startswith("--dangerously-") for arg in cfg["codex"][1:]):
+           or arg.lower().startswith("--dangerously-") for arg in cfg.get("codex", [])[1:]):
         raise AgencyError("Codex prefix must use a fresh, sandboxed exec without bypass flags")
     for k in ("validation_commands", "test_commands"):
         commands = cfg.get(k, [])
@@ -465,8 +475,16 @@ def make_stage(cfg, base, stage, cycle_dir, should_stop):
         commands = [["git", "init", "-q", "--template="], ["git", "config", "--local", "core.longpaths", "true"],
                     ["git", "-c", "core.autocrlf=false", "add", "--force", "--all", "--", "."]]
         if os.name == "nt":
-            commands.extend(["git", "update-index", "--chmod=+x", "--", name]
-                            for name in base.get("git_modes", {}))
+            for name, mode in base.get("git_modes", {}).items():
+                if mode == "100755":
+                    commands.append(["git", "update-index", "--chmod=+x", "--", name])
+                elif mode == "120000":
+                    # Preserve Windows' materialized Git symlink in the stage
+                    # index without creating a host filesystem link.
+                    raw = (stage / name).read_bytes()
+                    oid = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+                    commands.append(["git", "hash-object", "-w", "--no-filters", "--", name])
+                    commands.append(["git", "update-index", "--cacheinfo", "120000", oid, name])
         commands.append(["git", "-c", "user.name=Supervisor", "-c", "user.email=supervisor@localhost",
                          "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--no-gpg-sign", "-m", "Disposable stage baseline"])
         for i, args in enumerate(commands):
@@ -739,7 +757,12 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
     if routed.enabled(cfg):
         import qa_oversight
         feasible = []
+        import execution_readiness
+        resource_error = execution_readiness.probe(cfg) if cfg["mode"] == "project" else None
         for task in tasks:
+            if resource_error:
+                p.setdefault("blockers", []).append({"id": task["id"], "kind": "resource", "reason": resource_error})
+                continue
             ids = routed.requirement_ids(task)
             required = routed.applicable(ledger, ids)
             prerequisites = routed.pending_prerequisites(cfg, task, required)
@@ -766,6 +789,7 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                     investigation=not task.get("verification_only") and
                         (failure_count(state, task) >= 2 or task.get("investigate")),
                     engineering=not task.get("verification_only"), review=qa_oversight.reserve_review(cfg, task),
+                    deferred=bool(cfg.get("approved_plan") and load_json(Path(cfg["approved_plan"]["path"])).get("adoption", {}).get("version") == 3),
                     guest=bool(set(required) & set((cfg.get("native_qa") or {}).get("guest_acceptance", {}))))
             except ValueError as exc:
                 p.setdefault("blockers", []).append({"id": task["id"], "reason": str(exc)})
@@ -807,7 +831,12 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                   for r in state.get("rejections", [])[-3:]]
     references = list(dict.fromkeys([*cfg.get("reference_roots", []), *p.get("references", [])]))
     backlog = [r["finding"] for r in gov.recent_events(Path(cfg["state_dir"]), "discovery")]
-    return {"_frozen_inputs": frozen, "_local_dispatch_ids": p.get("_local_dispatch_ids", []), "objective": p.get("objective", ""), "ready_tasks": tasks, "decisions": decisions,
+    import execution_readiness
+    execution = execution_readiness.describe(cfg) if cfg["mode"] == "project" else None
+    if execution and execution["independent_runner"]["evidence"]:
+        references.append(execution["independent_runner"]["evidence"])
+    return {**({"execution_capabilities": execution} if execution else {}),
+            "_frozen_inputs": frozen, "_local_dispatch_ids": p.get("_local_dispatch_ids", []), "objective": p.get("objective", ""), "ready_tasks": tasks, "decisions": decisions,
             "recent_rejections": rejections,
             "blockers": [*p.get("blockers", []), *deferred], "references": references,
             **({"observer_readiness": p["observer_readiness"]} if "observer_readiness" in p else {}),
@@ -977,13 +1006,18 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         schema["properties"]["context_sha256"]["enum"] = [context_hash]
     schema_path = cycle_dir / f"{invocation_label or phase}.schema.json"
     write_json(schema_path, schema)
+    selection_root = engines.settings_root(cfg)
+    settings = engine_settings.read_settings(selection_root)
+    preset = engine_settings.resolve(selection_root, agent_settings.PHASE_AREAS.get(phase, phase))
+    settings_revision = gov.digest(settings)
     for retry in range(2):
         if should_stop():
             raise Interrupted("Control requested before phase launch")
         label = invocation_label or phase
         if retry:
             label += ".retry1"
-        preset = agent_settings.select(cfg, phase)
+        invocation_cfg = dict(cfg, _engine_selection=preset)
+        native_version = engines.tool_version(preset, cfg) if cfg["mode"] == "project" else "fake-codex"
         with REGISTRY_LOCK:
             if retry:
                 rows = gov.attempt_events(root, cycle_dir.name)
@@ -1046,12 +1080,16 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             for proofs in catalog.get("criterion_proofs", {}).values():
                 for proof in proofs:
                     references.extend([*proof["assertions"], *proof["results"]])
-        argv = codex_access.command(cfg, stage, writable=phase in ("repair", "integration", "break-fix"),
-                                    references=references, cycle_dir=cycle_dir, preset=preset) + [
-            "--skip-git-repo-check", "-C", str(stage), "--output-schema", str(schema_path),
-            "--output-last-message", str(output), "-"]
+            references.extend(path for path in catalog["allowed"] if path.endswith(".pytest.xml"))
+        writable = phase in ("repair", "integration", "break-fix")
+        native_proposal = writable and preset["engine"] != "codex"
+        argv = (["native-proposal"] if native_proposal else
+                engines.build_command(dict(invocation_cfg, _role_scope=(envelope.get("task") or {}).get("scope")), phase, stage, schema_path, output,
+                    writable=writable, references=references, cycle_dir=cycle_dir,
+                    settings_root=selection_root))
         write_json(cycle_dir / f"{label}.invocation.json", {
-            "executable": Path(cfg["codex"][0]).name, "exec_arguments": argv[len(cfg["codex"]):],
+            "executable": Path(argv[0]).name, "selection": preset,
+            "settings_revision": settings_revision, "tool_version": native_version,
             "prompt_sha256": sha_file(prompt_path), "schema_sha256": sha_file(schema_path),
             "fresh_thread_requested": True, "requested_model": preset["model"],
             "reasoning_effort": preset["reasoning_effort"]})
@@ -1069,36 +1107,65 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                           cfg.get("phase_timeout_seconds") or gov.LIMITS["phase_seconds"], remaining / reserved)
             if timeout <= 0:
                 raise TimeoutError("Task deadline exhausted")
-            code = run_owned(argv, cwd=stage, stdin_path=prompt_path, stdout_path=events, stderr_path=stderr,
-                             env=dict(child_environment(), PYTHONDONTWRITEBYTECODE="1", GIT_OPTIONAL_LOCKS="0"),
-                             should_stop=should_stop, timeout=timeout)
+            if native_proposal:
+                import native_proposal as proposals
+                proposals.apply(invocation_cfg, phase, stage, envelope["task"], prompt,
+                    should_stop=should_stop, timeout=timeout,
+                    evidence_dir=cycle_dir / (label + ".native"),
+                    schema_path=schema_path, output_path=output, events_path=events,
+                    validate_result=lambda value: validate_schema(value, schema),
+                    references=references, cycle_dir=cycle_dir)
+                code = 0
+            else:
+                role_env = child_environment()
+                if preset["engine"] == "codex":
+                    role_env = engine_settings.profile_environment(preset, role_env)
+                code = run_owned(argv, cwd=stage, stdin_path=prompt_path, stdout_path=events, stderr_path=stderr,
+                                 env=dict(role_env, PYTHONDONTWRITEBYTECODE="1", GIT_OPTIONAL_LOCKS="0"),
+                                 should_stop=should_stop, timeout=timeout)
         finally:
             with REGISTRY_LOCK:
                 duplicate = register_observed(events, root, cycle_dir.name, label)
                 if events.is_file():
+                    measured = engines.parse_result(events, preset)
                     usage, agents, model = codex_access.event_accounting(events)
+                    usage = measured.get("usage") or usage
+                    model = measured.get("model") or model
                     gov.append(root, {"id": gov.digest([cycle_dir.name, "finished", label]),
                         "event": "phase_finished", "attempt_id": cycle_dir.name, "phase": label,
                         "run_id": active["run_id"], "task_id": binding["task_id"],
                         "agent_id": next(iter(agents)) if len(agents) == 1 else None,
                         "policy": binding["policy"], "candidate_id": binding["candidate_id"],
-                        "tool_version": active.get("tool_version"), "model": model,
-                        "usage": usage or None, "cost": None,
+                        "tool_version": native_version, "model": model,
+                        "engine": preset["engine"], "provider": preset["provider"],
+                        "requested_provider": preset["provider"],
+                        "observed_provider": measured.get("observed_provider"),
+                        "observed_model": model, "terminal": measured.get("terminal"),
+                        "session_id": measured.get("agent_id"),
+                        "connection": preset.get("connection"), "role": agent_settings.PHASE_AREAS.get(phase, phase),
+                        "requested_model": preset["model"], "connection_revision": preset.get("connection_revision"),
+                        "selection": preset, "settings_revision": settings_revision,
+                        "usage": usage or None, "cost": measured.get("cost_usd"),
+                        "cost_usd": measured.get("cost_usd"),
                         "evidence_path": str(events.relative_to(root)), "events_sha256": sha_file(events)})
         if packet_reference and sha_file(packet_reference) != packet_hash:
             raise AgencyError("Referenced model packet changed during the phase")
         if duplicate:
             raise AgencyError("Codex reused a thread ID")
+        native_provider = engine_settings.native_provider_id(preset["engine"], preset["provider"])
+        if events.is_file() and model and model not in (preset["model"], preset["provider"] + "/" + preset["model"],
+                                                       native_provider + "/" + preset["model"]):
+            raise AgencyError("Native engine reported a different model than the selected role")
         if code:
             tail = stderr.read_text(encoding="utf-8", errors="replace")[-16000:]
             failure = codex_access.failure_kind(tail)
             if failure in ("authentication", "rate-limited"):
-                raise Rejected(f"Codex {failure} blocked {phase}; inspect {stderr}", kind="infrastructure")
+                raise Rejected(f"{preset['engine']} {failure} blocked {phase}; inspect {stderr}", kind="infrastructure")
             transient = any(s in tail for s in ("connection reset by peer", "temporary failure in name resolution",
                                                  "service temporarily unavailable"))
             if retry == 0 and phase != "repair" and transient and not should_stop():
                 continue
-            raise Rejected(f"Codex {phase} exited {code}; inspect {stderr}", kind="infrastructure")
+            raise Rejected(f"{preset['engine']} {phase} exited {code}; inspect {stderr}", kind="infrastructure")
         parse_events(events)
         value = load_json(output)
         validate_schema(value, load_json(schema_path))
@@ -1321,9 +1388,11 @@ def run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, shoul
                         result["host_batch_seconds"] = result.get("seconds", 0)
                     result["seconds"] = data.get("resources", {}).get("worker_seconds", 0)
                 result.update(project_command=argv, exit_code=data["exit_code"], collection_error=data.get("collection_error", False),
+                              integrity_error=data.get("integrity_error"), command_exit_code=data.get("command_exit_code", data["exit_code"]),
                               test_count=data.get("test_count"), candidate_calls=data.get("candidate_calls", []),
                               worker_record=str(record), worker_record_sha256=sha_file(record),
-                              worker_log=str(log), worker_log_sha256=sha_file(log))
+                              worker_log=str(log), worker_log_sha256=sha_file(log),
+                              **{k: data[k] for k in ("pytest_report", "pytest_report_sha256", "generated_outputs") if k in data})
         else:
             result = command(cfg, argv, stage, evidence, f"{key}-{i}", env, should_stop, timeout=timeout)
         results.append(result)
@@ -1513,8 +1582,8 @@ def unique_ids(items, key):
 
 def record_research(research, stage, task, references, cycle_dir):
     sources = research["sources"]
-    if not 1 <= len(sources) <= 6:
-        raise AgencyError("Reference research needs one to six local source files")
+    if len(sources) > 6 or (not sources and not research.get("recommendation", "").strip()):
+        raise AgencyError("Reference research needs up to six local source files or an unresolved finding")
     allowed, roots = set(), []
     for name in [*task.get("evidence", []), *references]:
         p = Path(name)
@@ -1946,6 +2015,12 @@ def idle_signature(cfg, root, *, native_resources_only=False):
             if item.get(key):
                 roots.append(Path(item[key]))
         roots.extend(Path(item["path"]) for item in (cfg.get("project_qa") or {}).get("read_roots", []))
+        qa = cfg.get("project_qa") or {}
+        paths.extend(Path(item["path"]) for item in qa.get("system_tools", []))
+        paths.extend(Path(item["cache_manifest"]) for item in cfg.get("locked_dependencies", []))
+        paths.extend(Path(item["cache"]) for item in cfg.get("locked_dependencies", []))
+        if qa.get("scratch_root"):
+            paths.append(Path(qa["scratch_root"]))
         for tree in roots:
             for directory, dirs, files in os.walk(tree, followlinks=False):
                 paths.extend(Path(directory) / name for name in dirs + files)
@@ -2032,11 +2107,8 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
         raise AgencyError("Git executable modes changed outside the supervisor; reconcile first")
     check_yield(cfg, state, current, root)
     if cfg["mode"] == "project":
-        try:
-            result = subprocess.run(cfg["codex"] + ["--version"], capture_output=True, text=True, timeout=10)
-            tool_version = result.stdout.strip()[:128] if result.returncode == 0 else None
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        ready = engines.readiness(engines.settings_root(cfg))
+        tool_version = ready.get("version")
     if not cfg.get("validation_commands") and cfg["mode"] != "project":
         raise AgencyError("Independent validation_commands must be configured")
     if resume:
@@ -2131,7 +2203,9 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             continue
         recovery = final_verification_task(cfg, root, state, current, packet)
         if recovery:
-            packet["ready_tasks"] = [recovery]
+            import execution_readiness
+            if not execution_readiness.probe(cfg):
+                packet["ready_tasks"] = [recovery]
         import canonical_refresh
         if canonical_refresh.refresh(sys.modules[__name__], cfg, state, root, current, should_stop):
             continue
@@ -2172,12 +2246,16 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                 raise AgencyError("Canonical source changed during parallel assignment")
         queue = {"ready": len(packet["ready_tasks"]), "known_blockers": len(packet["blockers"]),
                  "blockers": packet["blockers"]}
+        import queue_measurements
+        waits_changed = queue_measurements.observe(state, packet["blockers"], now())
         previous_queue = state.get("queue", {})
         state["queue"] = dict(queue, observed_at=previous_queue.get("observed_at") or now())
         if "progress" in packet:
             state["queue"]["candidate_progress"] = packet["progress"]
         if "requirements_status" in packet:
             state["queue"]["requirements"] = packet["requirements_status"]
+        if waits_changed:
+            write_json(root / "state.json", state)
         if not packet["ready_tasks"]:
             complete = packet.get("requirements_status", {}).get("verified_current") is True
             if qa_oversight.policy(cfg)["mode"] == "asynchronous":
@@ -2328,6 +2406,13 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             if (str(exc) in ("Required guest observations did not pass", "Required native verification did not pass")
                     or str(exc).startswith("Live guest readiness probe failed:")):
                 result["guest_retry_revision"] = guest_retry_revision(cfg, task)
+            for name, key in (("qa-checkpoint.json", "qa_checkpoint_sha256"),
+                              ("staged-candidate.json", "staged_candidate_sha256"),
+                              ("evidence/local-verification.json", "local_verification_sha256"),
+                              ("evidence/local-request-selection.json", "local_request_selection_sha256")):
+                path = cycle_dir / name
+                if path.is_file():
+                    result[key] = sha_file(path)
             result["sprint_metrics"] = sprint_metrics(cfg, root, state["active"], cycle_dir)
             state["last_result"] = result
             state["rejections"].append(result)
@@ -2342,6 +2427,21 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             state["last_result"] = {"outcome": "cancelled" if cancelled else "interrupted", "cycle_id": cycle_dir.name,
                                     "reason": monitor.reason if cancelled else str(exc), "at": now()}
             state["last_result"]["sprint_metrics"] = sprint_metrics(cfg, root, state["active"], cycle_dir)
+            checkpoint = cycle_dir / "qa-checkpoint.json"
+            retained = cycle_dir / "staged-candidate.json"
+            if checkpoint.is_file() and retained.is_file() and not uncertain_effects(state["active"]):
+                import isolated_worker
+                if not isolated_worker.pending(cycle_dir):
+                    retained_result = {"outcome": "rejected", "task_id": state["active"].get("task_id"),
+                        "cycle_id": cycle_dir.name, "classification": "infrastructure",
+                        "reason": "QA review interrupted", "baseline": current["tree_id"], "at": now(),
+                        "qa_checkpoint_sha256": sha_file(checkpoint), "staged_candidate_sha256": sha_file(retained)}
+                    for name, key in (("local-verification.json", "local_verification_sha256"),
+                                      ("local-request-selection.json", "local_request_selection_sha256")):
+                        path = cycle_dir / "evidence" / name
+                        if path.is_file():
+                            retained_result[key] = sha_file(path)
+                    state["rejections"].append(retained_result)
             write_json(cycle_dir / "result.json", state["last_result"])
             gov.finish(root, state["active"], "quarantined" if uncertain_effects(state["active"])
                        else "interrupted", str(exc))
@@ -2401,7 +2501,7 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
         if cfg.get("disposable_stage_retention") is not None:
             write_json(root / "state.json", state)
             import retention
-            retention.prune(root, state, cfg["disposable_stage_retention"])
+            retention.prune(root, state, cfg["disposable_stage_retention"], config=cfg)
         if (cfg.get("policy_evolution") or {}).get("enabled") is True:
             state["policy_pending"] = {"attempt_id": cycle_dir.name,
                                        "accepted": result["outcome"] == "accepted", "safe": True}
@@ -2529,6 +2629,9 @@ def main(argv=None):
     sub.add_argument("--port", type=int, default=8765, help="Local HTTP port (0 selects an available port)")
     for name in ("status", "inspect", "pause", "stop", "policy-status", "qa-request", "release-check"):
         commands.add_parser(name)
+    sub = commands.add_parser("qa-recover", help="Reopen one reviewed QA-only task block")
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--acknowledge", action="store_true", required=True)
     sub = commands.add_parser("native-recover", help="Deliberately reverify one approved native check")
     sub.add_argument("--check", required=True)
     sub.add_argument("--resolution", help="Optional legacy retest description")
@@ -2607,6 +2710,21 @@ def main(argv=None):
             signal.signal(signal.SIGBREAK, on_signal)
         with ownership(cfg, root):
             state = read_state(root)
+            if args.command == "qa-recover":
+                import staged_candidate
+                if (state.get("active") or state.get("reconciliation_required")
+                        or state.get("engineering_claims") or (state.get("independent_qa") or {}).get("active")
+                        or pending_worker_records(root)):
+                    raise AgencyError("Finish or reconcile active work before QA recovery")
+                block = state["task_blocks"].get(args.task)
+                if not block or not staged_candidate.qa_recoverable(block["reason"]):
+                    raise AgencyError("Task has no recoverable QA-only block")
+                state.setdefault("historical_task_blocks", []).append({"task_id": args.task, **block,
+                                                                         "reopened_at": now()})
+                state["task_blocks"].pop(args.task)
+                write_json(root / "state.json", state)
+                print("Reviewed QA recovery recorded for " + args.task)
+                return 0
             if args.command == "native-recover":
                 import native_qa.integration as native
                 if state.get("active") or state.get("reconciliation_required") or (state.get("independent_qa") or {}).get("active"):

@@ -10,6 +10,7 @@
       ]
     },
     "local_requests": {
+      "description": "Bounded requests for required_local_observations only. Use exact candidate file/node selections for pytest; grouped selections may cover compound assertions.",
       "type": "array",
       "items": {
         "type": "object",

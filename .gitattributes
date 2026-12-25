@@ -1,1 +1,4 @@
 * text=auto eol=lf
+# Preserve the exact verified runtime bytes used by candidate-bound receipts.
+supervisor/** -text
+tools/** -text

@@ -115,15 +115,39 @@ class Node:
                     "Content-Length": str(4 + len(header) + path.stat().st_size)})
             response = conn.getresponse()
             if destination is not None:
-                if response.status != 200:
-                    raise RuntimeError("Native download failed")
+                content_type = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
+                # Older nodes may return a JSON error with HTTP 200.
+                if content_type == "application/json" or response.status != 200:
+                    raw = response.read(8193)
+                    if len(raw) > 8192:
+                        raise RuntimeError("Native error response exceeds limit")
+                    try:
+                        data = json.loads(raw)
+                    except (ValueError, UnicodeError):
+                        raise RuntimeError(f"Native download HTTP {response.status}") from None
+                    if data.get("ok") is True and response.status == 200:
+                        return data["result"]
+                    raise RuntimeError(str(data.get("error", f"Native download HTTP {response.status}"))[:1000])
+                if content_type not in ("application/octet-stream", ""):
+                    raise RuntimeError("Unexpected native download content type")
                 prefix = response.read(4)
                 if len(prefix) != 4:
                     raise RuntimeError("Native download header missing")
+                if prefix.lstrip().startswith(b"{"):
+                    raw = prefix + response.read(8193 - len(prefix))
+                    if len(raw) > 8192:
+                        raise RuntimeError("Native error response exceeds limit")
+                    data = json.loads(raw)
+                    if data.get("ok") is True:
+                        return data["result"]
+                    raise RuntimeError(str(data.get("error", "Native download failed"))[:1000])
                 length = int.from_bytes(prefix, "big")
                 if not 0 < length <= 1024 * 1024:
                     raise RuntimeError("Native download header invalid")
-                result = json.loads(response.read(length))
+                header = response.read(length)
+                if len(header) != length:
+                    raise ValueError("Native download header incomplete")
+                result = json.loads(header)
                 digest, count = hashlib.sha256(), 0
                 with Path(destination).open("xb") as output:
                     for chunk in iter(lambda: response.read(1024 * 1024), b""):

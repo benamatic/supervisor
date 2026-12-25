@@ -260,7 +260,8 @@ def phase_start(root, contract, phase, calls, started, *, preset=None):
                   "run_id": contract["run_id"], "task_id": contract["task_id"],
                   "attempt_id": aid, "policy": contract["policy"], "phase": phase,
                   "usage": {"model_calls": 1, "tokens": None, "cost": None},
-                  **({"requested_model": preset["model"], "reasoning_effort": preset["reasoning_effort"]}
+                  **({"requested_model": preset["model"], "reasoning_effort": preset["reasoning_effort"],
+                      **({"engine": preset["engine"], "provider": preset["provider"]} if "engine" in preset else {})}
                      if preset is not None else {})}, allow_existing=False)
 
 

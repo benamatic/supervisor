@@ -1,0 +1,338 @@
+"""Browser projections and scoped mutations for the local service."""
+import json
+from pathlib import Path
+import sys
+from functools import lru_cache
+from urllib.parse import urlsplit, parse_qs
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+@lru_cache(maxsize=16)
+def projection(profile):
+    from dashboard_data import SnapshotReader
+    return SnapshotReader(profile)
+
+
+def profile_for(root):
+    from local_service import project_profile
+    return project_profile(root)
+
+
+def settings_root(root):
+    from local_service import read
+    profile = profile_for(root)
+    cfg = read(profile, {})
+    value = cfg.get("engine_settings_root")
+    if value:
+        return (profile.parent / value).resolve()
+    return profile if profile.exists() else root / "agency"
+
+
+def snapshot(source, root):
+    profile = profile_for(root)
+    if not profile.exists():
+        state = root / "agency/onboarding.json"
+        return {"prepared": False, "source": Path(source).name, "onboarding":
+                clean(json.loads(state.read_text(encoding="utf-8"))) if state.exists() else {}}
+    view = projection(profile).snapshot()
+    view.pop("evidence", None)
+    return {"prepared": True, **clean(view)}
+
+
+def clean(value):
+    from dashboard_data import text
+    if isinstance(value, str):
+        return text(value, 8000)
+    if isinstance(value, list):
+        return [clean(v) for v in value[:500]]
+    if isinstance(value, dict):
+        return {k: clean(v) for k, v in value.items()
+                if k.lower() not in {"path", "root", "source", "control", "directory", "log",
+                                     "token", "credentials", "pid", "state_dir"}}
+    return value if type(value) in (bool, int, float) or value is None else None
+
+
+def result_view(action, result):
+    """Return only the fields needed by the browser after a control operation."""
+    if not isinstance(result, dict):
+        return {"state": "recorded"}
+    allowed = {
+        "submit": ("id", "operation", "state", "created"),
+        "clarify": ("id", "operation", "state", "created"),
+        "approve": ("id", "operation", "state", "created"),
+        "release-check": ("id", "operation", "state", "created"),
+        "qa-request": ("id", "operation", "state", "created"),
+        "resume": ("started_pid",),
+        "pause": ("exit_code",), "stop": ("exit_code",),
+    }.get(action)
+    if allowed:
+        return {k: result[k] for k in allowed if k in result and k != "started_pid"} or {"state": "recorded"}
+    return clean(result)
+
+
+def browser_status(source, root):
+    from local_service import read, observation
+    import hashlib
+    agency = root / "agency"
+    plan = agency / "plan.json"
+    state = read(agency / "onboarding.json", {})
+    profile_path = profile_for(root)
+    profile = read(profile_path, {})
+    progress = read((profile_path.parent / profile["state_dir"]).resolve() / "state.json", {}) if profile.get("state_dir") else {}
+    observed = observation(root)
+    prerequisites = []
+    if not observed.get("git_available"):
+        prerequisites.append("Install Git")
+    readiness = observed.get("readiness", {"ready": False, "blocker": "Checking onboarding readiness"})
+    if not readiness["ready"]:
+        prerequisites.append(readiness.get("blocker") or "Configure the onboarding engine")
+    discovery = read(agency / "product-discovery.json", {})
+    commands = read(agency / "commands.json", {})
+    for item in [*discovery.get("prerequisites", []), *commands.get("build_prerequisites", []),
+                 *commands.get("dependency_prerequisites", [])]:
+        if isinstance(item, dict) and item.get("reason"):
+            from dashboard_data import text
+            from pathlib import PurePosixPath, PureWindowsPath
+            def relative(value):
+                if (not isinstance(value, str) or PurePosixPath(value).is_absolute()
+                        or PureWindowsPath(value).drive or ".." in PurePosixPath(value).parts or "\\" in value):
+                    return None
+                return text(value, 300)
+            prerequisites.append({"title": text(item["reason"], 600), "kind": text(item.get("kind"), 80),
+                "source": relative(item.get("source")), "cwd": relative(item.get("cwd")),
+                "target": text(item.get("target"), 100), "platform": text(item.get("platform"), 40),
+                "state": "requires verification"})
+    runtime = read(agency / "runtime.json", {}).get("root")
+    if state.get("stage") in ("approved", "prepared", "intake") and not runtime:
+        prerequisites.append("Select the pinned runtime to continue preparation")
+    return {"source": Path(source).name, "prerequisites": prerequisites, "onboarding": clean({k: state.get(k) for k in
+            ("mode", "stage", "objective", "desktop_scope", "planning_accounting")}),
+            "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else
+                profile.get("approved_plan", {}).get("sha256"),
+            "plan": clean(read(plan, {})), "progress": clean({k: progress.get(k) for k in
+                ("status", "cycle", "active", "reconciliation_required", "last_result")}),
+            "jobs": clean(observed.get("jobs", [])), "observed_at": observed.get("observed")}
+
+
+def agency_leases(root):
+    from local_service import read
+    from contextlib import closing
+    import sqlite3
+    import governance
+    profile_path = profile_for(root)
+    profile = read(profile_path, {})
+    project = (profile.get("native_qa") or {}).get("project")
+    state = profile.get("state_dir")
+    if not project or not state:
+        return {"leases": [], "revision": governance.digest([])}
+    location = (profile_path.parent / state / "native-qa/native.sqlite").resolve()
+    if not location.is_file():
+        return {"leases": [], "revision": governance.digest([])}
+    with closing(sqlite3.connect(location.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        leases = [dict(row) for row in db.execute(
+            "SELECT id,platform,state,memory,expires,cancelled FROM leases WHERE project=? AND state!='closed' ORDER BY id",
+            (project,))]
+    return {"leases": leases, "revision": governance.digest(leases)}
+
+
+def cancel_agency_lease(root, data):
+    from local_service import read
+    from engine_settings import RevisionConflict
+    from native_qa.manager import Manager
+    import re
+    if set(data) != {"lease", "revision", "confirm"} or not re.fullmatch(r"[0-9a-f]{32}", str(data["lease"])):
+        raise ValueError("A valid owned lease and confirmation are required")
+    if data["confirm"] != data["lease"]:
+        raise ValueError("Confirm the exact agency lease ID")
+    current = agency_leases(root)
+    if data["revision"] != current["revision"]:
+        raise RevisionConflict("Agency leases changed; refresh before cancelling")
+    if not any(row["id"] == data["lease"] for row in current["leases"]):
+        raise ValueError("Lease is not owned by this project")
+    profile_path = profile_for(root)
+    profile = read(profile_path)
+    project = profile["native_qa"]["project"]
+    location = (profile_path.parent / profile["state_dir"] / "native-qa").resolve()
+    manager = Manager(location, {})
+    lease = manager.lease(data["lease"])
+    if lease["project"] != project or lease["state"] == "closed":
+        raise RevisionConflict("Agency lease changed before cancellation")
+    manager.cancel(data["lease"])
+    return {"lease": data["lease"], "state": "cancellation-requested"}
+
+
+def get(source, root, path):
+    route = urlsplit(path)
+    if route.path == "/api/status":
+        return browser_status(source, root)
+    if route.path == "/api/snapshot":
+        return snapshot(source, root)
+    if route.path == "/api/kpis":
+        from local_service import observation
+        from kpi_projection import operations, project
+        q = parse_qs(route.query, keep_blank_values=True)
+        dimensions = {"role", "engine", "provider", "connection", "model", "settings_revision"}
+        scopes = {"task", "queue", "attempt", "outcome"}
+        if set(q) - ({"since", "until"} | dimensions | scopes) or any(len(v) != 1 or len(v[0]) > 161 for v in q.values()):
+            raise ValueError("Invalid KPI filter")
+        cohort = {key: q[key][0] for key in dimensions if q.get(key, [""])[0]}
+        scope = {key: q[key][0] for key in scopes if q.get(key, [""])[0]}
+        profile = profile_for(root)
+        if not profile.exists():
+            view = project([], [], [], {}, since=q.get("since", [None])[0], until=q.get("until", [None])[0],
+                           dimensions=cohort, scope=scope)
+            view.update(metrics=[], limitations=["Project is not prepared"])
+        else:
+            view = projection(profile).kpi_page(q.get("since", [None])[0], q.get("until", [None])[0],
+                                                dimensions=cohort, scope=scope)
+        return operations(view, observation(root))
+    if route.path == "/api/settings":
+        import engine_settings
+        return settings_view(settings_root(root), engine_settings)
+    if route.path == "/api/catalog":
+        import engine_settings
+        return engine_settings.catalog(settings_root(root))
+    if route.path == "/api/connections":
+        from local_service import observation
+        return clean(observation(root).get("connections", []))
+    if route.path == "/api/agency-leases":
+        return agency_leases(root)
+    if route.path == "/api/infrastructure":
+        from native_qa import console
+        try:
+            installation = native_root(root)
+        except ValueError:
+            return {"configured": False, "revision": installation_revision(root), "instances": [],
+                    "images": [], "jobs": [], "sources": [], "recipes": {}}
+        view = console.snapshot(installation)
+        view["jobs"] = [{k: clean(row.get(k)) for k in ("id", "action", "target", "state", "updated")}
+                        for row in view.get("jobs", [])]
+        return {"configured": True, **view}
+    if route.path == "/api/history" or route.path.startswith("/api/evidence/"):
+        from dashboard_data import SnapshotReader, CYCLE
+        reader = projection(profile_for(root))
+        if route.path == "/api/history":
+            q = parse_qs(route.query)
+            offset = int(q.get("offset", ["0"])[0])
+            limit = int(q.get("limit", ["50"])[0])
+            if offset < 0 or not 1 <= limit <= 200:
+                raise ValueError("Invalid pagination")
+            return reader.history_page(offset, limit)
+        cycle = route.path.rsplit("/", 1)[-1]
+        if not CYCLE.fullmatch(cycle):
+            raise ValueError("Invalid evidence ID")
+        return reader.evidence_for(cycle)
+    raise ValueError("Unknown endpoint")
+
+
+def mutate(source, root, action, data):
+    from local_service import dispatch
+    if action == "catalog-refresh":
+        if data:
+            raise ValueError("Unexpected catalog request")
+        import engine_settings
+        catalog = engine_settings.refresh_catalog(settings_root(root))
+        return {"providers": len(catalog["providers"]), "state": "discovered"}
+    if action == "connection-test":
+        if set(data) != {"role"}:
+            raise ValueError("Select a saved role")
+        import engine_probe
+        return engine_probe.start(settings_root(root), data["role"])
+    if action == "agency-lease-cancel":
+        return cancel_agency_lease(root, data)
+    if action == "settings":
+        if set(data) != {"settings", "revision"}:
+            raise ValueError("Settings and revision required")
+        import engine_settings
+        return engine_settings.update_settings(settings_root(root), data["settings"], data["revision"])
+    if action == "provider-connections":
+        if set(data) != {"registry", "revision"}:
+            raise ValueError("Connection registry and revision required")
+        import engine_settings
+        return engine_settings.update_connections(settings_root(root), data["registry"], data["revision"])
+    if action == "infrastructure-installation":
+        from engine_settings import RevisionConflict
+        from native_qa.locking import try_lock
+        from native_qa.setup import registered_capabilities, select_registration
+        import governance
+        if set(data) != {"root", "revision"} or not isinstance(data["root"], str):
+            raise ValueError("Select an existing managed installation")
+        directory = root / "agency"
+        directory.mkdir(parents=True, exist_ok=True)
+        lock = try_lock(directory / "native-selection.lock")
+        if lock is None:
+            raise RevisionConflict("Installation selection changed")
+        try:
+            if data["revision"] != installation_revision(root):
+                raise RevisionConflict("Installation selection changed")
+            path = Path(data["root"]).resolve(strict=True)
+            from native_selection import selection_path
+            current = selection_path(root)
+            if current.exists() and json.loads(current.read_text(encoding="utf-8"))["root"] != str(path):
+                raise ValueError("Preserve the existing installation selection; use the reviewed onboarding workflow to change it")
+            registered = registered_capabilities(path)
+            supported = [p for p in ("windows", "linux") if p in registered]
+            if not supported:
+                raise ValueError("No managed desktop registration found")
+            for platform in supported:
+                select_registration(path, platform)
+            governance.atomic(current, {"root": str(path)})
+            return {"configured": True}
+        finally:
+            lock.close()
+    if action == "infrastructure":
+        if set(data) != {"action", "payload", "revision"} or not isinstance(data["payload"], dict):
+            raise ValueError("Invalid infrastructure request")
+        from native_qa import console
+        import uuid
+        try:
+            return console.execute(native_root(root), data["action"], data["payload"], uuid.uuid4().hex,
+                                   expected_revision=data["revision"])
+        except ValueError as exc:
+            if str(exc).startswith("Infrastructure revision changed"):
+                from engine_settings import RevisionConflict
+                raise RevisionConflict(str(exc)) from exc
+            raise
+    if action not in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "job"):
+        raise ValueError("Unknown action")
+    if profile_for(root) != root / "agency/profile/project.json" and action in ("submit", "clarify", "approve"):
+        raise ValueError("External profile is already prepared; use its existing planning workflow")
+    return dispatch(source, action, data)
+
+
+def settings_view(root, module):
+    import governance
+    settings = module.read_settings(root)
+    registry = module.connections(root)
+    return {"settings": settings, "revision": governance.digest(settings), **module.catalog(root),
+            "connection_registry": registry, "connection_revision": governance.digest(registry)}
+
+
+def native_root(root):
+    from local_service import read
+    from native_selection import selection_path
+    location = read(selection_path(root), {}).get("root")
+    if not location:
+        raise ValueError("Configure a native QA installation for this project first")
+    return Path(location).resolve(strict=True)
+
+
+def installation_revision(root):
+    import governance
+    from local_service import read
+    from native_selection import selection_path
+    return governance.digest(read(selection_path(root), {}))
+
+
+def asset(path):
+    names = {"/": ("operations.html", "text/html; charset=utf-8"),
+             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+             "/operations.css": ("operations.css", "text/css; charset=utf-8"),
+             "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8")}
+    if path in names:
+        name, kind = names[path]
+        return kind, (ROOT / "dashboard_static" / name).read_bytes()

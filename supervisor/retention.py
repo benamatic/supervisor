@@ -11,7 +11,7 @@ CYCLE = re.compile(r"cycle-\d{6,}-[a-f0-9]{8}\Z")
 SCRATCH = re.compile(r"project-worker-[a-z0-9_-]+\Z")
 
 
-def prune(root, state, keep=2, max_bytes=2 * 1024**3):
+def prune(root, state, keep=2, max_bytes=2 * 1024**3, config=None):
     if type(keep) is not int or keep < 0:
         raise ValueError("disposable_stage_retention must be a nonnegative integer")
     if type(max_bytes) is not int or max_bytes < 0:
@@ -32,7 +32,11 @@ def prune(root, state, keep=2, max_bytes=2 * 1024**3):
         reason = rejection.get("reason", "")
         if (rejection.get("classification") == "staged" or
                 reason in ("Required guest observations did not pass", "Required native verification did not pass")
-                or reason.startswith(("Live guest readiness probe failed:", "Guest provider registration unavailable:",
+                or reason.startswith(("Independent QA observation selection:", "Independent local observation",
+                                      "Independent QA evidence insufficient:", "Independent QA sufficiency review differs",
+                                      "Missing mapped native evidence:", "QA review interrupted",
+                                      "Independent QA reviewer unavailable:", "Independent QA review protocol unavailable:",
+                                      "Live guest readiness probe failed:", "Guest provider registration unavailable:",
                                       "Acceptance prerequisites remain:"))):
             cycle_id = rejection.get("cycle_id", "")
             while CYCLE.fullmatch(cycle_id) and cycle_id not in referenced:
@@ -94,7 +98,23 @@ def prune(root, state, keep=2, max_bytes=2 * 1024**3):
             return 0
 
     ordered = sorted(candidates, reverse=True)
-    sizes = {cycle: disposable_size(cycle) for cycle in ordered}
+    def external_journals(cycle):
+        return sorted((cycle / "evidence" / "scratch-ownership").glob("*.json")) if config else []
+
+    def external_size(cycle):
+        import project_scratch
+        total = 0
+        for journal in external_journals(cycle):
+            try:
+                path, record = project_scratch.owned(journal, config, cycle / "evidence")
+                if record["state"] != "removed" and path.exists():
+                    verify_plain_tree(path)
+                    total += sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+            except (OSError, ValueError, KeyError):
+                continue
+        return total
+
+    sizes = {cycle: disposable_size(cycle) + external_size(cycle) for cycle in ordered}
     total = sum(sizes.values())
     remove = set(ordered[keep:])
     total -= sum(sizes[c] for c in remove)
@@ -105,6 +125,14 @@ def prune(root, state, keep=2, max_bytes=2 * 1024**3):
         total -= sizes[cycle]
     for cycle in sorted(remove):
         evidence = cycle / "evidence"
+        if config:
+            import project_scratch
+            for journal in external_journals(cycle):
+                try:
+                    project_scratch.dispose(journal, config, evidence)
+                except (OSError, ValueError, KeyError):
+                    # Unknown ownership remains protected for operator reconciliation.
+                    continue
         targets = [cycle / "stage"]
         if evidence.is_dir() and evidence.resolve() == evidence:
             for scratch in evidence.iterdir():

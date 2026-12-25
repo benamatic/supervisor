@@ -26,8 +26,15 @@ nonempty diagnostic substring and the expected exit code. Equality trims
 surrounding whitespace. Use a direct candidate CLI invocation for argument
 errors and assert its diagnostic substring and exit code.
 A request may accompany a blocked or pass assessment. The coordinator measures
-it before acceptance. When required_local_observations is present, supply an
-entry for every listed ID and retain the full criterion assessment.
+it before acceptance. When required_local_observations is present, supply an entry only for each
+listed ID and retain the full criterion assessment. Previously validated
+retained_local_requests are supplied separately and will be reused. Pytest observations use
+the pinned Python with -B -m pytest -q -p no:cacheprovider and explicit
+candidate-relative .py files or node IDs, including parameterized cases.
+Do not use -k, discovery of entire directories, or arbitrary plugins.
+When observation_review is true, return no requests. Review the measured
+observations and the initial assessment, and cite exact mapped plans and worker results. Keep partial
+criteria blocked. An empty native group supplies zero native observations.
 Return empty local_requests only when all criteria have mapped protected or
 native observations, or when reviewing a diagnostic failure. Return actionable findings
 with reproduction evidence and proposed scope for demonstrated defects. For a

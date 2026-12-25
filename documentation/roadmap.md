@@ -2,7 +2,7 @@
 
 Supervisor's goal is to turn a project roadmap into completed, independently verified software through a single conversation with a coding agent. See the [product goals](product-goals.md) for the intended experience.
 
-This roadmap is the product-level backlog. Each item has a stable ID and an observable completion condition. Current results and limitations are recorded in [implementation status](implementation-status.md). Detailed technical work for the new integrations is in the multi-harness implementation plan.
+This roadmap is the product-level backlog. Each item has a stable ID and an observable completion condition. Current results and limitations are recorded in [implementation status](implementation-status.md). See the [capability status](public/capabilities.md) for the current supported release scope.
 
 ## Current priorities
 
@@ -15,14 +15,14 @@ This roadmap is the product-level backlog. Each item has a stable ID and an obse
 | SUP-05 | P0 | Reliable platform provisioning | In progress | Supported test environments can be prepared on a fresh host, validated, reused and cleaned up with minimal operator intervention. Windows QEMU build and independent interactive QA are verified on the recorded host. Other platform gates remain open. |
 | SUP-18 | P0 | Reproducible infrastructure as code | In progress | Version-controlled infrastructure definitions produce verified, reusable golden images and prepared toolchains. Clean build and independent QA environments deploy rapidly without repeated setup or AI decisions. Unchanged infrastructure is reused, deliberate updates are verified, and failures preserve previously valid resources. Milestone brief and Windows integration evidence |
 | SUP-06 | P0 | Reliable recovery and release decisions | In progress | Interrupted work resumes safely, completed work is retained, and release requires current independent evidence. Uninterrupted recovery has been demonstrated for a focused Linux application. |
-| SUP-07 | P1 | Installable Supervisor application | Planned | Users install, update and diagnose a versioned Supervisor release outside their projects, with a simple first-run setup. |
+| SUP-07 | P1 | Installable Supervisor application | In progress | Users install, update and diagnose a versioned Supervisor release outside their projects, with a simple first-run setup. |
 | SUP-08 | P1 | Consistent in-harness onboarding | Planned | A user can install the Supervisor plugin, open a project and delegate an objective in conversation. Existing and new project workflows, clarification, approval, status, pause and resume work consistently. |
 | SUP-09 | P1 | Codex execution integration | Planned | Codex users can install the plugin and complete a real milestone using Codex for planning, engineering and independent review through the common Supervisor workflow. Existing Codex execution is demonstrated today. |
 | SUP-10 | P1 | Claude Code execution integration | Planned | Claude Code users can install the plugin and complete a real milestone with Claude Code as the execution engine. |
 | SUP-11 | P1 | OpenCode execution integration | Planned | OpenCode users can install the plugin and complete a real milestone with OpenCode as the execution engine. |
 | SUP-12 | P1 | VS Code and GitHub Copilot execution integration | Planned | VS Code users can install the plugin and complete a real milestone with the GitHub Copilot harness. The same workflow is available from Copilot CLI. |
 | SUP-13 | P1 | Cursor execution integration | Planned | Cursor users can install the plugin and complete a real milestone with Cursor's coding agent as the execution engine. |
-| SUP-14 | P1 | Configurable execution engines | Planned | Users choose a default harness and model, optionally assign different engines to agency roles, and receive clear readiness and usage information. All engines uphold the same scope, approval and verification requirements. |
+| SUP-14 | P1 | Configurable execution engines | In progress | Users choose a default harness and model, optionally assign different engines to agency roles, and receive clear readiness and usage information. All engines uphold the same scope, approval and verification requirements. |
 | SUP-15 | P1 | Cross-platform Supervisor operation | Planned | Supported workflows run safely on Windows, Linux and macOS, with clear prerequisites and access to the appropriate test environments. |
 | SUP-16 | P1 | Public plugin distribution | Planned | Supported integrations have documented install and update paths, release packages and directory listings where publisher access and approval are available. |
 

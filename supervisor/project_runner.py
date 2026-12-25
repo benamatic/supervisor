@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import governance as gov
 import isolated_worker
+import project_scratch
 import check_artifacts
 import protected_blackbox
 import approved_plan
@@ -45,8 +46,11 @@ def runtime(config):
     return root
 
 
-def executable(root, name, additional=()):
+def executable(root, name, additional=(), system=()):
     path = Path(name)
+    for tool in system:
+        if (path.is_absolute() and path == tool) or (not path.is_absolute() and str(path).casefold() == tool.name.casefold()):
+            return tool
     roots = [root.resolve(), *(Path(p).resolve() for p in additional)]
     candidates = [path] if path.is_absolute() else [p / path for p in roots]
     for candidate in candidates:
@@ -57,12 +61,30 @@ def executable(root, name, additional=()):
     raise ValueError("Project checks must use an executable in a pinned runtime or toolchain: " + name)
 
 
+def system_tools(config):
+    """Operator-selected host executables; never change their host ACLs."""
+    found, names = [], set()
+    for item in (config.get("project_qa") or {}).get("system_tools", []):
+        path = Path(item["path"])
+        if not path.is_absolute() or path.resolve() != path:
+            raise ValueError("System tool must have a canonical absolute path: " + str(path))
+        args = item.get("probe_args", ["--version"])
+        if not isinstance(args, list) or any(not isinstance(arg, str) or "\0" in arg for arg in args):
+            raise ValueError("Invalid system tool probe arguments: " + str(path))
+        name = path.name.casefold()
+        if name in names or not path.is_file() or sha(path) != item["sha256"]:
+            raise ValueError("Missing, changed or duplicate pinned system tool: " + str(path))
+        names.add(name)
+        found.append(path)
+    return found
+
+
 def check_configuration(config):
     base = gov.digest({"settings": {key: config.get(key) for key in ("execution_worker", "protected_suite",
                       "project_qa", "npm_dependencies", "locked_dependencies", "validation_commands", "test_commands", "command_working_directories", "toolchain_root", "check_artifacts", "approved_plan", "observe_unittest_baseline")},
                       "unittest_driver": gov.digest(UNITTEST_DRIVER),
                       "trusted_runner": {name: sha(Path(__file__).with_name(name)) for name in
-                                         ("project_runner.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "project_commands.py", "project_scope.py")}})
+                                         ("project_runner.py", "project_scratch.py", "execution_readiness.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "project_commands.py", "project_scope.py")}})
     if config.get("change_qa"):
         import change_qa
         inputs = {key: sha(Path(config[key])) for key in ("tasks_file", "requirements_file") if config.get(key)}
@@ -83,14 +105,19 @@ def validate(config):
         raise ValueError("Keep task contracts outside the editable project")
     if not str(config.get("objective", "")).strip() or not config.get("test_commands"):
         raise ValueError("Project mode requires an objective and independent test commands")
-    root = Path(config["execution_worker"]["root"]).resolve(strict=True)
-    tools = [Path(item["root"]).resolve(strict=True) for item in config["execution_worker"].get("toolchains", [])]
+    root = Path(config["execution_worker"]["root"]).resolve()
+    tools = [Path(item["root"]).resolve() for item in config["execution_worker"].get("toolchains", [])]
     allowed = Path(config.get("toolchain_root", Path(config["state_dir"]) / "toolchains")).resolve()
     if not root.is_relative_to(allowed):
         raise ValueError("Runtime is outside the configured toolchain root")
     for group in ("validation_commands", "test_commands"):
         for argv in config.get(group, []):
-            executable(root, argv[0], tools)
+            name = Path(argv[0])
+            if not name.is_absolute() and (len(name.parts) != 1 or name.name in (".", "..")):
+                raise ValueError("Unsafe project executable name: " + str(name))
+            if name.is_absolute() and not any(name.is_relative_to(p) for p in
+                    [root, *tools, *[Path(t["path"]) for t in (config.get("project_qa") or {}).get("system_tools", [])]]):
+                raise ValueError("Project executable outside pinned resources: " + str(name))
     suite = config.get("protected_suite")
     if not suite:
         raise ValueError("Project mode requires an operator-pinned protected_suite; provision with tools/prepare.py project --protected-suite DIR --protected-checks FILE")
@@ -102,22 +129,22 @@ def validate(config):
     if config.get("requirements_file"):
         protected.append(Path(config["requirements_file"]).resolve(strict=True))
     for item, tool in zip(config["execution_worker"].get("toolchains", []), tools):
-        protected.extend((tool, Path(item["manifest"]).resolve(strict=True)))
+        protected.extend((tool, Path(item["manifest"]).resolve()))
     if (config.get("change_qa") or {}).get("dependency_manifest"):
         import change_qa
         change_qa.mappings(config)
         protected.append(Path(config["change_qa"]["dependency_manifest"]["path"]).resolve(strict=True))
     for item in (config.get("project_qa") or {}).get("read_roots", []):
-        read_root = verify_inventory(item["path"], item["manifest"], item["sha256"])
+        # Resource contents are checked at preparation and at the readiness/use
+        # boundary. Keep the profile inspectable while a resource is missing.
+        read_root = Path(item["path"]).resolve()
         trusted_roots.append(read_root)
         protected.extend([read_root, Path(item["manifest"]).resolve()])
     if config.get("npm_dependencies"):
         npm = config["npm_dependencies"]
-        overlay = verify_inventory(npm["path"], npm["manifest"], npm["sha256"])
-        protected.extend([overlay, Path(npm["manifest"]).resolve(strict=True)])
+        protected.extend([Path(npm["path"]).resolve(), Path(npm["manifest"]).resolve()])
     for item in config.get("locked_dependencies", []):
-        cache = verify_inventory(item["cache"], item["cache_manifest"], item["cache_sha256"])
-        protected.extend([cache, Path(item["cache_manifest"]).resolve(strict=True)])
+        protected.extend([Path(item["cache"]).resolve(), Path(item["cache_manifest"]).resolve()])
     for i, path in enumerate(trusted_roots):
         if any(path.is_relative_to(other) or other.is_relative_to(path) for other in trusted_roots[:i]):
             raise ValueError("Pinned worker read roots must be distinct and non-overlapping")
@@ -134,7 +161,7 @@ def validate(config):
         raise ValueError("Protected suite requires at least one check")
     for check in checks:
         argv = check["argv"]
-        executable(root, argv[0], tools)
+        executable(root, argv[0], tools, system_tools(config))
         if not any("{suite}" in arg for arg in argv[1:]):
             raise ValueError("Protected checks must reference the pinned suite")
         if type(check.get("minimum")) is not int or check["minimum"] < 1:
@@ -221,6 +248,81 @@ def protected_result(log, rule):
     if result != {"identities": expected, "count": len(expected)}:
         raise ValueError("Protected assertion report differs from expected tests")
     return result["count"]
+
+
+def generated_outputs(config):
+    """Reviewed check-specific exact paths or bounded basename patterns."""
+    from project_scope import canonical_scope
+    declarations = (config.get("project_qa") or {}).get("generated_outputs", {})
+    if not isinstance(declarations, dict):
+        raise ValueError("Invalid generated output declarations")
+    for stem, entries in declarations.items():
+        if (not re.fullmatch(r"(?:validation_commands|test_commands|local-observation)-[0-9]+", stem)
+                or not isinstance(entries, list) or len(entries) > 32):
+            raise ValueError("Invalid generated output check")
+        names = set()
+        for entry in entries:
+            if not isinstance(entry, dict) or type(entry.get("max_bytes")) is not int or not 0 <= entry["max_bytes"] <= 1024 * 1024:
+                raise ValueError("Invalid generated output byte limit")
+            if set(entry) == {"path", "max_bytes"}:
+                name = entry["path"]
+                if (name == "." or canonical_scope([name]) != [name] or name.endswith("/")):
+                    raise ValueError("Invalid generated output path")
+                identity = ("path", name)
+            elif set(entry) == {"directory", "filename_pattern", "max_bytes", "max_files"}:
+                directory = entry["directory"]
+                pattern = entry["filename_pattern"]
+                if (directory == "." or canonical_scope([directory]) != [directory] or directory.endswith("/")
+                        or not isinstance(pattern, str) or not 1 <= len(pattern) <= 128 or "/" in pattern
+                        or type(entry["max_files"]) is not int or not 1 <= entry["max_files"] <= 16):
+                    raise ValueError("Invalid generated output pattern boundary")
+                try:
+                    expression = re.compile(pattern)
+                except re.error as exc:
+                    raise ValueError("Invalid generated output pattern") from exc
+                if expression.fullmatch("") or pattern in (".+", "^.+$", r"\w+", r"^\w+$"):
+                    raise ValueError("Generated output pattern must select a specific filename family")
+                identity = ("pattern", directory, pattern)
+            else:
+                raise ValueError("Invalid generated output declaration")
+            if identity in names:
+                raise ValueError("Duplicate generated output declaration")
+            names.add(identity)
+    return declarations
+
+
+def collect_generated(config, stem, work, files, evidence):
+    verify_plain_tree(work)
+    baseline = {os.path.normcase(name) for name in files}
+    selected = {}
+    for entry in generated_outputs(config).get(stem, []):
+        if "path" in entry:
+            paths = [relative_file(work, entry["path"])]
+            limit = 1
+        else:
+            folder = relative_file(work, entry["directory"])
+            pattern = re.compile(entry["filename_pattern"])
+            paths = [path for path in folder.iterdir() if pattern.fullmatch(path.name)] if folder.is_dir() else []
+            limit = entry["max_files"]
+        paths = [path for path in paths if path.exists() and
+                 os.path.normcase(path.relative_to(work).as_posix()) not in baseline]
+        if len(paths) > limit:
+            raise ValueError("Generated output exceeds approved file count")
+        for path in paths:
+            name = path.relative_to(work).as_posix()
+            if (name in selected or not path.is_file() or path.stat().st_size > entry["max_bytes"]):
+                raise ValueError("Generated output exceeds approved boundary or overlaps declarations: " + name)
+            selected[name] = path
+    if len(selected) > 32:
+        raise ValueError("Generated output check exceeded total file count")
+    records = []
+    for name, path in sorted(selected.items()):
+        saved = evidence / (stem + ".generated-" + str(len(records)))
+        shutil.copyfile(path, saved)
+        records.append({"path": name, "size": path.stat().st_size, "sha256": sha(saved),
+                        "artifact": str(saved)})
+        path.unlink()
+    return records
 
 
 def check_files(stage, work, files, *, check_source=True):
@@ -319,11 +421,13 @@ def _run(config, stem, timeout, *, observation=False):
     argv = plan["commands"][stem]
     root = runtime(config)
     tools = [Path(item["root"]).resolve(strict=True) for item in config["execution_worker"].get("toolchains", [])]
-    program = executable(root, argv[0], tools)
+    program = executable(root, argv[0], tools, system_tools(config))
     if _batch_inventories is None:
         verify_plain_tree(stage)
-    scratch = evidence / ("project-worker-" + stem)
-    scratch.mkdir(exist_ok=False)
+    scratch = project_scratch.allocate(config, evidence, stem)
+    external = bool((config.get("project_qa") or {}).get("scratch_root"))
+    boundary = dict(boundary_dir=evidence / "worker-boundaries",
+                    directory_metadata=[scratch.parent]) if external else {}
     work = scratch / "project"
     rule = plan.get("count_rules", {}).get(stem)
     selection = plan.get("protected_test_selections", {}).get(stem)
@@ -382,6 +486,7 @@ def _run(config, stem, timeout, *, observation=False):
     inputs, outputs, transfers = check_artifacts.prepare_inputs(
         evidence, scratch, stem, plan, sha(plan_path), rows)
     tool_paths = [p for tool in tools for p in (tool, tool / "bin") if p.is_dir()]
+    tool_paths.extend(p.parent for p in system_tools(config))
     env = dict(os.environ, AGENCY_ARTIFACT_INPUT=str(inputs), AGENCY_ARTIFACT_OUTPUT=str(outputs), PATH=os.pathsep.join(map(str, (program.parent, root, *tool_paths))),
                PYTHONPATH=os.pathsep.join(str(p) for p in paths if p.is_dir()),
                PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
@@ -408,11 +513,12 @@ def _run(config, stem, timeout, *, observation=False):
             if remaining <= 0:
                 raise TimeoutError("Protected assertion deadline exhausted")
             call_stem = stem + "-call-" + str(len(calls))
-            call_scratch = evidence / ("project-worker-" + call_stem)
-            call_scratch.mkdir(exist_ok=False)
+            call_scratch = project_scratch.allocate(config, evidence, call_stem)
+            call_boundary = dict(boundary_dir=evidence / "worker-boundaries",
+                                 directory_metadata=[call_scratch.parent]) if external else {}
             call_work = call_scratch / "project"
             prepare_work(stage, call_work, plan["files"])
-            call_program = executable(root, command[0], tools)
+            call_program = executable(root, command[0], tools, system_tools(config))
             call_env = dict(env)
             for key in ("AGENCY_ARTIFACT_INPUT", "AGENCY_ARTIFACT_OUTPUT"):
                 call_env.pop(key, None)
@@ -427,7 +533,7 @@ def _run(config, stem, timeout, *, observation=False):
             try:
                 call_code = isolated_worker.run(call_argv, cwd=call_work, scratch=call_scratch,
                                                readonly=readonly, env=call_env, log=call_log,
-                                               timeout=remaining, writable_cwd=True, metrics=worker_metrics)
+                                               timeout=remaining, writable_cwd=True, metrics=worker_metrics, **call_boundary)
             except Exception as exc:
                 call_record["error"] = str(exc)[:1000]
                 raise
@@ -506,16 +612,32 @@ def _run(config, stem, timeout, *, observation=False):
                            "--packages", env["NUGET_PACKAGES"], "-p:NuGetAudit=false"]
                 started = time.monotonic()
                 result = isolated_worker.run(restore, cwd=cwd, scratch=scratch, readonly=readonly, env=env,
-                    log=evidence / (stem + ".restore.log"), timeout=timeout, writable_cwd=True, metrics=worker_metrics)
+                    log=evidence / (stem + ".restore.log"), timeout=timeout, writable_cwd=True, metrics=worker_metrics, **boundary)
                 if result:
                     raise ValueError("Locked offline .NET restore failed; see " + stem + ".restore.log")
                 timeout = max(0, timeout - (time.monotonic() - started))
                 options("--no-restore")
             else:
                 raise ValueError("Locked dependency contract does not match project command")
+        from local_observation import pytest_args, pytest_report, pytest_node_id
+        pytest_cases = None
+        report = None
+        pytest_options = pytest_args(argv)
+        if pytest_options is not None and not any(
+                arg.split("=", 1)[0] in ("--junitxml", "--junit-xml") for arg in pytest_options):
+            report = scratch / "supervisor-pytest.xml"
+            actual.extend(["--junitxml=" + str(report), "-o", "junit_family=xunit1"])
+            if not any(arg.startswith("-r") for arg in pytest_options):
+                actual.extend(["-r", "fEX"])
+        if observation and pytest_options is not None:
+            # Observation selection is explicit and must be executed even if a
+            # candidate's default addopts would collect or deselect cases.
+            env.pop("PYTEST_ADDOPTS", None)
+            env.pop("PYTEST_PLUGINS", None)
+            actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true", "-p", "no:cacheprovider"])
         code = isolated_worker.run(actual, cwd=cwd, scratch=scratch,
                                    readonly=readonly, env=env, log=log, timeout=timeout,
-                                   writable_cwd=True, metrics=worker_metrics)
+                                   writable_cwd=True, metrics=worker_metrics, **boundary)
         generated = {"node_modules"} if npm else set()
         if dependency:
             generated.update({"dotnet": {"obj", "bin"}, "gradle": {".gradle", "build"},
@@ -523,6 +645,30 @@ def _run(config, stem, timeout, *, observation=False):
         if generated:
             remove_dependency_outputs(work, plan["files"], generated)
     collection_error = protected_infrastructure_error
+    pytest_evidence = {}
+    if not rule and report is not None:
+        try:
+            pytest_cases = pytest_report(report)
+            saved_report = evidence / (stem + ".pytest.xml")
+            shutil.copyfile(report, saved_report)
+            pytest_evidence = {"pytest_cases": pytest_cases, "pytest_report": str(saved_report),
+                               "pytest_report_sha256": sha(saved_report)}
+            collection_error = (code not in (0, 1) or any(row["outcome"] == "error" for row in pytest_cases)
+                                or (code == 0 and any(row["outcome"] == "failure" for row in pytest_cases)))
+            reported_ids = [pytest_node_id(row) for row in pytest_cases]
+            identities = [identity for identity in reported_ids if identity]
+            failed_identities = [identity for identity, row in zip(reported_ids, pytest_cases)
+                                 if identity and row["outcome"] in ("failure", "error")]
+            output = log.read_text(encoding="utf-8", errors="replace")
+            xpasses = re.findall(r"(?m)^XPASS (.+?)(?: - .*|)$", output)
+            outcomes = [{"node_id": identity,
+                         "outcome": "xpass" if identity and identity in xpasses else row["outcome"]}
+                        for identity, row in zip(reported_ids, pytest_cases)]
+            pytest_evidence["pytest_test_outcomes"] = outcomes
+        except (OSError, ValueError, __import__("xml.etree.ElementTree", fromlist=["ParseError"]).ParseError):
+            collection_error = True
+        if collection_error:
+            code = code or 1
     unittest_summary = None
     if not rule:
         import unittest_observation
@@ -530,9 +676,18 @@ def _run(config, stem, timeout, *, observation=False):
             output = log.read_text(encoding="utf-8", errors="replace")
             unittest_summary = unittest_observation.command_summary(output)
             code, collection_error = classify_unittest_command(output, code)
+    integrity_error = None
+    generated_records = []
     if not blackbox:
-        verify_plain_tree(work)
-        check_files(stage, work, plan["files"], check_source=_batch_inventories is None)
+        try:
+            generated_records = collect_generated(config, stem, work, plan["files"], evidence)
+            check_files(stage, work, plan["files"], check_source=_batch_inventories is None)
+        except (OSError, ValueError) as exc:
+            integrity_error = str(exc)
+    command_exit_code = code
+    if integrity_error:
+        collection_error = True
+        code = code or 1
     if isolated_worker.pending(cycle):
         raise ValueError("QA worker has an unreleased boundary")
     artifacts = check_artifacts.finish(inputs, outputs, transfers, rows, stem) if code == 0 else {}
@@ -548,7 +703,9 @@ def _run(config, stem, timeout, *, observation=False):
                     "candidate": target, "tests": rule.get("expected_tests") if rule else None},
         "collection_error": collection_error, "unittest_summary": unittest_summary, "worker_metrics": worker_metrics,
         "plan_sha256": sha(plan_path),
-        "artifacts": artifacts, "artifact_inputs": transfers,
+        "artifacts": artifacts, "artifact_inputs": transfers, **pytest_evidence,
+        "command_exit_code": command_exit_code, "integrity_error": integrity_error,
+        "generated_outputs": generated_records,
     })
     return 0
 

@@ -69,10 +69,13 @@ class SmokeFixture {
                       Path.Combine(args[1], "fixture.exe"), true);
             return;
         }
-        var window = new Window { Title="Supervisor Windows smoke", Width=320, Height=180 };
-        var panel = new StackPanel();
-        var status = new TextBlock { Text="Playing" };
-        var cancel = new Button { Content="Cancel" };
+        var window = new Window { Title="Supervisor Windows smoke", Width=640, Height=380,
+                                  WindowStartupLocation=WindowStartupLocation.CenterScreen };
+        var panel = new StackPanel { Margin=new Thickness(48), VerticalAlignment=VerticalAlignment.Center };
+        var status = new TextBlock { Text="Playing", FontSize=32, Margin=new Thickness(16),
+                                     HorizontalAlignment=HorizontalAlignment.Center };
+        var cancel = new Button { Content="Cancel", FontSize=24, Padding=new Thickness(20,8,20,8),
+                                  Margin=new Thickness(16) };
         AutomationProperties.SetAutomationId(status, "status");
         AutomationProperties.SetAutomationId(cancel, "cancel");
         AutomationProperties.SetName(status, "Playing");

@@ -1,0 +1,20 @@
+site_name: Supervisor
+docs_dir: documentation/public
+site_dir: .site-supervisor
+strict: true
+theme: mkdocs
+plugins:
+  - search
+nav:
+  - Start here: index.md
+  - Quickstart: quickstart.md
+  - How-to:
+      - Adopt a project: adopt.md
+      - Operate and recover: operations.md
+      - Configure desktop VMs: desktop.md
+  - Reference:
+      - Commands and state: commands.md
+      - Capability status: capabilities.md
+  - Explanation:
+      - Governance: governance.md
+      - Decisions: decisions.md
