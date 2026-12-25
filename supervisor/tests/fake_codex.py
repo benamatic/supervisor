@@ -160,7 +160,8 @@ def main():
             requirements = json.loads(Path(prior["requirements_index"]).read_text(encoding="utf-8"))
             catalog = json.loads(Path(prior["citation_index"]).read_text(encoding="utf-8"))
             prior["requirements"] = requirements
-            evidence = {rid: [*proofs[0]["assertions"][:1], *proofs[0]["results"][:1]]
+            evidence = {rid: list(dict.fromkeys(path for proof in proofs for path in
+                        [*proof["assertions"][:1], *proof["results"][:1]]))
                         for rid, proofs in catalog["criterion_proofs"].items()}
         else:
             evidence = {}
@@ -168,11 +169,11 @@ def main():
         findings = ([{"basis": "canonical" if control.get("canonical_fail") else "candidate", "summary": "Arithmetic defect", "evidence": [prior["checks"]["test_commands"]["path"]],
                       "scope": ["calc.py"], "criteria": ["Repair reported arithmetic defect"],
                       "requirement_ids": list(prior["requirements"])}] if fail else [])
-        result = {"status": "fail" if fail else "pass", "findings": findings,
+        result = {"status": "fail" if fail else "pass", "findings": findings, "local_requests": [],
                   "evidence_sha256": "wrong" if control.get("false_evidence") else prior["evidence_sha256"],
                   "criteria": [{"id": rid, "status": "fail" if fail else "pass",
                                 "evidence": evidence.get(rid, [prior["checks"]["test_commands"]["path"]]),
-                                "rationale": "Inspected fixture assertions"} for rid in prior["requirements"]]}
+                                "rationale": "Inspected fixture assertions and observed candidate results."} for rid in prior["requirements"]]}
     elif role == "repair":
         source = Path(args.root) / "calc.py"
         text = source.read_text(encoding="utf-8")

@@ -355,6 +355,43 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "visual_actions": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {"type": "string", "enum": ["click"]},
+                        "selector": {"type": "string"}
+                      },
+                      "required": ["operation", "selector"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {"type": "string", "enum": ["type"]},
+                        "selector": {"type": "string"},
+                        "text": {"type": "string"}
+                      },
+                      "required": ["operation", "selector", "text"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {"type": "string", "enum": ["assert"]},
+                        "selector": {"type": "string", "enum": ["screen"]},
+                        "operator": {"type": "string", "enum": ["equal", "contains", "not_equal"]},
+                        "expected": {"type": "string"}
+                      },
+                      "required": ["operation", "selector", "operator", "expected"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
             },
             "required": [
@@ -363,7 +400,8 @@
               "mode",
               "timeout",
               "observation",
-              "probe"
+              "probe",
+              "visual_actions"
             ],
             "additionalProperties": false
           }

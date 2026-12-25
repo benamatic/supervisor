@@ -400,3 +400,22 @@ Ordinary authorized test dependencies may be installed there using available
 guest tools and permitted package sources. Physical devices, external services,
 credentials and permissions must be provisioned explicitly when required.
 An unavailable prerequisite leaves acceptance pending.
+
+## Windows image setup and reuse
+
+For authorized Windows media, use `tools/native_setup.py install` with
+`--components windows --root INSTALL_ROOT --qemu-root QEMU_ROOT`,
+`--windows-install-iso WINDOWS_ISO --windows-install-sha256 SHA256` and
+`--windows-image-index INDEX --authorize --accept-licenses`.
+The pinned Packer/QEMU recipe builds the generic base. Desktop preparation
+configures the restricted roles and verifies the template before registration.
+
+Supply `--vm-disk` and `--vm-sha256` for an existing base, or
+`--managed-image EXPORT_ROOT` for an exported image with matching enrollment.
+Use `--refresh-managed-role` to prepare a current role on an imported base.
+See the [native QA lifecycle](../documentation/native-qa.md) for resource
+pins, recovery and warm repair.
+
+Root-only repair uses the persisted request. Failed replacements retain the
+previous verified registration and the requested failure. New onboarding
+requires a compatible verified selection. Existing leases retain their binding.

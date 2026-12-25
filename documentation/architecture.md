@@ -58,4 +58,4 @@ Native QA adds an owned lease and provider boundary. The coordinator selects an 
 
 The source ownership lock prevents simultaneous coordinators for the same source. The state directory holds checkpoints, cycle evidence, lifecycle storage and promotion journals. A crash can leave external effects uncertain. Inspect the journal and worker or lease records before acknowledging reconciliation. The dashboard reads a bounded projection and never authorizes promotion or release.
 
-The observed rationale for protected assertions is to keep candidate-controlled code from defining its own acceptance verdict. The rationale for retained proof is reducing repeated checks when a reviewed dependency boundary is unchanged.
+The observed rationale for protected assertions is to keep candidate-controlled code from defining its own acceptance verdict. The rationale for retained proof is reducing repeated checks when a reviewed dependency boundary is unchanged. Other historical choices are recorded in history; the rationale for every legacy restriction is not established.

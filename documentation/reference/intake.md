@@ -8,9 +8,9 @@ The session agent supplies the full objective and available evidence. A concise 
 
 ## Evidence and scope
 
-`adoption.inventory` uses `adapter.source_names` and `snapshot` for the same identity used during execution. It limits inventory to 5000 files, rejects links and sensitive paths, and bounds text excerpts to 64 KiB per file and 1 MiB total. Explicit intake documents are separately fingerprinted. Secret-like lines and token patterns are redacted in source excerpts. These filters cannot guarantee that arbitrary text contains no private information.
+`adoption.inventory` uses `adapter.source_names` and `snapshot` for the same identity used during execution. It retains the complete source inventory without a planning file-count limit, rejects links and sensitive paths, and bounds text excerpts to 64 KiB per file and 1 MiB total. Large model contexts reference a separately fingerprinted inventory in the read-only intake directory. Source files are hashed as streams, with no planning file-size cutoff. Explicit oversized milestone, matrix and reference documents remain available through fingerprinted local data references rather than being truncated. Explicit intake documents are separately fingerprinted. Secret-like lines and token patterns are redacted in source excerpts. These filters cannot guarantee that arbitrary text contains no private information.
 
-The structured matrix accepts an array or an object with `cases` or `requirements`. Each row needs a unique nonempty ID. `matrix_requirements` preserves that ID and the remaining row fields as requirement text. Scope extraction can add distinct outcomes supported by other evidence. It records assumptions and consequential questions.
+The structured matrix accepts an array or an object with `cases` or `requirements`. Each row needs a unique nonempty ID. `matrix_requirements` preserves that ID and the remaining row fields as canonical requirement text. Review checks the original text and explicit live-platform mappings in addition to the complete ID set. Scope extraction can add distinct outcomes supported by other evidence. It records assumptions and consequential questions.
 
 ## Sprints and compilation
 
@@ -22,9 +22,23 @@ default scope. Engineering selects files and QA selects tests during execution.
 Explicit path restrictions and project ownership boundaries still apply.
 
 The plan records unavailable acceptance prerequisites separately from engineering
-sprints. Eligible engineering can proceed while live acceptance remains open.
+sprints. When a sprint has acceptance-only blockers, a locally testable engineering
+criterion carries the original IDs in `derived_from`. The compiler creates
+independent verification-only assignments for pending original acceptance and
+retains their exact definitions, dependencies and blockers. The independent QA
+criterion for engineering measures the local behavior.
 The planner records assumptions and asks for consequential missing authority or
 intent. `planning-progress.json` preserves the proposed plan and input identity.
+When no explicit or deterministic project test command is available, the planner
+can propose literal pinned-runtime commands bound into the reviewed plan. Desktop
+build proposals cite existing scripts and manifests and carry the named guest
+build contract with any unresolved toolchain identity. They remain proposals
+until an operator-authorized recipe and actual matching environment are bound.
+
+If a draft has unassigned requirements, the planner receives the exact missing
+definitions and existing sprint graph for a targeted assignment correction.
+The valid draft and correction are recorded before recompilation. An invalid
+correction stays blocked rather than discarding an obligation.
 
 `adoption.review` validates coverage, dependencies and source boundaries for delegated
 version 3 plans. The planner handles semantic organization in one request. Delegated approval
@@ -34,9 +48,33 @@ enters `serve`. Existing plans with protected or native checks remain supported.
 
 ## Resumption
 
-Continuation checks the saved objective, source and document hashes. Changed inputs require a reviewed revision. A clarification can resolve outstanding planning questions before approval. Preserve the existing workspace and inspect the recorded errors before retrying.
+Continuation checks the saved objective, source and document hashes. Changed inputs require a reviewed revision. An explicit operator commands file can provision a missing desktop build and QA binding for an already prepared delegated plan through `--continue-onboarding --commands-file PATH`. The coordinator verifies the plan and original project commands, binds only exact provider/build prerequisites, and keeps the prior profile record. Existing native policy changes require a reviewed revision. A clarification can resolve outstanding planning questions before approval. Preserve the existing workspace and inspect the recorded errors before retrying.
 # Focused sprint requests
 
 The adoption planner uses one sprint when the client explicitly requests a
 single focused sprint. The sprint retains the complete milestone and leaves
-the independent observer choice to execution.
+the independent observer choice to execution. See the
+[live sprint report](../implementation-status.md#completed-live-sprint-2026-12-23)
+for the completed example.
+
+### Windows infrastructure binding
+
+Onboarding with `--native-qa-root` selects the persisted compatible Windows
+registration. Both the approved guest build and deployment bind to the same
+verified VM. An explicitly bound recipe with a different VM is rejected.
+A failed or pending replacement blocks selection for that request. Independent
+guest acceptance remains in the approved plan and candidate evidence.
+
+### Automatic launch and preparation
+
+Delegated adoption persists deterministic commands discovered from project
+manifests and test layouts in the reviewed plan, including their candidate-relative
+working directories. An explicit commands file can override discovery; paths are
+resolved from that file before saving its contract. Additional required tools
+can be selected from operator-authorized installations and pinned as read-only
+toolchains. Use `--editable-path` to limit editable scope and retain explicit
+matrix platform obligations. The compiler separates local sprints from desktop
+acceptance-only work even when that provider is available. A compatible compiled
+plan or prepared profile is reused on continuation. Incomplete preparations
+remain available for inspection and may be retried without repeating planning.
+Pinned read-only intake copies preserve the supplied document context for QA.

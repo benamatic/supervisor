@@ -102,13 +102,13 @@ class ProjectIntelligenceTests(unittest.TestCase):
         return result.returncode
 
     def host_command(self, cfg, argv, stage, directory, name, env, stop, **kwargs):
-        if "--stem" not in argv and "--stems" not in argv:
+        if "--stem" not in argv and "--stems" not in argv and "--observation" not in argv:
             raise AssertionError("Unexpected host command")
-        flag = "--stems" if "--stems" in argv else "--stem"
+        flag = next(f for f in ("--observation", "--stems", "--stem") if f in argv)
         stems = argv[argv.index(flag) + 1].split(",")
         with patch.dict(os.environ, env):
             for stem in stems:
-                project_runner.run(cfg, stem, 60)
+                project_runner.run(cfg, stem, 60, observation=flag == "--observation")
         out, err = directory / (name + ".stdout.log"), directory / (name + ".stderr.log")
         out.write_text("", encoding="utf-8")
         err.write_text("", encoding="utf-8")
@@ -121,6 +121,25 @@ class ProjectIntelligenceTests(unittest.TestCase):
             code = agency.main(["--config", str(self.config), "run", "--cycles", str(count)])
         self.assertEqual(code, 0, output.getvalue())
         return json.loads((self.project / "state/state.json").read_text()), output.getvalue()
+
+    def test_independent_local_observation_binds_candidate_and_assertion(self):
+        import local_observation
+        import shutil
+        cfg = agency.config_from(self.config)
+        state_root = Path(cfg["state_dir"])
+        cycle = state_root / "runs" / "cycle-test"
+        (cycle / "evidence").mkdir(parents=True)
+        shutil.copytree(self.source, cycle / "stage")
+        target = agency.snapshot(cfg)
+        request = {"requirement_id": "audio", "argv": [sys.executable, "-B", "audio.py"],
+                   "cwd": ".", "exit_code": 0, "operator": "equal", "expected": "ok",
+                   "rationale": "Observe the actual candidate application output."}
+        ref, rows = local_observation.observe(agency, cfg, {}, state_root, cycle, target, target,
+                                              {"id": "T-LOCAL"}, [request], {"audio"}, lambda: False)
+        self.assertTrue(rows[0]["passed"])
+        self.assertIn("audio", local_observation.verify(agency, ref, cycle, agency.identity(target), {"audio"}))
+        with self.assertRaises(ValueError):
+            local_observation.validate_entrypoint(dict(request, argv=[sys.executable, "-c", "print('ok')"]), target["files"])
 
     def test_routed_admission_reuse_shared_and_release(self):
         state, output = self.run_cycles(2)
@@ -146,6 +165,29 @@ class ProjectIntelligenceTests(unittest.TestCase):
             code = agency.main(["--config", str(self.config), "release-check"])
         self.assertEqual(code, 0, release_output.getvalue())
         self.assertEqual(before, (self.project / "state/state.json").read_bytes())
+
+    def test_resource_wait_retains_and_rebases_engineering(self):
+        import routed
+        cfg = json.loads(self.config.read_text())
+        tasks = Path(cfg["tasks_file"])
+        tasks.write_text(json.dumps(json.loads(tasks.read_text())[:1]))
+        original = routed.pending_prerequisites
+        ready = False
+        def pending(config, task, ids=None):
+            if not ready and task.get("id") == "T-INIT":
+                return {"audio": "provider offline"}
+            return original(config, task, ids)
+        with patch.object(routed, "pending_prerequisites", side_effect=pending), \
+             patch.object(routed, "resource_prerequisites", return_value={"audio"}):
+            state, output = self.run_cycles(1)
+            self.assertEqual(state["rejections"][-1]["classification"], "staged", output)
+            self.assertIn("v0", (self.source / "audio.py").read_text())
+            ready = True
+            state, output = self.run_cycles(1)
+            self.assertEqual(state["decisions"][-1]["task_id"], "T-INIT", output)
+            self.assertIn("v1", (self.source / "audio.py").read_text())
+            cycle = self.project / "state/runs" / state["decisions"][-1]["cycle_id"]
+            self.assertTrue((cycle / "staged-reuse.json").is_file())
 
     def test_missing_mandatory_worker_blocks_admission(self):
         original = agency.run_checks

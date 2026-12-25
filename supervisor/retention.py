@@ -11,9 +11,11 @@ CYCLE = re.compile(r"cycle-\d{6,}-[a-f0-9]{8}\Z")
 SCRATCH = re.compile(r"project-worker-[a-z0-9_-]+\Z")
 
 
-def prune(root, state, keep):
+def prune(root, state, keep=2, max_bytes=2 * 1024**3):
     if type(keep) is not int or keep < 0:
         raise ValueError("disposable_stage_retention must be a nonnegative integer")
+    if type(max_bytes) is not int or max_bytes < 0:
+        raise ValueError("Disposable workspace quota must be a nonnegative integer")
     if state.get("active") or state.get("engineering_claims") or state.get("reconciliation_required"):
         return []
     root = Path(root).resolve(strict=True)
@@ -24,12 +26,41 @@ def prune(root, state, keep):
         raise ValueError("Invalid runs directory")
     referenced = {t["lineage"]["parent_cycle"] for t in state.get("routed_tasks", {}).values()
                   if t.get("lineage")}
+    # A rejected candidate can still be the only copy of an accepted engineering
+    # proposal waiting for guest infrastructure. Retain its complete retry chain.
+    for rejection in state.get("rejections", []):
+        reason = rejection.get("reason", "")
+        if (rejection.get("classification") == "staged" or
+                reason in ("Required guest observations did not pass", "Required native verification did not pass")
+                or reason.startswith(("Live guest readiness probe failed:", "Guest provider registration unavailable:",
+                                      "Acceptance prerequisites remain:"))):
+            cycle_id = rejection.get("cycle_id", "")
+            while CYCLE.fullmatch(cycle_id) and cycle_id not in referenced:
+                referenced.add(cycle_id)
+                retry = runs / cycle_id / "guest-retry.json"
+                if not retry.is_file():
+                    break
+                try:
+                    cycle_id = json.loads(retry.read_text(encoding="utf-8"))["previous_cycle"]
+                except (OSError, ValueError, KeyError, TypeError):
+                    # Preserve the known retry candidate if its lineage needs review.
+                    break
     checkpoint = state.get("checkpoint")
     current_cycles = [d["cycle_id"] for d in state.get("decisions", [])
                       if checkpoint and d.get("outcome") == "accepted"
                       and d.get("checkpoint") == checkpoint and d.get("cycle_id")]
     if current_cycles:
         referenced.add(max(current_cycles))
+    for cycle in runs.iterdir():
+        reuse = cycle / "staged-reuse.json"
+        if not CYCLE.fullmatch(cycle.name) or not reuse.is_file():
+            continue
+        try:
+            previous = json.loads(reuse.read_text(encoding="utf-8"))["previous_cycle"]
+            if CYCLE.fullmatch(previous):
+                referenced.add(previous)
+        except (OSError, ValueError, KeyError, TypeError):
+            referenced.add(cycle.name)
     # Keep all proposal and reproduction cycles, including historical evidence.
     candidates = []
     for cycle in runs.iterdir():
@@ -52,7 +83,27 @@ def prune(root, state, keep):
         except (OSError, ValueError, TypeError):
             continue
     removed = []
-    for cycle in sorted(candidates, reverse=True)[keep:]:
+    def disposable_size(cycle):
+        stage = cycle / "stage"
+        if not stage.is_dir() or stage.is_symlink():
+            return 0
+        try:
+            verify_plain_tree(stage)
+            return sum(p.stat().st_size for p in stage.rglob("*") if p.is_file())
+        except (OSError, ValueError):
+            return 0
+
+    ordered = sorted(candidates, reverse=True)
+    sizes = {cycle: disposable_size(cycle) for cycle in ordered}
+    total = sum(sizes.values())
+    remove = set(ordered[keep:])
+    total -= sum(sizes[c] for c in remove)
+    for cycle in reversed(ordered[:keep]):
+        if total <= max_bytes:
+            break
+        remove.add(cycle)
+        total -= sizes[cycle]
+    for cycle in sorted(remove):
         evidence = cycle / "evidence"
         targets = [cycle / "stage"]
         if evidence.is_dir() and evidence.resolve() == evidence:

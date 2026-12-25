@@ -1,6 +1,8 @@
 # Product goals
 
-Supervisor is an intelligent AI development agency powered by Codex. A user should be able to clone it into an existing project, speak to the current session agent, and ask it to finish the full roadmap. The session already has context. The agency should gather missing information, plan, implement, independently verify and continue until the approved outcomes are complete or genuinely blocked.
+Supervisor is an intelligent AI development agency. The current execution engine is Codex. A user should be able to install Supervisor through their coding harness, open an existing or new project, speak to the current session agent, and ask it to finish the full roadmap. The session already has context. The agency should gather missing information, plan, implement, independently verify and continue until the approved outcomes are complete or genuinely blocked.
+
+The target is a consistent workflow across Codex, Claude Code, OpenCode, VS Code with GitHub Copilot and Cursor, with each available as an actual agency execution engine. Users choose their preferred harness and model, and may select different engines for different roles. The same governance and independent acceptance requirements apply across engines. See the multi-harness implementation plan for this planned expansion.
 
 ## Responsibilities
 
@@ -21,4 +23,4 @@ The full requested milestone retains its original requirements and acceptance ou
 
 Keep the implementation simple, reuse supplied information, avoid unnecessary model calls and extensive regression campaigns, and prioritize working end-to-end behavior. Ordinary local decisions may be delegated explicitly. Remote actions, destructive changes and consequential ambiguity require their own authority. A generated test, a model claim, or a passing mock alone does not establish a live application effect.
 
-The [roadmap](roadmap.md) describes directions for the product.
+The [status](implementation-status.md) records what has actually been demonstrated. The [roadmap](roadmap.md) records work still needed to establish the intended workflow.

@@ -94,19 +94,20 @@ class GuestJobTests(unittest.TestCase):
         self.assertIsNone(guest_jobs.measured(self.job, {"completed": False}))
 
     def test_script_success_without_independent_probe_is_inconclusive(self):
-        receipt = {"job_sha256": c.digest(self.job), "completed": True, "exit_code": 0,
+        receipt = {"job_sha256": c.digest(self.job), "observer_isolation": "separate_principal",
+                   "completed": True, "exit_code": 0,
                    "stdout": "observed", "stderr": ""}
         self.assertIsNone(guest_jobs.measured(self.job, receipt))
         receipt["probe"] = {"argv_sha256": c.digest(self.job["probe"]), "completed": True,
                             "exit_code": 0, "stdout": "wrong", "stderr": ""}
         self.assertFalse(guest_jobs.measured(self.job, receipt))
 
-    def test_reviewed_observer_without_direct_probe(self):
+    def test_unbound_observer_cannot_credit_acceptance(self):
         job = dict(self.job, probe=[])
         receipt = {"job_sha256": c.digest(job), "completed": True, "exit_code": 0,
                    "stdout": "observed", "stderr": ""}
-        self.assertTrue(guest_jobs.measured(job, receipt))
-        self.assertFalse(guest_jobs.measured(job, dict(receipt, stdout="unexpected")))
+        self.assertIsNone(guest_jobs.measured(job, receipt))
+        self.assertIsNone(guest_jobs.measured(job, dict(receipt, stdout="unexpected")))
         self.assertIsNone(guest_jobs.measured(job, dict(receipt, job_sha256=SHA)))
 
 

@@ -10,9 +10,7 @@ Run the host check from the Supervisor checkout.
 python -B tools/onboard.py --doctor
 ```
 
-This checks the host, Git, Codex and login status. Codex calls use the authenticated account and may consume usage. Execution also checks the configured runtime and Windows isolation. A live QA provider needs its own setup and readiness check.
-
-`--runtime` points to the root of a standalone Windows Python installation, outside the project source and Supervisor checkout. Use the prepared runtime directory in place of the example below. Put the dependencies that protected checks need in that runtime before preparing the profile. See the [runtime contract](reference/contracts.md) for how Supervisor pins the runtime and command configuration.
+This checks the host, Git, Codex and login status. It does not prove that isolation or a guest is ready. Codex calls use the authenticated account and may consume usage.
 
 ## Existing project
 

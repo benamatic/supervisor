@@ -16,12 +16,6 @@ python -B supervisor/agency.py --config PROFILE serve --resume
 
 Use `stop` for a stop request. Both signals prevent new cycles and request cancellation of owned work. Wait for the owner to exit. A source ownership lock excludes a second coordinator. If the process crashed, inspect state and the affected cycle before restarting.
 
-## When a live QA environment is unavailable
-
-Keep the existing service running while you restore a missing desktop provider. The idle scheduler watches provider registration and can continue an eligible assignment in that same service. It verifies the staged candidate and build before reuse, then probes the live guest before QA chooses an interaction. Check the recorded blocker and retry status to see which prerequisite still needs attention. A measured product failure goes through engineering repair. If the service requests reconciliation, resolve that boundary before continuing.
-
-See [guest readiness and scheduling](reference/execution.md#guest-readiness-and-scheduling) for the reuse and retry rules.
-
 ## Reconcile uncertain effects
 
 Inspect the relevant `state_dir/runs/cycle-*/` evidence, promotion journal, backup and worker or lease records. A promotion may have changed files before the checkpoint was recorded. Compare the actual source with the journal and resolve any uncertain changes before acknowledging reconciliation.

@@ -9,6 +9,23 @@
         "blocked"
       ]
     },
+    "local_requests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "requirement_id": {"type": "string"},
+          "argv": {"type": "array", "items": {"type": "string"}},
+          "cwd": {"type": "string"},
+          "exit_code": {"type": "integer"},
+          "operator": {"type": "string", "enum": ["equal", "contains"]},
+          "expected": {"type": "string"},
+          "rationale": {"type": "string"}
+        },
+        "required": ["requirement_id", "argv", "cwd", "exit_code", "operator", "expected", "rationale"],
+        "additionalProperties": false
+      }
+    },
     "criteria": {
       "type": "array",
       "items": {
@@ -139,6 +156,7 @@
   },
   "required": [
     "status",
+    "local_requests",
     "criteria",
     "findings",
     "evidence_sha256",

@@ -28,6 +28,17 @@ def file_hash(path):
     return h.hexdigest()
 
 
+def verify_backing_chain(chain):
+    """Check pinned backing files, rehashing when their host file identity changes."""
+    for entry in chain:
+        path = Path(entry["path"]).resolve(strict=True)
+        stat = path.stat()
+        stamp = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
+        if stamp != (entry.get("size"), entry.get("mtime_ns"), entry.get("file_id")):
+            if file_hash(path) != c.sha(entry["sha256"]):
+                raise ValueError("VM backing file checksum differs: " + str(path))
+
+
 class VM:
     execution_kind = "native"
 
@@ -55,14 +66,19 @@ class VM:
         cfg = json.loads(lease["config"])
         vm = cfg["vm"]
         base = Path(vm["disk"]).resolve(strict=True)
-        if file_hash(base) != c.sha(vm["sha256"]):
+        chain = vm.get("backing_chain", [])
+        pinned_base = any(Path(e["path"]).resolve() == base and e["sha256"] == vm["sha256"] for e in chain)
+        if not pinned_base and file_hash(base) != c.sha(vm["sha256"]):
             raise ValueError("VM template checksum differs")
+        verify_backing_chain(vm.get("backing_chain", []))
         directory = self.directory(lease)
         directory.mkdir()
         state = {"name": "sqa-" + lease["id"], "endpoint": vm["guest"]}
         state_path = directory / "vm.json"
         state_path.write_text(json.dumps(state), encoding="utf-8")
-        if self.backend == "qemu" and os.name == "nt":
+        if self.backend == "qemu" and vm.get("qemu"):
+            if os.name != "nt" and not os.access("/dev/kvm", os.R_OK | os.W_OK):
+                raise ValueError("KVM access is required")
             from . import qemu
             process = qemu.launch(directory, state, vm, lease["memory"], state_path, self.platform)
         elif self.backend == "hyperv":
@@ -101,8 +117,9 @@ class VM:
         else:
             raise ValueError("Unsupported VM backend")
         deadline = min(lease["expires"], time.time() + 180)
+        last_error = "Guest readiness was not established"
         while time.time() < deadline:
-            if self.backend == "qemu" and os.name == "nt" and process.poll() is not None:
+            if self.backend == "qemu" and vm.get("qemu") and process.poll() is not None:
                 raise RuntimeError("Portable QEMU exited: inspect the owned qemu.log")
             try:
                 if self.backend == "hyperv":
@@ -117,23 +134,67 @@ class VM:
                 node = Node(state["endpoint"], self.platform)
                 node.request("health", {}, timeout=5)
                 break
-            except (OSError, RuntimeError, ValueError):
+            except (OSError, RuntimeError, ValueError) as exc:
+                last_error = type(exc).__name__ + ": " + str(exc)[:300]
                 time.sleep(2)
         else:
-            raise RuntimeError("Guest boot timed out")
+            raise RuntimeError("Guest boot or authenticated readiness timed out: " + last_error)
         return node
 
     def execute(self, lease, action):
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        if self.platform == "windows" and self.backend == "qemu" and action["operation"] in (
+                "click", "assert", "state", "elements", "windows", "screenshot"):
+            from . import host_visual
+            c.action(self.platform, action)
+            state["visual_evidence_root"] = str(self.root.parent / "visual-evidence")
+            return host_visual.execute(state, action)
         return Node(state["endpoint"], self.platform).execute(lease, action)
 
-    def execute_job(self, lease, job, bundle=None):
+    def execute_job(self, lease, job, bundle=None, purpose="verification"):
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
-        return Node(state["endpoint"], self.platform).execute_job(lease, job, bundle=bundle)
+        if job.get("visual_actions"):
+            from . import guest_jobs, host_visual
+            guest_jobs.validate(job)
+            if self.platform != "windows" or self.backend != "qemu" or "qmp_port" not in state:
+                raise ValueError("Host visual observation requires an owned Windows QEMU lease")
+            cfg = json.loads(lease["config"])
+            state["visual_evidence_root"] = str(self.root.parent / "visual-evidence")
+            node = Node(state["endpoint"], self.platform)
+            deadline = time.monotonic() + job["timeout"]
+            launched = node.execute(lease, {"operation": "launch", "app": cfg["app"]})
+            if launched.get("passed") is not True:
+                raise ValueError("Restricted candidate launch failed")
+            results = []
+            for action in job["visual_actions"]:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Host visual observation deadline exceeded")
+                result = host_visual.execute(state, action, deadline)
+                result["action_sha256"] = c.digest(action)
+                results.append(result)
+                if action["operation"] == "assert":
+                    actual, expected = result["actual"], action["expected"]
+                    passed = {"equal": actual == expected, "contains": expected in actual,
+                              "not_equal": actual != expected}[action["operator"]]
+                    result["passed"] = passed
+                    if not passed:
+                        break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Host visual observation deadline exceeded")
+            return {"completed": True, "exit_code": 0, "stdout": results[-1]["actual"], "stderr": "",
+                    "screenshot_sha256": results[-1]["screenshot_sha256"],
+                    "visual_results": results, "observer_isolation": "host_qmp",
+                    "job_sha256": c.digest(job), "candidate": json.loads(lease["candidate"]),
+                    "lease": lease["id"], "files_sha256": c.digest(bundle["files"]) if bundle else None}
+        return Node(state["endpoint"], self.platform).execute_job(lease, job, bundle=bundle, purpose=purpose)
 
     def ready(self, lease):
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
         return Node(state["endpoint"], self.platform).ready(lease)
+
+    def renew(self, lease, expires):
+        state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        return Node(state["endpoint"], self.platform).renew(lease, expires)
 
     def qmp_quit(self, path, name):
         with socket.socket(socket.AF_UNIX) as sock:
@@ -160,7 +221,7 @@ class VM:
         if not path.exists():
             return
         state = json.loads(path.read_text(encoding="utf-8"))
-        if self.backend == "qemu" and os.name == "nt":
+        if self.backend == "qemu" and "qmp_port" in state:
             from . import qemu
             qemu.stop(state)
         elif self.backend == "hyperv":
@@ -186,9 +247,37 @@ class BuildVM(VM):
     def ready(self, lease):
         # Build guests have an authenticated agent and no application lease.
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
-        Node(state["endpoint"], self.platform).request("health", {}, timeout=10)
-        return {"passed": True}
+        report = Node(state["endpoint"], self.platform).request("health", {}, timeout=10)
+        role = report.get("roles", {}).get("build")
+        expected = json.loads(lease["config"]).get("build_contract")
+        if role is not None and expected:
+            if role.get("missing"):
+                raise ValueError("Guest build isolation is not configured: " + ", ".join(role["missing"]))
+            if (role.get("contracts", {}).get(expected["name"]) != expected["sha256"]
+                    and not (role.get("approved_contracts") is True and expected.get("approved_contract"))):
+                raise ValueError("Guest build contract differs from the approved recipe")
+        return {"passed": True, "build_role": "configured" if role is not None else "unreported; actual build verifies isolation"}
 
     def build(self, lease_id, payload):
         state = json.loads((self.directory({"id": lease_id}) / "vm.json").read_text(encoding="utf-8"))
-        return Node(state["endpoint"], self.platform).request("build", payload, timeout=650)
+        node = Node(state["endpoint"], self.platform)
+        if "source_path" in payload:
+            payload = dict(payload)
+            path = Path(payload.pop("source_path"))
+            destination = payload.pop("output_path", None)
+            if destination and node.supports("build_download"):
+                return node.upload(path, dict(payload, operation="build", platform=self.platform), destination)
+            if not node.supports("upload"):
+                import base64
+                if path.stat().st_size > 128 * 1024**2:
+                    raise ValueError("Legacy native build transfer limit exceeded")
+                result = node.request("build", dict(payload, source=base64.b64encode(path.read_bytes()).decode()), timeout=650)
+                if destination:
+                    Path(destination).write_bytes(base64.b64decode(result.pop("artifact"), validate=True))
+                return result
+            result = node.upload(path, dict(payload, operation="build", platform=self.platform))
+            if destination:
+                import base64
+                Path(destination).write_bytes(base64.b64decode(result.pop("artifact"), validate=True))
+            return result
+        return node.request("build", payload, timeout=650)

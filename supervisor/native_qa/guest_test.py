@@ -15,21 +15,130 @@ from . import contracts as c
 from . import guest_jobs
 
 
+def isolation_prerequisites(config, interactive=False, readiness=False):
+    """Return only missing configuration keys, never credential values."""
+    required = ("build_account", "build_sentinel", "build_network_probe", "build_root", "build_python", "build_path")
+    missing = [key for key in required if not config.get(key)]
+    if missing:
+        return missing
+    account = config["build_account"]
+    observer_account = config.get("observer_account")
+    if not observer_account and not readiness:
+        missing.append("observer_account")
+    elif observer_account and not readiness:
+        if (not isinstance(observer_account, dict) or not observer_account.get("name")
+                or not isinstance(account, dict) or not account.get("name")
+                or observer_account["name"].casefold() == account["name"].casefold()):
+            raise ValueError("Separate observer account and candidate probe required")
+        if os.name == "nt" and (not observer_account.get("password_file") or
+                               not Path(observer_account["password_file"]).is_file()):
+            raise ValueError("Observer account credentials unavailable")
+    if not isinstance(account, dict) or not isinstance(account.get("name"), str) or not account["name"]:
+        missing.append("build_account.name")
+    elif config["platform"] == "windows" and (
+            not isinstance(account.get("password_file"), str) or not Path(account["password_file"]).is_file()):
+        missing.append("build_account.password_file")
+    for key in ("build_sentinel", "build_python"):
+        if not isinstance(config[key], str) or not Path(config[key]).is_file():
+            missing.append(key)
+    if not isinstance(config["build_root"], str) or not Path(config["build_root"]).is_dir():
+        missing.append("build_root")
+    if not isinstance(config["build_path"], str):
+        missing.append("build_path")
+    probe = config["build_network_probe"]
+    if not isinstance(probe, (list, tuple)) or len(probe) != 2:
+        missing.append("build_network_probe")
+    if config["platform"] == "linux" and interactive:
+        session = config.get("test_session_env") or dict(os.environ)
+        if not isinstance(session, dict) or not session.get("DISPLAY"):
+            missing.append("test_session_env.DISPLAY")
+    return missing
+
+
+def read_windows_restricted_bytes(account, path, limit, destination=None):
+    """Read a guest-owned result while impersonating the configured restricted user.
+
+    This avoids depending on redirected stdout from a credentialed process in
+    the service session. The privileged node never opens observer-controlled
+    result paths with its own credentials.
+    """
+    import ctypes
+    from ctypes import wintypes
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi.LogonUserW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                 wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi.LogonUserW.restype = wintypes.BOOL
+    advapi.ImpersonateLoggedOnUser.argtypes = [wintypes.HANDLE]
+    advapi.ImpersonateLoggedOnUser.restype = wintypes.BOOL
+    advapi.RevertToSelf.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    name = account["name"]
+    domain, user = name.rsplit("\\", 1) if "\\" in name else (".", name)
+    token = wintypes.HANDLE()
+    password = Path(account["password_file"]).read_text(encoding="utf-8-sig").strip()
+    try:
+        if not advapi.LogonUserW(user, domain, password, 2, 0, ctypes.byref(token)):
+            raise OSError("Restricted guest result account authentication failed")
+    finally:
+        del password
+    impersonated = False
+    try:
+        if not advapi.ImpersonateLoggedOnUser(token):
+            raise OSError("Restricted guest result impersonation failed")
+        impersonated = True
+        with path.open("rb") as stream:
+            if destination is not None:
+                count = 0
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    count += len(chunk)
+                    if count > limit:
+                        raise ValueError("Restricted guest result exceeds its bound")
+                    destination.write(chunk)
+                return b""
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("Restricted guest result exceeds its bound")
+        return raw
+    finally:
+        if impersonated and not advapi.RevertToSelf():
+            # Continuing with a different security identity could expose the
+            # node's ownership boundary. Terminate rather than serve requests.
+            os._exit(2)
+        kernel.CloseHandle(token)
+
+
+def read_windows_job_result(account, path):
+    raw = read_windows_restricted_bytes(account, path, 10 * 1024 * 1024)
+    if not raw:
+        raise ValueError("Restricted guest result is empty")
+    return json.loads(raw)
+
+
 def run(config, request, directory, state):
     if config.get("disposable_guest") is not True or config["platform"] not in ("windows", "linux"):
         raise ValueError("A disposable desktop guest is required")
     if request["candidate"] != state["candidate"] or request["lease"] != state["lease"]:
         raise ValueError("Guest test lease or candidate differs")
     job = guest_jobs.validate(request["job"])
+    from .setup import restricted_job
+    readiness = (job == restricted_job(config["platform"]) and not request.get("bundle"))
+    observer_account = config.get("observer_account")
+    if readiness:
+        observer_account = None
+    diagnostic = request.get("purpose") == "diagnostic"
+    if job["mode"] == "interactive" and not readiness:
+        raise ValueError("Interactive guest acceptance requires an isolated cross-identity desktop broker; "
+                         "the current console session does not provide one")
+    if not readiness and not diagnostic and not job.get("probe"):
+        raise ValueError("An independently executed candidate probe is required")
     if c.digest(job) != request["job_sha256"]:
         raise ValueError("Guest test identity differs")
-    required = ("build_account", "build_sentinel", "build_network_probe", "build_root", "build_python", "build_path")
-    missing = [key for key in required if not config.get(key)]
+    missing = isolation_prerequisites(config, job["mode"] == "interactive", readiness)
     if missing:
         raise ValueError("Guest test isolation is not configured: " + ", ".join(missing))
     account = config["build_account"]
-    if os.name == "nt" and not account.get("password_file"):
-        raise ValueError("Restricted guest account password_file is required")
     sentinel = str(Path(config["build_sentinel"]).resolve(strict=True))
     host, port = config["build_network_probe"]
     with socket.create_connection((host, int(port)), timeout=3), open(sentinel, "r+b"):
@@ -39,9 +148,11 @@ def run(config, request, directory, state):
         tmp = Path(tmp)
         work = tmp / "work"
         work.mkdir()
+        observer = tmp / "observer"
+        observer.mkdir()
         for entry in job["files"]:
-            target = work / entry["path"]
-            if not target.resolve().is_relative_to(work):
+            target = observer / entry["path"]
+            if not target.resolve().is_relative_to(observer):
                 raise ValueError("Unsafe guest test path")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(entry["content"], encoding="utf-8")
@@ -52,12 +163,18 @@ def run(config, request, directory, state):
         if bundle:
             from .build import relative, sha
             from .remote import MAX_ARTIFACT
-            raw = base64.b64decode(bundle["source"], validate=True)
-            if len(raw) > MAX_ARTIFACT or hashlib.sha256(raw).hexdigest() != bundle["sha256"]:
-                raise ValueError("Guest test source archive differs")
-            source = work / "__sqa_source"
+            if "source_path" in bundle:
+                archive_input = Path(bundle["source_path"])
+                if archive_input.stat().st_size > MAX_ARTIFACT or sha(archive_input) != bundle["sha256"]:
+                    raise ValueError("Guest test source archive differs")
+            else:
+                raw = base64.b64decode(bundle["source"], validate=True)
+                if len(raw) > MAX_ARTIFACT or hashlib.sha256(raw).hexdigest() != bundle["sha256"]:
+                    raise ValueError("Guest test source archive differs")
+                archive_input = io.BytesIO(raw)
+            source = tmp / "source"
             source.mkdir()
-            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            with zipfile.ZipFile(archive_input) as archive:
                 total = 0
                 for entry in archive.infolist():
                     relative(entry.filename)
@@ -86,8 +203,18 @@ def run(config, request, directory, state):
                            check=True, capture_output=True, timeout=30)
             subprocess.run(["icacls", str(tmp), "/grant", account["name"] + ":(OI)(CI)RX"],
                            check=True, capture_output=True, timeout=30)
-            subprocess.run(["icacls", str(work), "/grant", account["name"] + ":(OI)(CI)M", "/T"],
-                           check=True, capture_output=True, timeout=30)
+            if readiness:
+                subprocess.run(["icacls", str(work), "/grant", account["name"] + ":(OI)(CI)M", "/T"],
+                               check=True, capture_output=True, timeout=30)
+            if bundle:
+                subprocess.run(["icacls", str(source), "/grant", account["name"] + ":(OI)(CI)RX", "/T"],
+                               check=True, capture_output=True, timeout=30)
+            if observer_account:
+                for path in (observer, work):
+                    permission = "RX" if path == observer else "M"
+                    subprocess.run(["icacls", str(path), "/grant", observer_account["name"] +
+                                    ":(OI)(CI)" + permission, "/T"],
+                                   check=True, capture_output=True, timeout=30)
         else:
             import pwd
             user = pwd.getpwnam(account["name"])
@@ -101,11 +228,24 @@ def run(config, request, directory, state):
                 path.chmod((path.stat().st_mode & 0o777) | (0o055 if path.is_dir() or os.access(path, os.X_OK) else 0o044))
             for path in [work, *work.rglob("*")]:
                 os.chown(path, user.pw_uid, user.pw_gid)
+            if observer_account:
+                observer_user = pwd.getpwnam(observer_account["name"])
+                if observer_user.pw_uid in (0, user.pw_uid):
+                    raise ValueError("Observer must use a distinct unprivileged identity")
+                # The observer only needs to read its reviewed source and write
+                # its working directory. Candidate code runs under build_account.
+                for path in [work, *work.rglob("*")]:
+                    os.chown(path, observer_user.pw_uid, observer_user.pw_gid)
+                work.chmod(0o700)
+                for path in [app, *app.rglob("*")]:
+                    mode = path.stat().st_mode
+                    os.chown(path, 0, user.pw_gid)
+                    path.chmod(0o750 if path.is_dir() or mode & 0o111 else 0o640)
         env = {"PATH": config["build_path"], "HOME": str(work), "TMPDIR": str(work),
                "TEMP": str(work), "TMP": str(work), "SQA_APP_ROOT": str(directory / "app"),
                "SQA_JOB_ROOT": str(work), "SQA_EVIDENCE_ROOT": str(evidence_root)}
         if bundle:
-            env["SQA_SOURCE_ROOT"] = str(work / "__sqa_source")
+            env["SQA_SOURCE_ROOT"] = str(source)
         if os.name == "nt":
             env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         elif job["mode"] == "interactive":
@@ -116,7 +256,8 @@ def run(config, request, directory, state):
                         ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY")})
         python = config["build_python"]
 
-        def restricted(argv, timeout, interactive=False):
+        def restricted(argv, timeout, interactive=False, principal=None):
+            identity = principal or account
             if os.name != "nt":
                 if interactive:
                     session = config.get("test_session_env") or dict(os.environ)
@@ -124,13 +265,15 @@ def run(config, request, directory, state):
                         raise ValueError("An isolated interactive guest display is not configured")
                     env.update({k: v for k, v in session.items() if k in
                                 ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY")})
-                cmd = ["runuser", "-u", account["name"], "--", "env", "-i",
+                cmd = ["runuser", "-u", identity["name"], "--", "env", "-i",
                        *[k + "=" + v for k, v in env.items()], *argv]
-                return subprocess.run(cmd, cwd=work, capture_output=True, timeout=timeout)
+                cwd = tmp if observer_account and principal is None else work
+                return subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout)
             spec = tmp / ("launch-" + uuid.uuid4().hex + ".json")
             out = tmp / ("stdout-" + uuid.uuid4().hex)
             spec.write_text(json.dumps({"exe": argv[0], "arguments": subprocess.list2cmdline(argv[1:]),
-                "cwd": str(work), "user": account["name"], "password_file": account["password_file"],
+                "cwd": str(tmp if principal is None and not readiness else work),
+                "user": identity["name"], "password_file": identity["password_file"],
                 "output": str(out), "timeout": timeout, "interactive": interactive,
                 "task": "sqa-test-" + uuid.uuid4().hex, "env": env}), encoding="utf-8")
             script = r"""
@@ -141,13 +284,12 @@ if ($s.interactive) {
     $principal=New-ScheduledTaskPrincipal -UserId $s.user -LogonType Interactive
     Register-ScheduledTask -TaskName $s.task -Action $action -Principal $principal | Out-Null
     try {
-        $started=Get-Date
         Start-ScheduledTask -TaskName $s.task
-        $end=$started.AddSeconds([int]$s.timeout)
+        $elapsed=[Diagnostics.Stopwatch]::StartNew()
         do { Start-Sleep -Milliseconds 200; $t=Get-ScheduledTask -TaskName $s.task
              $info=Get-ScheduledTaskInfo -TaskName $s.task
-             if ((Get-Date) -gt $end) { throw 'Interactive guest session unavailable or timed out' }
-        } while ($info.LastRunTime -lt $started.AddSeconds(-1) -or $t.State -eq 'Running' -or $t.State -eq 'Queued')
+             if ($elapsed.Elapsed.TotalSeconds -gt [int]$s.timeout) { throw 'Interactive guest session unavailable or timed out' }
+        } while ($info.LastRunTime.Year -lt 2000 -or $t.State -eq 'Running' -or $t.State -eq 'Queued')
         $code=$info.LastTaskResult
     } finally {
         Stop-ScheduledTask -TaskName $s.task -ErrorAction SilentlyContinue
@@ -185,7 +327,36 @@ else: sys.exit(3)
 """
         check = restricted([python, "-I", "-c", probe, sentinel, host, str(port)], 15)
         if check.returncode:
-            raise ValueError("Restricted guest isolation probe failed")
+            raise ValueError(f"Restricted guest isolation probe failed (exit {check.returncode})")
+        if not readiness:
+            protect = """import os,sys
+for folder in sys.argv[1:]:
+ p=os.path.join(folder, '__sqa_permission_probe_' + str(os.getpid()))
+ try:
+  with open(p, 'xb'): pass
+ except OSError: continue
+ else:
+  os.unlink(p)
+  sys.exit(1)
+"""
+            check = restricted([python, "-I", "-c", protect, str(tmp), str(observer), str(work), str(app)], 15)
+            if check.returncode:
+                raise ValueError("Candidate can write protected observer or application directories")
+        if observer_account:
+            if os.name == "nt":
+                sid_command = [python, "-I", "-c",
+                               "import subprocess; print(subprocess.check_output(['whoami','/user','/fo','csv','/nh']).decode())"]
+                candidate_sid = restricted(sid_command, 15)
+                observer_sid = restricted(sid_command, 15, principal=observer_account)
+                if (candidate_sid.returncode or observer_sid.returncode or not candidate_sid.stdout.strip()
+                        or not observer_sid.stdout.strip() or candidate_sid.stdout == observer_sid.stdout):
+                    raise ValueError("Observer must use a distinct Windows identity")
+                subprocess.run(["icacls", str(app), "/deny", observer_account["name"] + ":(OI)(CI)(RX)", "/T"],
+                               check=True, capture_output=True, timeout=30)
+            check = restricted([python, "-I", "-c", probe, sentinel, host, str(port)], 15,
+                               principal=observer_account)
+            if check.returncode:
+                raise ValueError("Observer account isolation probe failed")
         # The wrapper runs under the restricted account and captures output for both modes.
         wrapper = """import base64,json,subprocess,pathlib,os
 root=pathlib.Path.cwd()
@@ -194,10 +365,10 @@ try:
  evidence=root/'__sqa_evidence'
  evidence.mkdir(exist_ok=True)
  spec['env']['SQA_EVIDENCE_ROOT']=str(evidence)
- for k in ('USERPROFILE','APPDATA','LOCALAPPDATA','USERNAME','HOMEDRIVE','HOMEPATH','COMSPEC','WINDIR','PATHEXT'):
+ for k in ('USERPROFILE','APPDATA','LOCALAPPDATA','USERNAME','HOMEDRIVE','HOMEPATH','COMSPEC','WINDIR','PATHEXT','DOTNET_ROOT','DOTNET_ROOT_X64'):
   if k in os.environ: spec['env'].setdefault(k,os.environ[k])
  check=subprocess.run([spec['python'],'-I','-c',spec['probe'],*spec['probe_args']],capture_output=True,timeout=15)
- if check.returncode: raise ValueError('Interactive guest isolation probe failed')
+ if check.returncode: raise ValueError(f'Interactive guest isolation probe failed (exit {check.returncode})')
  p=subprocess.run(spec['argv'],cwd=root,env=spec['env'],capture_output=True,timeout=spec['timeout'])
  if len(p.stdout)>65536 or len(p.stderr)>65536:
   raise ValueError('Test output exceeds limit')
@@ -215,14 +386,22 @@ except Exception as e:
 (root/'__sqa_result.json').write_text(json.dumps(result),encoding='utf-8')
 """
         (work / "__sqa_wrapper.py").write_text(wrapper, encoding="utf-8")
-        argv = [v.replace("{job}", str(work)).replace("{app}", str(directory / "app")) for v in job["argv"]]
+        argv = [v.replace("{job}", str(observer)).replace("{app}", str(directory / "app")) for v in job["argv"]]
         argv = [v.replace("{python}", python) for v in argv]
+        def observer_file(value):
+            p = Path(value)
+            return p.is_absolute() and p.is_file() and p.resolve().is_relative_to(observer)
+        script_index = 2 if len(argv) > 1 and argv[1] == "-I" else 1
+        if not (observer_file(argv[0]) or
+                (Path(argv[0]).resolve() == Path(python).resolve() and len(argv) > script_index
+                 and observer_file(argv[script_index]))):
+            raise ValueError("Guest observer must execute a protected reviewed observer file")
         (work / "__sqa_spec.json").write_text(json.dumps({"argv": argv, "env": env, "timeout": job["timeout"],
             "python": python, "probe": probe, "probe_args": [sentinel, host, str(port)]}), encoding="utf-8")
-        if not job.get("probe") and job["mode"] == "background":
+        if job["mode"] == "background":
             # Capture the reviewed observer's process streams at the node.
             # The candidate cannot supply the coordinator's receipt.
-            result = restricted(argv, job["timeout"])
+            result = restricted(argv, job["timeout"], principal=observer_account)
             if len(result.stdout) > 65536 or len(result.stderr) > 65536:
                 raise ValueError("Guest observer output exceeds limit")
             artifacts = []
@@ -239,14 +418,18 @@ except Exception as e:
                        "stderr": result.stderr.decode(errors="replace"), "artifacts": artifacts}
         else:
             result = restricted([python, "-I", str(work / "__sqa_wrapper.py")], job["timeout"]+20,
-                                job["mode"] == "interactive")
+                                job["mode"] == "interactive", principal=observer_account)
             if result.returncode:
                 raise RuntimeError("Guest test session failed: " + result.stderr.decode(errors="replace")[-500:])
-            reader = "import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(p.read_text(encoding='utf-8'))"
-            output = restricted([python, "-I", "-c", reader, str(work / "__sqa_result.json")], 15)
-            if output.returncode:
-                raise RuntimeError("Guest test result unavailable")
-            receipt = json.loads(output.stdout)
+            result_path = work / "__sqa_result.json"
+            if os.name == "nt":
+                receipt = read_windows_job_result(observer_account or account, result_path)
+            else:
+                reader = "import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(p.read_text(encoding='utf-8'))"
+                output = restricted([python, "-I", "-c", reader, str(result_path)], 15, principal=observer_account)
+                if output.returncode or not output.stdout.strip():
+                    raise RuntimeError("Guest test result unavailable")
+                receipt = json.loads(output.stdout)
         if not receipt.get("completed"):
             raise RuntimeError("Guest test did not complete: " + str(receipt.get("error")))
         if job.get("probe"):
@@ -267,4 +450,6 @@ except Exception as e:
                 "exit_code": observed.returncode, "stdout": observed.stdout.decode(errors="replace"),
                 "stderr": observed.stderr.decode(errors="replace")}
         return dict(receipt, job_sha256=c.digest(job), files_sha256=files_sha256,
+                    observer_isolation=("readiness_only" if readiness else
+                                        "diagnostic_only" if diagnostic else "separate_principal"),
                     candidate=state["candidate"], lease=state["lease"])

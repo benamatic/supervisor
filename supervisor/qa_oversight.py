@@ -72,10 +72,19 @@ def high_risk(cfg, paths):
     return False
 
 
+def requires_criterion_review(cfg, task):
+    """Deferred plans need independent criterion judgments before promotion."""
+    binding = cfg.get("approved_plan") or {}
+    if not binding:
+        return False
+    plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
+    return plan.get("adoption", {}).get("version") == 3
+
+
 def reserve_review(cfg, task):
     mode = policy(cfg)["mode"]
-    return (mode == "synchronous" or mode == "asynchronous" and
-            (bool(task.get("qa_finding_id")) or any(p.endswith("/") for p in task["scope"])
+    return (requires_criterion_review(cfg, task) or mode == "synchronous" or mode == "asynchronous" and
+            (bool(task.get("qa_finding_id")) or any(p == "." or p.endswith("/") for p in task["scope"])
              or high_risk(cfg, task["scope"])))
 
 
@@ -265,9 +274,9 @@ def _worker(a, cfg, root, cycle, active, current, context, stop, available_defin
                 if not path or not digest:
                     continue
                 source = Path(path).resolve()
-                if not source.is_relative_to((root / "runs").resolve()) or a.sha_file(source) != digest:
+                if not source.is_relative_to((root / "runs").resolve()):
                     raise ValueError("Engineering verification evidence changed")
-                data = json.loads(source.read_text(encoding="utf-8"))
+                data = qa_coverage.verified_receipt(source, digest)
                 if name == "change_qa":
                     import change_qa
                     import routed
@@ -323,7 +332,7 @@ def _worker(a, cfg, root, cycle, active, current, context, stop, available_defin
             attempt["observed_checks"] = observed
         if cfg.get("native_qa"):
             from native_qa.integration import run_review, diagnostic_catalog
-            context["native_catalog"] = diagnostic_catalog(cfg["native_qa"], context["definitions"])
+            context["native_catalog"] = diagnostic_catalog(cfg["native_qa"], context["definitions"], root)
             if "final" in active["reasons"]:
                 context["native_qa"] = context["coverage"].get("native_qa", [])
                 context["native_guest_qa"] = context["coverage"].get("native_guest_qa", [])
@@ -833,6 +842,7 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
             q["coverage_error"] = coverage_error
             if "final" in active["reasons"]:
                 q["final_review_blocked"] = not (final_pass and current_review)
+                q.pop("coverage_recovery", None)
                 if coverage_error:
                     # A second judgment of identical evidence cannot resolve a gap.
                     q["attempts"][active["attempt_key"]] = policy(cfg)["max_attempts"]
@@ -887,12 +897,14 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
         import routed
         try:
             context["coverage"] = qa_coverage.build(a, cfg, root, state, ledger, a.identity(current),
-                                                    routed.gate_identity(cfg))
+                                                    routed.gate_identity(cfg), publish=True)
         except (ValueError, KeyError, OSError) as exc:
             q["coverage_error"] = str(exc)
+            q["coverage_recovery"] = "verification"
             a.write_json(root / "state.json", state)
             return
         context.update(review_gate=gate, completion_binding=binding)
+        q.pop("coverage_recovery", None)
     target_key = gov.digest([a.identity(current), reasons, review_gate(cfg), binding,
                              context.get("coverage") if "final" in reasons else None])
     attempts = q["attempts"].get(target_key, 0)
@@ -959,6 +971,16 @@ def shutdown(a, cfg, root, state, *, drain=False):
 def release_check(a, cfg, root, state):
     """Read-only release gate against the live source, ledger and pinned QA evidence."""
     import routed
+    if cfg.get("observe_unittest_baseline"):
+        import baseline_observation
+        try:
+            baseline = a.load_json(root / "unittest-baseline.json")
+            baseline_observation.verify_evidence(a, baseline)
+            if (baseline["checkpoint"] != state.get("checkpoint") or baseline["gate"] != routed.gate_identity(cfg)
+                    or any(row["failed"] for row in baseline["observations"])):
+                return False, "The complete delivered unittest floor requires a passing observation"
+        except (OSError, ValueError, KeyError, TypeError):
+            return False, "The complete delivered unittest floor requires valid evidence"
     if cfg.get("native_qa") and (cfg.get("independent_qa") or {}).get("mode",
             "asynchronous" if cfg.get("mode") == "project" else "synchronous") != "asynchronous":
         return False, "Native release verification requires asynchronous QA"
@@ -1014,6 +1036,11 @@ def release_check(a, cfg, root, state):
                     result = json.loads(path.read_text(encoding="utf-8"))
                     if (result.get("passed") is True and result.get("candidate") == checkpoint
                             and decision.get("validation", {}).get("completion_binding") == binding):
+                        if cfg.get("mode") == "project":
+                            try:
+                                qa_coverage.build(a, cfg, root, state, ledger, checkpoint, gate)
+                            except (ValueError, OSError, KeyError, TypeError):
+                                return False, "Current candidate verification evidence is missing or stale"
                         return True, "Applicable full-floor synchronous QA passed"
                 break
         return False, "No applicable full-floor synchronous QA"

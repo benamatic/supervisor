@@ -14,7 +14,10 @@ works.
 2. Inspect the running application through the methods the report verified.
    Record the visible or accessible controls, their roles and current values,
    and any relevant application output. Use a screenshot or another verified
-   inspection method when it adds evidence.
+   inspection method when it adds evidence. For a non-text interface, use
+   the suitable verified observation and input capability. For a CLI criterion,
+   use a real invocation of the installed executable and observe its output,
+   exit status or resulting application state.
 3. Choose the smallest meaningful interaction that distinguishes the required
    behavior from a failure. State the initial state, intended action, expected
    result, and how you will measure it before authoring the observer.

@@ -52,11 +52,24 @@ def render(plan, fingerprint):
                 or any(not set(row.get("depends_on", [])) <= definitions.keys()
                        or row.get("complete") and not row.get("paths") for row in declared.values())):
             raise ValueError("Invalid reviewed QA dependencies")
+    commands = plan.get("project_commands")
+    if commands is not None:
+        if (not isinstance(commands, dict) or not {"test_commands", "validation_commands"} <= set(commands)
+                or set(commands) - {"test_commands", "validation_commands", "command_working_directories", "toolchain_roots"}
+                or not commands["test_commands"] or any(not isinstance(commands[key], list)
+                                                         for key in ("test_commands", "validation_commands"))
+                or any(not isinstance(argv, list) or not argv or not all(isinstance(arg, str) and arg for arg in argv)
+                       for key in ("test_commands", "validation_commands") for argv in commands[key])):
+            raise ValueError("Invalid proposed project command configuration")
+        from project_commands import working_directories
+        working_directories(commands)
     tasks = plan["tasks"]
     tids = [t["id"] for t in tasks]
     if not tasks or len(set(tids)) != len(tids):
         raise ValueError("Tasks must have unique IDs")
     covered = set()
+    from project_scope import canonical_scope, within
+    permitted = canonical_scope(plan.get("editable_scope", ["."]))
     for t in tasks:
         refs = t["requirement_ids"]
         if not refs or len(set(refs)) != len(refs) or not set(refs) <= definitions.keys():
@@ -68,12 +81,14 @@ def render(plan, fingerprint):
             p = PurePosixPath(name)
             if not name or p.is_absolute() or ".." in p.parts or "\\" in name or ":" in name or ".git" in p.parts:
                 raise ValueError("Unsafe scope")
+        if not within(canonical_scope(t["scope"]), permitted):
+            raise ValueError("Task exceeds the approved editable scope: " + t["id"])
         if not t["scope"] or not t.get("evidence") or not t.get("summary", "").strip():
             raise ValueError("Summary, scope and evidence required")
         if t.get("queue", "integration") not in ("integration", "break-fix") or type(t.get("priority", 0)) is not int:
             raise ValueError("Invalid queue or priority")
     if covered != set(ids):
-        raise ValueError("Orphan requirements")
+        raise ValueError("Orphan requirements: " + ", ".join(sorted(set(ids) - covered)))
     remaining = {t["id"]: set(t.get("dependencies", [])) for t in tasks}
     while remaining:
         ready = {k for k, v in remaining.items() if not v}
@@ -81,6 +96,32 @@ def render(plan, fingerprint):
             raise ValueError("Unresolved dependency or cycle")
         remaining = {k: v - ready for k, v in remaining.items() if k not in ready}
     checks = plan["checks"]
+    dependency_map = {t["id"]: set(t.get("dependencies", [])) for t in tasks}
+    def ancestors(tid):
+        result = set(dependency_map[tid])
+        pending = list(result)
+        while pending:
+            for dep in dependency_map[pending.pop()] - result:
+                result.add(dep)
+                pending.append(dep)
+        return result
+    for definition in req:
+        if "derived_from" not in definition:
+            continue
+        rid = definition["id"]
+        originals = definition["derived_from"]
+        if (not isinstance(originals, list) or not originals or len(set(originals)) != len(originals)
+                or rid in originals or not set(originals) <= definitions.keys()
+                or checks.get(rid) != {"deferred": True}
+                or any("blocked" not in checks.get(original, {}) and "native" not in checks.get(original, {})
+                       and original not in plan.get("guest_acceptance", {}) for original in originals)
+                or any(not any(t.get("verification_only") and original in t["requirement_ids"] for t in tasks)
+                       for original in originals)):
+            raise ValueError("Invalid local engineering traceability: " + rid)
+        owners = {t["id"] for t in tasks if rid in t["requirement_ids"]}
+        if any(not t.get("verification_only") or not owners <= ancestors(t["id"])
+               for t in tasks if set(originals) & set(t["requirement_ids"])):
+            raise ValueError("Original acceptance must follow its local engineering: " + rid)
     if set(checks) != set(ids):
         raise ValueError("Each requirement needs a protected test")
     for rid, check in checks.items():
@@ -156,6 +197,20 @@ def render(plan, fingerprint):
     for rid, platform in plan.get("guest_acceptance", {}).items():
         if rid not in definitions or platform not in ("linux", "windows"):
             raise ValueError("Invalid guest acceptance")
+    for rid, platforms in plan.get("live_requirements", {}).items():
+        if (rid not in definitions or not isinstance(platforms, list) or not platforms
+                or any(p not in ("windows", "linux", "web", "android", "ios") for p in platforms)):
+            raise ValueError("Invalid live requirement platform coverage")
+        for platform in platforms:
+            if (plan.get("guest_acceptance", {}).get(rid) != platform
+                    and not any(c.get("platform") == platform and rid in c.get("requirements", []) for c in native_checks)
+                    and "blocked" not in checks[rid]):
+                raise ValueError("Live requirement lacks independent acceptance: " + rid)
+    for rid, item in plan.get("acceptance_prerequisites", {}).items():
+        if (rid not in checks or item.get("kind") not in ("provider", "external")
+                or not item.get("reason") or item["reason"] != checks[rid].get("blocked")
+                or (item["kind"] == "provider" and item.get("platform") != plan.get("guest_acceptance", {}).get(rid))):
+            raise ValueError("Invalid acceptance prerequisite: " + rid)
 
     def encoded(obj):
         return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
@@ -235,8 +290,18 @@ def verify_profile(config):
     if actual != wanted or suite["checks"] != json.loads(expected["checks.json"]):
         raise ValueError("Profile protected suite differs from approved plan")
     plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
+    if plan.get("adoption", {}).get("version") == 3 and (
+            config.get("objective", plan["brief"]) != plan["brief"]
+            or delegation and record.get("authority") != plan["brief"]):
+        raise ValueError("Profile objective or delegated authority differs from the approved milestone")
+    if plan.get("project_commands") and any(config.get(group, []) != argv
+                                            for group, argv in plan["project_commands"].items()):
+        raise ValueError("Project commands differ from the approved plan")
     if plan.get("native_checks") and (config.get("native_qa") or {}).get("checks") != plan["native_checks"]:
         raise ValueError("Profile native checks differ from approved plan")
+    for rid, platform in (config.get("native_qa") or {}).get("guest_acceptance", {}).items():
+        if (plan.get("adoption", {}).get("version") == 3 or "guest_acceptance" in plan) and plan.get("guest_acceptance", {}).get(rid) != platform:
+            raise ValueError("Profile guest acceptance differs from approved plan: " + rid)
     for rid, platform in plan.get("guest_acceptance", {}).items():
         if "blocked" in plan["checks"][rid]:
             continue

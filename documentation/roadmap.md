@@ -1,11 +1,34 @@
-# Roadmap
+# Supervisor roadmap
 
-Supervisor's [product goals](product-goals.md) focus on adopting an existing project, preserving its requirements, and continuing eligible development work through independent verification.
+Supervisor's goal is to turn a project roadmap into completed, independently verified software through a single conversation with a coding agent. See the [product goals](product-goals.md) for the intended experience.
 
-## Product directions
+This roadmap is the product-level backlog. Each item has a stable ID and an observable completion condition. Current results and limitations are recorded in [implementation status](implementation-status.md). Detailed technical work for the new integrations is in the multi-harness implementation plan.
 
-- Improve intake for larger roadmaps with mixed engineering work, verification requirements, and platform prerequisites.
-- Expand live QA provider coverage and make setup and readiness easier to diagnose.
-- Strengthen recovery and release checks for interrupted runs and changing environments.
+## Current priorities
 
-See [project workflows](user-guide.md) and [native QA](native-qa.md) for the current interfaces and requirements.
+| ID | Priority | Product outcome | Status | Complete when |
+| --- | --- | --- | --- | --- |
+| SUP-01 | P0 | Reliable agency releases | In progress | Supervisor has a reconciled release checkpoint with focused evidence for the supported workflow. |
+| SUP-02 | P0 | Autonomous project completion | Demonstrated | An existing project can be adopted, planned, implemented and independently verified through completion without manual task dispatch, preserving the full requested scope. Broader projects still require evidence under SUP-04. |
+| SUP-03 | P0 | Intelligent independent QA | In progress | QA independently exercises actual application behavior on the required web, Windows, Linux, Android and iOS environments, with verified results for the delivered candidate. |
+| SUP-04 | P0 | Reliable complex project onboarding | In progress | Representative complex projects retain all requirements and acceptance criteria, identify real prerequisites, proceed with eligible work and complete the requested milestone. The broader onboarding benchmark remains paused pending the owner's direction. |
+| SUP-05 | P0 | Reliable platform provisioning | In progress | Supported test environments can be prepared on a fresh host, validated, reused and cleaned up with minimal operator intervention. Windows QEMU build and independent interactive QA are verified on the recorded host. Other platform gates remain open. |
+| SUP-18 | P0 | Reproducible infrastructure as code | In progress | Version-controlled infrastructure definitions produce verified, reusable golden images and prepared toolchains. Clean build and independent QA environments deploy rapidly without repeated setup or AI decisions. Unchanged infrastructure is reused, deliberate updates are verified, and failures preserve previously valid resources. Milestone brief and Windows integration evidence |
+| SUP-06 | P0 | Reliable recovery and release decisions | In progress | Interrupted work resumes safely, completed work is retained, and release requires current independent evidence. Uninterrupted recovery has been demonstrated for a focused Linux application. |
+| SUP-07 | P1 | Installable Supervisor application | Planned | Users install, update and diagnose a versioned Supervisor release outside their projects, with a simple first-run setup. |
+| SUP-08 | P1 | Consistent in-harness onboarding | Planned | A user can install the Supervisor plugin, open a project and delegate an objective in conversation. Existing and new project workflows, clarification, approval, status, pause and resume work consistently. |
+| SUP-09 | P1 | Codex execution integration | Planned | Codex users can install the plugin and complete a real milestone using Codex for planning, engineering and independent review through the common Supervisor workflow. Existing Codex execution is demonstrated today. |
+| SUP-10 | P1 | Claude Code execution integration | Planned | Claude Code users can install the plugin and complete a real milestone with Claude Code as the execution engine. |
+| SUP-11 | P1 | OpenCode execution integration | Planned | OpenCode users can install the plugin and complete a real milestone with OpenCode as the execution engine. |
+| SUP-12 | P1 | VS Code and GitHub Copilot execution integration | Planned | VS Code users can install the plugin and complete a real milestone with the GitHub Copilot harness. The same workflow is available from Copilot CLI. |
+| SUP-13 | P1 | Cursor execution integration | Planned | Cursor users can install the plugin and complete a real milestone with Cursor's coding agent as the execution engine. |
+| SUP-14 | P1 | Configurable execution engines | Planned | Users choose a default harness and model, optionally assign different engines to agency roles, and receive clear readiness and usage information. All engines uphold the same scope, approval and verification requirements. |
+| SUP-15 | P1 | Cross-platform Supervisor operation | Planned | Supported workflows run safely on Windows, Linux and macOS, with clear prerequisites and access to the appropriate test environments. |
+| SUP-16 | P1 | Public plugin distribution | Planned | Supported integrations have documented install and update paths, release packages and directory listings where publisher access and approval are available. |
+
+## Roadmap maintenance
+
+- **Planned** means the outcome is future work. **In progress** means implementation or focused proof exists and outstanding acceptance remains. **Demonstrated** means the stated completion condition has been observed within the documented scope. **Blocked** means an outstanding prerequisite prevents further eligible work.
+- Priorities guide sequencing. Independent work can proceed while another outcome awaits resources. Update status as evidence changes, retaining unresolved requirements.
+- Record detailed evidence, project-specific findings, implementation decisions and local operating information in the appropriate supporting records. Keep this page suitable for sharing and reviewing regularly.
+- Maintain the [documentation index](README.md) and canonical references alongside behavior changes. Review the [development guide](development.md) for focused validation and the [implementation status](implementation-status.md) for the evidence behind this roadmap.

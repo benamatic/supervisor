@@ -30,3 +30,4 @@ dist/
 out/
 coverage/
 .coverage
+/packer_cache/

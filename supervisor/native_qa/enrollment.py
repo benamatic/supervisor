@@ -265,3 +265,65 @@ def stop_android(root):
     if not stop.with_suffix(".stopped").exists():
         raise ValueError("Android node shutdown is unconfirmed; retain its files and inspect node.log")
 
+
+def apple_remote(root, args):
+    """Install the existing companion bundle over an authorized SSH connection."""
+    import re
+    import shlex
+    import tempfile
+    target = args.ssh_target
+    remote = args.remote_root
+    if not target or not re.fullmatch(r"[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+", target):
+        raise ValueError("Supply --ssh-target user@host with an authorized SSH key and known host")
+    if not remote or not re.fullmatch(r"/[A-Za-z0-9_./-]+", remote) or ".." in remote or remote == "/":
+        raise ValueError("Supply a dedicated absolute --remote-root on the authorized Mac")
+    if not all((args.node_host, args.node_name, args.node_bind)):
+        raise ValueError("Supply --node-host, --node-name and --node-bind for the Apple listener")
+    run([sys.executable, "-B", ROOT / "tools/native_companion.py", "bundle", "--root", root,
+         "--platform", "ios", "--host", args.node_host, "--name", args.node_name,
+         "--bind", args.node_bind, "--port", str(args.node_port), "--authorize", "--accept-licenses"])
+    bundle = root / "enrollment/ios/bundle"
+    identity = c.digest({p.relative_to(bundle).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                         for p in sorted(bundle.rglob("*")) if p.is_file()})
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", target]
+    destination = remote + "/bundle-" + identity
+    # Only a dedicated directory bearing our marker can be reused.
+    quoted = shlex.quote(remote)
+    run([*ssh, "umask 077; if [ ! -e " + quoted + " ]; then mkdir -p " + quoted +
+         " && printf supervisor-native > " + quoted + "/.supervisor-native; fi; "
+         "test \"$(cat " + quoted + "/.supervisor-native)\" = supervisor-native"], timeout=60)
+    exists = subprocess.run([*ssh, "test -f " + destination + "/.complete"], capture_output=True, timeout=30)
+    if exists.returncode:
+        with tempfile.TemporaryDirectory(dir=root) as temp:
+            private_directory(Path(temp))
+            archive = Path(temp) / "bundle.zip"
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+                for path in bundle.rglob("*"):
+                    if path.is_file():
+                        z.write(path, path.relative_to(bundle).as_posix())
+            remote_archive = remote + "/upload-" + identity + ".zip"
+            run([*ssh, "umask 077; : > " + remote_archive + " && chmod 600 " + remote_archive], timeout=30)
+            run(["scp", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                 archive, target + ":" + remote_archive], timeout=180)
+            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+            check = "import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()!=sys.argv[2])"
+            run([*ssh, "python3 -c " + shlex.quote(check) + " " + remote_archive + " " + checksum +
+                 " && umask 077 && mkdir -p " + destination + " && python3 -m zipfile -e " +
+                 remote_archive + " " + destination + " && rm " + remote_archive +
+                 " && touch " + destination + "/.complete"], timeout=180)
+    run([*ssh, "python3 -B " + destination + "/tools/native_companion.py install --root " +
+         remote + "/node --authorize --accept-licenses"], timeout=1800)
+
+
+def apple_local(root, args):
+    if host() != "macos":
+        raise ValueError("Local iOS installation requires an Apple Silicon Mac; supply --ssh-target for a remote Mac")
+    if not all((args.node_host, args.node_name, args.node_bind)):
+        raise ValueError("Supply --node-host, --node-name and --node-bind for the Apple listener")
+    run([sys.executable, "-B", ROOT / "tools/native_companion.py", "bundle", "--root", root,
+         "--platform", "ios", "--host", args.node_host, "--name", args.node_name,
+         "--bind", args.node_bind, "--port", str(args.node_port), "--authorize", "--accept-licenses"])
+    bundle = root / "enrollment/ios/bundle"
+    run([sys.executable, "-B", bundle / "tools/native_companion.py", "install", "--root",
+         root / "apple-node", "--authorize", "--accept-licenses"], timeout=1800)
+

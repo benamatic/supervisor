@@ -1,5 +1,19 @@
 # Native configuration and actions
 
+## Managed setup receipts
+
+The existing `capabilities.json` remains the provider registry. Setup records
+resource identity, smoke and negative-control evidence, restricted job and build
+readiness, elapsed time and the setup input fingerprint. Desktop template receipts
+bind the prepared disk to the authorized backing chain and setup recipe.
+The installer checks existing evidence before another boot. A replacement
+template retains the prior image and receipt for existing leases. Windows image
+exports may use a standalone qcow2 disk; its copied enrollment metadata and
+disk hash identify it, while live smoke verification is still required for
+registration.
+Failures are retained under `setup-evidence/` and referenced by
+`setup-state.json` and the unavailable capability record.
+
 The [native example](../../examples/native-qa/commands.json) shows the shape of a commands file. Its image names and hashes are placeholders. Supply reviewed, installed resources. Keep certificates and private keys outside the product and restrict access to the control directory.
 
 ## Policy
@@ -13,6 +27,7 @@ The [native example](../../examples/native-qa/commands.json) shows the shape of 
 | `nodes` | Enrolled platform endpoints with TLS certificate paths. |
 | `checks` | Approved checks, supplied from the plan when bound. |
 | `required_platforms` | Requirement ID to required platform list. |
+| `guest_acceptance` | Approved requirement ID to desktop platform mapping for QA-selected observers. |
 
 Container builds specify a digest-pinned `image`, argv `command`, relative `output` and `deployment`. Web deployment includes `kind`, `runtime_image`, `entrypoint`, `browser_image` and target service/port. Static web uses its pinned local runtime. Desktop builds may use `guest_build` with a platform, VM, named contract and optional memory limit. The remote build path uses an authenticated endpoint and reviewed build contract. The implementation in `native_qa/build.py` verifies source hashes and publishes the artifact receipt last.
 
@@ -50,7 +65,22 @@ disposable guest, installs the artifact in a fresh guest and records the
 observed output and cleanup. The receipt binds the job, artifact, candidate and
 provider configuration. Final review validates that receipt again.
 
-The build-only VM checks agent health without requiring an application lease.
+Build and deployment recipes select their own VM identity. The build-only VM
+checks authenticated agent health and, on updated nodes, the advertised restricted
+build configuration and named contract digest without requiring an application
+lease. The actual build independently checks the approved command, isolated
+execution, toolchain and output. An older node can leave this health detail unknown
+until its real build runs.
+
+A registered desktop action smoke has a passing and failing control. A separate
+restricted interactive role probe executes through `test_job` on the selected
+QA template and records a receipt. Setup stores its result as `guest_job` in
+the registration; legacy registrations are measured once through the project
+manager. The profile records the template/job binding and outcome in
+`state/native-qa/guest-role-PLATFORM.json`. Inconclusive or absent observations
+keep the role pending. The role probe uses a fixed fixture and establishes
+infrastructure readiness. Candidate-specific launch, inspection, input and
+behavioral receipts remain independently required.
 Linux QEMU uses virtio disk and network devices. Interactive guest jobs use the
 configured display environment or the node's session environment. An offline
 AppImage build needs an installed runtime as well as `appimagetool`.
@@ -62,3 +92,44 @@ An approved check can provide a `diagnostic_actions` list and `diagnostic_assert
 The manager records attempts before build and acquisition. It checks the latest relevant attempt when verifying a receipt. A failed or incomplete attempt can invalidate an earlier pass. Lease creation, readiness, execution, reset and cleanup have separate failure boundaries. Recovery acquires the recorded ownership lock before cleaning an abandoned lease. A failed cleanup remains visible for reconciliation.
 
 For remote Apple builds, `remote` names an authenticated endpoint, catalog name and matching build contract. The contract records command, output, toolchain version and sandbox hash, with an optional timeout. The enrolled host checks its pinned sandbox and prerequisites. See the [working native guide](../../docs/native-qa.md) for host-specific setup details.
+
+### Infrastructure selection
+
+The installer retains the previous verified registration and its historical
+receipt while a replacement is pending or failed. The requested inputs and
+failure remain in setup state. New onboarding selects only a verified
+registration compatible with the requested inputs. An explicit compatible
+old request may reuse the old registration while the replacement remains
+pending. Existing leases retain their original VM binding. Verification
+checks the immutable backing chain, template identity, and independent
+positive, negative and restricted-role evidence. Windows input identities use
+provider-scoped file and manifest dependencies with checkout-relative names.
+Historical Windows receipts are migrated only after compatibility and evidence
+checks. The imported checkpoint without a saved request is recognized by its
+exact historical registration and template receipt.
+
+Setup persists the requested probe configuration path and imported-role refresh
+setting with other resource inputs. Custom probe content is fingerprinted per
+platform. The Windows UI Automation script contributes only to Windows identity.
+A shared registry reader filters unverified or pending registrations for new
+selection. Setup operations use an installation-root lock and atomic registry
+and state publication; compatible historical receipts may be reused after their
+identity and evidence are verified.
+
+## Host capacity and guest observation isolation
+
+Managers share a per-user host capacity database. Set `SUPERVISOR_NATIVE_CAPACITY_DIR`, `SUPERVISOR_NATIVE_MAX_ACTIVE` and `SUPERVISOR_NATIVE_MAX_MEMORY_MB` consistently across processes to select an operator-owned broker and limits. Expired reservations remain charged until reconciled. Candidate archives and artifacts use bounded authenticated streaming with hash verification. Guest test archives can be reused within the same lease.
+
+Background product guest observations require a separate unprivileged
+observer account and a distinct candidate probe. Historical receipts without
+the required isolation cannot establish new product acceptance. Fixed role
+readiness remains separate from candidate acceptance.
+
+Windows QEMU supports reviewed visual actions through the host QMP channel.
+The host captures the owned guest display, uses Windows OCR, sends bounded
+input and retains content-addressed screenshots. Assertions are recomputed
+against the recorded observations. The guest cannot write host evidence.
+The host needs Windows OCR and the owned QEMU control channel. Unsupported
+input, ambiguous text, unavailable OCR or an incompatible provider blocks
+visual acceptance. Linux interactive isolation still requires a separately
+provisioned secure display and is not established by a shared X session.

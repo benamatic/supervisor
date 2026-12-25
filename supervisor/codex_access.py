@@ -3,8 +3,70 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 
 import agent_settings
+
+
+def failure_kind(stderr):
+    text = (stderr or "").lower()
+    if any(word in text for word in ("rate limit", "429", "too many requests", "usage limit")):
+        return "rate-limited"
+    if any(word in text for word in ("unauthorized", "expired_secret_key", "not logged in", "authentication", "401")):
+        return "authentication"
+    return "error"
+
+
+def event_accounting(path):
+    """Read bounded Codex event fields for the shared phase accounting record."""
+    usage, agents, model = {}, set(), None
+    with Path(path).open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            try:
+                item = json.loads(line)
+                if item.get("type") == "thread.started" and isinstance(item.get("thread_id"), str):
+                    agents.add(item["thread_id"])
+                if isinstance(item.get("model"), str):
+                    model = item["model"][:128]
+                if item.get("type") == "turn.completed" and isinstance(item.get("usage"), dict):
+                    usage = {k: v for k, v in item["usage"].items()
+                             if k in ("input_tokens", "cached_input_tokens", "output_tokens")
+                             and type(v) is int and v >= 0}
+            except (ValueError, AttributeError):
+                continue
+    return usage, agents, model
+
+
+class PlanningInvocationError(RuntimeError):
+    def __init__(self, returncode, stderr):
+        self.kind = failure_kind(stderr)
+        self.returncode = returncode
+        super().__init__(f"Codex planning {self.kind} (exit {returncode})")
+
+
+def planning_request(config, workspace, output, prompt, *, schema_args=(), timeout=300, should_stop=lambda: False):
+    """Use the common read-only permissions and failure classification for planning."""
+    argv = command(config, workspace) + ["--skip-git-repo-check", *schema_args,
+                                         "--output-last-message", str(output), "-"]
+    from runner import run_owned
+    # Use the same process-tree ownership and cancellation boundary as execution.
+    with tempfile.TemporaryDirectory(prefix="supervisor-invocation-") as directory:
+        root = Path(directory)
+        stdin, stdout, stderr = (root / name for name in ("stdin", "stdout", "stderr"))
+        stdin.write_text(prompt, encoding="utf-8")
+        try:
+            code = run_owned(argv, cwd=Path(workspace), stdin_path=stdin, stdout_path=stdout,
+                             stderr_path=stderr, env=None, should_stop=should_stop, timeout=timeout)
+        except TimeoutError as exc:
+            raise subprocess.TimeoutExpired(argv, timeout) from exc
+        if code:
+            with stderr.open("rb") as stream:
+                diagnostic = stream.read(65536).decode("utf-8", errors="replace")
+            raise PlanningInvocationError(code, diagnostic)
+        usage, agents, model = event_accounting(stdout) if stdout.is_file() else ({}, set(), None)
+        return {"usage": usage or None, "agent_id": next(iter(agents)) if len(agents) == 1 else None,
+                "model": model}
 
 
 def verified_native_file(path, state_root):

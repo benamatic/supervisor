@@ -4,11 +4,123 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "supervisor"))
 from inventory import sha, verify_plain_tree
+
+
+def python_overlay(spec, workspace, runtime):
+    """Install explicitly authorized, hash-locked wheels into a new owned directory."""
+    if not spec:
+        return None
+    lock = Path(spec["lock"]).resolve(strict=True)
+    if sha(lock) != spec.get("sha256"):
+        raise ValueError("Python dependency lock differs from the authorized digest")
+    # Accept only pinned distributions and hashes. Reject pip options, URLs,
+    # editable installs and nested requirement files.
+    text = lock.read_text(encoding="utf-8-sig").replace("\\\n", " ").replace("\\\r\n", " ")
+    pattern = r"[A-Za-z0-9][A-Za-z0-9_.-]*==[A-Za-z0-9][A-Za-z0-9_.+!-]*(?:\s+--hash=sha256:[0-9a-fA-F]{64})+"
+    rows = [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if not rows or any(not re.fullmatch(pattern, row) for row in rows):
+        raise ValueError("Python dependencies require exact versions and SHA256 wheel hashes")
+    if not (runtime / "python.exe").is_file():
+        raise ValueError("Provision the pinned Python runtime with pip to install dependencies")
+    wheelhouse = Path(spec["wheelhouse"]).resolve(strict=True) if spec.get("wheelhouse") else None
+    if wheelhouse is None and spec.get("allow_network") is not True:
+        raise ValueError("Supply an authorized wheelhouse or explicitly allow dependency downloads")
+    target = workspace / "python-dependencies"
+    target.mkdir()
+    # Install the verified bytes, never a mutable external requirements file.
+    frozen = workspace / "python-dependency-lock.txt"
+    frozen.write_text(text, encoding="utf-8")
+    argv = [str(runtime / "python.exe"), "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
+            "install", "--no-input", "--no-deps", "--only-binary=:all:", "--require-hashes", "--no-compile",
+            "--target", str(target), "-r", str(frozen)]
+    if wheelhouse:
+        argv += ["--no-index", "--find-links", str(wheelhouse)]
+    subprocess.run(argv, check=True, timeout=600)
+    verify_plain_tree(target)
+    manifest = workspace / "python-dependencies.json"
+    entries = {p.relative_to(target).as_posix(): sha(p) for p in sorted(target.rglob("*")) if p.is_file()}
+    if not entries:
+        raise ValueError("Python dependency installation produced no files")
+    manifest.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+    return {"path": str(target), "manifest": str(manifest), "sha256": sha(manifest)}
+
+
+def npm_overlay(spec, workspace, source, toolchains):
+    """Prepare a locked npm tree using an explicitly authorized offline cache."""
+    if not spec:
+        return None
+    from pathlib import PurePosixPath
+    relative = spec.get("directory", ".")
+    if PurePosixPath(relative).is_absolute() or ".." in PurePosixPath(relative).parts or "\\" in relative:
+        raise ValueError("Unsafe npm project directory")
+    project = (source / relative).resolve(strict=True)
+    if not project.is_relative_to(source.resolve()):
+        raise ValueError("npm project escapes source")
+    hashes = {}
+    target = workspace / "npm-dependencies"
+    target.mkdir()
+    for name in ("package.json", "package-lock.json"):
+        path = project / name
+        if not path.is_file() or sha(path) != spec.get(name + "_sha256"):
+            raise ValueError("Provide an authorized matching npm manifest and lock: " + name)
+        hashes[name] = sha(path)
+        shutil.copy2(path, target / name)
+    cache = Path(spec["cache"]).resolve(strict=True)
+    from inventory import verify_inventory
+    verify_inventory(cache, spec["cache_manifest"], spec["cache_sha256"])
+    node = Path(spec["node"]).resolve(strict=True)
+    cli = Path(spec["npm_cli"]).resolve(strict=True)
+    if not all(any(p.is_relative_to(Path(t["root"])) for t in toolchains) for p in (node, cli)):
+        raise ValueError("npm preparation requires pinned Node and npm toolchain files")
+    # npm may write cache metadata, so use a private copy of the authorized cache.
+    local_cache = workspace / "npm-cache"
+    shutil.copytree(cache, local_cache)
+    subprocess.run([str(node), str(cli), "ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
+                    "--cache", str(local_cache)], cwd=target, check=True, timeout=600)
+    verify_inventory(cache, spec["cache_manifest"], spec["cache_sha256"])
+    from inventory import verify_plain_tree
+    verify_plain_tree(target)
+    entries = {p.relative_to(target).as_posix(): sha(p) for p in sorted(target.rglob("*")) if p.is_file()}
+    manifest = workspace / "npm-dependencies.json"
+    manifest.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+    return {"path": str(target), "manifest": str(manifest), "sha256": sha(manifest),
+            "directory": relative, "inputs": hashes}
+
+
+def locked_dependencies(specs, source):
+    """Bind operator-approved offline caches and exact project lock inputs."""
+    from inventory import verify_inventory
+    from pathlib import PurePosixPath
+    result = []
+    required = {"cargo": ("Cargo.toml", "Cargo.lock"),
+                "dotnet": ("packages.lock.json",),
+                "gradle": ("gradle/verification-metadata.xml", "gradle/wrapper/gradle-wrapper.properties")}
+    for spec in specs:
+        kind, directory = spec["kind"], spec["directory"]
+        if (kind not in required or PurePosixPath(directory).is_absolute() or ".." in PurePosixPath(directory).parts
+                or "\\" in directory or ":" in directory):
+            raise ValueError("Invalid locked dependency contract")
+        root = (source / directory).resolve(strict=True)
+        if not root.is_relative_to(source):
+            raise ValueError("Dependency project escapes source")
+        inputs = spec["inputs"]
+        if not set(required[kind]) <= set(inputs):
+            raise ValueError("Dependency contract lacks required lock inputs: " + kind)
+        for name, expected in inputs.items():
+            path = (root / name).resolve(strict=True)
+            if not path.is_relative_to(root) or sha(path) != expected:
+                raise ValueError("Dependency input changed: " + name)
+        verify_inventory(spec["cache"], spec["cache_manifest"], spec["cache_sha256"])
+        result.append(spec)
+    return result
 
 
 def command_array(value):
@@ -115,6 +227,8 @@ def main():
     git_path = Path(git).resolve()
     # Git for Windows places its command shim in <installation>/cmd.
     roots.append(git_path.parent.parent if git_path.parent.name.lower() == "cmd" else git_path.parent)
+    commands = {}
+    directories = None
     if args.kind == "project":
         if not args.approved_plan:
             print("Preparing a manual task contract. Scope is limited to the supplied tasks and checks. "
@@ -127,8 +241,11 @@ def main():
         adapter.validate_source_excludes(source, source_excludes)
         objective, tests, validation = args.objective, args.test_command, args.validation_command
         if args.commands_file:
-            commands = json.loads(args.commands_file.read_text(encoding="utf-8-sig"))
+            from project_commands import load as load_commands, working_directories
+            commands = load_commands(args.commands_file)
+            directories = working_directories(commands)
             for key, destination in (("test_commands", tests), ("validation_commands", validation)):
+                directories[key] = ["."] * len(destination) + directories[key]
                 rows = commands.get(key, [])
                 if not isinstance(rows, list):
                     parser.error(key + " must be an array of argument arrays")
@@ -157,8 +274,11 @@ def main():
         suite_checks = [{"argv": ["python.exe", "-B", "-m", "unittest", "discover", "-s", "{suite}", "-v"],
                          "pattern": r"Ran (\d+) tests?", "minimum": 1,
                          "expected_tests": ["test_calc.py::Addition::test_add"], "runner": "blackbox-unittest"}]
-    workspace.mkdir(parents=True)
+    destination = workspace
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    workspace = Path(tempfile.mkdtemp(prefix="." + destination.name + "-preparing-", dir=destination.parent))
     if args.kind == "demo":
+        source, tasks = workspace / "source", workspace / "tasks.json"
         source.mkdir()
         example = ROOT / "examples" / "calculator"
         for name in ("calc.py", "test_calc.py"):
@@ -184,6 +304,20 @@ def main():
         parser.error("Runtime inventory is empty")
     inventory = workspace / "runtime-manifest.json"
     inventory.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    toolchains = []
+    for i, value in enumerate(commands.get("toolchain_roots", [])):
+        tool = Path(value).resolve(strict=True)
+        if (not tool.is_dir() or any(tool.is_relative_to(boundary) or boundary.is_relative_to(tool)
+                                     for boundary in (source, destination, runtime, *[Path(t["root"]) for t in toolchains]))):
+            raise ValueError("Pinned toolchains must be distinct from source, control and coordinator runtime")
+        verify_plain_tree(tool)
+        tool_manifest = workspace / ("toolchain-" + str(i) + ".json")
+        entries = {p.relative_to(tool).as_posix(): sha(p) for p in sorted(tool.rglob("*")) if p.is_file()}
+        if not entries:
+            raise ValueError("Pinned product toolchain is empty: " + str(tool))
+        tool_manifest.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+        toolchains.append({"root": str(tool), "manifest": str(tool_manifest), "manifest_sha256": sha(tool_manifest)})
+        roots.append(tool)
     config = {
         "mode": "project", "enabled": True, "objective": objective,
         "source_root": str(source), "state_dir": str(workspace / "state"), "tasks_file": str(tasks),
@@ -197,6 +331,20 @@ def main():
             "sha256": sha(suite_manifest), "checks": suite_checks},
         "policy_evolution": {"enabled": False, "allow_live_activation": False},
     }
+    if directories and any(cwd != "." for rows in directories.values() for cwd in rows):
+        config["command_working_directories"] = directories
+    if toolchains:
+        config["execution_worker"]["toolchains"] = toolchains
+        config["toolchain_roots"] = [item["root"] for item in toolchains]
+    overlay = python_overlay(commands.get("python_dependencies"), workspace, runtime)
+    if overlay:
+        config.setdefault("project_qa", {}).setdefault("read_roots", []).append(overlay)
+    npm = npm_overlay(commands.get("npm_dependencies"), workspace, source, toolchains)
+    if npm:
+        config["npm_dependencies"] = npm
+    locked = locked_dependencies(commands.get("locked_dependencies", []), source)
+    if locked:
+        config["locked_dependencies"] = locked
     if args.kind == "project" and source_excludes:
         config["source_excludes"] = source_excludes
     if args.kind == "project" and args.approved_plan:
@@ -243,11 +391,30 @@ def main():
             binding["delegation"] = {"path": str(delegation), "sha256": sha(delegation)}
         config.update(approved_plan=binding, requirements_file=str(tasks.parent / "requirements.json"))
         approved_plan.verify_profile(config)
+    # The profile is published only after its owned artifacts have been built
+    # and validated. Resolve its own paths to the final directory before rename.
+    def relocate(value):
+        path = Path(value)
+        return str(destination / path.relative_to(workspace)) if path.is_relative_to(workspace) else value
+    for key in ("source_root", "state_dir", "tasks_file"):
+        config[key] = relocate(config[key])
+    config["execution_worker"]["manifest"] = relocate(config["execution_worker"]["manifest"])
+    for tool in toolchains:
+        tool["manifest"] = relocate(tool["manifest"])
+    if overlay:
+        overlay["path"] = relocate(overlay["path"])
+        overlay["manifest"] = relocate(overlay["manifest"])
+    if npm:
+        npm["path"] = relocate(npm["path"])
+        npm["manifest"] = relocate(npm["manifest"])
+    for key in ("root", "manifest"):
+        config["protected_suite"][key] = relocate(config["protected_suite"][key])
     profile = workspace / "project.json"
     temporary = profile.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     temporary.replace(profile)
-    print(profile)
+    workspace.rename(destination)
+    print(destination / "project.json")
 
 
 if __name__ == "__main__":

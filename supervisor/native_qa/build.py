@@ -77,9 +77,80 @@ class Builds:
             if not lock:
                 time.sleep(0.1)
         try:
+            folder = self.root / key
+            if folder.exists():
+                try:
+                    return self._resolve(key, candidate, recipe, None, files, stop)
+                except (OSError, ValueError, KeyError, TypeError):
+                    # Preserve an invalid or interrupted owned entry for inspection.
+                    # Never replace a prior receipt or artifact in place.
+                    if folder.is_symlink() or not folder.is_dir():
+                        raise ValueError("Unsafe native build cache entry")
+                    folder.rename(self.root / ("quarantine-" + key + "-" + uuid.uuid4().hex))
             return self._resolve(key, candidate, recipe, source, files, stop)
         finally:
             lock.close()
+
+    @staticmethod
+    def same_guest_build(left, right):
+        """A desktop deployment template is independent of the guest build contract."""
+        import copy
+        if not left.get("guest_build") or not right.get("guest_build"):
+            return False
+        a, b = copy.deepcopy(left), copy.deepcopy(right)
+        for item in (a, b):
+            deployment = item.get("deployment", {})
+            if deployment.get("kind") not in ("windows", "linux"):
+                return False
+            if not deployment.get("config", {}).pop("vm", None):
+                return False
+        return a == b
+
+    def original_build_receipt(self, candidate, recipe, data):
+        """Validate the retained original build behind a deployment-only reuse."""
+        lineage = data["reused_from"]
+        prior_key = c.sha(lineage["key"])
+        prior = self.root / prior_key / "receipt.json"
+        if sha(prior) != lineage["receipt_sha256"]:
+            raise ValueError("Original native build receipt changed")
+        original = json.loads(prior.read_text(encoding="utf-8"))
+        if (original.get("reused_from") or original["key"] != prior_key
+                or prior_key != c.digest([candidate, original["recipe"]])
+                or original["candidate"] != candidate
+                or original["inputs"] != data["inputs"] or original["sha256"] != data["sha256"]
+                or not self.same_guest_build(original["recipe"], recipe)
+                or sha(prior.parent / "artifact") != original["sha256"]):
+            raise ValueError("Original guest build applicability differs")
+        return original
+
+    def reuse_guest_build(self, key, candidate, recipe, files, folder, stop):
+        if not recipe.get("guest_build"):
+            return None
+        inputs = c.digest(files)
+        for receipt in sorted(self.root.glob("*/receipt.json")):
+            if stop():
+                raise RuntimeError("Build cancelled")
+            try:
+                original = json.loads(receipt.read_text(encoding="utf-8"))
+                if (original.get("reused_from") or original.get("candidate") != candidate
+                        or original.get("inputs") != inputs
+                        or original.get("key") != receipt.parent.name
+                        or not self.same_guest_build(original["recipe"], recipe)):
+                    continue
+                data = dict(original, key=key, recipe=recipe,
+                            reused_from={"key": original["key"], "receipt_sha256": sha(receipt)})
+                self.original_build_receipt(candidate, recipe, data)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            folder.mkdir(exist_ok=True)
+            shutil.copyfile(receipt.parent / "artifact", folder / "artifact")
+            if sha(folder / "artifact") != data["sha256"]:
+                raise ValueError("Reused guest build artifact changed")
+            pending = folder / "receipt.tmp"
+            pending.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            pending.replace(folder / "receipt.json")
+            return self.config(data, folder)
+        return None
 
     def _resolve(self, key, candidate, recipe, source, files, stop):
         folder = self.root / key
@@ -92,9 +163,14 @@ class Builds:
                 raise ValueError("Native build receipt input inventory differs")
             if sha(folder / "artifact") != data["sha256"]:
                 raise ValueError("Native build artifact changed")
+            if data.get("reused_from"):
+                self.original_build_receipt(candidate, recipe, data)
             return self.config(data, folder)
         if source is None or files is None:
             raise ValueError("No trusted build for this candidate")
+        reused = self.reuse_guest_build(key, candidate, recipe, files, folder, stop)
+        if reused is not None:
+            return reused
         if recipe.get("provider") == "static_web":
             return self.static_build(key, candidate, recipe, source, files, stop)
         remote = recipe.get("remote")
@@ -142,22 +218,25 @@ class Builds:
                 manager.recover()
                 archive = temp / "source.zip"
                 archive_source(tree, archive)
-                raw = archive.read_bytes()
-                lease = manager.acquire("build", platform, candidate, {"vm": guest["vm"]},
+                lease = manager.acquire("build", platform, candidate, {"vm": guest["vm"],
+                    "build_contract": {"name": guest["name"], "sha256": c.digest(guest["contract"]),
+                                       "approved_contract": True}},
                                         guest.get("memory_mb", 4096), 1200)
                 try:
                     response = provider.build(lease, {"name": c.identifier(guest["name"]), "candidate": candidate,
-                        "recipe_sha256": c.digest(guest["contract"]), "files": files,
-                        "source_sha256": hashlib.sha256(raw).hexdigest(), "source": base64.b64encode(raw).decode()})
+                        "recipe_sha256": c.digest(guest["contract"]), "approved_contract": guest["contract"],
+                        "files": files,
+                        "source_sha256": sha(archive), "source_path": str(archive),
+                        "output_path": str(temp / "built-artifact")})
                 finally:
                     manager.close(lease)
-                artifact = base64.b64decode(response["artifact"], validate=True)
-                if (len(artifact) > MAX_ARTIFACT or hashlib.sha256(artifact).hexdigest() != response["sha256"]
+                artifact_path = temp / "built-artifact"
+                if (not artifact_path.is_file() or artifact_path.stat().st_size > MAX_ARTIFACT or sha(artifact_path) != response["sha256"]
                         or response["recipe_sha256"] != c.digest(guest["contract"])
                         or response["files_sha256"] != c.digest(files)):
                     raise ValueError("Guest native build receipt differs")
                 folder.mkdir(exist_ok=True)
-                (folder / "artifact").write_bytes(artifact)
+                shutil.copyfile(artifact_path, folder / "artifact")
                 data = {"key": key, "candidate": candidate, "recipe": recipe, "inputs": c.digest(files),
                         "sha256": response["sha256"], "image": None, "seconds": round(time.monotonic() - started, 3)}
                 pending = folder / "receipt.tmp"

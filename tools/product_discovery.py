@@ -1,0 +1,153 @@
+﻿"""Discover product entry points from repository-owned build metadata.
+
+Discovery describes commands. It never executes CI scripts or establishes readiness.
+"""
+import json
+from pathlib import PurePosixPath as P
+import re
+import shlex
+
+# Recognize commands only. CI setup, credentials, publishing and shell programs are
+# deliberately excluded from automatic local execution.
+PATTERNS = (
+    r"(?:\./|\.\\)?gradlew(?:\.bat)?\s+[^\n]+",
+    r"dotnet\s+(?:test|build)\b[^\n]*",
+    r"go\s+(?:test\b|run\s+build\.go\s+test\b)[^\n]*",
+    r"cargo\s+(?:test|build)\b[^\n]*",
+    r"(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test|build)(?:[:\w.-]*)\b[^\n]*",
+    r"(?:python(?:3|\.exe)?\s+-m\s+(?:pytest|unittest)|pytest)\b[^\n]*",
+    r"(?:cmake --build|ctest|msbuild|xcodebuild)\b[^\n]*",
+    r"(?:vendor/bin/)?phpunit\b[^\n]*",
+    r"composer\s+(?:run-script\s+)?test\b[^\n]*",
+)
+
+def discover(evidence):
+    names = set(evidence.get("files", []))
+    excerpts = evidence.get("excerpts", {})
+    found = []
+    def add(argv, ref, cwd=".", kind="test", platform=None):
+        if not argv or cwd.startswith(("/", "\\")) or ".." in P(cwd).parts:
+            return
+        row = dict(argv=argv, cwd=cwd, kind=kind, ref=ref, platform=platform)
+        if not any((x["argv"], x["cwd"]) == (argv, cwd) for x in found):
+            found.append(row)
+
+    def consider(command, name, lines, i):
+        if re.search(r"[;&|<>\x60$#\r\n]", command):
+            return
+        command = command.strip("'\x22")
+        if not any(re.fullmatch(pattern, command, re.I) for pattern in PATTERNS):
+            return
+        try:
+            argv = shlex.split(command, posix=True)
+        except ValueError:
+            return
+        if not argv:
+            return
+        cwd = "."
+        for following in lines[i+1: i+7]:
+            m = re.match(r"^\s+working-directory:\s*([^#]+)", following)
+            if m:
+                cwd = m.group(1).strip().strip("'\x22")
+                break
+            if re.match(r"^\s*-\s", following):
+                break
+        tool = P(argv[0].replace("\\", "/")).name.lower()
+        args = " ".join(argv[1:]).lower()
+        if tool.startswith("gradlew"):
+            kind = ("test" if re.search(r"(?:^|[:\s])(?:test\w*|\w*unittest\w*|connected\w*test\w*)(?:\s|$)", args)
+                    else "build" if re.search(r"assemble|bundle|build", args) else "other")
+        else:
+            kind = ("test" if tool == "go" or re.search(r"(?:^|\s)test(?:[:\w.-]*)(?:\s|$)", args)
+                    or tool in ("ctest", "pytest", "phpunit") else
+                    "build" if re.search(r"\b(build|msbuild|assemble)\b", command, re.I) else "test")
+        if kind != "other":
+            add(argv, name, cwd, kind)
+
+    for name in sorted(names):
+        if not (name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))):
+            continue
+        lines = excerpts.get(name, "").splitlines()
+        for i, line in enumerate(lines):
+            match = re.match(r"^(\s*)(?:-\s*)?run:\s*(.+?)\s*$", line)
+            if not match:
+                continue
+            indent, command = match.groups()
+            if command in ("|", ">", "|-", ">-"):
+                commands = []
+                for following in lines[i+1:]:
+                    if following.strip() and len(following) - len(following.lstrip()) <= len(indent):
+                        break
+                    if following.strip():
+                        commands.append(following.strip())
+            else:
+                commands = [command]
+            for command in commands:
+                consider(command, name, lines, i)
+
+    # Root manifests take precedence over nested helpers. Multiple independent
+    # modules are retained when no root aggregate exists.
+    def manifests(suffix):
+        return sorted((n for n in names if n.endswith(suffix)), key=lambda n: (len(P(n).parts), n))
+    def root_first(items):
+        return [n for n in items if "/" not in n] or items
+    if "gradlew" in names or "gradlew.bat" in names:
+        wrapper = "gradlew.bat" if "gradlew.bat" in names else "./gradlew"
+        add([wrapper, "test"], "gradlew.bat" if wrapper.endswith(".bat") else "gradlew")
+    for name in root_first(manifests((".slnx", ".sln"))):
+        if any(n.endswith((".csproj", ".fsproj")) and (str(P(name).parent) == "." or
+               n.startswith(str(P(name).parent) + "/")) for n in names):
+            add(["dotnet", "test", P(name).name], name, str(P(name).parent))
+        elif any(n.endswith(".vcxproj") for n in names):
+            add(["msbuild", P(name).name], name, str(P(name).parent), "build")
+    for name in root_first([n for n in manifests("go.mod") if P(n).name == "go.mod"]):
+        add(["go", "test", "./..."], name, str(P(name).parent))
+    for name in root_first([n for n in manifests("Cargo.toml") if P(n).name == "Cargo.toml"]):
+        add(["cargo", "test"], name, str(P(name).parent))
+    for name in root_first([n for n in manifests("package.json") if P(n).name == "package.json"]):
+        try:
+            scripts = json.loads(excerpts.get(name, "{}")).get("scripts", {})
+        except (ValueError, AttributeError):
+            continue
+        for kind in ("test", "build"):
+            if scripts.get(kind) and "no test specified" not in str(scripts[kind]):
+                manager = "pnpm" if "pnpm-lock.yaml" in names else "yarn" if "yarn.lock" in names else "npm"
+                add([manager, "run", kind], name, str(P(name).parent), kind)
+    # Python helper tests are relevant only for a Python product at the root.
+    python_root = any(n in names for n in ("pyproject.toml", "setup.py", "pytest.ini", "tox.ini")) or any(
+        "/" not in n and n.startswith("test_") and n.endswith(".py") for n in names)
+    other_product = any(n in names for n in ("go.mod", "Cargo.toml", "gradlew", "gradlew.bat")) or any(
+        "/" not in n and n.endswith((".sln", ".slnx", ".vcxproj")) for n in names)
+    if python_root and not other_product:
+        config = "\n".join(excerpts.get(n, "") for n in ("pyproject.toml", "pytest.ini", "tox.ini", "setup.cfg"))
+        if "pytest" in config or "pytest.ini" in names:
+            add(["python", "-m", "pytest"], "pytest.ini" if "pytest.ini" in names else "pyproject.toml")
+        else:
+            test_paths = sorted(n for n in names if P(n).name.startswith("test_") and n.endswith(".py"))
+            for directory in (".", "test", "tests"):
+                matches = [n for n in test_paths if str(P(n).parent) == directory or
+                           (directory != "." and n.startswith(directory + "/"))]
+                if matches:
+                    add(["python", "-B", "-m", "unittest", "discover", "-s", directory], matches[0])
+    # Nested Python products have their own working directory. Avoid treating
+    # test files belonging to another nested manifest as tests for this one.
+    python_manifests = [n for n in names if P(n).name in ("pyproject.toml", "pytest.ini", "setup.py")]
+    for manifest in sorted(python_manifests):
+        parent = P(manifest).parent
+        if str(parent) == "." or any(P(n).parent == parent and n < manifest for n in python_manifests):
+            continue
+        prefix = str(parent) + "/"
+        local_tests = [n for n in names if n.startswith(prefix) and P(n).name.startswith("test_")
+                       and n.endswith(".py") and not any(n.startswith(str(P(other).parent) + "/")
+                       for other in python_manifests if P(other).parent != parent
+                       and str(P(other).parent).startswith(prefix))]
+        if not local_tests:
+            continue
+        if "pytest" in excerpts.get(manifest, "").lower() or prefix + "pytest.ini" in names:
+            add(["python", "-m", "pytest"], manifest, str(parent))
+        else:
+            directories = sorted({str(P(n).relative_to(parent).parent) for n in local_tests})
+            for directory in directories:
+                add(["python", "-B", "-m", "unittest", "discover", "-s", directory], manifest, str(parent))
+    tests = [r for r in found if r["kind"] == "test"]
+    return {"entries": found, "tests": tests}

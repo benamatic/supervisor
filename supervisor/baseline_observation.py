@@ -122,3 +122,8 @@ def advance(root, checkpoint, rows, files):
     archive(root, record)
     record.update(checkpoint=checkpoint, observations=rows, test_inputs=test_inputs(files))
     gov.atomic(path, record)
+
+
+def next_record(record, checkpoint, rows, files):
+    """Predict the durable baseline update for promotion recovery."""
+    return dict(record, checkpoint=checkpoint, observations=rows, test_inputs=test_inputs(files))

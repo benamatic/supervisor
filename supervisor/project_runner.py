@@ -40,23 +40,29 @@ def runtime(config):
     if not spec.get("root") or not root.is_relative_to(allowed):
         raise ValueError("Provision a pinned runtime under the configured toolchain root")
     verify_inventory(root, spec["manifest"], spec["manifest_sha256"])
+    for tool in spec.get("toolchains", []):
+        verify_inventory(Path(tool["root"]), tool["manifest"], tool["manifest_sha256"])
     return root
 
 
-def executable(root, name):
+def executable(root, name, additional=()):
     path = Path(name)
-    path = (path if path.is_absolute() else root / path).resolve(strict=True)
-    if not path.is_file() or not path.is_relative_to(root):
-        raise ValueError("Project checks must use an executable in the pinned runtime")
-    return path
+    roots = [root.resolve(), *(Path(p).resolve() for p in additional)]
+    candidates = [path] if path.is_absolute() else [p / path for p in roots]
+    for candidate in candidates:
+        if candidate.is_file():
+            resolved = candidate.resolve(strict=True)
+            if any(resolved.is_relative_to(p) for p in roots):
+                return resolved
+    raise ValueError("Project checks must use an executable in a pinned runtime or toolchain: " + name)
 
 
 def check_configuration(config):
     base = gov.digest({"settings": {key: config.get(key) for key in ("execution_worker", "protected_suite",
-                      "project_qa", "validation_commands", "test_commands", "toolchain_root", "check_artifacts", "approved_plan", "observe_unittest_baseline")},
+                      "project_qa", "npm_dependencies", "locked_dependencies", "validation_commands", "test_commands", "command_working_directories", "toolchain_root", "check_artifacts", "approved_plan", "observe_unittest_baseline")},
                       "unittest_driver": gov.digest(UNITTEST_DRIVER),
                       "trusted_runner": {name: sha(Path(__file__).with_name(name)) for name in
-                                         ("project_runner.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py")}})
+                                         ("project_runner.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "project_commands.py", "project_scope.py")}})
     if config.get("change_qa"):
         import change_qa
         inputs = {key: sha(Path(config[key])) for key in ("tasks_file", "requirements_file") if config.get(key)}
@@ -65,6 +71,8 @@ def check_configuration(config):
 
 
 def validate(config):
+    from project_commands import working_directories
+    working_directories(config)
     approved_plan.verify_profile(config)
     if config.get("protected_codex_permissions") is not True:
         raise ValueError("Project mode requires protected Codex permissions")
@@ -76,22 +84,25 @@ def validate(config):
     if not str(config.get("objective", "")).strip() or not config.get("test_commands"):
         raise ValueError("Project mode requires an objective and independent test commands")
     root = Path(config["execution_worker"]["root"]).resolve(strict=True)
+    tools = [Path(item["root"]).resolve(strict=True) for item in config["execution_worker"].get("toolchains", [])]
     allowed = Path(config.get("toolchain_root", Path(config["state_dir"]) / "toolchains")).resolve()
     if not root.is_relative_to(allowed):
         raise ValueError("Runtime is outside the configured toolchain root")
     for group in ("validation_commands", "test_commands"):
         for argv in config.get(group, []):
-            executable(root, argv[0])
+            executable(root, argv[0], tools)
     suite = config.get("protected_suite")
     if not suite:
         raise ValueError("Project mode requires an operator-pinned protected_suite; provision with tools/prepare.py project --protected-suite DIR --protected-checks FILE")
     suite_root = Path(suite["root"]).resolve(strict=True)
     boundaries = [Path(config["source_root"]).resolve(), Path(config["state_dir"]).resolve() / "runs"]
-    trusted_roots = [suite_root, root]
+    trusted_roots = [suite_root, root, *tools]
     protected = [suite_root, Path(suite["manifest"]).resolve(), root,
                  Path(config["execution_worker"]["manifest"]).resolve(), tasks]
     if config.get("requirements_file"):
         protected.append(Path(config["requirements_file"]).resolve(strict=True))
+    for item, tool in zip(config["execution_worker"].get("toolchains", []), tools):
+        protected.extend((tool, Path(item["manifest"]).resolve(strict=True)))
     if (config.get("change_qa") or {}).get("dependency_manifest"):
         import change_qa
         change_qa.mappings(config)
@@ -100,6 +111,13 @@ def validate(config):
         read_root = verify_inventory(item["path"], item["manifest"], item["sha256"])
         trusted_roots.append(read_root)
         protected.extend([read_root, Path(item["manifest"]).resolve()])
+    if config.get("npm_dependencies"):
+        npm = config["npm_dependencies"]
+        overlay = verify_inventory(npm["path"], npm["manifest"], npm["sha256"])
+        protected.extend([overlay, Path(npm["manifest"]).resolve(strict=True)])
+    for item in config.get("locked_dependencies", []):
+        cache = verify_inventory(item["cache"], item["cache_manifest"], item["cache_sha256"])
+        protected.extend([cache, Path(item["cache_manifest"]).resolve(strict=True)])
     for i, path in enumerate(trusted_roots):
         if any(path.is_relative_to(other) or other.is_relative_to(path) for other in trusted_roots[:i]):
             raise ValueError("Pinned worker read roots must be distinct and non-overlapping")
@@ -116,7 +134,7 @@ def validate(config):
         raise ValueError("Protected suite requires at least one check")
     for check in checks:
         argv = check["argv"]
-        executable(root, argv[0])
+        executable(root, argv[0], tools)
         if not any("{suite}" in arg for arg in argv[1:]):
             raise ValueError("Protected checks must reference the pinned suite")
         if type(check.get("minimum")) is not int or check["minimum"] < 1:
@@ -234,11 +252,21 @@ def prepare_work(stage, work, files):
         if not source.is_file() or (_batch_inventories is None and sha(source) != expected):
             raise ValueError("Candidate changed while preparing QA: " + name)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, dest)
         import inventory
-        inventory.count("files_copied")
-        inventory.count("bytes_copied", dest.stat().st_size)
+        inventory.materialize(source, dest)
     check_files(stage, work, files, check_source=_batch_inventories is None)
+
+
+def remove_dependency_outputs(work, files, names):
+    """Remove only generated directories with no inventoried candidate files."""
+    verify_plain_tree(work)
+    for directory, children, _ in os.walk(work, topdown=True):
+        for name in list(children):
+            path = Path(directory) / name
+            relative = path.relative_to(work).as_posix() + "/"
+            if name in names and not any(p.startswith(relative) and v is not None for p, v in files.items()):
+                shutil.rmtree(path)
+                children.remove(name)
 
 
 def verify_stage(stage, files):
@@ -272,14 +300,15 @@ def classify_unittest_command(output, code):
     return code, False
 
 
-def _run(config, stem, timeout):
+def _run(config, stem, timeout, *, observation=False):
     state = Path(config["state_dir"]).resolve(strict=True)
     stage = Path(os.environ["AGENCY_STAGE"]).resolve(strict=True)
     cycle = stage.parent
     if stage.name != "stage" or cycle.parent != state / "runs":
         raise ValueError("QA requires a recorded supervisor stage")
     evidence = cycle / "evidence"
-    plan = json.loads((evidence / "project-qa-plan.json").read_text(encoding="utf-8"))
+    plan_path = evidence / ((stem + "-plan.json") if observation else "project-qa-plan.json")
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
     target = plan["candidate"]
     if (target["source_id"] != os.environ["AGENCY_SOURCE_ID"] or
             target["tree_id"] != os.environ["AGENCY_TREE_ID"] or
@@ -289,7 +318,8 @@ def _run(config, stem, timeout):
         raise ValueError("Worker configuration differs from the frozen QA plan")
     argv = plan["commands"][stem]
     root = runtime(config)
-    program = executable(root, argv[0])
+    tools = [Path(item["root"]).resolve(strict=True) for item in config["execution_worker"].get("toolchains", [])]
+    program = executable(root, argv[0], tools)
     if _batch_inventories is None:
         verify_plain_tree(stage)
     scratch = evidence / ("project-worker-" + stem)
@@ -323,8 +353,19 @@ def _run(config, stem, timeout):
     blackbox = bool(rule and rule.get("runner") == "blackbox-unittest")
     if not blackbox:
         prepare_work(stage, work, plan["files"])
-    readonly = [root]
+    readonly = [root, *tools]
     paths = [work / "src", work]
+    npm = config.get("npm_dependencies")
+    if npm and not blackbox:
+        overlay = verify_inventory(npm["path"], npm["manifest"], npm["sha256"])
+        project = (work / npm["directory"]).resolve(strict=True)
+        if not project.is_relative_to(work.resolve()):
+            raise ValueError("npm project escaped candidate")
+        if any(sha(project / name) != digest for name, digest in npm["inputs"].items()):
+            raise ValueError("Candidate npm lock changed; prepare a new authorized dependency overlay")
+        if (project / "node_modules").exists():
+            raise ValueError("Candidate already contains node_modules")
+        shutil.copytree(overlay / "node_modules", project / "node_modules")
     suite = config.get("protected_suite")
     if suite:
         suite_root = verify_inventory(suite["root"], suite["manifest"], suite["sha256"])
@@ -339,8 +380,9 @@ def _run(config, stem, timeout):
     if plan.get("check_artifacts", []) != rows:
         raise ValueError("Artifact declarations differ from the frozen plan")
     inputs, outputs, transfers = check_artifacts.prepare_inputs(
-        evidence, scratch, stem, plan, sha(evidence / "project-qa-plan.json"), rows)
-    env = dict(os.environ, AGENCY_ARTIFACT_INPUT=str(inputs), AGENCY_ARTIFACT_OUTPUT=str(outputs), PATH=os.pathsep.join(map(str, (program.parent, root))),
+        evidence, scratch, stem, plan, sha(plan_path), rows)
+    tool_paths = [p for tool in tools for p in (tool, tool / "bin") if p.is_dir()]
+    env = dict(os.environ, AGENCY_ARTIFACT_INPUT=str(inputs), AGENCY_ARTIFACT_OUTPUT=str(outputs), PATH=os.pathsep.join(map(str, (program.parent, root, *tool_paths))),
                PYTHONPATH=os.pathsep.join(str(p) for p in paths if p.is_dir()),
                PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
     log = evidence / (stem + ".worker.log")
@@ -370,7 +412,7 @@ def _run(config, stem, timeout):
             call_scratch.mkdir(exist_ok=False)
             call_work = call_scratch / "project"
             prepare_work(stage, call_work, plan["files"])
-            call_program = executable(root, command[0])
+            call_program = executable(root, command[0], tools)
             call_env = dict(env)
             for key in ("AGENCY_ARTIFACT_INPUT", "AGENCY_ARTIFACT_OUTPUT"):
                 call_env.pop(key, None)
@@ -417,9 +459,69 @@ def _run(config, stem, timeout):
     else:
         if rule:
             raise ValueError("Protected project checks must execute through the trusted blackbox runner")
-        code = isolated_worker.run(actual, cwd=work, scratch=scratch,
+        from project_commands import working_directories
+        group, _, index = stem.rpartition("-")
+        if observation:
+            from local_observation import validate, validate_entrypoint
+            request = plan["observation"]
+            validate(request, {request["requirement_id"]})
+            validate_entrypoint(request, plan["files"])
+            if argv != request["argv"]:
+                raise ValueError("Local observation command differs")
+            relative_cwd = request["cwd"]
+        else:
+            relative_cwd = working_directories(config)[group][int(index)]
+        cwd = (work / relative_cwd).resolve(strict=True)
+        if not cwd.is_dir() or not cwd.is_relative_to(work.resolve()):
+            raise ValueError("Project command working directory is not in the candidate")
+        dependency = [item for item in config.get("locked_dependencies", [])
+                      if item["directory"] == relative_cwd]
+        if len(dependency) > 1:
+            raise ValueError("Multiple locked dependency contracts for one command")
+        if dependency:
+            item = dependency[0]
+            for name, expected in item["inputs"].items():
+                path = (cwd / name).resolve(strict=True)
+                if not path.is_relative_to(cwd) or sha(path) != expected:
+                    raise ValueError("Candidate dependency lock changed: " + name)
+            cache = verify_inventory(item["cache"], item["cache_manifest"], item["cache_sha256"])
+            local_cache = scratch / "dependency-cache"
+            shutil.copytree(cache, local_cache)
+            kind = item["kind"]
+            def options(*values):
+                index = actual.index("--") if "--" in actual else len(actual)
+                actual[index:index] = values
+            if kind == "cargo" and program.name.lower() in ("cargo", "cargo.exe"):
+                env["CARGO_HOME"] = str(local_cache)
+                env["CARGO_TARGET_DIR"] = str(scratch / "cargo-target")
+                options("--locked", "--offline")
+            elif kind == "gradle" and "org.gradle.wrapper.GradleWrapperMain" in actual:
+                env["GRADLE_USER_HOME"] = str(local_cache)
+                options("--offline", "--dependency-verification", "strict")
+            elif kind == "dotnet" and program.name.lower() in ("dotnet", "dotnet.exe") and len(actual) > 1 and actual[1] in ("test", "build"):
+                env["NUGET_PACKAGES"] = str(scratch / "nuget-packages")
+                env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+                target = [actual[2]] if len(actual) > 2 and not actual[2].startswith("-") else []
+                restore = [actual[0], "restore", *target, "--locked-mode", "--source", str(local_cache),
+                           "--packages", env["NUGET_PACKAGES"], "-p:NuGetAudit=false"]
+                started = time.monotonic()
+                result = isolated_worker.run(restore, cwd=cwd, scratch=scratch, readonly=readonly, env=env,
+                    log=evidence / (stem + ".restore.log"), timeout=timeout, writable_cwd=True, metrics=worker_metrics)
+                if result:
+                    raise ValueError("Locked offline .NET restore failed; see " + stem + ".restore.log")
+                timeout = max(0, timeout - (time.monotonic() - started))
+                options("--no-restore")
+            else:
+                raise ValueError("Locked dependency contract does not match project command")
+        code = isolated_worker.run(actual, cwd=cwd, scratch=scratch,
                                    readonly=readonly, env=env, log=log, timeout=timeout,
                                    writable_cwd=True, metrics=worker_metrics)
+        generated = {"node_modules"} if npm else set()
+        if dependency:
+            generated.update({"dotnet": {"obj", "bin"}, "gradle": {".gradle", "build"},
+                              "cargo": {"target"}}[dependency[0]["kind"]])
+        if generated:
+            remove_dependency_outputs(work, plan["files"], generated)
     collection_error = protected_infrastructure_error
     unittest_summary = None
     if not rule:
@@ -445,17 +547,17 @@ def _run(config, stem, timeout):
                     "outcome": "inconclusive" if collection_error else "passed" if code == 0 else "failed",
                     "candidate": target, "tests": rule.get("expected_tests") if rule else None},
         "collection_error": collection_error, "unittest_summary": unittest_summary, "worker_metrics": worker_metrics,
-        "plan_sha256": sha(evidence / "project-qa-plan.json"),
+        "plan_sha256": sha(plan_path),
         "artifacts": artifacts, "artifact_inputs": transfers,
     })
     return 0
 
 
-def run(config, stem, timeout):
+def run(config, stem, timeout, *, observation=False):
     import inventory
     started = time.monotonic()
     with inventory.measure() as counters:
-        result = _run(config, stem, timeout)
+        result = _run(config, stem, timeout, observation=observation)
     stage = Path(os.environ["AGENCY_STAGE"])
     record_path = stage.parent / "evidence" / (stem + ".worker.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))
@@ -473,15 +575,16 @@ def main():
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument("--stem")
     selection.add_argument("--stems", help="Comma-separated bounded protected check names")
+    selection.add_argument("--observation", help="Bound independent local observation name")
     parser.add_argument("--timeout", required=True, type=float)
     args = parser.parse_args()
-    stems = args.stems.split(",") if args.stems else [args.stem]
+    stems = args.stems.split(",") if args.stems else [args.stem or args.observation]
     if (not 1 <= len(stems) <= 16 or len(set(stems)) != len(stems) or
             any(not stem or any(c not in "abcdefghijklmnopqrstuvwxyz_0123456789-" for c in stem)
                 for stem in stems)):
         raise ValueError("Invalid QA check name")
     if not args.stems:
-        return run(agency.config_from(args.config), stems[0], args.timeout)
+        return run(agency.config_from(args.config), stems[0], args.timeout, observation=bool(args.observation))
     global _batch_inventories
     import inventory
     _batch_inventories = {}

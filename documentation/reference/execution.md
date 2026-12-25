@@ -59,14 +59,24 @@ at release. Missing or changed evidence prevents release.
 
 ## Guest readiness and scheduling
 
-The idle scheduler watches the provider registration and native verification
-receipts. A matching smoke-checked provider makes a blocked guest assignment
-eligible for a live attempt. Registration alone cannot satisfy acceptance.
-Promotion requires the approved requirement's candidate-bound guest receipt,
-and final coverage revalidates it. Unrelated blocked requirements remain open.
+The idle scheduler watches provider registration, selected VM and toolchain
+resources, restricted guest role results and native verification receipts.
+Before dispatch, `routed.pending_prerequisites` checks the exact approved ID,
+platform, build recipe, desktop template and restricted-job role. Known
+unavailable acceptance assignments stay pending without engineering or QA
+model calls. Required regression-floor prerequisites are checked at dispatch
+as well as the assigned task. The scheduler captures the external resource
+signature before readiness/scheduling and compares it before entering idle
+wait. Registration arriving during a scheduling pass triggers immediate
+reconciliation instead of waiting for the periodic refresh. The canonical
+provider/build prerequisite is dischargeable by a
+passing candidate-bound guest receipt. Other external blockers retain their
+original disposition. Promotion and final coverage revalidate the receipt.
 
-When a desktop provider is unregistered, the routed task can finish its
-independently configured guest build after deterministic checks. It records the
+New adoption plans separate locally testable implementation from pending
+acceptance. An already staged or previously approved mixed assignment whose
+provider disappears can retain its independently configured guest build after
+deterministic checks. It records the
 candidate, missing platforms and build receipts in `guest-provider-block.json`
 and waits. Registration wakes the same service, which restores the staged
 engineering result and validates the existing build against the candidate
@@ -74,8 +84,58 @@ inventory. The live guest probe runs before QA selects an observer. Pause, stop
 and reconciliation controls apply throughout.
 
 A failed measured readiness probe is classified as infrastructure failure.
-The existing retry budget applies. An intact staged engineering candidate can
+A persistent missing isolation configuration blocks the affected task immediately,
+with the original receipt ID and diagnostic keys. The task's recovery identity
+includes the relevant approved role and registration. Transient or inconclusive
+measurements retain the bounded infrastructure retry path. An intact staged engineering candidate can
 be restored for a guest retry. A missing prior observer attempt is valid when
 failure happened before selection. Verified guest evidence can be reused for
 an accepted identical candidate after receipt and policy validation. A
 measured behavioral mismatch remains an engineering repair.
+
+### Recovery and criterion-specific verification
+
+Control commands load only the project control path required to issue a pause
+or stop, even when project validation fails. A continuous coordinator reports
+permanent all-work blockers and can consume a compatible pending native binding
+between assignments. Transient restricted-role preflight failures are retried
+with backoff. Successful preflight is reused for the matching inputs.
+
+Version 3 deferred local acceptance requires criterion-specific reviewed proof.
+An independent reviewer may select a bounded local command that references
+candidate code, a test or executable, its expected exit code and measured
+output. The isolated worker writes a separate candidate-bound plan, log and
+receipt. Final coverage revalidates these records and the reviewer's explicit
+citations along with applicable protected and native checks. Missing exact
+release coverage can schedule one verification-only recovery assignment.
+
+Ordinary isolated local promotion persists acceptance intent before the source
+commit. Recovery can settle a committed journal only if the candidate, task,
+gate, ledger and independent proof all validate. An inconsistent boundary still
+requires reconciliation. Retention protects staged guest retry dependencies.
+
+The dashboard consumes the coordinator's latest queue blocker records, including
+resource, operator and dependency kinds, and uses the same gate identity as
+the scheduler when projecting delivered requirements. Guided and delegated
+planning use the same read-only Codex invocation and rate-limit classification.
+
+## Resource waits and promotion recovery
+
+Approved resource waits may retain a scoped engineering candidate in its owned cycle. The coordinator can reapply nonconflicting changes onto a later checkpoint and then reruns the required independent acceptance. A staged candidate never changes the delivered source or satisfies a release gate. Conflicts require a fresh assignment.
+
+Project promotion writes an acceptance intent before the journaled source update. Recovery checks the committed journal, current candidate, gate, contract and ledger before settling the decision. Baseline observation updates and lineage decisions participate in recovery. Release requires a current fully passing delivered unittest floor when baseline observation is enabled.
+
+On Windows, Git index executable modes are preserved and checked separately. Changes to these modes require an operator checkpoint. POSIX executable modes remain part of tree identity. Independent stage copies use filesystem copy-on-write where supported, with ordinary copies as fallback.
+
+Project cleanup defaults to two disposable stages and a 2 GiB quota for eligible stages. Active work, retained proposals, retry chains and evidence artifacts remain protected. Protected data can exceed the quota.
+
+Retained stages record a separate engineering binding. An additive approved
+native resource binding can preserve the engineering stage when the local
+gate and existing resource definitions are unchanged. The current gate still
+controls fresh acceptance and promotion. Conflicting source edits or changed
+scope require a new assignment.
+
+Final review may publish a supervisor-owned verification index under
+`verification-index`. Its provenance binds the candidate, gate, receipt and
+decision. The index and rendered input hashes are checked on reuse after
+normal proof validation. Release checks remain read-only.

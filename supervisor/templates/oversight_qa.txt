@@ -11,7 +11,9 @@ expected result and independent after-state measurement. Return one
 guest_requests entry per requirement with check_id guest:<platform>.
 Author a bounded interactive job using {python}, {job} and {app}. The installed
 executable name is in guest_applications. Operate real controls; launch alone
-or a CLI bypass cannot prove GUI behavior. Set probe to an empty array.
+or a CLI bypass cannot prove GUI behavior. Set probe to an argument vector
+that directly invokes the installed candidate using {app}. The observer must
+measure the GUI behavior independently of the candidate's own output.
 If an action fails, capture the error and fresh live state, then choose a new
 supported action from that observation in the same application and lease.
 Do not preload a fallback. Record the miss, new observation, chosen recovery and
@@ -61,8 +63,11 @@ Read the supplied milestone and issue ledger references for the original accepta
 outcomes and constraints. Map any missing behavior to its applicable requirement.
 For final batches return exactly one criteria entry per prior.criterion_ids.
 Use coverage.readable_evidence and coverage.requirements to inspect the validated
-engineering, test, build, guest and promotion records together. Supervisor attaches
-proof identities after your judgment. Return empty evidence and assertions arrays.
+engineering, test, build, guest and promotion records together. For every passing
+criterion include all its inspected proof aliases (P1, P2, etc., from the matching
+requirement's proof_aliases map) in evidence. Supervisor resolves these aliases to
+verified proof identities and derives assertions from the cited records. Report
+blocked if any required proof is insufficient. Return an empty assertions array.
 For every final criterion, open the cited source and result paths from
 coverage.readable_evidence and verify their candidate, command or receipt identity,
 and observed values before judging. The readable_evidence map is an index of
@@ -134,8 +139,19 @@ vector. The guest exposes SQA_APP_ROOT, SQA_JOB_ROOT, SQA_SOURCE_ROOT when candi
 SQA_EVIDENCE_ROOT.
 Use {app} and {job} in arguments for the installed candidate and job folder.
 Choose interactive mode for desktop behavior and background for other tests.
+Supply a separate probe vector invoking an installed candidate file with
+{app}. The protected observer executes separately and measures the actual UI.
+For Windows QEMU, prefer visual_actions. Set files, argv and probe to empty
+arrays. Supply click or type actions with the unique visible control word as
+selector. Type supports bounded US ASCII text. Then supply an assert action
+with selector screen, an operator and expected visible
+text. Set observation to the final assertion with stream stdout. The host
+captures and reads the actual display. Set visual_actions to an empty array
+for background jobs. The host requires Windows OCR and an interactive guest
+session. Report unavailable capabilities as prerequisites.
 For a platform without a matching check, use guest:windows or guest:linux as
-check_id. Run the reviewed observer through job.argv and leave probe empty.
+check_id. Run the reviewed observer through job.argv and supply the separate
+candidate probe described above.
 The observer may drive the candidate through available guest interfaces.
 Use actual observed behavior for the output, and explain how the observation
 distinguishes success from failure.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path, PurePosixPath
 import stat
 from contextlib import contextmanager
@@ -26,6 +27,33 @@ def count(name, value=1):
     counters = _measurement.get()
     if counters is not None:
         counters[name] = counters.get(name, 0) + value
+
+
+def materialize(source, destination):
+    """Create an independent copy, using filesystem copy-on-write where supported."""
+    source, destination = Path(source), Path(destination)
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        created = False
+        try:
+            import fcntl
+            with source.open("rb") as src, destination.open("xb") as dst:
+                created = True
+                fcntl.ioctl(dst.fileno(), 0x40049409, src.fileno())  # Linux FICLONE
+            shutil.copystat(source, destination)
+            count("files_cloned")
+            return True
+        except (ImportError, OSError):
+            if created:
+                destination.unlink(missing_ok=True)
+            elif destination.exists():
+                raise FileExistsError(destination)
+    shutil.copy2(source, destination)
+    count("files_copied")
+    count("bytes_copied", destination.stat().st_size)
+    return False
 
 
 def sha(path: Path) -> str:

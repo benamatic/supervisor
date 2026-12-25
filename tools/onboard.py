@@ -32,6 +32,10 @@ def native_root(work, selected=None):
         configured = os.environ.get("SUPERVISOR_NATIVE_QA_ROOT")
         if configured and (Path(configured) / "capabilities.json").is_file():
             selected = Path(configured)
+        elif not configured:
+            managed = Path.home() / ".supervisor" / "native-qa"
+            if (managed / "capabilities.json").is_file():
+                selected = managed
     if selected:
         selected = selected.resolve()
         if selection.exists() and read(selection)["root"] != str(selected):
@@ -50,16 +54,16 @@ def project_control(source):
 
 def select_workspace(args):
     work = args.workspace.resolve()
-    if args.doctor:
-        return work
     external = project_control(work)
+    if args.doctor:
+        return external if (external / "agency/profile/project.json").is_file() else work
     if args.mode == "adopt" and args.source is None and not (work / "agency/onboarding.json").exists():
         args.source = work
     if args.mode == "adopt" and args.source and args.source.resolve() == work:
         print("Adopting current project:", work)
         print("Supervisor control workspace:", external)
         return external
-    if args.source is None and (external / "agency/KICKOFF.md").exists():
+    if not args.mode and args.source is None and (external / "agency/KICKOFF.md").exists():
         print("Supervisor control workspace:", external)
         return external
     if (not args.mode and not args.continue_onboarding and not args.approve and not args.prepare
@@ -203,7 +207,23 @@ and host-owned approval authorize the plan. Never weaken assertions to pass impl
     print("Ask Codex: Read AGENTS.md and agency/KICKOFF.md, then " + stage + ".")
     print("Read", a / "KICKOFF.md")
 
-def compile_plan(work, approved, runtime):
+def bind_desktop_recipe(recipe, registration):
+    """Bind an approved desktop recipe to the verified registered template."""
+    from copy import deepcopy
+    result = deepcopy(recipe)
+    if registration.get("vm"):
+        vm = registration["vm"]
+        existing = result.get("deployment", {}).get("config", {}).get("vm")
+        build_vm = result.get("guest_build", {}).get("vm")
+        if any(value and value != vm for value in (existing, build_vm)):
+            raise ValueError("Approved desktop recipe is bound to a different verified template")
+        result.setdefault("deployment", {}).setdefault("config", {}).setdefault("vm", vm)
+        if result.get("guest_build"):
+            result["guest_build"].setdefault("vm", vm)
+    return result
+
+
+def compile_plan(work, approved, runtime, *, evidence=None):
     a = work / "agency"
     plan = read(a / "plan.json")
     fingerprint = hashlib.sha256((a / "plan.json").read_bytes()).hexdigest()
@@ -214,22 +234,43 @@ def compile_plan(work, approved, runtime):
         state = read(progress)
         if state.get("mode") in ("brief", "adopt"):
             import adoption
-            evidence = adoption.intake_evidence(state)
+            if evidence is None:
+                evidence = adoption.intake_evidence(state)
+            else:
+                adoption.recheck_intake(state)
             if evidence["source_id"] != state.get("source_id"):
                 raise ValueError("Source changed since onboarding; review a new revision")
             adoption.validate_provenance(plan, evidence)
     artifacts = approved_plan.render(plan, fingerprint)
     out = a / "compiled"
     if out.exists():
-        raise ValueError("Compiled output exists; preserve it and use a new revision workspace")
-    out.mkdir()
-    for name, content in artifacts.items():
-        write(out / name, content)
+        # Complete only a partial copy of the exact approved artifacts. Preserve
+        # any changed or unexpected contents for the revision workflow.
+        from inventory import verify_plain_tree
+        verify_plain_tree(out)
+        for path in out.rglob("*"):
+            if path.is_file():
+                name = path.relative_to(out).as_posix()
+                if name not in artifacts or path.read_bytes() != artifacts[name].encode("utf-8"):
+                    raise ValueError("Compiled output differs from the reviewed plan")
+        for name, content in artifacts.items():
+            if not (out / name).exists():
+                write(out / name, content)
+    else:
+        with tempfile.TemporaryDirectory(prefix="compile-", dir=a) as temp:
+            staged = Path(temp) / "compiled"
+            staged.mkdir()
+            for name, content in artifacts.items():
+                write(staged / name, content)
+            approved_plan.verify(a / "plan.json", fingerprint, staged)
+            staged.rename(out)
+    approved_plan.verify(a / "plan.json", fingerprint, out)
     if runtime:
         prepare(work, runtime)
 
 
-def prepare(work, runtime, source=None, commands=None, codex=None, static_root=None):
+def prepare(work, runtime, source=None, commands=None, codex=None, static_root=None, *, evidence=None):
+    from project_commands import load as load_commands
     a = work / "agency"
     out = a / "compiled"
     approval = read(out / "approval.json")
@@ -239,7 +280,10 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
         state = read(progress)
         if state.get("mode") in ("brief", "adopt"):
             import adoption
-            evidence = adoption.intake_evidence(state)
+            if evidence is None:
+                evidence = adoption.intake_evidence(state)
+            else:
+                adoption.recheck_intake(state)
             if evidence["source_id"] != state.get("source_id"):
                 raise ValueError("Source changed since onboarding; review a new revision")
             adoption.validate_provenance(read(a / "plan.json"), evidence)
@@ -247,16 +291,36 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
             import adoption
             commands = a / "commands.json"
             if not commands.exists():
-                dump(commands, adoption.commands_for(evidence))
+                plan = read(a / "plan.json")
+                dump(commands, plan.get("project_commands") or adoption.commands_for(evidence))
     if hashlib.sha256((a / "plan.json").read_bytes()).hexdigest() != approval["plan_sha256"]:
         raise ValueError("Plan changed after approval")
     approved_plan.verify(a / "plan.json", approval["plan_sha256"], out)
     static_root = native_root(work, static_root)
     generated = a / "native-static-commands.json"
     plan = read(a / "plan.json")
+    from native_qa.setup import registered_capabilities
+    def registration_for(platform):
+        if platform == "windows":
+            sys.path.insert(0, str(ROOT / "supervisor"))
+            from native_qa.setup import select_registration
+            return select_registration(static_root, platform)
+        registrations = registered_capabilities(static_root)
+        registration = registrations.get(platform, {})
+        if registration and not registration.get("verified"):
+            raise ValueError("Unverified " + platform + " registration; run native_setup repair")
+        return registration
+
     live = dict(plan.get("guest_acceptance", {}))
     if static_root and live and not plan.get("native_checks"):
-        data = read(commands) if commands and commands.exists() else {
+        registered = registered_capabilities(static_root)
+        supplied = load_commands(commands).get("native_qa", {}).get("builds", {}) if commands and commands.exists() else {}
+        available = set(supplied) | set(plan.get("native_builds", {})) | {p for p, item in registered.items()
+                                    if item.get("project_defaults", {}).get("build")}
+        live = {rid: platform for rid, platform in live.items()
+                if platform in available or "blocked" not in plan["checks"][rid]}
+    if static_root and live and not plan.get("native_checks"):
+        data = load_commands(commands) if commands and commands.exists() else {
             "test_commands": [["python.exe", "-B", "-m", "unittest", "discover", "-v"]],
             "validation_commands": []}
         native = data.setdefault("native_qa", {})
@@ -264,17 +328,25 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
         native.setdefault("install_root", str(static_root.resolve()))
         native.setdefault("checks", [])
         native.setdefault("guest_acceptance", {}).update(live)
-        registered = read(static_root / "capabilities.json")["registered"]
+        registered = registered_capabilities(static_root)
         for platform in set(live.values()):
             builds = native.setdefault("builds", {})
+            if platform not in builds and platform in plan.get("native_builds", {}):
+                builds[platform] = plan["native_builds"][platform]
             if platform not in builds:
                 defaults = registered.get(platform, {}).get("project_defaults", {})
                 if not defaults.get("build"):
                     raise ValueError("Approved desktop build recipe is missing for " + platform)
                 builds[platform] = defaults["build"]
-            vm = registered.get(platform, {}).get("vm")
+            registration = registration_for(platform)
+            vm = registration.get("vm")
             if vm:
+                builds[platform] = bind_desktop_recipe(builds[platform], registration)
                 builds[platform].setdefault("deployment", {}).setdefault("config", {}).setdefault("vm", vm)
+                if builds[platform].get("guest_build"):
+                    builds[platform]["guest_build"].setdefault("vm", vm)
+                if platform in plan.get("native_apps", {}):
+                    builds[platform]["deployment"]["config"]["node_app"] = plan["native_apps"][platform]
         if generated.exists() and read(generated) != data:
             raise ValueError("Generated native configuration changed; review a new revision")
         if not generated.exists():
@@ -285,8 +357,8 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
         platforms = {x["platform"] for x in plan.get("native_checks", [])}
         if not platforms:
             raise ValueError("Approve native checks before selecting native QA infrastructure")
-        registered = read(static_root.resolve() / "capabilities.json")["registered"]
-        data = read(commands) if commands and commands.exists() else {
+        registered = registered_capabilities(static_root)
+        data = load_commands(commands) if commands and commands.exists() else {
             "test_commands": [["python.exe", "-B", "-m", "unittest", "discover", "-v"]],
             "validation_commands": []}
         native = data.setdefault("native_qa", {})
@@ -294,6 +366,8 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
                       install_root=str(static_root.resolve()), checks=plan["native_checks"])
         builds = native.setdefault("builds", {})
         for platform in sorted(platforms):
+            if platform == "windows":
+                registration_for(platform)
             if platform in builds:
                 continue  # The operator's approved runtime takes precedence.
             if platform in plan.get("native_builds", {}):
@@ -318,7 +392,9 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
             if defaults.get("node"):
                 native.setdefault("nodes", {})[platform] = defaults["node"]
         for platform in sorted(platforms):
-            registration = registered.get(platform, {})
+            registration = registration_for(platform)
+            if registration.get("vm") and platform in ("windows", "linux"):
+                builds[platform] = bind_desktop_recipe(builds[platform], registration)
             if registration.get("managed_node"):
                 from native_qa.enrollment import validate_app
                 app = plan.get("native_apps", {}).get(platform)
@@ -330,6 +406,8 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
                 config = deployment.setdefault("config", {})
                 if config.get("template", "base") != "base":
                     raise ValueError("Managed Android enrollment requires the base template")
+                builds[platform] = bind_desktop_recipe(builds[platform], registration)
+                config = builds[platform]["deployment"]["config"]
                 config.setdefault("template", "base")
                 config.setdefault("app", "application")
                 config["node_app"] = validate_app(platform, app)
@@ -343,6 +421,24 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
         commands = generated
     elif generated.exists() and (not commands or commands == a / "commands.json"):
         commands = generated
+    profile_workspace = a / "profile"
+    if profile_workspace.exists():
+        profile = profile_workspace / "project.json"
+        if profile.is_file():
+            import agency
+            cfg = agency.config_from(profile)
+            if (cfg.get("approved_plan", {}).get("sha256") != approval["plan_sha256"]
+                    or Path(cfg["source_root"]) != (source or work / "product").resolve()
+                    or Path(cfg["execution_worker"]["root"]) != runtime.resolve()):
+                raise ValueError("Existing profile differs from the approved source or runtime")
+            print("Prepared", profile)
+            return
+        # Prior releases wrote directly into this directory. Retain a partial
+        # preparation intact and retry using the transactional preparer.
+        from inventory import verify_plain_tree
+        verify_plain_tree(profile_workspace)
+        import uuid
+        profile_workspace.rename(a / ("profile-incomplete-" + uuid.uuid4().hex))
     argv = [sys.executable, "-B", str(ROOT / "tools/prepare.py"), "project",
         "--workspace", str(a / "profile"), "--runtime", str(runtime), "--source", str(source or work / "product"),
         "--tasks", str(out / "tasks.json"), "--objective", read(a / "plan.json")["brief"],
@@ -350,12 +446,35 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
     for name in state.get("source_excludes", []):
         argv += ["--source-exclude", name]
     import adoption
+    intake = a / "intake-references"
+    references = []
     for record in [*state.get("references", []),
                    *(state[key] for key in ("spec", "acceptance_matrix", "handoff") if state.get(key))]:
         path = Path(record["path"])
         if adoption.sensitive(path):
             raise ValueError("Provide a nonsecret reference copy for engineering access: " + str(path))
-        argv += ["--codex-read-root", str(path)]
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != record["sha256"]:
+            raise ValueError("Intake reference changed: " + str(path))
+        intake.mkdir(exist_ok=True)
+        pinned = intake / (record["sha256"] + "-" + path.name)
+        if pinned.exists():
+            if pinned.read_bytes() != content:
+                raise ValueError("Pinned intake reference changed: " + str(pinned))
+        else:
+            from uuid import uuid4
+            temporary = intake / (uuid4().hex + ".tmp")
+            temporary.write_bytes(content)
+            temporary.replace(pinned)
+        references.append({"origin": str(path), "path": str(pinned), "sha256": record["sha256"]})
+        argv += ["--codex-read-root", str(pinned)]
+    if references:
+        index = intake / "index.json"
+        if index.exists() and read(index) != references:
+            raise ValueError("Pinned intake reference index changed")
+        if not index.exists():
+            dump(index, references)
+        argv += ["--codex-read-root", str(index)]
     if commands:
         argv += ["--commands-file", str(commands)]
     else:
@@ -370,7 +489,7 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
     print("Prepared", a / "profile/project.json")
 
 
-def doctor():
+def doctor(work=None, runtime=None, commands=None):
     results = {"windows": os.name == "nt", "git": shutil.which("git"), "codex": shutil.which("codex")}
     if results["codex"]:
         try:
@@ -378,10 +497,36 @@ def doctor():
             results["codex_login_status_ok"] = result.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             results["codex_login_status_ok"] = False
+    import adoption
+    results["containing_windows_job"] = adoption.in_windows_job()
     results["appcontainer"] = "Validated by the trusted runner during execution"
+    profile = work / "agency/profile/project.json" if work else None
+    if profile and profile.is_file():
+        import agency
+        import project_runner
+        import routed
+        try:
+            config = agency.config_from(profile)
+            project_runner.validate(config)
+            project_runner.runtime(config)
+            tasks = read(Path(config["tasks_file"]))
+            if isinstance(tasks, dict):
+                tasks = tasks["tasks"]
+            blockers = {task["id"]: reason for task in tasks if (reason := routed.pending_prerequisites(config, task))}
+            results["project"] = {"plan_sha256": config.get("approved_plan", {}).get("sha256"),
+                                  "engineering_ready": True, "acceptance_resources_ready": not blockers,
+                                  "engineering_commands": "Pinned runtime and project commands validated",
+                                  "acceptance_prerequisites": blockers}
+        except (OSError, ValueError, RuntimeError, agency.AgencyError) as exc:
+            results["project"] = {"engineering_ready": False, "engineering_commands": str(exc)}
+    elif commands:
+        blockers = adoption.command_preflight(read(commands), runtime or adoption.discover_runtime())
+        results["project"] = {"engineering_ready": not blockers, "command_prerequisites": blockers,
+                              "acceptance_prerequisites": "Unknown until the project plan is compiled"}
     print(json.dumps(results, indent=2))
     return bool(results["windows"] and results["git"] and results["codex"]
-                and results.get("codex_login_status_ok"))
+                and results.get("codex_login_status_ok")
+                and results.get("project", {}).get("engineering_ready", True))
 
 def discovery_turn(work, answer):
     """Run a read-only Codex turn and persist its structured response on the host."""
@@ -417,11 +562,9 @@ def discovery_turn(work, answer):
               "Do not approve or implement anything.\nCurrent discovery: " + json.dumps(current) +
               "\nClient answer: " + answer + "\nPlan example: " + json.dumps(example))
     cfg = {"mode": "project", "protected_codex_permissions": True, "codex": [shutil.which("codex") or "codex"]}
-    argv = codex_access.command(cfg, work) + ["--skip-git-repo-check"]
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "response.json"
-        subprocess.run(argv + ["--output-last-message", str(output), "-"], input=prompt,
-                       text=True, encoding="utf-8", cwd=work, stdout=subprocess.DEVNULL, check=True, timeout=240)
+        codex_access.planning_request(cfg, work, output, prompt, timeout=240)
         result = read(output)
     if not isinstance(result.get("discovery"), dict) or not isinstance(result.get("questions"), list):
         raise ValueError("Invalid discovery response")
@@ -485,6 +628,9 @@ def main():
     p.add_argument("--runtime", type=Path, help="Provisioned standalone Windows Python directory")
     p.add_argument("--mode", choices=("guided", "brief", "adopt"))
     p.add_argument("--source", type=Path, help="Existing product root for adoption; defaults to the current project workspace")
+    p.add_argument("--editable-path", action="append", help="Approved relative editable path or directory ending in /; repeat as needed")
+    p.add_argument("--opaque-tracked-secrets", action="store_true",
+                   help="Authorize fingerprinting tracked sensitive files without including their contents in planning evidence")
     p.add_argument("--objective", help="Client request or brief")
     p.add_argument("--spec", type=Path, help="Complete client specification or roadmap for brief or adoption intake")
     p.add_argument("--handoff", type=Path, help="Concise session handoff with project identity, progress and constraints")
@@ -494,6 +640,7 @@ def main():
                    help="JSON array of cases or requirements with IDs; require every supplied ID in the approved plan")
     p.add_argument("--delegate", action="store_true", help="Authorize local scoped planning, approval and execution")
     p.add_argument("--plan-only", action="store_true", help="Stop delegated onboarding after approved compilation, before launch")
+    p.add_argument("--prepare-only", action="store_true", help="Prepare and verify the approved profile without dispatch")
     p.add_argument("--continue-onboarding", action="store_true", help="Continue the saved onboarding stage")
     p.add_argument("--commands-file", type=Path, help="Operator-owned pinned command configuration")
     p.add_argument("--native-qa-root", "--native-static-root", dest="native_static_root", type=Path,
@@ -506,17 +653,22 @@ def main():
         p.error("Intake documents must be supplied during brief or adoption onboarding")
     if args.plan_only and not (args.mode or args.continue_onboarding):
         p.error("--plan-only applies to brief or adoption onboarding")
-    if args.native_static_root or os.environ.get("SUPERVISOR_NATIVE_QA_ROOT"):
-        native_root(work, args.native_static_root)
+    if args.prepare_only and (args.plan_only or not (args.mode or args.continue_onboarding)):
+        p.error("--prepare-only requires onboarding and cannot be combined with --plan-only")
+    if not args.native_static_root and args.commands_file:
+        installation = read(args.commands_file).get("native_qa", {}).get("install_root")
+        if installation:
+            args.native_static_root = (args.commands_file.parent / installation).resolve()
     if args.mode or args.continue_onboarding:
         if any((args.doctor, args.prepare, args.approve, args.discovery_turn is not None)):
             p.error("Choose one onboarding action")
         import adoption
         adoption.run(sys.modules[__name__], work, args)
     elif args.doctor:
-        if not doctor():
+        if not doctor(work, args.runtime, args.commands_file):
             raise SystemExit(1)
     elif args.prepare:
+        args.native_static_root = native_root(work, args.native_static_root)
         if not args.runtime:
             p.error("--prepare requires --runtime")
         progress = work / "agency/onboarding.json"
@@ -531,6 +683,7 @@ def main():
         else:
             discovery_turn(work, args.discovery_turn)
     elif args.approve:
+        args.native_static_root = native_root(work, args.native_static_root)
         compile_plan(work, args.approve, None)
         if args.runtime:
             progress = work / "agency/onboarding.json"

@@ -1,5 +1,6 @@
 ﻿"""Build only inside a disposable desktop guest under a restricted account."""
 import base64
+from contextlib import nullcontext
 import hashlib
 import io
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import uuid
 import zipfile
 
 from . import contracts as c
@@ -19,13 +21,42 @@ from .remote import MAX_ARTIFACT
 def build(config, request):
     if config.get("disposable_guest") is not True or config["platform"] not in ("windows", "linux"):
         raise ValueError("Native builds require a disposable desktop guest")
-    recipe = config["builds"][c.identifier(request["name"])]
+    from .guest_test import isolation_prerequisites
+    missing = isolation_prerequisites(config)
+    if missing:
+        raise ValueError("Guest build isolation is not configured: " + ", ".join(missing))
+    name = c.identifier(request["name"])
+    recipe = config.get("builds", {}).get(name)
+    if "approved_contract" in request:
+        supplied = request["approved_contract"]
+        if config.get("allow_approved_build_contracts") is not True and recipe != supplied:
+            raise ValueError("Dynamic approved build contracts are not enabled")
+        if c.digest(supplied) != request["recipe_sha256"]:
+            raise ValueError("Approved build contract hash differs")
+        if recipe is not None and recipe != supplied:
+            raise ValueError("Named guest build contract differs")
+        recipe = supplied
+    if not isinstance(recipe, dict):
+        raise ValueError("Named guest build contract is missing")
+    for key in ("command", "toolchain_command"):
+        argv = recipe.get(key)
+        if not isinstance(argv, list) or not argv or any(not isinstance(v, str) or not v or "\0" in v for v in argv):
+            raise ValueError("Invalid approved guest command")
+    if not isinstance(recipe.get("toolchain"), str) or not recipe["toolchain"]:
+        raise ValueError("A pinned guest toolchain identity is required")
+    relative(recipe["output"])
     if c.digest(recipe) != request["recipe_sha256"]:
         raise ValueError("Guest build contract changed")
     c.candidate_identity(request["candidate"])
-    raw = base64.b64decode(request["source"], validate=True)
-    if len(raw) > MAX_ARTIFACT or hashlib.sha256(raw).hexdigest() != request["source_sha256"]:
-        raise ValueError("Guest source integrity failed")
+    if "source_path" in request:
+        archive_input = Path(request["source_path"])
+        if archive_input.stat().st_size > MAX_ARTIFACT or sha(archive_input) != request["source_sha256"]:
+            raise ValueError("Guest source integrity failed")
+    else:
+        raw = base64.b64decode(request["source"], validate=True)
+        if len(raw) > MAX_ARTIFACT or hashlib.sha256(raw).hexdigest() != request["source_sha256"]:
+            raise ValueError("Guest source integrity failed")
+        archive_input = io.BytesIO(raw)
     account = config["build_account"]
     sentinel = str(Path(config["build_sentinel"]).resolve(strict=True))
     probe_host, probe_port = config["build_network_probe"]
@@ -35,13 +66,15 @@ def build(config, request):
     with open(sentinel, "r+b"):
         pass
     root = Path(config["build_root"]).resolve(strict=True)
-    with tempfile.TemporaryDirectory(dir=root, prefix="sqa-build-") as tmp:
+    controls = (tempfile.TemporaryDirectory(dir=Path(sentinel).parent, prefix="build-control-")
+                if os.name == "nt" else nullcontext())
+    with tempfile.TemporaryDirectory(dir=root, prefix="sqa-build-") as tmp, controls as control_dir:
         tmp = Path(tmp)
         if os.name != "nt":
             tmp.chmod(0o711)
         work = tmp / "work"
         work.mkdir()
-        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        with zipfile.ZipFile(archive_input) as archive:
             total = 0
             for entry in archive.infolist():
                 relative(entry.filename)
@@ -65,6 +98,27 @@ def build(config, request):
         if os.name == "nt":
             subprocess.run(["icacls", str(work), "/grant", account["name"] + ":(OI)(CI)M"],
                            check=True, capture_output=True, timeout=30)
+            control = Path(control_dir)
+            subprocess.run(["icacls", str(control), "/grant", account["name"] + ":(OI)(CI)RX"],
+                           check=True, capture_output=True, timeout=30)
+            worker = control / "run.py"
+            worker.write_text("""import json,os,pathlib,subprocess,sys
+spec=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+env=spec['env']
+for key in ('USERPROFILE','APPDATA','LOCALAPPDATA','USERNAME','HOMEDRIVE','HOMEPATH','COMSPEC','WINDIR','PATHEXT','DOTNET_ROOT','DOTNET_ROOT_X64'):
+    if key in os.environ:
+        env.setdefault(key,os.environ[key])
+try:
+    if spec['output']:
+        with pathlib.Path(spec['output']).open('xb') as output:
+            result=subprocess.run(spec['argv'],cwd=spec['cwd'],env=env,stdout=output,stderr=subprocess.DEVNULL,timeout=spec['timeout'])
+    else:
+        result=subprocess.run(spec['argv'],cwd=spec['cwd'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=spec['timeout'])
+except (OSError, subprocess.SubprocessError):
+    sys.exit(190)
+# Distinguish a child failure from failure to start this worker.
+sys.exit(0 if result.returncode == 0 else 100 + min(89, abs(result.returncode)))
+""", encoding="utf-8")
         else:
             import pwd
             user = pwd.getpwnam(account["name"])
@@ -77,37 +131,61 @@ def build(config, request):
         if os.name == "nt":
             env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
 
-        def run_as(argv, timeout, capture=False):
+        def run_as(argv, timeout, capture=False, destination=None, capture_limit=65536):
             if not isinstance(argv, list) or not argv or any(not isinstance(v, str) or not v for v in argv):
                 raise ValueError("Invalid approved guest command")
             if os.name == "nt":
-                spec = tmp / "launch.json"
-                output = tmp / "stdout"
-                spec.write_text(json.dumps({"exe": argv[0], "arguments": subprocess.list2cmdline(argv[1:]),
-                    "cwd": str(work), "user": account["name"], "password_file": account["password_file"],
-                    "output": str(output), "timeout": timeout}), encoding="utf-8")
+                from .guest_test import read_windows_restricted_bytes
+                request_file = control / "command.json"
+                output = work / (".sqa-output-" + uuid.uuid4().hex)
+                request_file.write_text(json.dumps({"argv": argv, "cwd": str(work), "env": env,
+                    "output": str(output) if capture or destination is not None else None, "timeout": timeout}), encoding="utf-8")
+                spec = control / "launch.json"
+                spec.write_text(json.dumps({"exe": config["build_python"],
+                    "arguments": subprocess.list2cmdline(["-I", str(worker), str(request_file)]),
+                    "cwd": str(work), "user": account["name"], "task": "sqa-build-" + uuid.uuid4().hex,
+                    "timeout": timeout + 5}), encoding="utf-8")
                 script = r"""
                     $ErrorActionPreference = 'Stop'
                     $s = Get-Content -Raw -LiteralPath $env:SQA_LAUNCH | ConvertFrom-Json
-                    $password = ConvertTo-SecureString (Get-Content -Raw -LiteralPath $s.password_file).Trim() -AsPlainText -Force
-                    $credential = New-Object System.Management.Automation.PSCredential($s.user, $password)
-                    $options = @{FilePath=$s.exe; Credential=$credential; WorkingDirectory=$s.cwd; PassThru=$true; WindowStyle='Hidden'}
-                    if ($s.arguments) { $options.ArgumentList = $s.arguments }
-                    $options.RedirectStandardOutput = $s.output
-                    $options.RedirectStandardError = $s.output + '.err'
-                    $p = Start-Process @options
-                    if (-not $p.WaitForExit([int]$s.timeout * 1000)) { $p.Kill(); exit 124 }
-                    exit $p.ExitCode
+                    $action=New-ScheduledTaskAction -Execute $s.exe -Argument $s.arguments -WorkingDirectory $s.cwd
+                    $principal=New-ScheduledTaskPrincipal -UserId $s.user -LogonType Interactive -RunLevel Limited
+                    Register-ScheduledTask -TaskName $s.task -Action $action -Principal $principal | Out-Null
+                    try {
+                        $elapsed=[Diagnostics.Stopwatch]::StartNew()
+                        for ($attempt=0; $attempt -lt 3; $attempt++) {
+                            $previous=(Get-ScheduledTaskInfo -TaskName $s.task).LastRunTime
+                            Start-ScheduledTask -TaskName $s.task
+                            do {
+                                Start-Sleep -Milliseconds 200
+                                $t=Get-ScheduledTask -TaskName $s.task
+                                $info=Get-ScheduledTaskInfo -TaskName $s.task
+                                if ($elapsed.Elapsed.TotalSeconds -gt [int]$s.timeout) { throw 'Restricted build task timed out' }
+                            } while ($info.LastRunTime -eq $previous -or $t.State -eq 'Running' -or $t.State -eq 'Queued')
+                            $code=$info.LastTaskResult
+                            # Retry only worker startup failure. Child and isolation
+                            # failures use distinct codes and remain failures.
+                            if ($code -ne 1) { break }
+                            Start-Sleep -Seconds 1
+                        }
+                    } finally {
+                        Stop-ScheduledTask -TaskName $s.task -ErrorAction SilentlyContinue
+                        Unregister-ScheduledTask -TaskName $s.task -Confirm:$false
+                    }
+                    exit $code
                 """
                 launch_env = dict(env, SQA_LAUNCH=str(spec))
                 result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                                        env=launch_env, capture_output=True, timeout=timeout + 15)
+                                        env=launch_env, capture_output=True, timeout=timeout + 20)
                 if result.returncode:
-                    raise RuntimeError("Restricted guest command failed")
-                return output.read_bytes() if capture else b""
+                    raise RuntimeError(f"Restricted guest command failed (exit {result.returncode})")
+                if destination is not None:
+                    return read_windows_restricted_bytes(account, output, MAX_ARTIFACT, destination)
+                return read_windows_restricted_bytes(account, output, capture_limit) if capture else b""
             command = ["runuser", "-u", account["name"], "--", "env", "-i",
                        *[k + "=" + v for k, v in env.items()], *argv]
-            result = subprocess.run(command, cwd=work, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+            result = subprocess.run(command, cwd=work, stdout=destination if destination is not None else
+                                    subprocess.PIPE if capture else subprocess.DEVNULL,
                                     stderr=subprocess.PIPE, timeout=timeout)
             if result.returncode:
                 raise RuntimeError("Restricted guest command failed: " + result.stderr.decode(errors="replace")[-2000:])
@@ -142,13 +220,25 @@ else:
             raise ValueError("Guest toolchain differs")
         run_as(recipe["command"], min(600, int(recipe.get("timeout", 300))))
         # Read output as the restricted account, avoiding privileged reads of candidate paths.
-        reader = """import base64,pathlib,sys
+        reader = """import pathlib,sys,shutil
 root=pathlib.Path.cwd().resolve()
 p=(root / sys.argv[1]).resolve(strict=True)
 assert p.is_relative_to(root) and p.is_file() and p.stat().st_size <= int(sys.argv[2])
-sys.stdout.buffer.write(base64.b64encode(p.read_bytes()))
+with p.open('rb') as f: shutil.copyfileobj(f,sys.stdout.buffer,1024*1024)
 """
-        artifact = base64.b64decode(run_as([python, "-I", "-c", reader, relative(recipe["output"]),
-                                           str(MAX_ARTIFACT)], 60, True), validate=True)
+        if request.get("output_path"):
+            output = Path(request["output_path"])
+            with output.open("xb") as stream:
+                run_as([python, "-I", "-c", reader, relative(recipe["output"]), str(MAX_ARTIFACT)],
+                       60, destination=stream)
+            if output.stat().st_size > MAX_ARTIFACT:
+                raise ValueError("Guest artifact exceeds transfer limit")
+            return {"sha256": sha(output), "recipe_sha256": c.digest(recipe),
+                    "files_sha256": c.digest(request["files"])}
+        artifact = run_as([python, "-I", "-c", reader, relative(recipe["output"]),
+                           str(min(MAX_ARTIFACT, 128 * 1024**2))], 60, True,
+                          capture_limit=min(MAX_ARTIFACT, 128 * 1024**2))
+        if len(artifact) > min(MAX_ARTIFACT, 128 * 1024**2):
+            raise ValueError("Legacy guest artifact exceeds transfer limit")
         return {"artifact": base64.b64encode(artifact).decode(), "sha256": hashlib.sha256(artifact).hexdigest(),
                 "recipe_sha256": c.digest(recipe), "files_sha256": c.digest(request["files"])}

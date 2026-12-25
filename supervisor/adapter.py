@@ -6,11 +6,39 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
-import re
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
+
+
+def issue_gateway(config):
+    """Load the optional external authorization adapter at the local boundary."""
+    if config.get("adapter_module") == "github_issues":
+        import github_issues
+        return github_issues
+    return None
+
+
+def assignment_monitor(config, state):
+    gateway = issue_gateway(config)
+    return gateway.AssignmentMonitor(config, state) if gateway else nullcontext()
+
+
+def authorized_ids(config, state, ids):
+    gateway = issue_gateway(config)
+    return gateway.dispatch_ids(config, state, ids) if gateway else list(ids)
+
+
+def assignment_authorized(config, state, task_id):
+    gateway = issue_gateway(config)
+    return gateway.eligible(config, task_id, state) if gateway else True
+
+
+def git_environment():
+    # Command-scoped credential configuration can contain empty values that
+    # Windows process creation drops. Local inventory needs no credential helpers.
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_CONFIG_")}
 
 
 def read_json(path: Path):
@@ -27,6 +55,39 @@ def json_hash(value) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def executable_modes(root, files):
+    if os.name == "nt":
+        return {}
+    return {name: mode for name, digest in files.items() if digest is not None
+            and (mode := (root / name).stat().st_mode & 0o111)}
+
+
+def windows_git_modes(root, files):
+    """Windows has no executable bit. Preserve Git's index modes as topology."""
+    if os.name != "nt" or not (root / ".git").exists():
+        return {}
+    raw = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root),
+                                   "ls-files", "-z", "--stage"], timeout=60, env=git_environment())
+    modes = {}
+    for row in raw.decode("utf-8", "surrogateescape").split("\0"):
+        if not row:
+            continue
+        metadata, name = row.split("\t", 1)
+        mode, _, stage = metadata.split()
+        if stage != "0":
+            raise ValueError("Resolve Git index conflicts before supervision")
+        if mode not in ("100644", "100755"):
+            raise ValueError("Unsupported Git topology: " + name)
+        if mode == "100755" and files.get(name) is not None:
+            modes[name] = mode
+    return modes
+
+
+def tree_identity(files, modes):
+    items = list(files.items())
+    return json_hash([items, sorted(modes.items())]) if modes else json_hash(items)
+
+
 def checked_file(root: Path, name: str) -> Path:
     # Git path names use forward slashes. Reject traversal and links, including
     # Windows junctions that resolve outside the working tree.
@@ -41,11 +102,24 @@ def checked_file(root: Path, name: str) -> Path:
 
 
 def git_names(root: Path) -> list[str]:
-    raw = subprocess.check_output(
-        ["git", "--no-optional-locks", "-C", str(root), "ls-files", "-z",
-         "--cached", "--others", "--exclude-standard"], timeout=60
-    )
-    return sorted(set(raw.decode("utf-8", "surrogateescape").split("\0")) - {""})
+    tracked = git_tracked_names(root)
+    others = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root), "ls-files",
+        "-z", "--others", "--exclude-standard"], timeout=60, env=git_environment())
+    return sorted(set(tracked) | (set(others.decode("utf-8", "surrogateescape").split("\0")) - {""}))
+
+
+def git_tracked_names(root: Path) -> list[str]:
+    raw = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root), "ls-files",
+        "-z", "--stage", "--recurse-submodules"], timeout=60, env=git_environment())
+    names = []
+    for entry in raw.decode("utf-8", "surrogateescape").split("\0"):
+        if not entry:
+            continue
+        metadata, name = entry.split("\t", 1)
+        if metadata.startswith("160000 "):
+            raise ValueError("Initialize the pinned submodule before adoption: " + name)
+        names.append(name)
+    return names
 
 
 def excluded_source_path(name: str, exclusions: list[str]) -> bool:
@@ -66,7 +140,7 @@ def validate_source_excludes(root: Path, exclusions) -> None:
         checked_file(root, name)
         if (root / ".git").exists():
             tracked = subprocess.check_output(["git", "--no-optional-locks", "--literal-pathspecs", "-C", str(root),
-                "ls-files", "-z", "--cached", "--", name], timeout=60)
+                "ls-files", "-z", "--cached", "--", name], timeout=60, env=git_environment())
             if tracked:
                 raise ValueError("Source exclusion overlaps tracked product files: " + name)
 
@@ -117,10 +191,13 @@ def snapshot(config: dict) -> dict:
         path = checked_file(root, name)
         if mode != "project" or path.is_file():
             files[name] = digest(path) if path.is_file() else None
-    tree_id = json_hash(list(files.items()))
+    modes = executable_modes(root, files)
+    git_modes = windows_git_modes(root, files) if mode == "project" else {}
+    tree_id = tree_identity(files, modes)
     return {"source_id": tree_id, "tree_id": tree_id, "files": files,
             "candidate_id": ("project-" if mode == "project" else "fixture-") + tree_id[:12],
-            "candidate_matches_source": True}
+            "candidate_matches_source": True, **({"executable_modes": modes} if modes else {}),
+            **({"git_modes": git_modes} if os.name == "nt" and mode == "project" else {})}
 
 def _short(value, length=240) -> str:
     return str(value or "").replace("\r", " ").replace("\n", " ")[:length]

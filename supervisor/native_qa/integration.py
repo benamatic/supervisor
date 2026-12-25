@@ -1,5 +1,6 @@
 """Optional native QA scheduling and read-only release verification."""
 import json
+import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 import time
@@ -16,6 +17,33 @@ from .build import Builds
 
 class GuestReadinessError(RuntimeError):
     """A measured guest readiness probe did not pass."""
+
+    def __init__(self, reason, *, prerequisite=False):
+        super().__init__(reason)
+        self.prerequisite = prerequisite
+
+
+def readiness_receipt(detail, evidence):
+    """Consume a successful measured observation only after checking its receipt."""
+    detail = detail if isinstance(detail, dict) else {}
+    rows = detail.get("results")
+    receipt = None
+    if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict) and rows[0].get("operation") == "guest_test":
+        receipt = rows[0].get("receipt")
+    if detail.get("status") == "passed" and isinstance(receipt, dict) and receipt.get("completed") is True:
+        return receipt
+    diagnostics = detail.get("diagnostics") or {}
+    reason = diagnostics.get("exception") if isinstance(diagnostics, dict) else None
+    if not reason and isinstance(receipt, dict):
+        reason = receipt.get("stderr")
+    cleanup = detail.get("cleanup") or {}
+    reason = str(reason or (cleanup.get("error") if isinstance(cleanup, dict) else None)
+                 or "Missing or inconclusive guest observation")[-1000:]
+    persistent = any(term in reason for term in ("isolation is not configured", "isolation probe failed", "password_file",
+        "interactive guest display is not configured", "Interactive guest session unavailable",
+        "Interactive restricted account desktop unavailable", "Interactive restricted account display unavailable"))
+    raise GuestReadinessError("Live guest readiness probe failed: " + str(evidence) + " " + reason,
+                              prerequisite=persistent)
 
 
 def check_plan(check):
@@ -121,16 +149,17 @@ def manager(root, p, readonly=False):
 
 
 def capabilities(p):
-    path = Path(p["install_root"]) / "capabilities.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        from .setup import MANIFEST
-        return data.get("registered", {}) if data.get("manifest_version") == MANIFEST["version"] else {}
+        from .setup import registered_capabilities
+        return registered_capabilities(Path(p["install_root"]))
     except (OSError, ValueError):
         return {}
 
 
 def check_capability(p, check):
+    planned = check.get("guest_job")
+    if isinstance(planned, dict) and not planned.get("probe") and not planned.get("visual_actions"):
+        raise ValueError("Product guest acceptance requires an isolated background candidate probe")
     registered = capabilities(p)
     platform = check["platform"]
     static = platform == "web" and p["builds"][platform]["deployment"].get("kind") == "static_web"
@@ -152,13 +181,164 @@ def check_capability(p, check):
             raise ValueError("Desktop template differs from registered smoke-checked template")
 
 
+def desktop_resource_paths(recipe):
+    paths = []
+    for vm in (recipe.get("deployment", {}).get("config", {}).get("vm"),
+               recipe.get("guest_build", {}).get("vm")):
+        if not vm:
+            continue
+        paths.append(Path(vm["disk"]))
+        paths.extend(Path(vm["guest"][key]) for key in ("ca", "cert", "key"))
+        if vm.get("qemu"):
+            import os
+            suffix = ".exe" if os.name == "nt" else ""
+            paths.extend(Path(vm["qemu"]["root"]) / (name + suffix)
+                         for name in ("qemu-system-x86_64", "qemu-img"))
+    return paths
+
+
+def desktop_recipe_ready(p, platform):
+    check_capability(p, {"platform": platform})
+    if capabilities(p).get(platform, {}).get("verified") is not True:
+        raise ValueError("Desktop provider smoke verification is missing: " + platform)
+    recipe = p["builds"][platform]
+    if recipe.get("deployment", {}).get("kind") != platform:
+        raise ValueError("Approved project deployment differs from " + platform)
+    for path in desktop_resource_paths(recipe):
+        if not path.is_file():
+            raise ValueError("Approved desktop VM, toolchain or enrollment file is missing: " + path.name)
+    guest = recipe.get("guest_build")
+    if guest:
+        if guest.get("platform") != platform or not guest.get("name") or not guest.get("vm"):
+            raise ValueError("Approved guest build VM or named contract is missing")
+        contract = guest.get("contract") or {}
+        if not all(contract.get(key) for key in ("command", "output", "toolchain_command", "toolchain")):
+            raise ValueError("Approved guest build command, output or pinned toolchain is missing")
+
+
+def guest_role_key(p, platform):
+    from .setup import restricted_job
+    registration = capabilities(p).get(platform, {})
+    recipe = p["builds"][platform]
+    vm = recipe["deployment"]["config"]["vm"]
+    paths = desktop_resource_paths({"deployment": recipe["deployment"]})
+    stamps = []
+    for path in paths:
+        try:
+            info = path.stat()
+            stamps.append([str(path), info.st_size, info.st_mtime_ns])
+        except OSError:
+            stamps.append([str(path), None])
+    return c.digest([vm, registration.get("smoke"), registration.get("guest_job"),
+                     restricted_job(platform), stamps])
+
+
+def guest_role_record(root, p, platform):
+    path = Path(root) / "native-qa" / ("guest-role-" + platform + ".json")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if record.get("key") == guest_role_key(p, platform):
+            if record.get("status") == "passed":
+                from .setup import restricted_job
+                location = (Path(p["install_root"]) / "smoke" if record.get("store") == "registration"
+                            else Path(root) / "native-qa")
+                store = Manager(location, {}, readonly=True)
+                config = store.evidence_config(record["evidence"])
+                job = restricted_job(platform)
+                test = c.digest(["restricted-job-readiness", platform, job])
+                if (not config or c.digest(config["vm"]) != c.digest(p["builds"][platform]["deployment"]["config"]["vm"])
+                        or not store.verify(record["evidence"], project="setup", platform=platform,
+                                           candidate=config["candidate"], config=config, test_id=test, actions=job)):
+                    return None
+            return record
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+        pass
+    return None
+
+
+def guest_role_reason(cfg, p, platform):
+    if not cfg.get("state_dir"):
+        return None
+    record = guest_role_record(cfg["state_dir"], p, platform)
+    if not record:
+        return "Restricted interactive guest job readiness is unverified for the approved " + platform + " QA template"
+    if record.get("status") != "passed":
+        return record.get("reason") or "Restricted interactive guest job readiness is unavailable"
+    return None
+
+
+def preflight_guest_roles(cfg, root, stop=lambda: False):
+    """Measure the selected QA role before spending an engineering or QA model call."""
+    from .setup import restricted_job_probe, restricted_job
+    import governance as gov
+    p = policy(cfg)
+    if not p:
+        return
+    platforms = set(p.get("guest_acceptance", {}).values()) | {
+        check["platform"] for check in p["checks"] if check.get("guest_job")}
+    for platform in sorted(platforms):
+        if stop():
+            return
+        try:
+            desktop_recipe_ready(p, platform)
+            key = guest_role_key(p, platform)
+        except (ValueError, KeyError, TypeError, OSError):
+            continue
+        previous_record = guest_role_record(root, p, platform)
+        if previous_record:
+            if (previous_record.get("status") == "passed" or previous_record.get("persistent")
+                    or previous_record.get("retry_after", 0) > time.time()):
+                continue
+        registration = capabilities(p)[platform]
+        path = Path(root) / "native-qa" / ("guest-role-" + platform + ".json")
+        record = {"key": key, "status": "inconclusive"}
+        try:
+            # Reuse the authenticated fixture smoke without writing to its installation.
+            store = Manager(Path(p["install_root"]) / "smoke", {}, readonly=True)
+            smoke = registration["smoke"]
+            config = store.evidence_config(smoke)
+            detail = store.describe(smoke)
+            if (not config or detail["status"] != "passed" or detail["candidate"] != config["candidate"]
+                    or detail.get("cleanup", {}).get("status") != "passed"
+                    or c.digest(config["vm"]) != registration["template"]):
+                raise ValueError("Registered desktop fixture smoke evidence differs")
+            previous = registration.get("guest_job") or {}
+            if previous.get("status") == "passed" and previous.get("job") == c.digest(restricted_job(platform)):
+                test = c.digest(["restricted-job-readiness", platform, restricted_job(platform)])
+                if not store.verify(previous["evidence"], project="setup", platform=platform,
+                        candidate=config["candidate"], config=config, test_id=test, actions=restricted_job(platform)):
+                    raise ValueError("Registered restricted guest role evidence differs")
+                record.update(previous)
+                record["store"] = "registration"
+            else:
+                record.update(restricted_job_probe(manager(root, p), platform, config, stop))
+                record["store"] = "project"
+        except Exception as exc:
+            record["reason"] = "Restricted guest job preflight unavailable: " + str(exc)[:1000]
+        # The project manager owns every preflight lease as well as candidate leases.
+        if record.get("store") == "project" or record.get("reason"):
+            errors = manager(root, p).recover()
+            if errors:
+                raise RuntimeError("Restricted guest readiness lease cleanup requires reconciliation")
+        if not stop():
+            if record.get("status") != "passed":
+                attempts = (previous_record or {}).get("attempts", 0) + 1
+                reason = record.get("reason", "")
+                record.update(attempts=attempts, retry_after=time.time() + min(300, 15 * 2 ** min(attempts, 5)),
+                              persistent=any(term in reason for term in ("isolation is not configured",
+                                                "template differs", "fixture smoke evidence differs")))
+            gov.atomic(path, record)
+            print(platform + " restricted guest job readiness: " + record["status"] +
+                  (" (" + record["reason"] + ")" if record.get("reason") else ""), flush=True)
+
+
 def environment(p, check, candidate, root, source=None, files=None, stop=lambda: False):
     check_capability(p, check)
     return Builds(root).resolve(candidate, p["builds"][check["platform"]], source, files, stop)
 
 
 def prepare_guest_environment(cfg, root, candidate, requirement, platform, source, files, stop=lambda: False):
-    """Launch the candidate and verify Linux GUI inspection/input before QA selection.
+    """Launch the candidate and report the available observation capabilities.
 
     The ready lease is deliberately left open for the selected acceptance job.
     This is a readiness observation, not product acceptance evidence.
@@ -175,10 +355,11 @@ env=dict(os.environ,GTK_MODULES="gail:atk-bridge",NO_AT_BRIDGE="0")
 p=subprocess.Popen([app,"--appimage-extract-and-run"],env=env,stdout=subprocess.DEVNULL,
                    stderr=subprocess.PIPE,start_new_session=True)
 try:
- import pyatspi
+ try: import pyatspi
+ except ImportError: pyatspi=None
  deadline=time.monotonic()+20
  rows=[]; editable=None; error=None
- while time.monotonic()<deadline:
+ while pyatspi is not None and p.poll() is None and time.monotonic()<deadline:
   rows=[]; editable=None
   try:
    desktop=pyatspi.Registry.getDesktop(0)
@@ -200,18 +381,20 @@ try:
    if rows: break
   except Exception as exc: error=str(exc)
   time.sleep(.25)
- if not rows: raise RuntimeError("AT-SPI inspection returned no controls: "+str(error))
  inspected=bool(rows)
  input_result={"available":False,"method":"queryEditableText().setTextContents"}
  if editable is not None:
-  iface=editable.queryEditableText(); before=iface.getText(0,-1); iface.setTextContents(before)
-  after=editable.queryEditableText().getText(0,-1)
-  input_result.update(available=(before==after),before=before,after=after,control=editable.name)
- report={"environment_ready":bool(inspected and input_result["available"]),
-  "launch":{"argv":[app,"--appimage-extract-and-run"],"observed":"process started"},
+  try:
+   iface=editable.queryEditableText(); before=iface.getText(0,-1); iface.setTextContents(before)
+   after=editable.queryEditableText().getText(0,-1)
+   input_result.update(available=(before==after),before=before,after=after,control=editable.name)
+  except Exception as exc: input_result["error"]=str(exc)
+ report={"environment_ready":True,
+  "launch":{"argv":[app,"--appimage-extract-and-run"],"observed":"process started","exit_code":p.poll()},
   "inspection":{"tool":"pyatspi","observed":inspected,"controls":rows},
   "input":{"tool":"pyatspi queryEditableText","observed":input_result},
-  "unavailable":([] if input_result["available"] else ["editable text input: no editable control or same-value write failed"])}
+  "unavailable":([] if inspected else ["AT-SPI controls unavailable: "+str(error)]+([] if pyatspi else ["pyatspi unavailable"]))
+                +([] if input_result["available"] else ["editable text input: no editable control or same-value write failed"])}
  print(json.dumps(report,ensure_ascii=False))
  if not report["environment_ready"]: sys.exit(2)
 finally:
@@ -223,7 +406,8 @@ finally:
   except ProcessLookupError: pass
   p.wait(timeout=3)
 '''
-    argv = ["dbus-run-session", "--", "{python}", "{job}/probe.py", "{app}/application"]
+    executable = p["builds"][platform]["deployment"]["config"]["node_app"]["executable"]
+    argv = ["dbus-run-session", "--", "{python}", "{job}/probe.py", "{app}/" + executable]
     if platform == "windows":
         probe = r'''import json,os,subprocess,sys
 app=sys.argv[1]
@@ -239,27 +423,33 @@ do {
  $nodes=[System.Windows.Automation.AutomationElement]::RootElement.FindAll(
   [System.Windows.Automation.TreeScope]::Descendants,$condition)
  if ($nodes.Count -eq 0) { Start-Sleep -Milliseconds 250 }
-} while ($nodes.Count -eq 0 -and (Get-Date) -lt $until)
+} while ($nodes.Count -eq 0 -and (Get-Date) -lt $until -and (Get-Process -Id $env:SQA_PROBE_PID -ErrorAction SilentlyContinue))
 $rows=@(); $inputResult=@{available=$false; method='ValuePattern.SetValue'}
 foreach ($node in $nodes) {
  $rows+=@{name=$node.Current.Name; role=$node.Current.ControlType.ProgrammaticName}
  $pattern=$null
  if (-not $inputResult.available -and $node.TryGetCurrentPattern(
   [System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and -not $pattern.Current.IsReadOnly) {
-  $before=$pattern.Current.Value; $pattern.SetValue($before); $after=$pattern.Current.Value
-  $inputResult=@{available=($before -eq $after); method='ValuePattern.SetValue'; before=$before; after=$after}
+  try {
+   $before=$pattern.Current.Value; $pattern.SetValue($before); $after=$pattern.Current.Value
+   $inputResult=@{available=($before -eq $after); method='ValuePattern.SetValue'; before=$before; after=$after}
+  } catch { $inputResult.error=$_.Exception.Message }
  }
 }
-@{environment_ready=($rows.Count -gt 0 -and $inputResult.available);
- launch=@{observed='process started'}; inspection=@{tool='UI Automation'; controls=$rows};
+@{environment_ready=$true;
+ launch=@{observed='process started'}; inspection=@{tool='UI Automation'; controls=$rows; observed=($rows.Count -gt 0)};
  input=$inputResult; unavailable=@()} | ConvertTo-Json -Depth 8 -Compress
 """
 try:
  result=subprocess.run(["powershell","-NoProfile","-NonInteractive","-Command",script],
   env=dict(os.environ,SQA_PROBE_PID=str(p.pid)),capture_output=True,text=True,timeout=30)
- if result.returncode: raise RuntimeError(result.stderr[-1000:])
- report=json.loads(result.stdout.strip().splitlines()[-1]); report['launch']['argv']=[app]
- if not report['environment_ready']: report['unavailable']=['Writable UI Automation value pattern']
+ if result.returncode:
+  report={'environment_ready':True,'launch':{'observed':'process started'},'inspection':{'observed':False,'error':result.stderr[-1000:]},'input':{'available':False},'unavailable':['UI Automation inspection']}
+ else:
+  report=json.loads(result.stdout.strip().splitlines()[-1])
+ report['launch'].update(argv=[app],exit_code=p.poll())
+ if not report['input'].get('available'): report['unavailable'].append('Writable UI Automation value pattern')
+ if not report['inspection'].get('observed'): report['unavailable'].append('UI Automation controls')
  print(json.dumps(report)); sys.exit(0 if report['environment_ready'] else 2)
 finally:
  if p.poll() is None:
@@ -273,23 +463,28 @@ finally:
            "mode": "interactive", "timeout": 45,
            "observation": {"stream": "stdout", "operator": "contains", "expected": '"environment_ready": true'}}
     m = manager(root, p)
-    lease_id = m.acquire(p["project"], platform, candidate, config, 2048, 600)
+    lease_id = m.acquire(p["project"], platform, candidate, config, 2048, 3600)
     attempt = None
     try:
         identity = c.digest(["environment-readiness", candidate, config, job])
         attempt = m.begin_attempt(p["project"], platform, candidate, identity, job,
                                   config=config, purpose="diagnostic")
         m.bind_attempt(attempt, config)
-        evidence = m.execute(lease_id, identity, job, keep=True, stop=stop,
-                             attempt=attempt, source=source, files=files)
+        # This probe inspects the installed candidate; its build receipt already
+        # binds the source. Transferring the editable tree adds no observation.
+        evidence = m.execute(lease_id, identity, job, keep=True, stop=stop, attempt=attempt)
         m.finish_attempt(attempt, evidence)
         attempt = None
         detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
-        receipt = detail["results"][0]["receipt"]
-        if detail["status"] != "passed":
-            raise GuestReadinessError("Live guest readiness probe failed: " + str(evidence) + " " + receipt.get("stderr", "")[-1000:])
+        receipt = readiness_receipt(detail, evidence)
         # AT-SPI may print its registry startup banner to stdout.
-        report = json.loads(receipt["stdout"].splitlines()[-1])
+        try:
+            report = json.loads(receipt["stdout"].splitlines()[-1])
+            if not isinstance(report, dict) or report.get("environment_ready") is not True:
+                raise ValueError("Missing readiness observation")
+        except (ValueError, KeyError, IndexError, AttributeError, TypeError) as exc:
+            raise GuestReadinessError("Live guest readiness probe failed: " + str(evidence)
+                                      + " Invalid readiness observation") from exc
         report.update(candidate=candidate, platform=platform, lease=lease_id,
                       evidence=evidence, observed_at=detail["finished"])
         return report, lease_id
@@ -356,19 +551,24 @@ def applicable_checks(p, definitions=None):
             or set(check["requirements"]) <= set(definitions)]
 
 
-def diagnostic_catalog(p, allowed):
+def diagnostic_catalog(p, allowed, root=None):
     registered = capabilities(p)
     static = p["builds"].get("web", {}).get("deployment", {}).get("kind") == "static_web"
     def ready(platform):
         return ("static_web" if platform == "web" and static else platform) in registered
+    def guest_ready(platform):
+        if platform not in ("windows", "linux") or platform not in p["builds"] or not ready(platform):
+            return False
+        if root:
+            return (guest_role_record(root, p, platform) or {}).get("status") == "passed"
+        return registered.get(platform, {}).get("guest_job", {}).get("status") == "passed"
     return {"max_requests": min(2, p.get("max_diagnostics", 2)),
-            "guest_platforms": [platform for platform in ("windows", "linux")
-                                if platform in p["builds"] and ready(platform)],
+            "guest_platforms": [platform for platform in ("windows", "linux") if guest_ready(platform)],
             "capabilities": sorted(registered),
             "criteria": {r: entry.get("text", "") for r, entry in allowed.items()} if isinstance(allowed, dict) else {},
             "checks": [{"id": x["id"], "platform": x["platform"], "requirements": x["requirements"],
-                        "ready": ready(x["platform"]), "actions": x["actions"],
-                        "guest_job_available": x["platform"] in ("windows", "linux"),
+                        "ready": ready(x["platform"]), "actions": x.get("actions", []),
+                        "guest_job_available": guest_ready(x["platform"]),
                         "guest_job": x.get("guest_job"),
                         "diagnostic_actions": x.get("diagnostic_actions", []),
                         "diagnostic_assertions": x.get("diagnostic_assertions", {})}
@@ -398,10 +598,10 @@ def diagnostic_plan(p, request, allowed):
     if not isinstance(steps, list) or len(steps) > 12:
         raise ValueError("Native diagnostic action budget exceeded")
     platform = check["platform"]
-    approved = check["actions"] + check.get("diagnostic_actions", [])
+    approved = check.get("actions", []) + check.get("diagnostic_actions", [])
     assertions = list(check.get("diagnostic_assertions", {}).get(request["requirement_id"], []))
     if len(check["requirements"]) == 1:
-        assertions += [a for a in check["actions"] if a["operation"] == "assert"]
+        assertions += [a for a in check.get("actions", []) if a["operation"] == "assert"]
     actions = []
     explicit_assertion = False
     for index, step in enumerate(steps):

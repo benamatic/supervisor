@@ -1,0 +1,92 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import agency
+import qa_oversight
+import qa_coverage
+import routed
+import staged_candidate
+import local_observation
+
+
+class ReleaseBoundaries(unittest.TestCase):
+    def test_observation_python_flags_keep_candidate_binding(self):
+        self.assertTrue(local_observation.matches("5\r\n", {"operator": "equal", "expected": "5\n"}))
+        self.assertFalse(local_observation.matches("4\n", {"operator": "equal", "expected": "5\n"}))
+        report = "test_ok (test_limits.ClampTests.test_ok) ... ok\n\nRan 1 test in 0.001s\n\nOK"
+        request = {"argv": ["python.exe", "-m", "unittest", "-v", "test_limits.ClampTests"],
+                   "exit_code": 0, "operator": "contains", "expected": "test_ok"}
+        self.assertTrue(local_observation.measurement_matches(report, request, 0))
+        self.assertFalse(local_observation.measurement_matches(report.replace("test_limits", "other"), request, 0))
+        request = {"cwd": ".", "argv": ["python.exe", "-B", "limits.py", "6", "1", "5"]}
+        local_observation.validate_entrypoint(request, {"limits.py": "hash"})
+        with self.assertRaises(ValueError):
+            local_observation.validate_entrypoint(request, {"other.py": "hash"})
+        with self.assertRaises(ValueError):
+            local_observation.validate_entrypoint(
+                {"cwd": ".", "argv": ["python.exe", "-c", "import limits; print('ok')"]},
+                {"limits.py": "hash"})
+        local_observation.validate_entrypoint(
+            {"cwd": ".", "argv": ["python.exe", "-c", "import limits; print(limits.clamp(3, 1, 5))"]},
+            {"limits.py": "hash"})
+        local_observation.validate_entrypoint(
+            {"cwd": ".", "argv": ["python.exe", "-m", "unittest", "-v", "test_limits.ClampTests"]},
+            {"test_limits.py": "hash"})
+
+    def test_verification_index_revalidates_seal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.txt"
+            source.write_text("observed")
+            index = {"checkpoint": "candidate", "gate": "gate", "engineering_record": {"path": str(source)},
+                     "requirements": {}}
+            decision = {"cycle_id": "cycle", "validation": {"proof": "bound"}}
+            qa_coverage.indexed_readable_evidence(root, index, decision, publish=True)
+            seal = next((root / "verification-index").glob("*.json"))
+            record = json.loads(seal.read_text())
+            record["payload"]["readable_evidence"] = {}
+            seal.write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                qa_coverage.indexed_readable_evidence(root, index, decision)
+
+    def test_binding_and_conflicting_stage(self):
+        old = {"local_gate": "local", "native": None}
+        new = {"local_gate": "local", "native": {"project": "p", "checks": [],
+               "builds": {"windows": "recipe"}, "guest_acceptance": {"R": "windows"}}}
+        self.assertTrue(staged_candidate.compatible(old, new))
+        self.assertFalse(staged_candidate.compatible(new, dict(new, local_gate="changed")))
+        changed = dict(new, native=dict(new["native"], builds={"windows": "changed"}))
+        self.assertFalse(staged_candidate.compatible(new, changed))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cycle = root / "runs" / "cycle"
+            cycle.mkdir(parents=True)
+            (cycle / "staged-candidate.json").write_text(json.dumps({
+                "version": 2, "task_signature": agency.task_signature({"id": "T"}),
+                "gate": "old", "engineering_binding": old,
+                "baseline": {"files": {"x": "a"}}, "target": {"files": {"x": "b"}}}))
+            state = {"rejections": [{"task_id": "T", "cycle_id": "cycle", "classification": "staged"}]}
+            with patch.object(staged_candidate, "engineering_binding", return_value=new):
+                self.assertIsNotNone(staged_candidate.find(agency, {}, root, state,
+                                     {"files": {"x": "a"}}, {"id": "T"}, "new"))
+                self.assertIsNone(staged_candidate.find(agency, {}, root, state,
+                                  {"files": {"x": "conflict"}}, {"id": "T"}, "new"))
+
+    def test_release_baseline_requires_current_passing_floor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / "log"
+            log.write_text("failure")
+            (root / "unittest-baseline.json").write_text(json.dumps({
+                "checkpoint": "candidate", "gate": "gate", "observations": [
+                    {"log": str(log), "sha256": agency.sha_file(log), "failed": ["test"]}]}))
+            with patch.object(routed, "gate_identity", return_value="gate"):
+                ready, reason = qa_oversight.release_check(agency, {"observe_unittest_baseline": True},
+                                                           root, {"checkpoint": "candidate"})
+            self.assertFalse(ready)
+            self.assertIn("passing observation", reason)

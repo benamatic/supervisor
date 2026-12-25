@@ -39,7 +39,7 @@ def recover(a, root, state, reason):
 
 def select(state, tasks):
     """Dispatch ordinary assignments; complex repair lineage stays serial."""
-    eligible = [t for t in tasks if not t.get("verification_only") and not t.get("lineage") and not t.get("origin")
+    eligible = [t for t in tasks if not t.get("_agency_stage_only") and not t.get("verification_only") and not t.get("lineage") and not t.get("origin")
                 and not t.get("investigate") and not t.get("_agency_revalidate")
                 and sum(row["outcome"] == "failed" for row in state["attempts"].get(t["id"], [])) < 2]
     if not tasks or len(eligible) < 2 or eligible[0]["id"] != tasks[0]["id"]:
@@ -81,10 +81,9 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
     frozen_spec = inputs.get("requirements_file") or (a.sha_file(Path(cfg["requirements_file"])) if cfg.get("requirements_file") else None)
     if a.sha_file(Path(cfg["tasks_file"])) != frozen_tasks or (frozen_spec and a.sha_file(Path(cfg["requirements_file"])) != frozen_spec):
         raise a.AgencyError("Planning inputs changed before parallel assignment")
-    if cfg.get("adapter_module") == "github_issues":
-        import github_issues
-        if not all(github_issues.eligible(cfg, task["id"], state) for task in tasks):
-            return
+    import adapter
+    if not all(adapter.assignment_authorized(cfg, state, task["id"]) for task in tasks):
+        return
     frozen_gate = routed.gate_identity(cfg)
     def implement(task, claim, cycle, stage, prior):
         active = claim["active"]
@@ -213,7 +212,7 @@ def consume(a, cfg, state, root, base, task, stage, should_stop):
         if a.identity(observed) != a.identity(target) or observed["files"] != target["files"]:
             raise a.Rejected("Parallel proposal inventory changed", block=True)
         if a.identity(original) == a.identity(base):
-            if any(not a.scoped(name, task["scope"]) for name in a.changed_files(base["files"], target["files"])):
+            if any(not a.scoped(name, task["scope"]) for name in a.snapshot_changes(base, target)):
                 raise a.Rejected("Proposal stage exceeds scope", block=True)
             gov.atomic(stage.parent / "stage-transfer.json", {
                 "proposal_cycle": cycle.name, "proposal_sha256": claim["proposal_sha256"],

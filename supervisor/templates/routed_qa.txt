@@ -9,7 +9,27 @@ Do not edit or execute anything. Read the requirements_index file when provided.
 only exact absolute paths listed in citation_index and explaining the assertions
 that establish the behavior. Cite the mapped result and assertion sources for
 each applicable protected or native gate.
-For deferred checks inspect project tests and relevant source. Return blocked when evidence is missing or ambiguous. Return actionable findings
+For deferred checks inspect project tests and relevant source. A definition with
+derived_from lists original acceptance obligations providing implementation context.
+Assess the exact local engineering criterion in its text using independently
+executed local behavior checks. The original IDs have their own separate
+acceptance gates. Return blocked when evidence for the assigned criterion is
+missing or ambiguous. For every deferred local criterion without a mapped
+protected or native observation, provide one local_requests entry. Aggregate
+test summaries and passing test counts cannot establish a criterion. Use a
+pinned product executable or interpreter and the actual product entry point,
+project-relative cwd, expected exit code, expected output and rationale.
+Choose concrete inputs and outputs that distinguish the requested behavior.
+For Python use the supplied pinned_python path as argv[0].
+The observation log combines stdout and stderr. For an error case, select a
+nonempty diagnostic substring and the expected exit code. Equality trims
+surrounding whitespace. Use a direct candidate CLI invocation for argument
+errors and assert its diagnostic substring and exit code.
+A request may accompany a blocked or pass assessment. The coordinator measures
+it before acceptance. When required_local_observations is present, supply an
+entry for every listed ID and retain the full criterion assessment.
+Return empty local_requests only when all criteria have mapped protected or
+native observations, or when reviewing a diagnostic failure. Return actionable findings
 with reproduction evidence and proposed scope for demonstrated defects. For a
 candidate or canonical finding, cite exact absolute paths from citation_index
 that demonstrate the failure, and distinguish the candidate from the baseline.

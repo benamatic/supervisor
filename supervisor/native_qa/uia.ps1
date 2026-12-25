@@ -35,8 +35,21 @@ if ($matches.Count -ne 1) { throw 'Selector must identify exactly one element' }
 $element = $matches[0]
 switch ($action.operation) {
     'click' {
-        $pattern = $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-        $pattern.Invoke()
+        # Invoke can block on providers that synchronously dispatch to the UI.
+        # Deliver a real click to the uniquely identified interactive control.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SupervisorMouse {
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+}
+'@
+        $element.SetFocus()
+        $point = $element.GetClickablePoint()
+        if (![SupervisorMouse]::SetCursorPos([int]$point.X, [int]$point.Y)) { throw 'Cannot position cursor' }
+        [SupervisorMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+        [SupervisorMouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     }
     'type' {
         $pattern = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)

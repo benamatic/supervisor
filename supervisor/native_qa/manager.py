@@ -11,6 +11,7 @@ from .locking import try_lock
 
 from . import contracts as c
 from . import guest_jobs
+from . import capacity
 
 
 class Manager:
@@ -163,10 +164,13 @@ class Manager:
                     "SELECT count(*), coalesce(sum(memory),0) FROM leases WHERE state != 'closed'").fetchone()
                 if count >= self.max_active or memory + memory_mb > self.max_memory_mb:
                     raise ValueError("Native QA resource budget exhausted")
+                expires = time.time() + ttl
+                capacity.reserve(lease_id, self.root, memory_mb, expires)
                 db.execute("INSERT INTO leases VALUES (?,?,?,?,?,'creating',?,?,0)",
                            (lease_id, project, platform, json.dumps(config, sort_keys=True),
-                            json.dumps(candidate, sort_keys=True), memory_mb, time.time() + ttl))
+                            json.dumps(candidate, sort_keys=True), memory_mb, expires))
         except BaseException:
+            capacity.release(lease_id, self.root)
             self.unlock(lease_id)
             raise
         started = time.monotonic()
@@ -206,6 +210,29 @@ class Manager:
         self.lease(lease_id)
         with self.db() as db:
             db.execute("UPDATE leases SET cancelled=1 WHERE id=?", (lease_id,))
+
+    def renew(self, lease_id, seconds):
+        """Extend an active lease only after the provider acknowledges its deadline."""
+        lease = self.lease(lease_id)
+        if (type(seconds) is not int or not 1 <= seconds <= 3600 or lease["cancelled"]
+                or lease["state"] not in ("ready", "running") or lease["expires"] <= time.time()):
+            raise ValueError("Native lease cannot be renewed")
+        expires = time.time() + seconds
+        if expires <= lease["expires"]:
+            return lease
+        provider = self.providers[lease["platform"]]
+        if not hasattr(provider, "renew"):
+            raise ValueError("Native provider does not support renewal")
+        receipt = provider.renew(lease, expires)
+        if receipt.get("expires") != expires:
+            raise ValueError("Native renewal receipt differs")
+        with self.db() as db:
+            changed = db.execute("UPDATE leases SET expires=? WHERE id=? AND expires=? AND cancelled=0",
+                                 (expires, lease_id, lease["expires"])).rowcount
+            if changed != 1:
+                raise ValueError("Native lease changed during renewal")
+        capacity.renew(lease_id, self.root, expires)
+        return self.lease(lease_id)
 
     def timing(self, lease_id, **values):
         with self.db() as db:
@@ -254,6 +281,13 @@ class Manager:
         lease = self.lease(lease_id)
         actions = guest_jobs.plan(lease["platform"], actions)
         provider = self.providers[lease["platform"]]
+        budget = (actions["timeout"] * (2 if actions.get("probe") else 1) + 120
+                  if isinstance(actions, dict) else 0)
+        if budget and lease["expires"] - time.time() < budget:
+            if hasattr(provider, "renew"):
+                lease = self.renew(lease_id, min(3600, budget + 30))
+            else:
+                raise ValueError("Native lease cannot cover the guest operation")
         with self.db() as db:
             purpose_row = db.execute("SELECT purpose FROM attempt_purposes WHERE attempt=?",
                                      (attempt[0],)).fetchone()
@@ -267,11 +301,17 @@ class Manager:
                 if stop() or self.lease(lease_id)["cancelled"] or time.time() >= lease["expires"]:
                     status = "cancelled"
                 else:
-                    bundle = guest_jobs.source_bundle(source, files)
-                    receipt = provider.execute_job(self.lease(lease_id), actions, bundle=bundle)
+                    import tempfile
+                    from pathlib import Path
+                    with tempfile.TemporaryDirectory() as temp:
+                        bundle = guest_jobs.source_bundle(source, files, Path(temp) / "source.zip")
+                        receipt = provider.execute_job(self.lease(lease_id), actions, bundle=bundle, purpose=purpose)
                     if receipt.get("files_sha256") != (c.digest(files) if bundle else None):
                         raise ValueError("Guest source receipt differs")
-                    verdict = guest_jobs.measured(actions, receipt)
+                    live = self.lease(lease_id)
+                    if stop() or live["cancelled"] or time.time() >= live["expires"]:
+                        raise ValueError("Guest operation cancelled or expired")
+                    verdict = guest_jobs.measured(actions, receipt, purpose)
                     if receipt.get("candidate") != json.loads(lease["candidate"]) or receipt.get("lease") != lease_id:
                         raise ValueError("Guest receipt binding differs")
                     results.append({"operation": "guest_test", "receipt": receipt})
@@ -544,6 +584,7 @@ class Manager:
             self.unlock(lease_id)
             raise
         self.transition(lease_id, "destroying", "closed")
+        capacity.release(lease_id, self.root)
         self.timing(lease_id, cleanup_seconds=round(time.monotonic() - started, 3))
         self.unlock(lease_id)
 
@@ -560,6 +601,22 @@ class Manager:
                    (time.time(), owner))
 
     def recover(self, preserve=()):
+        if not self.readonly:
+            # A crash after closing a lease can leave its host reservation.
+            with self.db() as db:
+                closed = db.execute("SELECT id FROM leases WHERE state='closed'").fetchall()
+            for row in closed:
+                capacity.release(row["id"], self.root)
+            for identity in capacity.owned(self.root):
+                if not self.lock(identity):
+                    continue
+                try:
+                    with self.db() as db:
+                        exists = db.execute("SELECT 1 FROM leases WHERE id=?", (identity,)).fetchone()
+                    if not exists:
+                        capacity.release(identity, self.root)
+                finally:
+                    self.unlock(identity)
         with self.db() as db:
             pending = db.execute("SELECT DISTINCT lease FROM attempts WHERE finished IS NULL").fetchall()
             rows = db.execute("SELECT id,state FROM leases WHERE state != 'closed'").fetchall()

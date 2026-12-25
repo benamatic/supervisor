@@ -18,30 +18,79 @@
   "android": {
     "command_line_revision": "19.0",
     "archives": {
-      "linux": {"file": "commandlinetools-linux-13114758_latest.zip", "sha1": "5fdcc763663eefb86a5b8879697aa6088b041e70"},
-      "windows": {"file": "commandlinetools-win-13114758_latest.zip", "sha1": "54a582f3bf73e04253602f2d1c80bd5868aac115"},
-      "macos": {"file": "commandlinetools-mac-13114758_latest.zip", "sha1": "c3e06a1959762e89167d1cbaa988605f6f7c1d24"}
+      "linux": {
+        "file": "commandlinetools-linux-13114758_latest.zip",
+        "sha1": "5fdcc763663eefb86a5b8879697aa6088b041e70"
+      },
+      "windows": {
+        "file": "commandlinetools-win-13114758_latest.zip",
+        "sha1": "54a582f3bf73e04253602f2d1c80bd5868aac115"
+      },
+      "macos": {
+        "file": "commandlinetools-mac-13114758_latest.zip",
+        "sha1": "c3e06a1959762e89167d1cbaa988605f6f7c1d24"
+      }
     },
-    "packages": ["platform-tools", "emulator", "platforms;android-35", "build-tools;35.0.0", "system-images;android-35;google_apis;x86_64"],
+    "packages": [
+      "platform-tools",
+      "emulator",
+      "platforms;android-35",
+      "build-tools;35.0.0",
+      "system-images;android-35;google_apis;x86_64"
+    ],
     "appium": "4.1.0",
     "uiautomator2": "10.8.8",
     "xcuitest": "13.11.2",
     "node": "24.15.0",
     "node_archives": {
-      "linux": {"file": "node-v24.15.0-linux-x64.tar.xz", "sha256": "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6"},
-      "windows": {"file": "node-v24.15.0-win-x64.zip", "sha256": "cc5149eabd53779ce1e7bdc5401643622d0c7e6800ade18928a767e940bb0e62"},
-      "macos": {"file": "node-v24.15.0-darwin-arm64.tar.xz", "sha256": "af5cfaeafe603aaf7599f287fd9d100bb41f16794f49788fa59dd3f25546930f"}
+      "linux": {
+        "file": "node-v24.15.0-linux-x64.tar.xz",
+        "sha256": "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6"
+      },
+      "windows": {
+        "file": "node-v24.15.0-win-x64.zip",
+        "sha256": "cc5149eabd53779ce1e7bdc5401643622d0c7e6800ade18928a767e940bb0e62"
+      },
+      "macos": {
+        "file": "node-v24.15.0-darwin-arm64.tar.xz",
+        "sha256": "af5cfaeafe603aaf7599f287fd9d100bb41f16794f49788fa59dd3f25546930f"
+      }
     },
     "java_release": "jdk-17.0.21.1+2",
     "java_archives": {
-      "linux": {"file": "OpenJDK17U-jre_x64_linux_hotspot_17.0.21.1_2.tar.gz", "sha256": "5a092a0bc21de4c3d855480edd7945be9cfe157b38cdb84dac280511893bb009"},
-      "windows": {"file": "OpenJDK17U-jre_x64_windows_hotspot_17.0.21.1_2.zip", "sha256": "739d8f2fd286dc2736d55cc8c9260980baefd275ad48cda242335bb0f08e0795"}
+      "linux": {
+        "file": "OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz",
+        "sha256": "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4"
+      },
+      "windows": {
+        "file": "OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip",
+        "sha256": "eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87"
+      }
     }
   },
   "desktop": {
     "ubuntu_release": "24.04",
-    "linux_packages": ["qemu-system-x86", "qemu-utils"],
+    "linux_packages": [
+      "qemu-system-x86",
+      "qemu-utils"
+    ],
     "windows": "Hyper-V generation 2, licensed VHDX, internal switch",
     "linux": "QEMU/KVM, qcow2, user networking with restricted forwarding"
+  },
+  "windows_image": {
+    "packer": "1.13.1",
+    "packer_windows_amd64_sha256": "9b0d732a89ea6aa50ac8df7342c11cec0e9535083db7f238cba086570a6be124",
+    "qemu_plugin": "1.1.8",
+    "virtio_url": "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.271-1/virtio-win-0.1.271.iso",
+    "virtio_sha256": "bbe6166ad86a490caefad438fef8aa494926cb0a1b37fa1212925cfd81656429",
+    "guest_agent_sha256": "22230284dda8ba4c96a834fe1087228a1db5d0b86247a9d7fcb164d279634817",
+    "python_url": "https://www.python.org/ftp/python/3.13.5/python-3.13.5-embed-amd64.zip",
+    "python_sha256": "7d2650fd9d1b9d002d4a315d5f354247fd6a44f30517c7ef577b08f57a0fb6d9",
+    "qemu_plugin_windows_amd64_sha256": "6a0614e391afba872c3cb728a66b49d7dae8f2c86ff3ff1ef02423cb6bd20f2f",
+    "python_exe_sha256": "5341746f92483a93e44c313de830f2fba2956f0759094404a16b2fed06c9a2ed"
+  },
+  "windows_csharp": {
+    "compiler": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe",
+    "file_version": "4.8.9232.0"
   }
 }

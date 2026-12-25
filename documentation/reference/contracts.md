@@ -22,7 +22,7 @@
 | `approved_plan` | Plan `path`, `sha256`, `compiled` directory and optional delegated approval binding. Verified against actual compiled bytes. |
 | `workflow` | Project mode requires `routed`. Legacy fixture execution can use the legacy path. |
 | `max_concurrent_engineers` | 1 or 2, default 1. Promotion remains serial. |
-| `max_packet_bytes` | Bounds model packet size, default 16000. |
+| `max_packet_bytes` | Bounds inline model packet size, default 16000. Oversized approved assignments retain the complete bound packet in a read-only cycle evidence file and pass its path and SHA-256 to the model. |
 | `phase_timeout_seconds`, `check_timeout_seconds` | Execution time limits used for role and command phases. |
 | `sprint_target_seconds` | Target used in sprint metrics. |
 | `disposable_stage_retention` | Null or a nonnegative retention count. Evidence is retained separately. |
@@ -41,7 +41,7 @@ Do not place secrets in profiles or task text. Paths and manifests can reveal pr
 
 [The example plan](../../examples/onboarding/plan.json) shows `brief`, `design`, `roadmap`, `requirements`, `tasks` and `checks`. Requirements have stable `id`, `text` and `version`. Tasks contain `id`, `summary`, relative `scope`, `evidence`, `criteria`, `requirement_ids`, `queue`, `priority` and `dependencies`. Criteria must exactly match referenced requirement text in order. Queues are `integration` and `break-fix`. Dependencies must resolve without cycles.
 
-Each check is keyed by requirement ID. A protected Python check names `test` as `ClassName::test_method` and supplies `python` source in the restricted assertion grammar. Import `unittest` and `supervisor_blackbox.check`, call `check` with literal argv and assert the returned `exit_code` or `output` against a literal. The trusted host evaluates assertions while candidate commands run isolated. See `protected_assertions.parse` for accepted syntax. A check can instead declare a `native` ID or a `blocked` prerequisite. For earlier plans a blocked requirement needs a matching task prerequisite. In version 3 adoption plans it records an acceptance prerequisite independently of engineering.
+Each check is keyed by requirement ID. A protected Python check names `test` as `ClassName::test_method` and supplies `python` source in the restricted assertion grammar. Import `unittest` and `supervisor_blackbox.check`, call `check` with literal argv and assert the returned `exit_code` or `output` against a literal. The trusted host evaluates assertions while candidate commands run isolated. See `protected_assertions.parse` for accepted syntax. A check can instead declare a `native` ID or a `blocked` prerequisite. For earlier plans a blocked requirement needs a matching task prerequisite. In version 3 adoption plans it records an acceptance prerequisite independently of engineering. A derived engineering definition includes `derived_from`, the original acceptance IDs, and an independently testable local criterion. Compilation requires the original verification-only assignments and preserves their gates.
 
 Optional `verification` metadata has version 1, `fidelity`, `purpose`, `assertion`, `fixture`, `dependencies` and `testability`. Protected fidelities are static, component, simulation and integration with purpose `routine`. Native fidelities are user, platform and device with purpose `affected` or `acceptance`.
 
@@ -66,7 +66,7 @@ Delegated adoption preserves every supplied acceptance ID and records evidence p
 | `max_findings` | 8 | Finding limit |
 | `max_open_repairs` | 4 | Open repair limit |
 
-`change_qa.mode` defaults to full. Targeted mode accepts `requirements` keyed by ID with relative `paths`, `depends_on`, `complete` and optional `invariant`. Complete is an operator assertion that the boundary is closed. An optional `dependency_manifest` has `path` and `sha256` and supplies additional requirements. `max_probes` defaults to 2 and accepts 0–5. `probe_commands` maps IDs to reviewed commands with requirement ID and assertion. Unknown inputs widen verification. See [execution and evidence](execution.md).
+`change_qa.mode` defaults to full. Targeted mode accepts `requirements` keyed by ID with relative `paths`, `depends_on`, `complete` and optional `invariant`. Complete is an operator assertion that the boundary is closed. An optional `dependency_manifest` has `path` and `sha256` and supplies additional requirements. `max_probes` defaults to 2 and accepts 0–5. `probe_commands` maps IDs to reviewed commands with requirement ID and assertion. Unknown inputs widen verification. See the retained change-aware design.
 
 ## Additional operator contracts
 
@@ -87,3 +87,63 @@ The [state schema](../../supervisor/schemas/state.schema.json) describes checkpo
 ## Role result schemas
 
 Files under [schemas](../../supervisor/schemas/) define structured model responses. Their fields are listed in the [schema field reference](schema-fields.md). The coordinator validates responses and checks identities and scope before acting. These model schemas do not grant execution authority.
+
+### Windows build and deployment binding
+
+A desktop recipe may declare `guest_build` with a pinned toolchain command,
+version, build command and output. The deployment and build VM must match the
+verified registration. Candidate, recipe and artifact identities remain bound
+to build and independent QA receipts. Infrastructure reuse does not approve
+candidate behavior or release.
+
+Project profiles may bind `command_working_directories` alongside the command
+groups and additional pinned `execution_worker.toolchains` with manifests.
+The worker resolves each command from those read-only roots and runs it in
+the declared candidate-relative working directory. The approved edit scope
+uses canonical relative paths, directory prefixes ending in `/`, or `.` for
+the authorized product root. Version 3 plans retain explicit acceptance
+prerequisite kinds and platform obligations.
+# Python dependency preparation
+
+An operator-owned commands file may contain `python_dependencies` with `lock`
+and `sha256` for a requirements file containing exact versions and SHA256 hashes.
+Supply `wheelhouse` for offline installation, or explicitly set `allow_network`
+to `true` to authorize downloads. Paths resolve relative to the commands file.
+The pinned runtime must include pip. Preparation installs only hashed binary wheels
+without dependency resolution into a new profile directory. Include transitive
+dependencies in the lock. The resulting inventory is pinned and exposed to project
+checks as a read-only Python import root. The supplied runtime remains unchanged.
+
+## Operator-bound task prerequisites
+
+A project profile may provide `task_prerequisites` keyed by task ID. Each value is a list of bindings with `id`, `kind` (engineering, resource or acceptance), `identity` and `receipt`. The receipt is an operator-owned JSON file outside the source tree. It must contain the same ID, kind and identity and a `state` of `ready`. Receipt updates wake an idle coordinator. Changing bindings changes the gate identity. A ready prerequisite permits the assigned work and does not replace independent acceptance or revise approved requirements.
+
+The local entry point `python tools/supervisor.py` dispatches `onboard`, `prepare` and `agency` to the existing commands. Existing command paths remain supported. A Python dependency overlay requires an explicitly authorized hash-locked wheel specification; see the preparation contract above.
+
+Install or update a local copy with `python tools/supervisor.py install --prefix PATH`. Run `python PATH/supervisor.py onboard --help` to inspect the installed entry point. Updates verify content-addressed releases and retain earlier versions. Choose a prefix outside the checkout and product source.
+
+## Reference paths
+
+Reference roots and revision keys resolve relative to the profile that declares
+them. The shared resolver rejects links and reparse points. Absolute legacy
+references remain supported. A pinned revision must identify a listed root.
+
+## Managed runtime and locked dependencies
+
+`tools/provision_runtime.py --installer FILE --sha256 DIGEST --prefix NEW`
+provisions an operator-approved full Windows Python installer into a new owned
+prefix. The digest must be supplied from an approved source. Existing compatible
+runtimes remain supported. Provisioning does not authorize an installer based
+on project content.
+
+An operator commands file can bind `npm_dependencies` with `directory`,
+`package.json_sha256`, `package-lock.json_sha256`, `cache`, `cache_manifest`,
+`cache_sha256`, `node` and `npm_cli`. The separate `locked_dependencies`
+array supports `kind` values cargo, dotnet and gradle. Each entry has a
+candidate-relative `directory`, an `inputs` map of relative paths to SHA-256,
+and the pinned `cache`, `cache_manifest` and `cache_sha256`. Supply an
+authorized Cargo home, NuGet package feed, or Gradle user home with its required
+wrapper distribution and dependency verification inputs. The worker uses
+offline or locked restore and a private cache copy. Missing inputs require
+operator preparation. Live .NET, Cargo and Gradle execution remains dependent
+on the corresponding pinned toolchains and verified caches.

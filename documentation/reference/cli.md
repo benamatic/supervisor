@@ -209,3 +209,22 @@ The following entries are extracted from argument declarations. Source links sho
 | [`--stem`](../../supervisor/project_runner.py#L471) | `argparse default` |  |
 | [`--stems`](../../supervisor/project_runner.py#L472) | `argparse default` | Comma-separated bounded protected check names |
 | [`--timeout`](../../supervisor/project_runner.py#L473) | `required=True, type=float` |  |
+
+### Windows native setup
+
+`tools/native_setup.py repair --components windows --root INSTALL_ROOT --authorize --accept-licenses`
+uses the persisted verified request. Supply `--windows-install-iso`,
+`--windows-install-sha256` and `--windows-image-index` for a cold build.
+`--windows-virtio-iso` and `--packer-cache` select local resources.
+Use `--vm-disk` with `--vm-sha256` for a supplied base, or
+`--managed-image EXPORT_ROOT` for a managed export with matching enrollment.
+`--refresh-managed-role` prepares a role on the imported base.
+Use `--retry-failed` for an unchanged failed request after correcting a
+transient prerequisite. See [native QA](../native-qa.md).
+
+During adoption, `--editable-path RELATIVE_PATH` may be repeated to restrict
+the reviewed edit scope. Directory paths end in `/`. The default is the
+authorized product root. `--commands-file` remains available for explicit
+command selection; ordinary supported projects may use discovered commands.
+`SUPERVISOR_TOOLCHAIN_ROOTS` supplies a path-separated list of authorized local
+toolchain installations for discovery and manifest pinning.

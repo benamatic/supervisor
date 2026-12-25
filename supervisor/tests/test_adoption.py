@@ -68,6 +68,40 @@ def structured_fixture(prompt, context, schema=None):
 
 
 class AdoptionTest(unittest.TestCase):
+    def test_discovered_commands_prepare_without_manual_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "product"
+            (source / "test").mkdir(parents=True)
+            (source / "pyproject.toml").write_text('[project]\nname="sample"\n')
+            (source / "test/test_app.py").write_text("import unittest\n")
+            runtime = root / "runtime"
+            runtime.mkdir()
+            (runtime / "python.exe").write_bytes(b"pinned test runtime")
+            work = root / "control"
+            args = SimpleNamespace(mode="adopt", source=source, objective="Complete sample",
+                delegate=True, continue_onboarding=False, runtime=runtime, commands_file=None,
+                clarification=None, cycles=None, prepare_only=True, plan_only=False)
+            response = {"requirements": [{"id": "R", "text": "Observable behavior", "refs": ["client-request"]}],
+                "sprints": [{"id": "S", "summary": "Implement", "scope": ["."], "dependencies": [],
+                             "requirement_ids": ["R"], "engineering_criterion": ""}],
+                "questions": [], "assumptions": [], "engineering_blockers": [], "acceptance_blockers": [],
+                "live_acceptance": [], "project_commands": {"test_commands": [], "validation_commands": []}}
+            real_prepare = onboard.prepare
+            with patch.object(onboard, "native_root", return_value=None), \
+                    patch.object(adoption, "codex_request", return_value=response) as model, \
+                    patch.object(onboard, "prepare", side_effect=lambda *a, **kw: real_prepare(*a, codex=sys.executable, **kw)):
+                adoption.run(onboard, work, args)
+            profile = work / "agency/profile/project.json"
+            config = adoption.load(profile)
+            self.assertEqual(config["test_commands"], [["python.exe", "-B", "-m", "unittest", "discover", "-s", "test"]])
+            self.assertEqual(adoption.load(work / "agency/onboarding.json")["stage"], "prepared")
+            self.assertEqual(model.call_count, 1)
+            inspected = subprocess.run([sys.executable, "-B", str(ROOT / "supervisor/agency.py"),
+                                        "--config", str(profile), "inspect"], capture_output=True, text=True)
+            self.assertEqual(inspected.returncode, 0, inspected.stderr)
+            self.assertEqual(json.loads(inspected.stdout)["ready_count"], 1)
+
     def test_adopt_current_project_with_nested_supervisor_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -115,7 +149,7 @@ class AdoptionTest(unittest.TestCase):
             work = root / "control"
             args = SimpleNamespace(mode="adopt", source=source, objective="Finish this reading list",
                 delegate=True, continue_onboarding=False, runtime=None, commands_file=None,
-                clarification=None, cycles=None)
+                clarification=None, cycles=None, plan_only=True)
             def model(prompt, context, schema=None):
                 if "Independently review" in prompt:
                     return {"accepted": True, "scope_ok": True, "assertions_ok": True,

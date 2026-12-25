@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "supervisor")]
@@ -15,6 +16,63 @@ import qa_coverage
 
 
 class PlannerTest(unittest.TestCase):
+    def test_incremental_intake_rechecks_full_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "app.py").write_text("value = 1", encoding="utf-8")
+            cache = root / "cache.json"
+            first = adoption.inventory(source, include_excerpts=False, hash_cache=cache)
+            second = adoption.inventory(source, include_excerpts=False, hash_cache=cache)
+            self.assertEqual(first, second)
+            (source / "app.py").write_text("value = 2", encoding="utf-8")
+            changed = adoption.inventory(source, include_excerpts=False, hash_cache=cache)
+            verified = adoption.inventory(source, include_excerpts=False)
+            self.assertEqual(changed, verified)
+            self.assertNotEqual(first, verified)
+
+    def test_python_overlay_requires_authorized_locked_wheels(self):
+        import prepare
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "runtime"
+            runtime.mkdir()
+            (runtime / "python.exe").write_bytes(b"runtime")
+            lock = root / "requirements.txt"
+            lock.write_text("example==1.0 --hash=sha256:" + "a" * 64, encoding="utf-8")
+            workspace = root / "workspace"
+            workspace.mkdir()
+            spec = {"lock": str(lock), "sha256": prepare.sha(lock)}
+            with self.assertRaisesRegex(ValueError, "authorized wheelhouse"):
+                prepare.python_overlay(spec, workspace, runtime)
+            spec["wheelhouse"] = str(root)
+            def install(argv, **kwargs):
+                self.assertIn("--no-index", argv)
+                self.assertIn("--require-hashes", argv)
+                (workspace / "python-dependencies" / "example.py").write_text("value = 1", encoding="utf-8")
+            with patch.object(prepare.subprocess, "run", side_effect=install):
+                receipt = prepare.python_overlay(spec, workspace, runtime)
+            self.assertEqual((runtime / "python.exe").read_bytes(), b"runtime")
+            self.assertEqual(receipt["sha256"], prepare.sha(Path(receipt["manifest"])))
+
+    def test_multi_platform_matrix_retains_each_gate(self):
+        evidence = {"source_id": "fixture", "required_ids": ["A"], "files": [], "excerpts": {
+            "client-acceptance-matrix": json.dumps([{"id": "A", "native_platforms": ["windows", "linux", "ios"]}])}}
+        response = {"requirements": [], "sprints": [{"id": "S", "summary": "Implement behavior",
+                    "requirement_ids": ["A"], "dependencies": [], "scope": ["."],
+                    "engineering_criterion": "Local behavior returns the expected value."}],
+                    "engineering_blockers": [], "acceptance_blockers": [], "live_acceptance": [],
+                    "assumptions": [], "questions": []}
+        with tempfile.TemporaryDirectory() as directory:
+            plan = planning.propose({"objective": "Complete behavior"}, evidence, None,
+                lambda *args: response, Path(directory) / "progress.json", adoption.save, adoption.load)
+        adoption.validate_provenance(plan, evidence)
+        self.assertEqual(plan["live_requirements"]["A"], ["linux"])
+        self.assertEqual(plan["live_requirements"]["A:platform:windows"], ["windows"])
+        self.assertIn("blocked", plan["checks"]["A:platform:ios"])
+        approved_plan.render(plan, "review")
+
     def test_blocked_acceptance_cannot_be_promoted(self):
         plan = {"adoption": {"version": 3},
                 "checks": {"A": {"deferred": True}, "B": {"blocked": "Guest unavailable"}}}
@@ -31,13 +89,25 @@ class PlannerTest(unittest.TestCase):
                     "questions": [], "assumptions": [],
                     "engineering_blockers": [], "acceptance_blockers": [{"id": "B", "reason": "Device unavailable"}],
                     "sprints": [
-                        {"id": "S1", "summary": "Implement local behavior", "requirement_ids": ["A", "B"],
-                         "dependencies": [], "scope": ["."]},
+                        {"id": "S1", "summary": "Implement local behavior", "requirement_ids": ["A"],
+                         "dependencies": [], "scope": ["."], "engineering_criterion": "Local output is tested without a device."},
                         {"id": "S2", "summary": "Integrate behavior", "requirement_ids": ["A"],
                          "dependencies": ["S1"], "scope": ["."]}]}
+        calls = []
+        def request(prompt, context, schema):
+            calls.append(context)
+            if "missing" in context:
+                self.assertEqual([row["id"] for row in context["missing"]], ["B"])
+                return {"assignments": [{"id": "B", "sprint": "S1", "summary": "Reconcile the device behavior."}]}
+            return response
         with tempfile.TemporaryDirectory() as directory:
             plan = planning.propose({"objective": "Complete both outcomes"}, evidence, None,
-                lambda *args: response, Path(directory) / "progress.json", adoption.save, adoption.load)
+                request, Path(directory) / "progress.json", adoption.save, adoption.load)
+        self.assertEqual(len(calls), 2)
+        derived = next(r for r in plan["requirements"] if r["id"] == "S1:engineering")
+        self.assertEqual(derived["derived_from"], ["B"])
+        self.assertEqual(derived["text"], "Local output is tested without a device.")
+        self.assertEqual(next(t for t in plan["tasks"] if t.get("verification_only"))["requirement_ids"], ["B"])
         self.assertEqual(plan["checks"]["A"], {"deferred": True})
         self.assertIn("Local behavior", plan["requirements"][0]["text"])
         self.assertEqual(plan["checks"]["B"], {"blocked": "Device unavailable"})

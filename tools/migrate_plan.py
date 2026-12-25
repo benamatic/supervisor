@@ -34,6 +34,14 @@ def migrate(profile, workspace, fingerprint, allow_assertion_revision=False):
             approved_plan.verify(previous_binding["path"], previous_binding["sha256"], previous_binding["compiled"])
             previous_plan = agency.load_json(Path(previous_binding["path"]))
         incoming_plan = agency.load_json(plan)
+        if previous_plan:
+            originals = {rid for rid, item in previous_plan.get("adoption", {}).get("requirements", {}).items()
+                         if item.get("kind") == "confirmed" and "client-acceptance-matrix" in item.get("refs", [])}
+            definitions = {r["id"]: r for r in previous_plan["requirements"]}
+            for rid in originals:
+                if (rid not in incoming or incoming[rid]["text"] != definitions[rid]["text"]
+                        or incoming_plan.get("guest_acceptance", {}).get(rid) != previous_plan.get("guest_acceptance", {}).get(rid)):
+                    raise ValueError("Preserve authoritative acceptance definition and platform: " + rid)
         assertion_revision = bool(allow_assertion_revision and previous_plan
             and {k: v for k, v in previous_plan.items() if k != "checks"}
                 == {k: v for k, v in incoming_plan.items() if k != "checks"}
@@ -69,10 +77,22 @@ def migrate(profile, workspace, fingerprint, allow_assertion_revision=False):
                    "protected_suite": {"root": str(suite), "manifest": str(manifest),
                        "sha256": agency.sha_file(manifest), "checks": agency.load_json(compiled / "checks.json")},
                    "objective": json.loads(plan.read_text(encoding="utf-8-sig"))["brief"]}
-        updated = dict(cfg, **changes)
-        project_runner.validate(updated)
         original = agency.load_json(profile)
         revision = root / "plan-migrations" / uuid.uuid4().hex
+        if previous_binding and previous_binding.get("delegation"):
+            prior = agency.load_json(Path(previous_binding["delegation"]["path"]))
+            if previous_plan.get("adoption", {}).get("version") == 3 and incoming_plan["brief"] != prior["authority"]:
+                raise ValueError("Delegated objective changed; obtain new explicit milestone authority")
+            current = agency.identity(agency.snapshot(cfg))
+            if state.get("checkpoint") and current != state["checkpoint"]:
+                raise ValueError("Source changed since the accepted checkpoint; reconcile before migration")
+            delegation = revision / "delegation-approval.json"
+            agency.write_json(delegation, dict(prior, plan_sha256=fingerprint,
+                source_id=current["source_id"], review={"accepted": True, "method": "reviewed migration",
+                            "previous_plan_sha256": previous_binding["sha256"]}))
+            changes["approved_plan"]["delegation"] = {"path": str(delegation), "sha256": agency.sha_file(delegation)}
+        updated = dict(cfg, **changes)
+        project_runner.validate(updated)
         agency.write_json(revision / "before.json", original)
         agency.write_json(revision / "after.json", dict(original, **changes))
         agency.write_json(profile, dict(original, **changes))

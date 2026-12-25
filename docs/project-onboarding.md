@@ -6,6 +6,11 @@ the orchestration system. The onboarding plan defines what it will deliver.
 Supervisor can only schedule requirements and tasks represented in its actual
 approved project profile.
 
+For a verified profile without dispatch, use `--delegate --prepare-only` with
+the normal adoption arguments and pinned runtime. This performs delegated review,
+compilation and profile verification. Inspect the result with the agency
+`inspect` command. `--plan-only` stops earlier and does not prepare a profile.
+
 ## Start with a conversation
 
 If you are already in a project's root directory, clone Supervisor there and tell
@@ -58,8 +63,11 @@ For example, the source is `C:/Projects/tally` at commit `abc123`. Complete
 Supply the handoff with `--handoff`.
 Resolve ordinary technical questions from the session and source first.
 
-The planner retains supplied IDs and the full specification, groups related work
-into sprints and records genuine dependencies. Engineering chooses files and
+The planner retains supplied IDs, exact structured definitions and the full
+specification, groups related work into sprints and records genuine dependencies.
+An omitted assignment is corrected in the saved draft before approval. For
+unavailable live acceptance, a locally testable engineering criterion links to
+the original IDs and a separate verification assignment retains their gates. Engineering chooses files and
 tests during execution. QA reviews candidate-bound evidence. Missing acceptance
 providers remain visible while unrelated eligible engineering proceeds.
 Delegated approval binds the compiled plan to the source and authority.
@@ -97,7 +105,7 @@ isolated working copy is requested.
 
 If a compatible profile already exists, use `status` and `inspect` with that
 profile. Verify its checkpoint and requirements against the current request.
-Resume existing work or use the [reviewed plan migration workflow](../documentation/operations.md#plan-revision)
+Resume existing work or use the reviewed plan migration workflow
 for an intentional roadmap change. When switching releases, first check profile
 compatibility and supported migrations. Keep the old state available for recovery.
 For a fresh profile, use the full adoption flow below. Reusing a benchmark's
@@ -146,7 +154,8 @@ python -B $Onboard --workspace $Control --mode adopt `
 ```
 
 Replace the example paths and objective with the actual project evidence. Explicit
-intake documents are fingerprinted and supplied in full (64 KiB each). Automatic
+intake documents are fingerprinted and retained in full. Very large model views
+use fingerprinted local document and requirement references. Automatic
 source excerpts prioritize roadmap, acceptance, issue and progress documents, and
 are bounded to 1 MiB total and 64 KiB per file. Review the reported truncation and
 budget exhaustion. A prose roadmap is enough to start planning when the project
@@ -224,7 +233,7 @@ and the appropriate permissions before dispatch. Pin a Git reference with
 `codex_read_roots` as well. A reference listed in a packet is not itself a
 filesystem permission. Use `--codex-read-root` with direct preparation or edit
 the operator-owned prepared profile before launch. Check the actual accessible
-reference files and pinned command dependencies. See [architecture](../documentation/architecture.md).
+reference files and pinned command dependencies. See architecture.
 
 ## 5. Execute and monitor the full project
 
@@ -270,7 +279,10 @@ choose appropriate local checks during execution. The original live
 acceptance remains blocked until its reviewed gate is available.
 
 The delegated path reuses the recorded runtime or discovers
-`SUPERVISOR_RUNTIME` and the current Python installation. Set
+`SUPERVISOR_RUNTIME` and the current Python installation. It reports pinned
+command availability, registered and recipe-bound platforms and outstanding
+acceptance IDs. After profile preparation, `--continue-onboarding --plan-only`
+can run restricted guest role preflight without launching engineering. Set
 `SUPERVISOR_NATIVE_QA_ROOT` to a smoke-checked installation to reuse its
 registered providers. The session agent should supply a concise handoff when
 the request contains relevant context outside the repository. Clarifications can resume the same intake before approval. Approved plans require a
@@ -282,3 +294,21 @@ Requirements with protected and native checks require evidence from both.
 For desktop behaviors requiring custom interaction, QA can author and review
 a guest observer using the available guest tools. The node runs it against
 the candidate and records the observed output and attachments.
+
+## Reusing prepared infrastructure
+
+Run `tools/native_setup.py install` or `repair` for the required provider in a
+dedicated installation root. Select that verified root with
+`--native-qa-root` during onboarding. Windows image creation is a separate
+one-time Packer operation described in [native QA](../documentation/native-qa.md).
+Project onboarding binds approved build contracts to the registered template.
+A new project or lease does not rebuild the image. Keep project-specific
+toolchain commands and independent acceptance in the approved plan.
+
+For supported existing projects, delegated adoption selects discovered commands
+and their working directories automatically. Supply `--commands-file` for a
+specific operator-approved configuration. Use `--editable-path` repeatedly to
+restrict engineering to particular relative files or directories. A compatible
+approved preparation is reusable. Live desktop acceptance becomes a separate
+verification assignment after local engineering, so unavailable infrastructure
+does not block that initial local sprint.

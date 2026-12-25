@@ -1,10 +1,10 @@
 # Working with Supervisor
 
 Read the [documentation index](documentation/README.md), [product goals](documentation/product-goals.md),
-and [roadmap](documentation/roadmap.md) before changing Supervisor. Use the
-[file reference](documentation/reference/files.md) to locate the owning component.
-Update the relevant public documentation when behavior changes. Keep project-specific
-handoffs, session records, and run evidence in local workspaces outside the public repository.
+[roadmap](documentation/roadmap.md) and [implementation status](documentation/implementation-status.md)
+before changing Supervisor. Use the [file reference](documentation/reference/files.md) to locate
+the owning component and its canonical reference. Update the relevant pages and evidence
+status when behavior changes. Historical handoffs retain their original context.
 
 If the user asks you to use this repository to build, finish or adopt a product,
 follow [the project onboarding guide](docs/project-onboarding.md). Read the
@@ -65,8 +65,9 @@ supervisor state within their respective established boundaries.
 
 ## Testing preference
 
-When developing or auditing Supervisor, keep validation short and directly
-relevant to the requested outcome. Prefer one focused demonstration
+The user strongly dislikes extensive regression testing and has repeatedly asked
+to avoid it. When developing or auditing Supervisor, keep validation short and
+directly relevant to the requested outcome. Prefer one focused demonstration
 through the actual entry point and only the specific regression checks needed
 to establish correctness. Do not run full test suites, broad CI workflows, long
 benchmarks, or repeated test campaigns unless the user explicitly requests them.

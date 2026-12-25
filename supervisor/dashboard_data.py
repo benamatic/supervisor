@@ -107,6 +107,10 @@ def phase_role(phase):
 
 
 def blocker_category(record):
+    category = {"resource": "Waiting for approved resource", "operator": "Operator decision required",
+                "dependency": "Unmet dependency"}.get(obj(record).get("kind"))
+    if category:
+        return category
     reason = str(obj(record).get("reason", "")).lower()
     for words, category in (("retry budget|unsuccessful fixes|repair limit|deadline|budget exhausted", "Retry or time budget exhausted"),
                              ("dependen", "Unmet dependency"), ("issue|tracker", "Tracker unavailable or issue changed"),
@@ -117,6 +121,26 @@ def blocker_category(record):
         if re.search(words, reason):
             return category
     return "Recorded blocker" if reason else None
+
+
+def requirement_status(rid, definition, lifecycle, verification, current, gate, state,
+                       associated, blocks, active_tasks):
+    """Project the coordinator's current verification and scheduling state."""
+    status = lifecycle.get(rid, "planned")
+    verified = obj(verification.get(rid))
+    if status == "delivered":
+        if (state.get("reconciliation_required") or not current or verified.get("status") != "verified"
+                or verified.get("candidate") != current or verified.get("definition") != governance.digest(definition)
+                or (verified.get("gate_sha256") is not None and verified["gate_sha256"] != gate)):
+            status = "awaiting_verification"
+    elif status not in ("regressed", "superseded"):
+        if associated and all(tid in blocks for tid in associated):
+            status = "blocked"
+        elif any(tid in active_tasks for tid in associated):
+            status = "in_progress"
+        elif status == "open":
+            status = "awaiting_verification"
+    return status if status in REQUIREMENT_STATES else "awaiting_verification"
 
 
 def pid_alive(pid):
@@ -336,7 +360,8 @@ class SnapshotReader:
         accepted_ids = {d.get("task_id") for d in decisions}
         block_records = {tid: b for tid, b in obj(state.get("task_blocks")).items()
                          if obj(b).get("permanent") or (current.get("tree_id") and obj(b).get("tree_id") == current["tree_id"])}
-        block_records.update({b["id"]: b for b in rows(obj(state.get("last_result")).get("blockers")) + rows(config.get("blockers")) if identifier(b.get("id"))})
+        current_blockers = obj(state.get("queue")).get("blockers", obj(state.get("last_result")).get("blockers"))
+        block_records.update({b["id"]: b for b in rows(current_blockers) + rows(config.get("blockers")) if identifier(b.get("id"))})
         blocks = set(block_records)
         routed = obj(state.get("routed_tasks"))
         superseded = {tid for tid, s in obj(state.get("routed_task_status")).items() if obj(s).get("status") == "superseded"}
@@ -348,11 +373,8 @@ class SnapshotReader:
         if verification:
             try:
                 normalized = config_from(self.profile, validate=False)
-                if normalized["mode"] == "project":
-                    from project_runner import check_configuration
-                    gate = check_configuration(normalized)
-                else:
-                    gate = governance.digest({key: normalized.get(key) for key in ("validation_commands", "test_commands")})
+                from routed import gate_identity
+                gate = gate_identity(normalized)
             except (AgencyError, OSError, ValueError, TypeError, KeyError):
                 pass
         for entry in rows(spec.get("requirements")):
@@ -385,23 +407,9 @@ class SnapshotReader:
         for rid, definition in definitions.items():
             if not identifier(rid) or not isinstance(definition, dict):
                 continue
-            verified = obj(verification.get(rid))
-            status = lifecycle.get(rid, "planned")
             associated = associated_tasks[rid]
-            if status == "delivered":
-                if (state.get("reconciliation_required") or not current or verified.get("status") != "verified"
-                        or verified.get("candidate") != current or verified.get("definition") != governance.digest(definition)
-                        or (verified.get("gate_sha256") is not None and verified["gate_sha256"] != gate)):
-                    status = "awaiting_verification"
-            elif status not in ("regressed", "superseded"):
-                if associated and all(tid in blocks for tid in associated):
-                    status = "blocked"
-                elif any(tid in active_tasks for tid in associated):
-                    status = "in_progress"
-                elif status == "open":
-                    status = "awaiting_verification"
-            if status not in REQUIREMENT_STATES:
-                status = "awaiting_verification"
+            status = requirement_status(rid, definition, lifecycle, verification, current, gate, state,
+                                        associated, blocks, active_tasks)
             tests = [test for check in protected_checks if not check.get("requirement_ids") or rid in ids(check["requirement_ids"])
                      for test in ids(check.get("expected_tests"))]
             reqs[rid] = {"id": rid, "text": text(definition.get("text")), "version": identifier(definition.get("version")),

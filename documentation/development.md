@@ -24,4 +24,4 @@ These are alternatives for different changes. Many tests use fake Codex, local s
 
 ## Change discipline
 
-Read the [goals](product-goals.md) and [roadmap](roadmap.md) before implementation. Trace the relevant entry point and evidence boundary. Update canonical documentation and the file reference when behavior or file locations change. Keep live verification records and project-specific handoffs in private workspace storage.
+Read [goals](product-goals.md), [roadmap](roadmap.md) and [status](implementation-status.md) before implementation. Trace the relevant entry point and evidence boundary. Update canonical documentation, the file reference and status when behavior or demonstrated results change. Preserve the user's working tree and historical handoffs. Record live verification separately from code inspection.

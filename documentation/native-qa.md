@@ -4,6 +4,142 @@ Native checks exercise an approved application through a platform provider. Supp
 
 ## Setup
 
+### Managed installation and repair
+
+Use the existing host installer with a dedicated installation root. It prepares and
+verifies infrastructure without model calls. Project compilation and acceptance remain
+in the project workflow.
+
+```text
+python -B tools/native_setup.py install --components static_web,web --root INSTALL_ROOT --authorize --accept-licenses
+python -B tools/native_setup.py status --root INSTALL_ROOT
+python -B tools/native_setup.py repair --components static_web,web --root INSTALL_ROOT --authorize --accept-licenses
+```
+
+The installer discovers a Chromium browser or installs the Playwright-pinned
+Chromium into its managed root. Container web uses the existing pinned Docker
+browser image and Compose fixture. Docker installation requires the applicable host
+authority. A disconnected engine is started when authorized. Android setup installs
+the pinned JDK, SDK, emulator, AVD and Appium, enrolls the local node and checks
+the fixture. It requires host acceleration and sufficient disk space.
+
+For QEMU desktop preparation, the managed installation root holds a reusable
+golden image and its provider registration. Supply a licensed, shut-down,
+authorized qcow2 base, its SHA-256 and the QEMU toolchain once. Windows can
+acquire its pinned Python runtime automatically. The base and all backing files
+are read only. The installer creates its own overlay, transfers current checked-in
+setup code through QEMU Guest Agent, enrolls the companion and shuts down before
+sealing. Enrollment keys are reused across image updates. Superseded image disks
+and receipts are retained for existing leases. Disposable build and QA leases
+clone the registered template and do not have the privileged guest-agent channel.
+
+```text
+python -B tools/native_setup.py install --components windows --root INSTALL_ROOT --qemu-root QEMU_ROOT --vm-disk BASE_QCOW2 --vm-sha256 BASE_SHA256 --guest-python-zip PYTHON_ZIP --guest-python-sha256 PYTHON_SHA256 --authorize --accept-licenses
+python -B tools/native_setup.py install --components linux --root INSTALL_ROOT --qemu-root QEMU_ROOT --vm-disk BASE_QCOW2 --vm-sha256 BASE_SHA256 --guest-linux-tools TOOLS_ZIP --guest-linux-tools-sha256 TOOLS_SHA256 --authorize --accept-licenses
+```
+
+Windows requires a Python runtime ZIP with `python.exe` at its root, the standard
+library and TLS support. The authorized base needs the .NET Framework C# compiler,
+WPF and a working interactive desktop. Linux requires a graphical system with
+LightDM, Python GTK 3 and AT-SPI, systemd, nftables and QEMU Guest Agent. Its ZIP
+contains the authorized executable `appimagetool` at the archive root. Linux
+network isolation is installed as a persistent guest service. Windows uses a
+non-administrator account, protected credentials, outbound firewall rules and an
+interactive session. Use `--enable-host-features` only to authorize enabling
+WHPX on Windows. A required host restart remains an operator action.
+
+For a fresh licensed Windows image, the installer also accepts the operator's
+pinned installation ISO through `--windows-install-iso` and
+`--windows-install-sha256`. This is a separate, one-time image-building step; the
+ordinary project workflow selects the verified `--native-qa-root`. On unchanged
+resources normal deployment clones the registered golden image. The Windows
+management-channel handshake waits for the guest-side virtio frontend and accepts
+only its own synchronization token, including when the guest first emits a
+stale parse error. The QEMU Windows image permits the authenticated companion
+inbound port only from the QEMU gateway and retains the restricted runner's
+outbound block. Failed companion installation logs are kept in the protected
+preparation directory.
+
+#### Windows image lifecycle
+
+The checked-in recipe in `supervisor/native_qa/windows_image/` defines the
+Packer QEMU build. The platform manifest pins Packer, its official QEMU plugin,
+virtio media and the Windows Python runtime. The installer verifies release
+archives, installs the plugin from its pinned HashiCorp archive and runs
+`packer init`, `validate` and `build` only for a missing base. Packer creates
+the answer floppy and installs Windows. Temporary HTTPS WinRM is forwarded
+on loopback during the build. The build uses a random local Administrator
+password and a self-signed certificate. Packer accepts that certificate only
+for this isolated connection. The provisioning script checks the agent MSI
+against the manifest pin and schedules removal of temporary access followed
+by shutdown. The pinned MSI is unsigned. Unpinned bootstrap imports still
+require a trusted signature. VNC is disabled. Keep the installation root and
+build logs private.
+
+For authorized installation media, supply its independently verified SHA-256
+and the desired Windows image index. The default index is 1. Windows Server
+Desktop Experience commonly uses index 2. Check the actual media before use.
+
+```text
+python -B tools/native_setup.py install --components windows --root INSTALL_ROOT --qemu-root QEMU_ROOT --windows-install-iso WINDOWS_ISO --windows-install-sha256 SHA256 --windows-image-index INDEX --authorize --accept-licenses
+```
+
+The installer obtains pinned vendor resources when needed. Supply
+`--windows-virtio-iso` or `--packer-cache` to reuse authorized local resources.
+WHPX and the pinned portable QEMU binaries are required. The cold build needs
+Windows installation media and sufficient space for the OS, temporary files
+and role overlays. Windows licensing remains the operator's responsibility.
+
+An existing authorized qcow2 base can be supplied with `--vm-disk` and
+`--vm-sha256`. An exported managed image with matching enrollment can be
+imported with `--managed-image EXPORT_ROOT`. Add `--refresh-managed-role`
+to prepare current role code on an owned overlay using that enrollment.
+Use a dedicated installation root. The source image and enrollment remain
+unchanged. The installer verifies build and independent interactive QA before
+registration. Subsequent repair with unchanged inputs reuses the receipt.
+Role changes reuse the base. Base changes create a new base and dependent
+template. Failed attempts retain evidence and prior registration records under
+`registration-history`; repair with corrected inputs or use `--retry-failed`
+for an explicitly retried transient failure. Existing leases retain their
+original image binding.
+
+For routine repair of a verified Windows installation, use the saved inputs.
+
+```text
+python -B tools/native_setup.py repair --components windows --root INSTALL_ROOT --authorize --accept-licenses
+```
+
+To change the base, supply the new authorized ISO and checksum with the intended
+image index. To change the role, retain the base inputs and supply the reviewed
+runtime or update the role definition. A failed replacement leaves the previous
+verified registration available for its original inputs. Inspect the failure
+under `setup-evidence` and the Packer attempt's logs before retrying. The saved
+request is in the Windows registration. Keep the referenced resources available
+for a future rebuild. See [implementation status](implementation-status.md)
+for measured cold and warm timings and host limitations.
+
+The generic base requires QEMU Guest Agent on the virtio-serial channel
+`org.qemu.guest_agent.0`. The managed role is configured by
+`windows_setup.ps1` and sealed through the existing desktop preparation path.
+Disposable leases do not expose the privileged guest-agent channel. Linux
+continues to use its supplied image and existing setup script.
+
+For an authorized remote Apple Silicon Mac, supply `--components ios`,
+`--ssh-target user@host`, `--remote-root /absolute/dedicated/path`,
+`--node-host HOST`, `--node-name TLS_DNS_NAME` and `--node-bind ADDRESS`.
+SSH must already authenticate with a trusted known host, and the Mac must
+provide Python, Xcode and an installed simulator runtime. The installer
+transfers the existing protected companion bundle and invokes the Apple
+installer on that host. The listener must be reachable by the coordinator.
+
+Setup state and capabilities record verified resources and timing. Failures
+include the platform, role, operation, observed cause and evidence path under
+`setup-evidence/`. Repair waits on unchanged failures. Change the missing
+resource or use `--retry-failed` for an explicitly retried transient error.
+Existing valid receipts are checked before another boot. Keep enrollment,
+runtime and setup evidence private. An unverified restricted role prevents
+registration.
+
 Start with diagnostics from the checkout. The [working setup guide](../docs/native-qa.md) retains additional platform-specific examples.
 
 ```powershell
@@ -44,7 +180,18 @@ python -B tools/native_setup.py repair --root $NativeRoot --components android -
 
 Use `enroll` to prepare a native node bundle. Transfer the bundle securely to its authorized host, then run `tools/native_companion.py install --root NODE_ROOT --authorize --accept-licenses` there. Restrict the listener with host firewall rules. Keep coordinator CA and client keys private. Review the guest isolation and network boundary on the actual host before running candidate code.
 
-The `guest_build` recipe names a desktop platform, VM, catalog name and matching contract. The contract includes command, output, toolchain command and exact toolchain output. Guest build execution needs a separate restricted account, protected root and sentinel, Python and path settings, and a fenced network probe. The Windows account configuration also needs its password file. The node checks the isolation prerequisites before building.
+The `guest_build` recipe names a desktop platform, VM, catalog name and matching contract. The contract includes command, output, toolchain command and exact toolchain output. Guest build execution needs a separate restricted account, protected root and sentinel, Python and path settings, and a fenced network probe. The Windows account configuration also needs its password file. The node checks the isolation prerequisites before building. Configure the
+restricted execution role on the actual deployment/QA VM as well. The roles may
+share a prepared template and use separate disposable leases. For an authorized
+guest with existing restricted resources, pass a guest-local
+`--restricted-config PATH` to `tools/native_companion.py install`. Its keys
+are `build_account`, `build_sentinel`, `build_network_probe`, `build_root`,
+`build_python`, `build_path`, optionally `builds` and `test_session_env`.
+The Windows account includes its guest-local `password_file` reference and
+an interactive restricted-account session. Linux uses the supported restricted
+account and display/session configuration. Existing role configuration is
+retained during companion installation. Keep the password file and enrollment
+keys protected in the guest and coordinator respectively.
 
 Use `repair` with the same root and components after a recoverable setup failure. Installation and smoke status are recorded separately from project acceptance. Uninstall can retain external images and enrollment materials. Reconcile active leases before cleanup.
 
@@ -75,7 +222,8 @@ When a check is unavailable, inspect provider capabilities, enrollment, build re
 For a requirement needing an independently chosen desktop observer, configure
 `native_qa.guest_acceptance` in the operator command configuration. See the
 [native contracts](reference/native-contracts.md#qa-selected-acceptance) for
-the build and evidence requirements.
+the build and evidence requirements. The [live sprint report](implementation-status.md#completed-live-sprint-2026-12-23)
+records the Linux guest result and release decision.
 
 ## Desktop acceptance in simplified adoption
 
@@ -84,8 +232,17 @@ A supplied matrix can set `live_platform` to `linux` or `windows`. Planning
 also records explicitly requested desktop outcomes in `guest_acceptance`.
 The prepared profile carries these obligations into the existing native QA
 provider. Supply a smoke-checked installation and an approved desktop build
-recipe through the operator commands configuration. Missing providers remain
-acceptance prerequisites. Engineering can proceed on unrelated eligible work.
+recipe through the operator commands configuration. The installation can also
+be selected from that commands file or `SUPERVISOR_NATIVE_QA_ROOT`. A registered
+basic desktop smoke and the matching build recipe are checked separately from
+restricted-job readiness. The coordinator uses the authenticated smoke fixture
+to execute a bounded interactive restricted job on the actual selected template,
+reusing the receipt while its resource binding remains current. A missing role
+configuration leaves the original acceptance pending and other eligible work
+can proceed. For a prepared delegated profile, use
+`--continue-onboarding --plan-only` to measure configured guest readiness
+without starting engineering. To add a missing recipe, supply the reviewed
+`--commands-file` with the original project commands and native build configuration.
 
 Independent QA selects or authors a bounded guest observer during execution.
 For GUI requirements it launches the installed candidate, operates controls and
@@ -100,7 +257,9 @@ candidate in the restricted guest and probes actual inspection and input. The
 selection context contains the live report and provider notes, including the
 [Linux adapter](../supervisor/templates/linux-guest-qa.md). The report records
 the candidate, lease, observed controls and input result; it is readiness evidence,
-not product acceptance. The same lease is retained for QA's observer.
+not product acceptance. The same lease is retained for QA's observer. An inconclusive receipt can have
+an empty result array. Supervisor retains the diagnostic and evidence ID, closes
+the lease and reports the actual missing role prerequisites.
 
 On an observer miss, QA receives the error and fresh tree in a bounded follow-up
 and selects a new action against the still-running app. Supervisor retains the
@@ -109,3 +268,34 @@ a private home for the lease so accessibility sockets survive between jobs.
 A measured product mismatch follows engineering repair; an inability to measure
 remains inconclusive. The final reviewer receives direct references to verified
 records, and release-check revalidates the current candidate after review.
+
+### Restricted Windows desktop templates
+
+The interactive user must be a restricted account, and the authenticated node
+must retain its privileged service identity. Reuse the configured guest-local
+credential reference, protected sentinel, pinned Python and toolchain PATH.
+The QEMU Windows network includes an isolated TCP sink at `10.0.2.100:9444`.
+For newly provisioned compatible Windows templates, configure this endpoint as
+the restricted network probe. It has no connection to a host service or the
+internet. Both the privileged positive control and the restricted background
+and interactive negative controls must succeed. The node's own guest-local
+address is unsuitable when Windows permits local connections under the
+interactive account's firewall rule.
+
+Use a sealed, validated template and its immutable recipe for subsequent
+projects. Restricted observers should invoke pinned executables or explicit
+system executable paths within the guest. Windows PowerShell, for example, may
+be absent from the intentionally restricted build PATH. A smoke observation
+and a project-specific independent observation retain separate receipts.
+
+### Setup request and runtime readiness
+
+Setup records the selected custom probe configuration and imported-image role
+refresh flag for later repair. Provider fingerprints include the relevant probe
+definition; changes to the Windows UI Automation script affect Windows only.
+Registration selection honors pending and failed replacement requests. The
+coordinator retries transient restricted-role readiness failures when otherwise
+idle. For installed-candidate readiness, no editable source bundle is needed.
+The desktop report records available observation and input capabilities,
+including non-text interfaces, and independent QA uses the applicable measured
+behavior for each criterion.

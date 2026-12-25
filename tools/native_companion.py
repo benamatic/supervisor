@@ -57,23 +57,41 @@ def windows_fixture(root):
         compiler = str(framework) if framework.is_file() else None
     if not compiler:
         raise ValueError(".NET Framework C# compiler is required")
-    source = '''using System; using System.IO; using System.Windows.Forms;
-class Fixture {
- [STAThread] static void Main(string[] args) {
-  if (args.Length == 2 && args[0] == "--install") {
-   File.Copy(Application.ExecutablePath, Path.Combine(args[1], "fixture.exe"), true); return;
-  }
-  var form = new Form(); var status = new Label { Name="status", Text="Playing", Top=20 };
-  var button = new Button { Name="cancel", Text="Cancel", Top=50 };
-  button.Click += (s,e) => { status.Text="Cancelled"; status.AccessibleName="Cancelled"; };
-  form.Controls.Add(status); form.Controls.Add(button); Application.Run(form);
- }
+    source = '''using System;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Automation;
+class SmokeFixture {
+    [STAThread] static void Main(string[] args) {
+        if (args.Length == 2 && args[0] == "--install") {
+            File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location,
+                      Path.Combine(args[1], "fixture.exe"), true);
+            return;
+        }
+        var window = new Window { Title="Supervisor Windows smoke", Width=320, Height=180 };
+        var panel = new StackPanel();
+        var status = new TextBlock { Text="Playing" };
+        var cancel = new Button { Content="Cancel" };
+        AutomationProperties.SetAutomationId(status, "status");
+        AutomationProperties.SetAutomationId(cancel, "cancel");
+        AutomationProperties.SetName(status, "Playing");
+        cancel.Click += (s,e) => {
+            status.Text="Cancelled";
+            AutomationProperties.SetName(status, "Cancelled");
+        };
+        panel.Children.Add(status); panel.Children.Add(cancel);
+        window.Content=panel;
+        new Application().Run(window);
+    }
 }'''
     path = root / "fixture.cs"
     path.write_text(source, encoding="utf-8")
     artifact = root / "fixture.exe"
-    run([compiler, "/target:winexe", "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
-         "/out:" + str(artifact), path])
+    wpf = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/WPF"
+    references = ["/reference:" + str(wpf / name)
+                  for name in ("WindowsBase.dll", "PresentationCore.dll", "PresentationFramework.dll")]
+    run([compiler, "/target:winexe", "/reference:System.Xaml.dll", *references, "/out:" + str(artifact), path])
     return artifact, {"extension": "exe", "executable": "fixture.exe", "install_args": ["--install", "{install}"]}
 
 
@@ -181,16 +199,45 @@ def install(args):
         artifact, app = linux_fixture(root)
     else:
         artifact, app, template = ios_fixture(root)
-    config = dict(data, state_dir=str(root / "leases"), ca=str(keys / "ca.crt"),
+    path = root / "node.json"
+    existing = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if existing and any(existing.get(k) != data.get(k) for k in ("platform", "bind", "port", "client_sha256")):
+        raise ValueError("Existing companion enrollment differs; preserve its configuration")
+    config = dict(existing, **data, state_dir=str(root / "leases"), ca=str(keys / "ca.crt"),
                   cert=str(keys / "server.crt"), key=str(keys / "server.key"), fixture=str(artifact),
                   managed_apps=True, max_active=1, max_memory_mb=4096,
-                  projects={"setup": {"templates": {"base": template}, "apps": {"fixture": app}}})
+                  projects={**existing.get("projects", {}),
+                            "setup": {"templates": {"base": template}, "apps": {"fixture": app}}})
     if platform in ("windows", "linux"):
         config["disposable_guest"] = True
     if platform == "linux":
         config["python"] = "/usr/bin/python3"
-    path = root / "node.json"
+        if args.prepare_guest:
+            config["desktop_observer"] = "/opt/supervisor-tools/atspi.py"
+    if platform == "windows" and args.prepare_guest:
+        config["interactive_runner"] = "C:/SupervisorRuntime"
+    if getattr(args, "restricted_config", None):
+        if platform not in ("windows", "linux"):
+            raise ValueError("Restricted guest execution is available only on desktop guests")
+        from native_qa.guest_test import isolation_prerequisites
+        restricted = json.loads(args.restricted_config.read_text(encoding="utf-8"))
+        allowed = {"observer_account", "build_account", "build_sentinel", "build_network_probe", "build_root",
+                   "build_python", "build_path", "builds", "test_session_env",
+                   "allow_approved_build_contracts"}
+        if not set(restricted) <= allowed:
+            raise ValueError("Restricted configuration contains unsupported fields")
+        if "allow_approved_build_contracts" in restricted and not isinstance(restricted["allow_approved_build_contracts"], bool):
+            raise ValueError("allow_approved_build_contracts must be a boolean")
+        account = restricted.get("build_account", {})
+        if not isinstance(account, dict) or set(account) - {"name", "password_file"}:
+            raise ValueError("Supply an existing restricted account and guest-local password_file reference")
+        config.update(restricted)
+        missing = isolation_prerequisites(config, interactive=True)
+        if missing:
+            raise ValueError("Guest test isolation is not configured: " + ", ".join(missing))
     save(path, config)
+    if args.prepare_guest:
+        return
     if platform == "ios":
         run([sys.executable, source / "tools/install_apple_node.py", "install", "--root", root / "apple",
              "--config", path, "--authorize", "--accept-licenses"], timeout=1800)
@@ -216,6 +263,8 @@ def main():
     parser.add_argument("command", choices=("bundle", "install"))
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--platform", choices=("windows", "linux", "ios"))
+    parser.add_argument("--restricted-config", type=Path, help="Guest-local reviewed restricted execution configuration")
+    parser.add_argument("--prepare-guest", action="store_true", help="Install files only; caller owns guest startup")
     parser.add_argument("--host")
     parser.add_argument("--name", help="TLS DNS name")
     parser.add_argument("--bind", help="Authorized node listener address")
