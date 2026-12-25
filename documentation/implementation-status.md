@@ -13,3 +13,16 @@ The Linux graphical release hold was cleared by the Debian 12 host-QMP proof des
 ### Linux visual acceptance
 
 The Debian 12 standard-kernel QEMU base passed managed setup, restricted build and observer readiness, and a host-QMP GTK before/click/after proof. The retained receipt rejected a false marker, the lease closed, its overlay was removed and capacity was released. Root-only repair reused the verified template without booting. This covers Windows/WHPX with host OCR. Live typing, renewal and other Linux hosts remain unverified. Earlier Windows and ordinary-project evidence applies to its recorded configuration.
+
+### v0.2.0 release CI corrections
+
+The first normal hosted run for the frozen candidate exposed command discovery
+regressions for tests-only Python layouts and package-relative imports, plus
+fixture mismatches for streamed builds, verified registration, planning
+accounting and Windows-only preparation. Discovery now selects verbose
+unittest commands for supported layouts, retains the package top-level flag
+and avoids inferring unittest for ambiguous or standalone test functions.
+Fixtures use the current protected contracts. The affected focused checks passed
+locally; the normal hosted workflow must confirm the revised release commit.
+Existing Linux and Windows role verification remains tied to the original
+observed candidates and native inputs.

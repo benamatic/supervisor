@@ -1,4 +1,4 @@
-﻿"""Focused native coordinator contracts. Providers here are controlled doubles."""
+"""Focused native coordinator contracts. Providers here are controlled doubles."""
 import hashlib
 import json
 from pathlib import Path
@@ -252,7 +252,8 @@ class NativeTests(unittest.TestCase):
         report = {"supported": True, "host": "windows", "capabilities": {
             "docker": {"available": True}, "docker_cli": {"available": True}}}
         with patch.object(setup, "diagnostics", return_value=report), \
-             patch.object(setup, "browser", return_value={"image": "sha256:" + SHA}), \
+             patch.object(setup, "browser", return_value={"image": "sha256:" + SHA, "verified": True}), \
+             patch.object(setup, "verification_identity", return_value=SHA), \
              patch.object(setup, "mobile", side_effect=ValueError("SDK unavailable")), \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(setup.main(args + ["--components", "web"]), 0)
@@ -395,7 +396,6 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(self.manager.find_verified(**second), recovered)
 
     def test_guest_build_receipt_contract(self):
-        import base64
         from unittest.mock import MagicMock
         source = self.root / "source"
         source.mkdir()
@@ -406,9 +406,11 @@ class NativeTests(unittest.TestCase):
         recipe = {"guest_build": {"platform": "windows", "vm": {}, "name": "app", "contract": contract},
                   "deployment": {"kind": "windows", "config": {"template": "base"}}}
         vm = MagicMock()
-        vm.build.return_value = {"artifact": base64.b64encode(b"binary").decode(),
-            "sha256": hashlib.sha256(b"binary").hexdigest(), "recipe_sha256": c.digest(contract),
-            "files_sha256": c.digest(files)}
+        def streamed_build(lease, request):
+            Path(request["output_path"]).write_bytes(b"binary")
+            return {"sha256": hashlib.sha256(b"binary").hexdigest(), "recipe_sha256": c.digest(contract),
+                    "files_sha256": c.digest(files)}
+        vm.build.side_effect = streamed_build
         manager = MagicMock()
         manager.acquire.return_value = "lease"
         with patch("native_qa.vm.BuildVM", return_value=vm), patch("native_qa.manager.Manager", return_value=manager),              patch("native_qa.setup.host", return_value="windows"):
@@ -543,7 +545,7 @@ class NativeTests(unittest.TestCase):
         install = self.root / "install"
         install.mkdir()
         (install / "capabilities.json").write_text(json.dumps({"manifest_version": setup.MANIFEST["version"],
-            "registered": {"static_web": {"runtime": {"fixture": True}}}}))
+            "registered": {"static_web": {"runtime": {"fixture": True}, "verified": True}}}))
         work = self.root / "workspace"
         onboard.init(work)
         onboard.native_root(work, install)
@@ -613,7 +615,8 @@ class NativeTests(unittest.TestCase):
         report = {"supported": True, "host": "windows", "capabilities": {
             "docker": {"available": True}, "docker_cli": {"available": True}}}
         with patch.object(setup, "diagnostics", return_value=report), \
-             patch.object(setup, "browser", return_value={"image": "sha256:" + SHA}), \
+             patch.object(setup, "browser", return_value={"image": "sha256:" + SHA, "verified": True}), \
+             patch.object(setup, "verification_identity", return_value=SHA), \
              patch.object(setup, "static_browser", side_effect=KeyboardInterrupt), \
              contextlib.redirect_stdout(io.StringIO()):
             setup.main(args + ["--components", "web"])
@@ -625,6 +628,7 @@ class NativeTests(unittest.TestCase):
         self.assertIn("static_web", registered["unavailable"])
         with patch.object(setup, "diagnostics", return_value=report), \
              patch.object(setup, "static_browser", return_value={"verified": True}), \
+             patch.object(setup, "verification_identity", return_value=SHA), \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(setup.main(args + ["--components", "static_web"]), 0)
         folder = root / "enrollment/ios"

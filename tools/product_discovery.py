@@ -1,4 +1,4 @@
-﻿"""Discover product entry points from repository-owned build metadata.
+"""Discover product entry points from repository-owned build metadata.
 
 Discovery describes commands. It never executes CI scripts or establishes readiness.
 """
@@ -114,8 +114,11 @@ def discover(evidence):
                 manager = "pnpm" if "pnpm-lock.yaml" in names else "yarn" if "yarn.lock" in names else "npm"
                 add([manager, "run", kind], name, str(P(name).parent), kind)
     # Python helper tests are relevant only for a Python product at the root.
-    python_root = any(n in names for n in ("pyproject.toml", "setup.py", "pytest.ini", "tox.ini")) or any(
-        "/" not in n and n.startswith("test_") and n.endswith(".py") for n in names)
+    python_manifest = any(n in names for n in ("pyproject.toml", "setup.py", "setup.cfg", "pytest.ini", "tox.ini"))
+    root_tests = sorted(n for n in names if P(n).name.startswith("test_") and n.endswith(".py")
+                        and ("/" not in n or P(n).parts[0] in ("test", "tests")))
+    unconfigured_js_tests = any(re.search(r"\.(?:test|spec)\.[cm]?[jt]sx?$", n) for n in names)
+    python_root = python_manifest or (bool(root_tests) and not unconfigured_js_tests)
     other_product = any(n in names for n in ("go.mod", "Cargo.toml", "gradlew", "gradlew.bat")) or any(
         "/" not in n and n.endswith((".sln", ".slnx", ".vcxproj")) for n in names)
     if python_root and not other_product:
@@ -123,12 +126,18 @@ def discover(evidence):
         if "pytest" in config or "pytest.ini" in names:
             add(["python", "-m", "pytest"], "pytest.ini" if "pytest.ini" in names else "pyproject.toml")
         else:
-            test_paths = sorted(n for n in names if P(n).name.startswith("test_") and n.endswith(".py"))
             for directory in (".", "test", "tests"):
-                matches = [n for n in test_paths if str(P(n).parent) == directory or
+                matches = [n for n in root_tests if str(P(n).parent) == directory or
                            (directory != "." and n.startswith(directory + "/"))]
-                if matches:
-                    add(["python", "-B", "-m", "unittest", "discover", "-s", directory], matches[0])
+                # A bare test function needs a framework-specific command; unittest
+                # would silently collect zero tests. Let planning bind that command.
+                if not matches or any(re.search(r"^(?:async )?def test_", excerpts.get(n, ""), re.M)
+                                      for n in matches):
+                    continue
+                argv = ["python", "-B", "-m", "unittest", "discover", "-s", directory, "-v"]
+                if directory != "." and directory + "/__init__.py" in names:
+                    argv.extend(["-t", "."])
+                add(argv, matches[0])
     # Nested Python products have their own working directory. Avoid treating
     # test files belonging to another nested manifest as tests for this one.
     python_manifests = [n for n in names if P(n).name in ("pyproject.toml", "pytest.ini", "setup.py")]
@@ -148,6 +157,12 @@ def discover(evidence):
         else:
             directories = sorted({str(P(n).relative_to(parent).parent) for n in local_tests})
             for directory in directories:
-                add(["python", "-B", "-m", "unittest", "discover", "-s", directory], manifest, str(parent))
+                matches = [n for n in local_tests if str(P(n).relative_to(parent).parent) == directory]
+                if any(re.search(r"^(?:async )?def test_", excerpts.get(n, ""), re.M) for n in matches):
+                    continue
+                argv = ["python", "-B", "-m", "unittest", "discover", "-s", directory, "-v"]
+                if directory != "." and (parent / directory / "__init__.py").as_posix() in names:
+                    argv.extend(["-t", "."])
+                add(argv, manifest, str(parent))
     tests = [r for r in found if r["kind"] == "test"]
     return {"entries": found, "tests": tests}

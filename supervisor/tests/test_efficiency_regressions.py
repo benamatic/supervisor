@@ -1,4 +1,4 @@
-﻿import json
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -100,14 +100,14 @@ class RegressionTests(unittest.TestCase):
             self.assertNotIn("-t", cmd)
 
     def test_configured_framework_requires_operator_command(self):
+        configured = adoption.commands_for({"files": ["pytest.ini", "tests/test_example.py"]})
+        self.assertEqual(configured["test_commands"], [["python.exe", "-m", "pytest"]])
         for evidence in (
-            {"files": ["pytest.ini", "tests/test_example.py"]},
             {"files": ["test_example.py"], "excerpts": {"test_example.py": "def test_example(): pass"}},
             {"files": ["example.test.js", "vitest.config.js"]},
             {"files": ["test_example.py", "example.test.js"]},
         ):
-            with self.assertRaises(ValueError):
-                adoption.commands_for(evidence)
+            self.assertFalse(adoption.commands_for(evidence).get("test_commands"))
 
     def test_revalidation_block_is_bound_and_dependencies_unlock(self):
         task = {"id": "A", "scope": ["a.py"], "criteria": ["works"], "evidence": ["a.py"], "_agency_budget_key": "new",

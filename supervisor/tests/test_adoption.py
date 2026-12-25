@@ -53,7 +53,7 @@ def fixture_plan(evidence):
                     for i, r in enumerate(requirements)}}}
 
 
-def structured_fixture(prompt, context, schema=None):
+def structured_fixture(prompt, context, schema=None, **kwargs):
     if schema is None or "Independently review" in prompt:
         return {"accepted": True, "scope_ok": True, "assertions_ok": True, "blockers": [],
                 "requirements": {"READ-001": "Matches README", "READ-002": "Matches README"}}
@@ -68,6 +68,7 @@ def structured_fixture(prompt, context, schema=None):
 
 
 class AdoptionTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Production preparation requires a Windows worker runtime")
     def test_discovered_commands_prepare_without_manual_configuration(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -94,7 +95,7 @@ class AdoptionTest(unittest.TestCase):
                 adoption.run(onboard, work, args)
             profile = work / "agency/profile/project.json"
             config = adoption.load(profile)
-            self.assertEqual(config["test_commands"], [["python.exe", "-B", "-m", "unittest", "discover", "-s", "test"]])
+            self.assertEqual(config["test_commands"], [["python.exe", "-B", "-m", "unittest", "discover", "-s", "test", "-v"]])
             self.assertEqual(adoption.load(work / "agency/onboarding.json")["stage"], "prepared")
             self.assertEqual(model.call_count, 1)
             inspected = subprocess.run([sys.executable, "-B", str(ROOT / "supervisor/agency.py"),
@@ -121,7 +122,7 @@ class AdoptionTest(unittest.TestCase):
                 work = onboard.select_workspace(args)
                 self.assertEqual(args.source, source)
                 self.assertFalse(work.is_relative_to(source))
-                def model(prompt, context, schema=None):
+                def model(prompt, context, schema=None, **kwargs):
                     if "Independently review" in prompt:
                         return {"accepted": True, "scope_ok": True, "assertions_ok": True,
                                 "requirements": {"READ-001": "Matches README", "READ-002": "Matches README"}}
@@ -150,7 +151,7 @@ class AdoptionTest(unittest.TestCase):
             args = SimpleNamespace(mode="adopt", source=source, objective="Finish this reading list",
                 delegate=True, continue_onboarding=False, runtime=None, commands_file=None,
                 clarification=None, cycles=None, plan_only=True)
-            def model(prompt, context, schema=None):
+            def model(prompt, context, schema=None, **kwargs):
                 if "Independently review" in prompt:
                     return {"accepted": True, "scope_ok": True, "assertions_ok": True,
                             "requirements": {"READ-001": "Matches README", "READ-002": "Matches README"}}
@@ -234,7 +235,7 @@ class AdoptionTest(unittest.TestCase):
                 delegate=False, continue_onboarding=False, runtime=None, commands_file=None,
                 clarification=None, cycles=None, spec=spec, acceptance_matrix=matrix)
 
-            def model(prompt, context, schema=None):
+            def model(prompt, context, schema=None, **kwargs):
                 evidence = context["evidence"]
                 self.assertEqual(evidence["required_ids"], ["READ-001", "READ-002"])
                 self.assertEqual(evidence["excerpts"]["client-spec"], spec.read_text(encoding="utf-8"))
@@ -345,12 +346,13 @@ class AdoptionTest(unittest.TestCase):
             args = SimpleNamespace(mode="adopt", source=source, objective="Finish this reading list",
                 delegate=True, continue_onboarding=False, runtime=None, commands_file=None,
                 clarification=None, cycles=None)
-            def model(prompt, context, schema=None):
+            def model(prompt, context, schema=None, **kwargs):
                 if "Independently review" in prompt:
                     return {"accepted": True, "scope_ok": True, "assertions_ok": True, "blockers": [],
                             "requirements": {"READ-001": "Matches README", "READ-002": "Matches README"}}
                 return structured_fixture(prompt, context, schema)
-            with patch.object(adoption, "codex_request", side_effect=model) as calls:
+            with patch.object(adoption, "codex_request", side_effect=model) as calls, \
+                    patch.object(adoption, "discover_runtime", return_value=None):
                 adoption.run(onboard, work, args)
                 args.mode, args.continue_onboarding = None, True
                 adoption.run(onboard, work, args)
