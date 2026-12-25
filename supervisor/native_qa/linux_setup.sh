@@ -112,7 +112,7 @@ Restart=on-failure
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable supervisor-isolation.service supervisor-native.service
+systemctl enable lightdm supervisor-isolation.service supervisor-native.service
 systemctl set-default graphical.target
 chmod 711 "$base" "$base/node"
 chmod 700 "$base/node/keys"

@@ -681,3 +681,11 @@ Source description: Docker Compose provider. Only operator-pinned images are adm
     - Calls include `json.loads`, `self.compose`, `self.execute`.
   - [130–135](../../supervisor/native_qa/web.py#L130) `destroy(self, lease)`
     - Calls include `path.exists`, `path.unlink`, `path.parent.rmdir`, `self.location`, `self.compose`.
+
+### Host visual observation
+
+`host_visual.execute` captures the owned QEMU display through QMP, retains
+content-addressed framebuffer evidence and invokes host Windows OCR. Reviewed
+visual actions are bound to the candidate and lease in `vm.execute_job`.
+`guest_jobs.measured` verifies the screenshot hashes and recomputes each
+assertion. The guest cannot supply the host result. The Windows and Linux QEMU paths on a Windows host support bounded keyboard input and visible text selection. Unsupported input or ambiguous OCR blocks the action. Linux live graphical acceptance requires a prepared guest with a working graphical session and QEMU Guest Agent.

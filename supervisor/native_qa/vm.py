@@ -143,7 +143,7 @@ class VM:
 
     def execute(self, lease, action):
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
-        if self.platform == "windows" and self.backend == "qemu" and action["operation"] in (
+        if os.name == "nt" and self.platform in ("windows", "linux") and self.backend == "qemu" and action["operation"] in (
                 "click", "assert", "state", "elements", "windows", "screenshot"):
             from . import host_visual
             c.action(self.platform, action)
@@ -156,8 +156,9 @@ class VM:
         if job.get("visual_actions"):
             from . import guest_jobs, host_visual
             guest_jobs.validate(job)
-            if self.platform != "windows" or self.backend != "qemu" or "qmp_port" not in state:
-                raise ValueError("Host visual observation requires an owned Windows QEMU lease")
+            if (os.name != "nt" or self.platform not in ("windows", "linux")
+                    or self.backend != "qemu" or "qmp_port" not in state):
+                raise ValueError("Host visual observation requires an owned QEMU lease and Windows OCR host")
             cfg = json.loads(lease["config"])
             state["visual_evidence_root"] = str(self.root.parent / "visual-evidence")
             node = Node(state["endpoint"], self.platform)

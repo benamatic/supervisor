@@ -141,7 +141,7 @@ Use {app} and {job} in arguments for the installed candidate and job folder.
 Choose interactive mode for desktop behavior and background for other tests.
 Supply a separate probe vector invoking an installed candidate file with
 {app}. The protected observer executes separately and measures the actual UI.
-For Windows QEMU, prefer visual_actions. Set files, argv and probe to empty
+For Windows or Linux QEMU on a Windows OCR host, prefer visual_actions. Set files, argv and probe to empty
 arrays. Supply click or type actions with the unique visible control word as
 selector. Type supports bounded US ASCII text. Then supply an assert action
 with selector screen, an operator and expected visible

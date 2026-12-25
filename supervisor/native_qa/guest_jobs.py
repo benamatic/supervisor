@@ -78,8 +78,8 @@ def session_job(platform, job):
     """Keep Linux interactive session sockets alive across observer jobs in a lease."""
     validate(job)
     if job.get("visual_actions"):
-        if platform != "windows":
-            raise ValueError("Host visual jobs require Windows QEMU")
+        if platform not in ("windows", "linux"):
+            raise ValueError("Host visual jobs require a desktop QEMU guest")
         return job
     if not job.get("probe"):
         raise ValueError("Product guest acceptance requires an isolated candidate probe")

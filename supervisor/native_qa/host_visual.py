@@ -196,7 +196,8 @@ def execute(state, action, deadline=None):
         return {"passed": True, "actual": report["text"], "screenshot_sha256": report["screenshot_sha256"],
                 "screenshot_path": report["screenshot_path"]}
     if operation == "click":
-        deadline = time.monotonic() + 15
+        click_deadline = time.monotonic() + 15
+        deadline = min(deadline, click_deadline) if deadline is not None else click_deadline
         while True:
             report = capture()
             words = [w for w in report["words"] if w["text"].casefold() == action["selector"].casefold()]
