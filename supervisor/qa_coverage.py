@@ -120,6 +120,75 @@ def a_sha(path):
 
 
 def build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
+    """Reuse sealed ordinary-project proof only after checking every bound input."""
+    cache = None
+    if (cfg.get("mode") == "project" and cfg.get("approved_plan")
+            and not any(cfg.get(k) for k in ("native_qa", "change_qa", "observe_unittest_baseline", "release_evidence"))):
+        decision = next((d for d in reversed(state.get("decisions", []))
+                         if d.get("outcome") == "accepted" and d.get("checkpoint") == checkpoint
+                         and "test_commands" in d.get("validation", {})), None)
+        if decision:
+            plan = Path(cfg["approved_plan"]["path"])
+            if a.sha_file(plan) != cfg["approved_plan"]["sha256"]:
+                raise ValueError("Approved plan changed")
+            if json.loads(plan.read_text(encoding="utf-8-sig")).get("adoption", {}).get("version") == 3:
+                code = {name: a.sha_file(Path(__file__).with_name(name)) for name in
+                        ("qa_coverage.py", "local_observation.py", "codex_access.py", "unittest_observation.py")}
+                key = gov.digest([VERSION, checkpoint, gate, ledger, decision, cfg, code])
+                cache = Path(root) / "verification-index" / ("proof-" + key + ".json")
+                if cache.is_file():
+                    record = json.loads(cache.read_text(encoding="utf-8"))
+                    payload = record.get("payload", {})
+                    if record.get("sha256") != gov.digest(payload) or payload.get("key") != key:
+                        raise ValueError("Verification proof index changed")
+                    if all(Path(p).is_file() and a.sha_file(Path(p)) == h
+                           for p, h in payload["files"].items()) and all(
+                            sorted(p.name for p in Path(folder).iterdir() if p.is_file()) == names
+                            for folder, names in payload["directories"].items()):
+                        return payload["index"]
+    index = _build(a, cfg, root, state, ledger, checkpoint, gate, publish=publish)
+    if cache and publish:
+        cycle = (Path(root) / "runs" / decision["cycle_id"]).resolve(strict=True)
+        if cycle.parent != (Path(root) / "runs").resolve():
+            raise ValueError("Invalid verification index cycle")
+        folders = []
+        seen = set()
+        while cycle not in seen:
+            seen.add(cycle)
+            folders.extend((cycle, cycle / "evidence"))
+            retry = cycle / "guest-retry.json"
+            if not retry.is_file():
+                break
+            cycle = (Path(root) / "runs" / json.loads(retry.read_text(encoding="utf-8"))["previous_cycle"]).resolve(strict=True)
+            if cycle.parent != (Path(root) / "runs").resolve():
+                raise ValueError("Invalid verification index origin")
+        else:
+            raise ValueError("Cyclic verification index origin")
+        directories = {str(folder): sorted(p.name for p in folder.iterdir() if p.is_file()) for folder in folders}
+        files = {str(Path(folder) / name) for folder, names in directories.items() for name in names}
+        bound = {}
+        for ref in decision["validation"].values():
+            if isinstance(ref, dict) and ref.get("path") and ref.get("sha256"):
+                bound[ref["path"]] = ref["sha256"]
+        for entry in index["requirements"].values():
+            for proof in entry["proofs"].values():
+                files.update(proof[field] for field in ("source", "result", "log")
+                             if proof.get(field) and Path(proof[field]).is_file())
+                for field in ("source", "result", "log"):
+                    if proof.get(field) and proof.get(field + "_sha256") and Path(proof[field]).is_file():
+                        bound[proof[field]] = proof[field + "_sha256"]
+        if index.get("engineering_record"):
+            files.add(index["engineering_record"]["path"])
+        files.update(index.get("readable_evidence", {}))
+        if any(not Path(p).is_file() or a.sha_file(Path(p)) != digest for p, digest in bound.items()):
+            raise ValueError("Verification index input changed while sealing")
+        payload = {"key": key, "index": index, "directories": directories,
+                   "files": {str(p): a.sha_file(Path(p)) for p in sorted(files)}}
+        gov.atomic(cache, {"sha256": gov.digest(payload), "payload": payload})
+    return index
+
+
+def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     import routed
     import project_runner
     import codex_access

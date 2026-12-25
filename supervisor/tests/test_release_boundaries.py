@@ -15,6 +15,27 @@ import local_observation
 
 
 class ReleaseBoundaries(unittest.TestCase):
+    def test_sealed_project_index_reuses_only_unchanged_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cycle = root / "runs" / "cycle"
+            (cycle / "evidence").mkdir(parents=True)
+            evidence = cycle / "evidence" / "result.json"
+            evidence.write_text("original")
+            plan = root / "plan.json"
+            plan.write_text('{"adoption":{"version":3}}')
+            cfg = {"mode": "project", "approved_plan": {"path": str(plan), "sha256": agency.sha_file(plan)}}
+            state = {"decisions": [{"outcome": "accepted", "checkpoint": "candidate", "cycle_id": "cycle",
+                                    "validation": {"test_commands": {}}}]}
+            index = {"requirements": {}, "readable_evidence": {}}
+            with patch.object(qa_coverage, "_build", return_value=index) as build:
+                qa_coverage.build(agency, cfg, root, state, {}, "candidate", "gate", publish=True)
+                qa_coverage.build(agency, cfg, root, state, {}, "candidate", "gate")
+                self.assertEqual(build.call_count, 1)
+                evidence.write_text("changed")
+                qa_coverage.build(agency, cfg, root, state, {}, "candidate", "gate")
+                self.assertEqual(build.call_count, 2)
+
     def test_observation_python_flags_keep_candidate_binding(self):
         self.assertTrue(local_observation.matches("5\r\n", {"operator": "equal", "expected": "5\n"}))
         self.assertFalse(local_observation.matches("4\n", {"operator": "equal", "expected": "5\n"}))

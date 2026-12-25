@@ -133,3 +133,8 @@ The host needs Windows OCR and the owned QEMU control channel. Unsupported
 input, ambiguous text, unavailable OCR or an incompatible provider blocks
 visual acceptance. Linux interactive isolation still requires a separately
 provisioned secure display and is not established by a shared X session.
+
+Linux QEMU visual observation also requires a graphical session visible on
+the emulated display. The prepared text-console template did not meet this
+prerequisite. Role refresh needs a working QEMU Guest Agent frontend. Enabling
+LightDM in role setup has not yet been verified on a compatible base.
