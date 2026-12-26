@@ -56,3 +56,7 @@ provides an observed recovery for supported host QMP visual operations.
 The v0.3.9 completion work remains under verification. Focused worker and
 selection checks do not establish current integrated native release acceptance.
 Codex remains the verified engine scope.
+
+## v0.3.10 checkpoint
+
+Task prerequisite reporting, bounded test allowances and reviewed plan migration are available. Compatible exact-candidate evidence can be retained after reviewed native-only changes. Live mixed-project release acceptance remains under verification. Native software emulation establishes only the exercised backend and guest scope.

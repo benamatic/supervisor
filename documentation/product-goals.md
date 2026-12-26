@@ -33,3 +33,7 @@ The three stages retain approved scope while recording current capability
 evidence and the work affected by missing resources. Independent QA remains
 responsible for measured candidate acceptance. Codex is the verified engine
 scope for v0.3.9.
+
+## Complex-project execution
+
+Keep independently eligible work moving while a specific acceptance capability is unavailable. Retain the complete approved milestone and require current independent proof before promotion and release.

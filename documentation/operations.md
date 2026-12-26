@@ -55,3 +55,7 @@ reconciling active ownership. Resume normally. See the
 [execution reference](reference/execution.md#deferred-local-pytest-evidence).
 
 Historical omitted-local-observation failures are eligible for reviewed QA-only recovery. Keep the original rejection and task history. Inspect the current candidate and saved worker evidence before acknowledging recovery.
+
+## Reviewed native plan migration
+
+For a quiescent profile, use the reviewed plan migration command with `--native-policy PATH` when the new approved plan supplies native checks and the provider is already enrolled. The tool validates the plan and policy together before updating the profile. Preserve the migration records and resume through the normal service.

@@ -439,3 +439,7 @@ Structured Codex response schema.
 The task-bound engineer schema includes `requirement_dispositions` with an ID,
 status, files, verification requests, references and rationale. Historical
 handoffs without these fields remain readable as reported claims.
+
+## Operation budgets
+
+The optional `operation_budgets` object accepts integer seconds for `test`, `build`, `guest` and `cleanup`. Test and cleanup budgets govern local execution. Native build and guest jobs retain their separately approved recipe limits.

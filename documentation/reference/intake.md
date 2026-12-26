@@ -149,3 +149,5 @@ unknown. Resume after reviewing the relevant resource and evidence.
 ## Remaining-task splits
 
 The reviewed migrate_plan --split-remaining operation validates unchanged milestone requirements, scope, prerequisites and dependency rewiring. Accepted tasks cannot be split. Review the proposed revision through the existing approval path.
+
+The migration command also accepts `--native-policy PATH` for an approved native policy. Its checks must match the revised plan and its provider must be registered. Migration requires a quiescent profile and retains verified intake evidence.
