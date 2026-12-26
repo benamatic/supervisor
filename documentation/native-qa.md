@@ -244,13 +244,22 @@ flowchart LR
 When a check is unavailable, inspect provider capabilities, enrollment, build receipts and the latest attempt. Restore the specific authorized prerequisite. Once other work is quiescent, `agency.py --config PROFILE native-recover --check ID` explicitly reverifies one approved check. Uncertain boundaries require reconciliation. Never substitute a mock provider for live evidence.
 
 For an owned QEMU lease whose guest has already powered down, cleanup checks
-both the recorded process exit and the control endpoint. A missing endpoint
+both the recorded process exit and a refused control connection. A missing endpoint
 alone does not release capacity. A missing process identity, mismatched lease
-or overlay, or an active endpoint after the recorded PID exited retains the
-lease for reconciliation. Process exit is checked through the operating
+or overlay, or active or uncertain control endpoint after the recorded PID exited
+retains the lease for reconciliation. Process exit is checked through the operating
 system without launching a shell or terminating another process. The manual
 console and managed QA share the same exit verification. This is cleanup
 evidence only and does not establish guest hibernation or session restoration.
+
+The manual console restarts a retained overlay through the same pinned QEMU
+launch configuration as a fresh lease, including the CPU model, disk interface,
+network device and firmware search path. New launch records also bind the x86
+BIOS and boot ROM hashes, memory, machine type and bootstrap channel selection.
+Restart rejects a changed bound configuration, mismatched backing image or an
+unconfirmed previous process exit. Older retained overlays use the previously
+verified registration and existing restart contract. A powered manual console
+instance is an operator resource and does not produce project acceptance receipts.
 
 For a requirement needing an independently chosen desktop observer, configure
 `native_qa.guest_acceptance` in the operator command configuration. See the

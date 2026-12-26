@@ -82,7 +82,7 @@ def reconcile(root):
                     status = qemu.qmp(state["qmp_port"], state["name"], disk, query="query-status")
                 except (OSError, RuntimeError):
                     # A missing QMP endpoint alone does not establish exit.
-                    qemu.wait_exited(state, timeout=0)
+                    qemu.confirm_stopped(state)
                     capacity.release(identity, root)
                     with _db(root) as db:
                         db.execute("UPDATE instances SET state='off',retained=1,updated=? WHERE id=?",
@@ -385,7 +385,6 @@ def _restart(root, payload):
     capacity.reserve(identity, root, row["memory"], time.time() + 3600)
     with _db(root) as db:
         db.execute("UPDATE instances SET state='booting',updated=? WHERE id=?", (time.time(), identity))
-    state = {"name": "sqa-" + identity}
     from .qemu_manual import launch_retained
     proc = launch_retained(directory, state, vm, row["memory"], directory / "vm.json", row["platform"])
     from .remote import Node

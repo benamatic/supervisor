@@ -101,6 +101,11 @@ class NativeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "control endpoint remains active"):
                 provider.destroy(lease)
         self.assertTrue(disk.exists())
+        for error in (TimeoutError, RuntimeError):
+            with patch.object(qemu, "qmp", side_effect=error):
+                with self.assertRaises(error):
+                    provider.destroy(lease)
+            self.assertTrue(disk.exists())
         with patch.object(qemu, "qmp", side_effect=ConnectionRefusedError) as control:
             provider.destroy(lease)
             self.assertEqual(control.call_args.kwargs, {"query": "query-status"})

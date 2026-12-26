@@ -87,7 +87,7 @@ def guest_channel_open(state):
     return channel["frontend-open"]
 
 
-def launch(directory, state, vm, memory, state_path, platform="windows", bootstrap_port=None):
+def launch(directory, state, vm, memory, state_path, platform="windows", bootstrap_port=None, *, retained=False):
     spec = vm.get("qemu")
     if not spec:
         raise ValueError("A pinned QEMU toolchain is required in vm.qemu")
@@ -95,24 +95,49 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
     disk = directory / "guest.qcow2"
     base = Path(vm["disk"]).resolve(strict=True)
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
-    subprocess.run([str(image), "create", "-f", "qcow2", "-F", "qcow2", "-b", str(base), str(disk)],
-                   capture_output=True, check=True, timeout=60, creationflags=flags)
+    share = Path(spec["root"]) / "share"
+    cpu = "max" if spec["accel"] == "tcg" else "host"
+    interface = "virtio" if platform == "linux" else "ide"
+    network_device = "virtio-net-pci" if platform == "linux" else "e1000e"
+    # These are the x86 BIOS and boot ROM families available to the existing
+    # q35 firmware search path. Do not scan unrelated architecture firmware.
+    firmware = {p.name: sha(p) for pattern in ("bios*.bin", "vgabios*.bin", "efi-*.rom", "pxe-*.rom")
+                for p in sorted(share.glob(pattern))}
+    machine = {"qemu": spec, "firmware": firmware, "platform": platform,
+               "memory": memory, "cpu": cpu, "machine_type": "q35", "vcpus": 2,
+               "system_disk_interface": interface, "network_device": network_device,
+               "bootstrap": bootstrap_port is not None}
+    if retained:
+        expected = directory.resolve() / "guest.qcow2"
+        if (Path(state["disk"]).resolve() != expected or disk.resolve() != expected
+                or disk.stat().st_nlink != 1 or not state.get("name")):
+            raise ValueError("Retained overlay ownership mismatch")
+        confirm_stopped(state)
+        if state.get("machine") is not None and state["machine"] != machine:
+            raise ValueError("Retained QEMU machine configuration changed")
+        info = json.loads(subprocess.run([str(image), "info", "--output=json", str(disk)],
+                          capture_output=True, check=True, timeout=60, text=True, creationflags=flags).stdout)
+        backing = info.get("full-backing-filename") or info.get("backing-filename")
+        if info.get("format") != "qcow2" or not backing or Path(backing).resolve() != base:
+            raise ValueError("Retained overlay backing differs from selected template")
+        state.pop("pid")
+    else:
+        subprocess.run([str(image), "create", "-f", "qcow2", "-F", "qcow2", "-b", str(base), str(disk)],
+                       capture_output=True, check=True, timeout=60, creationflags=flags)
     guest_port, control_port = port(), port()
     while control_port == guest_port:
         control_port = port()
     state.update(endpoint=dict(vm["guest"], host="127.0.0.1", port=guest_port),
-                 qmp_port=control_port, disk=str(disk))
+                 qmp_port=control_port, disk=str(disk), machine=machine)
     gov.atomic(state_path, state)
     drive = str(disk).replace(",", ",,")
-    interface = "virtio" if platform == "linux" else "ide"
-    network_device = "virtio-net-pci" if platform == "linux" else "e1000e"
     network = f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{guest_port}-:9443"
     # A guest-external TCP sink exercises the restricted account's outbound
     # firewall without exposing any host service or enabling outside networking.
     if platform in ("windows", "linux"):
         network += ",guestfwd=tcp:10.0.2.100:9444-chardev:isolationsink"
     argv = [str(system), "-name", state["name"], "-accel", spec["accel"], "-machine", "q35",
-            "-cpu", "max" if spec["accel"] == "tcg" else "host", "-m", str(memory), "-smp", "2", "-display", "none", "-monitor", "none",
+            "-cpu", cpu, "-m", str(memory), "-smp", "2", "-display", "none", "-monitor", "none",
             "-drive", f"file={drive},if={interface},index=0,format=qcow2,id=systemdisk",
             "-netdev", network,
             "-device", network_device + ",netdev=net0",
@@ -127,10 +152,9 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
                  "-device", "virtserialport,chardev=qga,name=org.qemu.guest_agent.0"]
     if platform == "linux":
         argv += ["-serial", "file:" + str(directory / "serial.log")]
-    share = Path(spec["root"]) / "share"
     if share.is_dir():
         argv += ["-L", str(share)]
-    with (directory / "qemu.log").open("wb") as log:
+    with (directory / "qemu.log").open("ab" if retained else "wb") as log:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 creationflags=flags, start_new_session=os.name != "nt")
     state["pid"] = proc.pid
@@ -188,14 +212,20 @@ def wait_exited(state, timeout=30):
 def stop(state):
     # Hibernation or powerdown can close QMP before cleanup starts. Confirm
     # actual process exit; an unavailable QMP endpoint alone proves nothing.
-    gone = exited(state.get("pid"))
-    identity = (state["qmp_port"], state["name"], Path(state["disk"]))
+    if not exited(state.get("pid")):
+        try:
+            qmp(state["qmp_port"], state["name"], Path(state["disk"]), quit=True)
+        except (OSError, RuntimeError):
+            # QMP may disconnect after accepting quit. Ownership errors propagate.
+            pass
+        wait_exited(state)
+    confirm_stopped(state)
+
+
+def confirm_stopped(state):
+    wait_exited(state, timeout=0)
     try:
-        if gone:
-            qmp(*identity, query="query-status")
-            raise ValueError("Recorded QEMU PID exited but its control endpoint remains active")
-        qmp(*identity, quit=True)
-    except (OSError, RuntimeError):
-        # QMP may disconnect after accepting quit. Ownership errors propagate.
-        pass
-    wait_exited(state)
+        qmp(state["qmp_port"], state["name"], Path(state["disk"]), query="query-status")
+    except ConnectionRefusedError:
+        return
+    raise ValueError("Recorded QEMU PID exited but its control endpoint remains active")
