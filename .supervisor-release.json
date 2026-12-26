@@ -1,5 +1,5 @@
 {
-  "version": "a4dfcafdded35224965a527bc6a6fe4f6565942ef1526c5fd05501203c9e6408",
+  "version": "a307f49b1b379ec01f084919e2015e5b712c404a09d61dfdd4c51583548cc84c",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -162,7 +162,7 @@
     "supervisor/qa_oversight.py": "5a63e3d67098c780da421150ff42a0f953e4e3c4037aad94f804f25dbcc2ea9a",
     "supervisor/queue_measurements.py": "bfc93543678369702204204d811fc0e3594bcd7d0ede301d6c7712269696e1f2",
     "supervisor/retention.py": "0e4024d92bbc9e3c5095237832368bb48f7f759c9818b2370375d0e795895927",
-    "supervisor/routed.py": "e617b9df5360171665c1ec8ec79926f98553396a06b98cc88ee853d25b9ce182",
+    "supervisor/routed.py": "5545ce0d5b3fcddc0aa226e1b451702847bf866cfe8c067798d66e6ac2f592b5",
     "supervisor/runner.py": "56b094623901c2552a5ba77d57b98874d98cdbe1a058fc5f975afe60b238ecb3",
     "supervisor/schemas/engineer.json": "7d713b3a561c8163968721659195d37623447e27d7b3550ef8e9e426a3ffed80",
     "supervisor/schemas/lifecycle-event.schema.json": "7d9a7c3ead3cfd4e5fa7ca7907e4d3653178ca7c0a8902360288b87e9f585c46",

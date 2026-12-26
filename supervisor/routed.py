@@ -1983,7 +1983,7 @@ def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task
     if impact and not impact.get("fallback") and not replay and not reusable:
         import check_execution
         import change_qa
-        selection = change_qa.ordinary_selection(cfg, required, base["files"], target["files"])
+        selection = change_qa.ordinary_selection(cfg, required, base["files"], target["files"], assigned=set(ids) | dependents)
         ordinary_reuse = {key: value for key, value in
                           check_execution.reusable_commands(a, cfg, root, state, required, target).items()
                           if not selection.get(f"{key[0]}-{key[1]}", {"run": True})["run"]}
