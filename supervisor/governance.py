@@ -316,3 +316,20 @@ def events_since(root, offset, last_id=None):
             offset = 0
         _, event_id = _cursor(db)
         return offset, event_id, _rows(db, "SELECT body FROM events WHERE seq>? ORDER BY seq", (offset,))
+
+# Operation budgets are opt-in operator profile settings. Each remains bounded
+# by the task deadline and the corresponding hard ceiling.
+OPERATION_LIMITS = {"build": (1800, 7200), "test": (1800, 7200),
+                    "guest": (1800, 7200), "cleanup": (210, 600)}
+
+
+def operation_seconds(config, operation):
+    """Return an explicitly configured operation budget or its legacy default."""
+    default, ceiling = OPERATION_LIMITS[operation]
+    requested = config.get("operation_budgets") or {}
+    if not isinstance(requested, dict) or set(requested) - set(OPERATION_LIMITS):
+        raise ValueError("Invalid operation budgets")
+    for name, value in requested.items():
+        if type(value) is not int or not 1 <= value <= OPERATION_LIMITS[name][1]:
+            raise ValueError("Invalid operation budget: " + name)
+    return requested.get(operation, default)
