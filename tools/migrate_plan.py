@@ -54,6 +54,31 @@ def validate_remaining_split(previous, incoming, task_id):
     return children
 
 
+def retain_intake(previous_directory, directory):
+    """Carry immutable reference evidence into a separately reviewed revision."""
+    previous_directory, directory = Path(previous_directory), Path(directory)
+    if previous_directory.resolve() == directory.resolve():
+        return
+    state_path = previous_directory / "onboarding.json"
+    evidence_path = previous_directory / "intake-evidence.json"
+    if not state_path.is_file() or not evidence_path.is_file():
+        raise ValueError("Original onboarding reference evidence is unavailable")
+    state = agency.load_json(state_path)
+    if not state.get("intake_evidence_sha256") or agency.sha_file(evidence_path) != state["intake_evidence_sha256"]:
+        raise ValueError("Original onboarding reference evidence changed")
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("intake-evidence.json", "onboarding.json"):
+        source, destination = previous_directory / name, directory / name
+        if destination.exists():
+            if name == "intake-evidence.json" and agency.sha_file(destination) != state["intake_evidence_sha256"]:
+                raise ValueError("Revision contains different intake evidence")
+            if name == "onboarding.json" and agency.load_json(destination).get("intake_evidence_sha256") != state["intake_evidence_sha256"]:
+                raise ValueError("Revision contains a different onboarding identity")
+        else:
+            with destination.open("xb") as stream:
+                stream.write(source.read_bytes())
+
+
 def migrate(profile, workspace, fingerprint, allow_assertion_revision=False, split_remaining=None):
     profile = Path(profile).resolve(strict=True)
     workspace = Path(workspace).resolve(strict=True)
@@ -141,6 +166,8 @@ def migrate(profile, workspace, fingerprint, allow_assertion_revision=False, spl
             changes["approved_plan"]["delegation"] = {"path": str(delegation), "sha256": agency.sha_file(delegation)}
         updated = dict(cfg, **changes)
         project_runner.validate(updated)
+        if previous_binding and previous_binding.get("path"):
+            retain_intake(Path(previous_binding["path"]).parent, plan.parent)
         agency.write_json(revision / "before.json", original)
         agency.write_json(revision / "after.json", dict(original, **changes))
         agency.write_json(profile, dict(original, **changes))
