@@ -38,3 +38,9 @@ The December 24, 2026 trial is historical planning and fixture evidence.
 
 Every product still requires its own configured resources and candidate-bound acceptance. Consult
 `documentation/implementation-status.md` for current evidence and limits.
+
+The v0.3.9 development candidate introduces explicit discovery, provisioning and
+execution-readiness checkpoints. The current supported engine remains Codex.
+Additional live engine and provider acceptance, including Ollama route
+verification, is reserved for v0.4.0. See implementation status for the
+remaining release gates.

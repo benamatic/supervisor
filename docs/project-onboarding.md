@@ -322,3 +322,19 @@ for fields and an example. Preparation checks the declarations. The
 independent runner measures availability through AppContainer before work
 is dispatched. A stopped profile can use the reviewed execution-resource
 binding tool and resume without repeating adoption.
+
+### Inspect or measure onboarding stages
+
+Use the same control workspace for every command.
+
+```powershell
+python -B $Onboard --workspace $Control --stage-status
+python -B $Onboard --workspace $Control --continue-onboarding --prepare-only --runtime $Runtime
+python -B $Onboard --workspace $Control --continue-onboarding --readiness-only
+```
+
+The first command reports recorded discovery, provisioning and readiness
+checkpoints. The last command runs the restricted local resource probe without
+dispatching engineering. Platform and baseline/product acceptance still use
+their approved independent checks. Use the existing reviewed resource binding
+and recovery procedures when preparation or readiness is blocked.

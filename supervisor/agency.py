@@ -995,6 +995,31 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                "policy": active["policy"]["version"], "contract_hash": (bound or {}).get("contract_hash", "unassigned"),
                **{k: envelope["identity"][k] for k in ("source_id", "tree_id", "candidate_id")}}
     envelope = dict(envelope, binding=binding)
+    if cfg.get("mode") == "project" and phase in ("integration", "break-fix", "repair", "routed_qa"):
+        from onboarding_stages import task_references
+        context = task_references(cfg, envelope.get("task") or {})
+        if context:
+            envelope["approved_reference_context"] = context
+        envelope["approved_execution"] = {
+            key: cfg.get(key, []) for key in ("test_commands", "validation_commands", "command_working_directories")}
+        history = []
+        tid = binding["task_id"]
+        for rejection in reversed(state.get("rejections", [])):
+            cycle = rejection.get("cycle_id", "")
+            if rejection.get("task_id") != tid or not re.fullmatch(r"cycle-\d+-[a-f0-9]+", cycle):
+                continue
+            checks = []
+            for group in ("test_commands", "validation_commands"):
+                path = root / "runs" / cycle / "evidence" / (group + ".json")
+                if path.is_file():
+                    checks.extend({key: row.get(key) for key in ("project_command", "command_exit_code",
+                                   "collection_error", "test_count", "integrity_error")}
+                                  for row in load_json(path).get("results", []) if row.get("exit_code") != 0)
+            history.append({"cycle_id": cycle, "reason": rejection.get("reason"),
+                            "category": rejection.get("classification"), "failed_checks": checks})
+            if len(history) >= 2:
+                break
+        envelope["recent_task_failures"] = history
     template = (BASE / "templates" / f"{phase}.txt").read_text(encoding="utf-8-sig")
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
     packet_reference = None
@@ -1112,6 +1137,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         if track_phase:
             state["active"]["phase"] = phase
             write_json(root / "state.json", state)
+        invocation_status = "completed"
         try:
             remaining = gov.LIMITS["task_seconds"] - (time.time() - active["started_epoch"])
             used = gov.phase_count(root, cycle_dir.name, active.get("proposal_attempt"))
@@ -1139,6 +1165,15 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                 code = run_owned(argv, cwd=stage, stdin_path=prompt_path, stdout_path=events, stderr_path=stderr,
                                  env=dict(role_env, PYTHONDONTWRITEBYTECODE="1", GIT_OPTIONAL_LOCKS="0"),
                                  should_stop=should_stop, timeout=timeout)
+        except TimeoutError:
+            invocation_status = "timeout"
+            raise
+        except Interrupted:
+            invocation_status = "interrupted"
+            raise
+        except Exception:
+            invocation_status = "invocation_error"
+            raise
         finally:
             with REGISTRY_LOCK:
                 duplicate = register_observed(events, root, cycle_dir.name, label)
@@ -1157,6 +1192,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                         "requested_provider": preset["provider"],
                         "observed_provider": measured.get("observed_provider"),
                         "observed_model": model, "terminal": measured.get("terminal"),
+                        "invocation_status": invocation_status if invocation_status != "completed" else
+                            ("terminal_received" if measured.get("terminal") else "terminal_missing"),
                         "session_id": measured.get("agent_id"),
                         "connection": preset.get("connection"), "role": agent_settings.PHASE_AREAS.get(phase, phase),
                         "requested_model": preset["model"], "connection_revision": preset.get("connection_revision"),
@@ -1164,6 +1201,13 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                         "usage": usage or None, "cost": measured.get("cost_usd"),
                         "cost_usd": measured.get("cost_usd"),
                         "evidence_path": str(events.relative_to(root)), "events_sha256": sha_file(events)})
+                else:
+                    gov.append(root, {"id": gov.digest([cycle_dir.name, "finished", label]),
+                        "event": "phase_finished", "attempt_id": cycle_dir.name, "phase": label,
+                        "run_id": active["run_id"], "task_id": binding["task_id"],
+                        "engine": preset["engine"], "requested_model": preset["model"],
+                        "terminal": False, "usage": None, "cost": None,
+                        "invocation_status": invocation_status if invocation_status != "completed" else "terminal_missing"})
         if packet_reference and sha_file(packet_reference) != packet_hash:
             raise AgencyError("Referenced model packet changed during the phase")
         if duplicate:
@@ -1182,7 +1226,10 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             if retry == 0 and phase != "repair" and transient and not should_stop():
                 continue
             raise Rejected(f"{preset['engine']} {phase} exited {code}; inspect {stderr}", kind="infrastructure")
-        parse_events(events)
+        try:
+            parse_events(events)
+        except (AgencyError, OSError, UnicodeError) as exc:
+            raise Rejected("Engine event protocol failure: " + str(exc), kind="infrastructure") from exc
         value = load_json(output)
         validate_schema(value, load_json(schema_path))
         if value.pop("binding") != binding:
@@ -2481,9 +2528,12 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                 write_json(root / "state.json", state)
                 raise
             state["task_blocks"][tid] = {"reason": "Task budget exhausted: " + str(exc),
-                                         "tree_id": current["tree_id"]}
+                                         "tree_id": current["tree_id"], "category": "agent_timeout",
+                                         "phase": active.get("phase"), "owner": "operator",
+                                         "retry": "reviewed budget or recovery"}
             result = {"outcome": "rejected", "task_id": tid, "cycle_id": cycle_dir.name,
-                      "reason": str(exc), "at": now()}
+                      "reason": str(exc), "at": now(), "category": "agent_timeout",
+                      "phase": active.get("phase"), "owner": "operator"}
             result["sprint_metrics"] = sprint_metrics(cfg, root, state["active"], cycle_dir)
             state["last_result"] = result
             state["rejections"].append(result)
@@ -2629,6 +2679,46 @@ def launch_outside_windows_job(root):
         return process.wait()
 
 
+def recover_guest_timeout(cfg, root, state, task_id, rejection_hash):
+    """Reopen a reviewed, candidate-matched verification-only guest-selection timeout."""
+    if (state.get("active") or state.get("reconciliation_required") or state.get("engineering_claims")
+            or (state.get("independent_qa") or {}).get("active") or pending_worker_records(root)):
+        raise AgencyError("Finish or reconcile active work before timeout recovery")
+    block = state["task_blocks"].get(task_id, {})
+    if not block.get("reason", "").startswith("Task budget exhausted:"):
+        raise AgencyError("Task has no recorded timeout block")
+    task = next((t for t in load_json(Path(cfg["tasks_file"])) if t["id"] == task_id), None)
+    if not task or not task.get("verification_only"):
+        raise AgencyError("Guest timeout recovery requires an approved verification-only task")
+    approved = cfg.get("approved_plan")
+    if not approved:
+        raise AgencyError("Guest timeout recovery requires an approved plan")
+    import approved_plan
+    approved_plan.verify_profile(cfg)
+    if block.get("tree_id") != snapshot(cfg)["tree_id"]:
+        raise AgencyError("Candidate changed since timeout; use reviewed revision or reconciliation")
+    rejection = next((r for r in reversed(state["rejections"]) if r.get("task_id") == task_id), None)
+    if not rejection or not re.fullmatch(r"cycle-\d+-[a-f0-9]+", rejection.get("cycle_id", "")):
+        raise AgencyError("No matching recorded timeout rejection")
+    cycle = root / "runs" / rejection["cycle_id"]
+    result = cycle / "result.json"
+    if not result.is_file() or sha_file(result) != rejection_hash:
+        raise AgencyError("Review must identify the exact recorded rejection hash")
+    saved = load_json(result)
+    if saved.get("task_id") != task_id or saved.get("outcome") != "rejected" or saved.get("reason") != rejection.get("reason"):
+        raise AgencyError("Rejection history differs")
+    events = gov.attempt_events(root, cycle.name)
+    attempts = [row for row in events if row.get("event") == "phase_finished"
+                and row.get("phase", "").startswith("oversight_qa.guest_selection")]
+    if not attempts or attempts[-1].get("terminal") is not False:
+        raise AgencyError("No observed missing-terminal guest selection")
+    state.setdefault("historical_task_blocks", []).append({
+        "task_id": task_id, **block, "reopened_at": now(), "reviewed_rejection_sha256": rejection_hash,
+        "approved_plan_sha256": approved["sha256"], "recovery": "guest-selection-timeout"})
+    state["task_blocks"].pop(task_id)
+    write_json(root / "state.json", state)
+
+
 def main(argv=None):
     global STOPPED
     parser = argparse.ArgumentParser(description=__doc__)
@@ -2647,6 +2737,10 @@ def main(argv=None):
         commands.add_parser(name)
     sub = commands.add_parser("qa-recover", help="Reopen one reviewed QA-only task block")
     sub.add_argument("--task", required=True)
+    sub.add_argument("--acknowledge", action="store_true", required=True)
+    sub = commands.add_parser("guest-timeout-recover", help="Reopen a reviewed verification-only guest-selection timeout")
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--rejection-sha256", required=True)
     sub.add_argument("--acknowledge", action="store_true", required=True)
     sub = commands.add_parser("native-recover", help="Deliberately reverify one approved native check")
     sub.add_argument("--check", required=True)
@@ -2740,6 +2834,10 @@ def main(argv=None):
                 state["task_blocks"].pop(args.task)
                 write_json(root / "state.json", state)
                 print("Reviewed QA recovery recorded for " + args.task)
+                return 0
+            if args.command == "guest-timeout-recover":
+                recover_guest_timeout(cfg, root, state, args.task, args.rejection_sha256)
+                print("Reviewed guest timeout recovery recorded for " + args.task)
                 return 0
             if args.command == "native-recover":
                 import native_qa.integration as native

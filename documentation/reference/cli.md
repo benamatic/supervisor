@@ -238,3 +238,19 @@ Use `python supervisor/agency.py --config PROFILE qa-recover --task ID --acknowl
 Run `python -B tools/supervisor.py serve --workspace PROJECT` from a clone or extraction. The common entry point also exposes `status`, `operator-link`, `submit`, `job`, `clarify`, `approve`, `pause`, `resume`, `stop`, `release-check`, `onboard`, `prepare`, `agency` and `install`. Use `tools/install_supervisor.py --prefix INSTALLATION` for a versioned copy. A prepared profile can use `tools/bind_execution.py --profile PROFILE --review REVIEW`; an approved unprepared workspace can use `tools/onboard.py --rebind-native-resources --workspace WORKSPACE --binding-review REVIEW --commands-file COMMANDS --native-qa-root INSTALLATION`.
 
 After inspecting the saved candidate, live readiness report and independent selection rejection, a reviewed `Independent QA did not select the required guest observations` block can use the same QA-only recovery operation. The original block and failed observation history are retained, and the native acceptance itself still requires a fresh passing receipt.
+
+### Stage inspection and measured local readiness
+
+`onboard --workspace CONTROL --stage-status` reads the recorded contract,
+stage status, task capability graph and prior transitions. It does not dispatch
+agents.
+
+`onboard --workspace CONTROL --continue-onboarding --readiness-only` measures
+restricted local resource readiness on the approved profile without dispatch.
+The result distinguishes configuration from the actual worker response.
+
+A task-specific, candidate-matched verification-only guest selection timeout
+can be reopened using `agency --config PROFILE guest-timeout-recover --task ID
+--rejection-sha256 HASH --acknowledge` after reviewing the exact rejection and
+reconciling owned resources. This authorizes one fresh attempt under the
+existing budget. Original timeout evidence remains in history.

@@ -213,6 +213,18 @@ async function render(generation){
   if(selected==="Onboarding"){
     const o=statusData.onboarding||{};
     stats([["Intake stage",o.stage||o.status||"Not started","Project onboarding"],["Prepared plan",statusData.plan_sha256?"Available":"None","Approval required before execution"],["Jobs",(statusData.jobs||[]).length,"Recorded jobs"]]);
+    const stages=statusData.stages||{};
+    const flow=panel("Onboarding stages"), stageList=node("div",null,"onboarding-stage-list");
+    const titles={discovery:"Discovery",provisioning:"Provisioning",readiness:"Execution readiness"};
+    for(const stage of stages.stages||[]){
+      const card=node("article",null,"onboarding-stage");
+      card.append(node("strong",titles[stage.id]||stage.id),badge(stage.status));
+      for(const blocker of stage.blockers||[])card.append(node("p",blocker.reason,"stage-blocker"));
+      button(card,"Details",()=>inspectRow(stage));
+      stageList.append(card);
+    }
+    flow.append(stageList);
+    table("Task capability requirements",Object.entries(stages.graph||{}).map(([id,row])=>({id,...row})),[colId,["Capabilities",r=>r.capabilities.join(", ")],["Dependencies",r=>r.dependencies.join(", ")]],inspectRow);
     const p=panel("Project intake");
     const form=node("form",null,"form-grid"), fields={};
     function field(label,name,multi=false){const l=node("label",label),i=node(multi?"textarea":"input");i.value=o[name]||"";l.append(i);form.append(l);fields[name]=i;}
@@ -237,7 +249,13 @@ async function render(generation){
     }
     const c=panel("Clarification and prerequisites"), answer=node("input");answer.placeholder="Clarification answer";answer.setAttribute("aria-label","Clarification answer");c.append(answer);
     button(c,"Continue clarification",()=>act("clarify",{answer:answer.value}));
-    if(o.objective)button(c,"Resume saved preparation",()=>act("submit",{objective:o.objective,mode:"adopt",delegate:true,prepare_only:true,continue_onboarding:true}));
+    if(o.objective){
+      const continuation=stage=>act("submit",{objective:o.objective,mode:o.mode||"adopt",delegate:true,
+        [stage]:true,continue_onboarding:true,
+        ...Object.fromEntries(["runtime","commands_file"].filter(k=>fields[k].value).map(k=>[k,fields[k].value]))});
+      button(c,"Resume saved preparation",()=>continuation("prepare_only"));
+      if(stages.contract_identity)button(c,"Measure execution readiness",()=>continuation("readiness_only"));
+    }
     table("Prerequisites",(statusData.prerequisites||[]).map(x=>typeof x==="string"?{title:x}:x),[colTitle],inspectRow);
     table("Persistent jobs",statusData.jobs,[colId,colTitle,colStatus],inspectRow);
   } else if(selected==="Supervisor"){
@@ -258,6 +276,7 @@ async function render(generation){
     stats([["Requirements",m.requirements],["Verified",m.delivered],["Review records",(snap.sprints||[]).length,"Recent records"]]);
     const p=panel("Independent review");button(p,"Request QA",()=>confirm("Request independent QA?")&&act("qa-request"));
     p.append(node("p","Criterion status applies to the current candidate. Open a row for its recorded evidence and platform."));
+    table("Required QA capabilities",Object.entries(statusData.stages?.capabilities||{}).map(([id,row])=>({id,...row})),[colId,colStatus,["Tasks",r=>r.tasks.join(", ")]],inspectRow);
     table("Criterion by platform",snap.qa_matrix,[["Criterion",r=>r.criterion],colTitle,["Platform",r=>r.platform],colStatus,["Candidate",r=>r.candidate]],inspectRow);
     table("Evidence timeline",snap.sprints,[colId,colStatus,["Role",r=>r.role]],r=>recordLink(r.id));
   } else if(selected==="KPIs"){
@@ -367,6 +386,7 @@ async function infrastructureView(generation){
   const v=await api("/api/infrastructure"), agency=await api("/api/agency-leases");
   if(generation!==renderGeneration)return;
   stats([["Installation",v.configured?"Connected":"Not selected"],["Manual instances",(v.instances||[]).length],["Image versions",(v.images||[]).length],["Agency leases",(agency.leases||[]).length]]);
+  table("Project capabilities",Object.entries(statusData.stages?.capabilities||{}).map(([id,row])=>({id,...row})),[colId,colStatus,["Provider",r=>r.provider],["Tasks",r=>r.tasks.join(", ")]],inspectRow);
   if(!v.configured){
     const p=panel("Select managed installation"), path=node("input");path.placeholder="Managed installation directory";path.setAttribute("aria-label",path.placeholder);p.append(node("p","Choose an existing managed installation with a verified desktop role."),path);
     button(p,"Select installation",()=>act("infrastructure-installation",{root:path.value,revision:v.revision}));
@@ -438,6 +458,9 @@ async function kpiView(generation){
   form.onsubmit=e=>{e.preventDefault();kpiFilters=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value]));dirty=false;refresh();};
   button(form,"Clear filters",()=>{kpiFilters={};dirty=false;return refresh();});
   filters.append(form,node("p",(k.scope||"Recorded observations")+" · "+(k.sample_count??0)+" attempts in window."));
+  const stageMetrics=statusData.stages||{};
+  table("Onboarding measurements",stageMetrics.measurements||[],[["Stage",r=>r.stage],["Recorded transitions",r=>r.recorded_transitions],["Checkpoint interval (s)",r=>r.elapsed_checkpoint_seconds==null?"Unknown":r.elapsed_checkpoint_seconds.toFixed(2)]],inspectRow);
+  table("Recorded planning calls",(stageMetrics.planning_calls||[]).map((r,i)=>({id:i+1,...r})),[colId,["Outcome",r=>r.outcome],["Seconds",r=>r.seconds],["Model",r=>r.model||"Unknown"]],inspectRow);
   const metrics=k.metrics||[];
   const primary=["requirement_coverage","throughput","first_pass","retry_rate","cycle_median","command_pass"];
   const selectedMetrics=primary.map(id=>metrics.find(m=>m.id===id)).filter(Boolean);

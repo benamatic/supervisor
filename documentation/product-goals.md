@@ -24,3 +24,7 @@ The full requested milestone retains its original requirements and acceptance ou
 Keep the implementation simple, reuse supplied information, avoid unnecessary model calls and extensive regression campaigns, and prioritize working end-to-end behavior. Ordinary local decisions may be delegated explicitly. Remote actions, destructive changes and consequential ambiguity require their own authority. A generated test, a model claim, or a passing mock alone does not establish a live application effect.
 
 The [status](implementation-status.md) records what has actually been demonstrated. The [roadmap](roadmap.md) records work still needed to establish the intended workflow.
+
+The v0.3.9 architecture separates scope approval, environment provisioning
+and measured execution readiness into resumable stages. The approved task
+and acceptance graph governs progression and retains pending live obligations.

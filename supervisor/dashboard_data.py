@@ -536,6 +536,7 @@ class SnapshotReader:
                             "provider": identifier(event.get("provider")) or "unknown",
                             "observed_provider": identifier(event.get("observed_provider")),
                             "terminal": event.get("terminal") if type(event.get("terminal")) is bool else None,
+                            "invocation_status": identifier(event.get("invocation_status")),
                             "model": model_identifier(event.get("model")) or "unknown",
                             "observed_model": model_identifier(event.get("observed_model") or event.get("model")),
                             "engine_version": identifier(event.get("tool_version")),

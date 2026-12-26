@@ -1,4 +1,16 @@
-# Supervisor v0.3.0 local candidate
+# Supervisor v0.3.9 development candidate
+
+The three-stage onboarding architecture is under integrated verification.
+
+- Reviewed project contracts retain approved requirements, task dependencies, capability intentions and intake provenance.
+- Separate provisioning and local execution-readiness checkpoints preserve blockers and compatible observations.
+- Task-bound reference excerpts, approved command context and categorized invocation dispositions are recorded by the host.
+- The Onboarding view exposes the stage history and an authorized bounded readiness continuation.
+- Codex remains the verified engine. Live additional engine and provider acceptance belongs to v0.4.0.
+
+This development candidate has open acceptance gates. Consult the implementation status for measured scope.
+
+## Supervisor v0.3.0 local candidate (historical)
 
 - Unified Windows-hosted local service with Onboarding, Supervisor, Engineering Teams, Independent QA, Infrastructure, KPIs and Settings.
 - Governed existing-project adoption, restricted execution resource readiness and reviewed binding, candidate-bound independent pytest evidence, historical QA-only recovery and explicit proof ancestry.

@@ -18,3 +18,7 @@ deploy, change host security or bypass Stop. The trusted runner executes accepta
 BEGIN_PACKET
 {packet}
 END_PACKET
+
+Use the host-supplied approved_execution commands and working directories when selecting tests.
+If the previous approved test command collected no tests, add tests compatible with that exact runner.
+Review recent_task_failures and approved_reference_context for assigned requirements.

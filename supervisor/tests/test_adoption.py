@@ -354,8 +354,16 @@ class AdoptionTest(unittest.TestCase):
             with patch.object(adoption, "codex_request", side_effect=model) as calls, \
                     patch.object(adoption, "discover_runtime", return_value=None):
                 adoption.run(onboard, work, args)
+                import onboarding_stages
+                before = onboarding_stages.project(work / "agency")
+                self.assertEqual([row["status"] for row in before["stages"]], ["approved", "blocked", "pending"])
+                self.assertEqual(set(before["graph"]),
+                                 {task["id"] for task in adoption.load(work / "agency/plan.json")["tasks"]})
                 args.mode, args.continue_onboarding = None, True
                 adoption.run(onboard, work, args)
+                after = onboarding_stages.project(work / "agency")
+                self.assertEqual(before["contract_identity"], after["contract_identity"])
+                self.assertEqual(before["history"], after["history"])
                 self.assertEqual(calls.call_count, 1)
             state = adoption.load(work / "agency/onboarding.json")
             self.assertEqual((state["mode"], state["stage"]), ("adopt", "approved"))
@@ -375,6 +383,7 @@ class AdoptionTest(unittest.TestCase):
             binding = {"sha256": record["plan_sha256"], "delegation": {
                 "path": str(approval_path), "sha256": hashlib.sha256(approval_path.read_bytes()).hexdigest()}}
             approval_path.write_text("{}", encoding="utf-8")
+            self.assertIsNone(onboarding_stages.project(work / "agency")["contract_identity"])
             with self.assertRaisesRegex(ValueError, "record changed"):
                 approved_plan.verify_profile({"approved_plan": binding})
             approved_plan.verify(work / "agency/plan.json", record["plan_sha256"], work / "agency/compiled")

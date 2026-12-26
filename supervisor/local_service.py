@@ -152,23 +152,24 @@ def detached(argv, output):
 
 
 def validate(data):
-    allowed = {"objective", "delegate", "prepare_only", "plan_only", "opaque_tracked_secrets", "mode", "spec", "handoff",
+    allowed = {"objective", "delegate", "prepare_only", "plan_only", "readiness_only", "opaque_tracked_secrets", "mode", "spec", "handoff",
                "references", "acceptance_matrix", "native_qa_root", "runtime", "commands_file",
                "target_platform", "allowed_platforms", "continue_onboarding"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("Unknown submission fields")
     if not isinstance(data.get("objective"), str) or not 0 < len(data["objective"]) <= 32000:
         raise ValueError("A nonempty objective is required")
-    for k in ("delegate", "prepare_only", "plan_only", "opaque_tracked_secrets", "continue_onboarding"):
+    for k in ("delegate", "prepare_only", "plan_only", "readiness_only", "opaque_tracked_secrets", "continue_onboarding"):
         if k in data and type(data[k]) is not bool:
             raise ValueError("Expected boolean: " + k)
     if data.get("mode", "adopt") not in ("adopt", "brief", "guided"):
         raise ValueError("Invalid mode")
-    if data.get("prepare_only") and data.get("plan_only"):
-        raise ValueError("Choose prepare-only or plan-only")
-    if data.get("continue_onboarding") and not data.get("prepare_only"):
-        raise ValueError("Saved onboarding continuation requires prepare-only")
-    if (data.get("prepare_only") or data.get("plan_only")) and not data.get("delegate"):
+    bounded = [k for k in ("prepare_only", "plan_only", "readiness_only") if data.get(k)]
+    if len(bounded) > 1:
+        raise ValueError("Choose one bounded onboarding stage")
+    if data.get("continue_onboarding") and not (data.get("prepare_only") or data.get("readiness_only")):
+        raise ValueError("Saved onboarding continuation requires preparation or readiness")
+    if bounded and not data.get("delegate"):
         raise ValueError("Bounded delegated onboarding requires explicit delegation")
     if data.get("target_platform") not in (None, "windows", "linux"):
         raise ValueError("Invalid desktop target")
@@ -329,7 +330,7 @@ def worker(source, jid):
             if runtime:
                 argv.extend(["--runtime", runtime])
     elif data.get("continue_onboarding"):
-        argv.extend(["--continue-onboarding", "--prepare-only"])
+        argv.extend(["--continue-onboarding", "--readiness-only" if data.get("readiness_only") else "--prepare-only"])
         for key, flag in (("native_qa_root", "--native-qa-root"), ("runtime", "--runtime"),
                           ("commands_file", "--commands-file")):
             if data.get(key):
@@ -337,7 +338,7 @@ def worker(source, jid):
     else:
         argv.extend(["--mode", mode, "--objective", data["objective"]])
         for key, flag in (("delegate", "--delegate"), ("prepare_only", "--prepare-only"), ("plan_only", "--plan-only"),
-                          ("opaque_tracked_secrets", "--opaque-tracked-secrets")):
+                          ("readiness_only", "--readiness-only"), ("opaque_tracked_secrets", "--opaque-tracked-secrets")):
             if data.get(key):
                 argv.append(flag)
         for key, flag in (("spec", "--spec"), ("handoff", "--handoff"), ("acceptance_matrix", "--acceptance-matrix"),
@@ -728,7 +729,7 @@ def main(command, argv):
     if command == "submit":
         p.add_argument("--objective", required=True)
         p.add_argument("--mode", choices=("adopt", "brief", "guided"), default="adopt")
-        for flag in ("delegate", "prepare-only", "plan-only", "opaque-tracked-secrets"):
+        for flag in ("delegate", "prepare-only", "plan-only", "readiness-only", "opaque-tracked-secrets", "continue-onboarding"):
             p.add_argument("--" + flag, action="store_true")
         for flag in ("spec", "handoff", "acceptance-matrix", "native-qa-root", "runtime", "commands-file"):
             p.add_argument("--" + flag, type=lambda v: str(Path(v).resolve()))

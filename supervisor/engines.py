@@ -188,4 +188,7 @@ def planning_request(cfg,role,work,output,prompt,*,schema_path=None,should_stop=
                        env=env,should_stop=should_stop,timeout=timeout)
         if code:
             raise codex_access.PlanningInvocationError(code,(p/"err").read_text(encoding="utf-8",errors="replace")[:65536])
-        return parse_result(p/"out",selection)
+        measured = parse_result(p/"out", selection)
+        if not measured["terminal"]:
+            raise ValueError("Planning engine returned without a terminal event")
+        return measured

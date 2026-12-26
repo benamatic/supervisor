@@ -92,3 +92,12 @@ the installed catalog and an explicit native data-home reference. These
 selectors still require a successful bounded role check before use.
 
 For v0.3.0, the approved supported engine scope is Codex. The alternate native CLI adapters and provider routes remain experimental and unverified.
+
+### Invocation protocol records
+
+Planning requires an observed terminal event. Engineering records the
+invocation disposition, including timeout, interruption, missing terminal and
+invocation error, alongside observed model/session/usage when supplied.
+A protocol failure is an infrastructure rejection. A task timeout retains
+its actual phase and reviewed recovery requirement. Readiness receipts and
+role results do not substitute for independently observed product outcomes.

@@ -198,3 +198,11 @@ Operator-reviewed reopening uses the existing ownership and task history.
 The retained engineering binding derives a local-only gate from the complete approved profile. Native acceptance remains available to approved-plan validation even when its provider hash is excluded from the local engineering identity. This permits local engineering to proceed within a mixed local/native approved milestone while preserving the independent native obligation.
 
 For deferred project QA, the candidate inventory record now binds baseline and staged file hashes to the measured evidence. The independent reviewer may cite it for exact file-preservation assertions alongside the required behavioral worker proof. The final index verifies the inventory path, hash and candidate identities and carries an explicitly cited preservation proof. Historical receipts without this supplemental record retain their original check-evidence identity.
+
+### Stage evidence
+
+The local restricted resource probe records a configuration-bound receipt and
+hashed actual worker output. Re-entry verifies the pinned inventories and
+compatible receipt before reuse. Changed configuration or unavailable evidence
+requires a new probe. A restricted resource probe is distinct from baseline
+build/test results and candidate-specific independent acceptance.

@@ -94,3 +94,11 @@ have their own blocker categories.
 The current candidate was exercised through neutral and prepared service views, desktop and narrow browser layouts, single-use operator authorization, CSRF and stale revision rejection, durable settings idempotency and restart. Image selection through the ordinary service recorded completed compatible rollback and a failed unavailable selection.
 
 Recorded model-invocation cohorts include interrupted invocations when their lifecycle records exist. Token and cost totals count only reported values; sample and coverage fields retain unknown usage. The model-start metric separately counts recorded starts.
+
+### Onboarding stage records
+
+The Onboarding view presents the approved discovery contract, provisioning
+checkpoint and local execution-readiness measurement with their dependencies
+and blockers. The existing operator-authorized submission path supports a
+bounded readiness-only continuation. The profile's normal independent QA
+and release gates retain their original authority.

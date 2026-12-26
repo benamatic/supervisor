@@ -1666,10 +1666,23 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                 raise a.Rejected("Independent QA evidence or coverage differs", kind="infrastructure")
             if isolated and deferred and valid:
                 import local_observation
+                failed_review = {c["id"] for c in assessment["criteria"] if c["status"] == "fail"}
+                needs -= failed_review
+                wanted -= failed_review
+                existing = {rid: request for rid, request in existing.items() if rid not in failed_review}
+                for rid in failed_review:
+                    saved_requests.pop(rid, None)
+                if failed_review:
+                    a.write_json(cycle_dir / "evidence" / f"local-request-dispositions-{number}.json",
+                                 {"review_failed": sorted(failed_review),
+                                  "requests_not_executed": [r for r in assessment.get("local_requests", [])
+                                                            if r.get("requirement_id") in failed_review]})
                 def selected_requests(response, wanted):
                     valid_requests, invalid = {}, {}
                     for request in response.get("local_requests", []):
                         rid = request.get("requirement_id", "?")
+                        if rid in failed_review:
+                            continue
                         try:
                             request = local_observation.pin_python(request, cfg)
                             local_observation.validate(request, wanted)
@@ -1783,6 +1796,13 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                     or len(review["criteria"]) != len(review_ids)
                     or {c["id"] for c in review["criteria"]} != set(review_ids)):
                 raise a.Rejected("Independent QA sufficiency review differs", kind="infrastructure")
+            confirmed_failures = {c["id"]: c for c in assessment["criteria"] if c["status"] == "fail"}
+            if confirmed_failures:
+                review["criteria"] = [confirmed_failures.get(c["id"], c) for c in review["criteria"]]
+                review["status"] = "fail"
+                for finding in assessment["findings"]:
+                    if finding not in review["findings"]:
+                        review["findings"].append(finding)
             reviewed.append(review)
             output = cycle_dir / (label + ".result.json")
             if output.is_file():

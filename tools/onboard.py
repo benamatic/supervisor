@@ -274,6 +274,14 @@ def compile_plan(work, approved, runtime, *, evidence=None):
             approved_plan.verify(a / "plan.json", fingerprint, staged)
             staged.rename(out)
     approved_plan.verify(a / "plan.json", fingerprint, out)
+    import onboarding_stages
+    state = read(progress) if progress.exists() else {}
+    record = onboarding_stages.contract(a, plan, fingerprint, state, evidence)
+    onboarding_stages.checkpoint(a, "discovery", record["identity"], "approved", contract=record["identity"])
+    if progress.exists() and not state.get("delegated") and state.get("stage") not in ("prepared", "launched", "completed"):
+        import governance
+        state["stage"] = "approved"
+        governance.atomic(progress, state)
     if runtime:
         prepare(work, runtime)
 
@@ -495,6 +503,7 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
     if delegation.exists():
         argv += ["--delegation-record", str(delegation)]
     subprocess.run(argv, check=True)
+    adoption.record_prepared(a, a / "profile/project.json")
     print("Prepared", a / "profile/project.json")
 
 
@@ -635,6 +644,8 @@ def structured_discovery(work, args):
 def main():
     p = argparse.ArgumentParser(description="Onboard the complete requested project: discover or adopt, plan, review, prepare and launch.")
     p.add_argument("--workspace", type=Path, default=Path.cwd())
+    p.add_argument("--readiness-only", action="store_true", help="Measure restricted local readiness without dispatch")
+    p.add_argument("--stage-status", action="store_true", help="Inspect saved discovery, provisioning and readiness evidence")
     p.add_argument("--doctor", action="store_true", help="Check host prerequisites")
     p.add_argument("--discovery-turn", help="Record a client answer or rough idea through a read-only Codex session")
     p.add_argument("--approve", help="SHA256 of explicitly approved agency/plan.json")
@@ -682,10 +693,16 @@ def main():
         except ValueError as exc:
             p.error(str(exc))
     work = select_workspace(args)
+    if args.stage_status:
+        from onboarding_stages import project
+        print(json.dumps(project(work / "agency"), indent=2, ensure_ascii=False))
+        return
     if (args.spec or args.acceptance_matrix or args.handoff or args.reference) and not (args.mode or args.continue_onboarding):
         p.error("Intake documents must be supplied during brief or adoption onboarding")
     if args.plan_only and not (args.mode or args.continue_onboarding):
         p.error("--plan-only applies to brief or adoption onboarding")
+    if args.readiness_only and (not (args.mode or args.continue_onboarding) or args.plan_only or args.prepare_only):
+        p.error("--readiness-only requires onboarding or continuation and excludes plan-only/prepare-only")
     if args.prepare_only and (args.plan_only or not (args.mode or args.continue_onboarding)):
         p.error("--prepare-only requires onboarding and cannot be combined with --plan-only")
     if not args.native_static_root and args.commands_file:

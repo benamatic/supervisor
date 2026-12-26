@@ -76,10 +76,12 @@ def result_view(action, result):
 def browser_status(source, root):
     from local_service import read, observation
     import hashlib
+    profile_path = profile_for(root)
     agency = root / "agency"
+    if profile_path.parent.name == "profile" and (profile_path.parent.parent / "onboarding.json").is_file():
+        agency = profile_path.parent.parent
     plan = agency / "plan.json"
     state = read(agency / "onboarding.json", {})
-    profile_path = profile_for(root)
     profile = read(profile_path, {})
     progress = read((profile_path.parent / profile["state_dir"]).resolve() / "state.json", {}) if profile.get("state_dir") else {}
     observed = observation(root)
@@ -108,7 +110,8 @@ def browser_status(source, root):
     runtime = read(agency / "runtime.json", {}).get("root")
     if state.get("stage") in ("approved", "prepared", "intake") and not runtime:
         prerequisites.append("Select the pinned runtime to continue preparation")
-    return {"source": Path(source).name, "prerequisites": prerequisites, "onboarding": clean({k: state.get(k) for k in
+    from onboarding_stages import project
+    return {"source": Path(source).name, "stages": clean(project(agency)), "prerequisites": prerequisites, "onboarding": clean({k: state.get(k) for k in
             ("mode", "stage", "objective", "desktop_scope", "planning_accounting")}),
             "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else
                 profile.get("approved_plan", {}).get("sha256"),

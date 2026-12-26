@@ -32,3 +32,7 @@ This roadmap is the product-level backlog. Each item has a stable ID and an obse
 - Priorities guide sequencing. Independent work can proceed while another outcome awaits resources. Update status as evidence changes, retaining unresolved requirements.
 - Record detailed evidence, project-specific findings, implementation decisions and local operating information in the appropriate supporting records. Keep this page suitable for sharing and reviewing regularly.
 - Maintain the [documentation index](README.md) and canonical references alongside behavior changes. Review the [development guide](development.md) for focused validation and the [implementation status](implementation-status.md) for the evidence behind this roadmap.
+
+The three-stage onboarding milestone is tracked for v0.3.9 under SUP-04,
+SUP-05, SUP-06 and SUP-08. Live additional-engine acceptance remains the
+v0.4.0 follow-up under SUP-10 through SUP-14.

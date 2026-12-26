@@ -237,3 +237,6 @@ Public source paths by component. Generated state and credentials belong in oper
 - `tools/preprofile_binding.py` implements reviewed pre-profile native selection through `tools/onboard.py`.
 - `tools/bind_execution.py` records reviewed pinned runtime and toolchain changes.
 - `documentation/public/` and `mkdocs.yml` provide the curated public guides.
+
+- `supervisor/onboarding_stages.py` — reviewed contract projection,
+  stage transition history and task-bound frozen reference excerpts.

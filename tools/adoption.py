@@ -438,7 +438,7 @@ def codex_request(prompt, context, schema=None, *, accounting=None, should_stop=
         except codex_access.PlanningInvocationError as exc:
             outcome = exc.kind
             raise
-        except subprocess.TimeoutExpired:
+        except (TimeoutError, subprocess.TimeoutExpired):
             outcome = "timeout"
             raise
         finally:
@@ -854,6 +854,11 @@ def launch(host, a, state, progress, cycles=None):
             or not binding.get("delegation") or Path(config["source_root"]).resolve() != Path(state["source"]).resolve()):
         raise ValueError("Prepared profile does not match this delegated milestone")
     approved_plan.verify_profile(config)
+    if config.get("mode") == "project":
+        if not verify_readiness(a, profile):
+            state["stage"] = "prepared"
+            save(progress, state)
+            return
     state["stage"] = "launched"
     save(progress, state)
     base = [os.sys.executable, "-B", str(host.ROOT / "supervisor/agency.py"), "--config", str(profile)]
@@ -878,6 +883,76 @@ def launch(host, a, state, progress, cycles=None):
         raise
     finally:
         save(progress, state)
+
+
+def record_prepared(directory, profile):
+    import onboarding_stages
+    contract_id = onboarding_stages.project(directory)["contract_identity"]
+    if not contract_id:
+        return
+    identity = onboarding_stages.file_identity(profile)
+    cfg = load(profile)
+    worker = cfg.get("execution_worker", {})
+    resources = {"runtime": {"manifest_sha256": worker.get("manifest_sha256"), "status": "configured"},
+                 "toolchains": [{"manifest_sha256": tool.get("manifest_sha256"), "status": "configured"}
+                                for tool in worker.get("toolchains", [])],
+                 "commands": {key: cfg.get(key, []) for key in ("test_commands", "validation_commands")},
+                 "native_platforms": sorted((cfg.get("native_qa") or {}).get("builds", {}))}
+    onboarding_stages.checkpoint(directory, "provisioning", identity, "configured",
+                                contract=contract_id, profile_sha256=identity, resources=resources)
+
+
+def verify_readiness(directory, profile):
+    """Measure local execution separately from project acceptance."""
+    import agency
+    import execution_readiness
+    import onboarding_stages
+    import project_runner
+    cfg = agency.config_from(profile)
+    root = Path(cfg["state_dir"])
+    contract_id = onboarding_stages.project(directory)["contract_identity"]
+    identity = project_runner.check_configuration(cfg)
+    with agency.ownership(cfg, root):
+        if agency.control(root) != "run":
+            raise ValueError("Resume the prepared profile controls before readiness")
+        onboarding_stages.checkpoint(directory, "readiness", identity, "running", contract=contract_id)
+        try:
+            report = execution_readiness.describe(cfg, force=True)
+        except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
+            onboarding_stages.checkpoint(directory, "readiness", identity, "interrupted" if isinstance(exc, KeyboardInterrupt) else "blocked",
+                                        contract=contract_id, blockers=[{"category": "resource", "owner": "operator", "reason": str(exc)}])
+            raise
+        error = report["independent_runner"]["reason"]
+        native_roles = {}
+        if not error and cfg.get("native_qa"):
+            from native_qa import integration
+            policy = integration.policy(cfg)
+            try:
+                integration.preflight_guest_roles(cfg, root, lambda: agency.control(root) != "run")
+            except RuntimeError as exc:
+                if "cleanup requires reconciliation" in str(exc):
+                    current = agency.read_state(root)
+                    current.update(reconciliation_required=True, status="interrupted")
+                    agency.write_json(root / "state.json", current)
+                raise
+            if policy:
+                platforms = set(policy.get("guest_acceptance", {}).values()) | {
+                    check["platform"] for check in policy["checks"] if check.get("guest_job")}
+                for platform in sorted(platforms):
+                    try:
+                        integration.desktop_recipe_ready(policy, platform)
+                        role = integration.guest_role_record(root, policy, platform)
+                        native_roles[platform] = role or {"status": "pending", "reason": "Role observation unavailable"}
+                    except (ValueError, OSError, KeyError, TypeError) as exc:
+                        native_roles[platform] = {"status": "blocked", "reason": str(exc)}
+        log = report["independent_runner"].get("evidence")
+        onboarding_stages.checkpoint(directory, "readiness", identity, "blocked" if error else "local verified",
+                                    contract=contract_id, profile_sha256=onboarding_stages.file_identity(profile),
+                                    local=report, native_roles=native_roles, evidence_sha256=onboarding_stages.file_identity(log) if log else None,
+                                    blockers=[{"category": "resource", "owner": "operator",
+                                                             "reason": error}] if error else [])
+        print(encoded({"execution_readiness": report}), flush=True)
+        return error is None
 
 
 def preparation_commands(host, agency_dir, commands, state):
@@ -998,12 +1073,19 @@ def _run(host, work, args):
     profile = a / "profile/project.json"
     if profile.exists() and state.get("stage") in ("approved", "prepared", "launched", "completed"):
         if not state.get("delegated"):
+            if getattr(args, "readiness_only", False):
+                record_prepared(a, profile)
+                verify_readiness(a, profile)
             print("Prepared profile:", profile)
             return
         if args.commands_file and (not state.get("commands") or
                                    input_record(args.commands_file) != state["commands"]):
             if bind_native_resources(profile, args.commands_file):
                 return
+        record_prepared(a, profile)
+        if getattr(args, "readiness_only", False):
+            verify_readiness(a, profile)
+            return
         if getattr(args, "prepare_only", False):
             import agency
             approved_plan.verify_profile(agency.config_from(profile))
@@ -1315,6 +1397,15 @@ def _run(host, work, args):
     state["stage"] = "approved"
     save(progress, state)
     host.compile_plan(work, plan_hash, None, evidence=evidence)
+    import onboarding_stages
+    contract_id = onboarding_stages.project(a)["contract_identity"]
+    resource_identity = digest(encoded({"contract": contract_id, "runtime": str(args.runtime),
+                                       "commands_sha256": onboarding_stages.file_identity(args.commands_file) if args.commands_file else None,
+                                       "setup": setup}).encode())
+    onboarding_stages.checkpoint(a, "provisioning", resource_identity,
+                                "blocked" if setup else "pending", contract=contract_id,
+                                blockers=[{"category": "resource", "owner": "operator", "reason": item}
+                                          for item in setup])
     if plan_only or not args.runtime:
         print("Approved. Supply --continue-onboarding --runtime PATH to provision and launch.")
         return
@@ -1351,6 +1442,12 @@ def _run(host, work, args):
         if binding.get("sha256") != plan_hash or not binding.get("delegation"):
             raise ValueError("Prepared profile is missing its delegated plan binding; review and prepare a new profile")
         approved_plan.verify_profile(config)
+    record_prepared(a, profile)
+    state["stage"] = "prepared"
+    save(progress, state)
+    if getattr(args, "readiness_only", False):
+        verify_readiness(a, profile)
+        return
     if getattr(args, "prepare_only", False):
         import agency
         approved_plan.verify_profile(agency.config_from(profile))

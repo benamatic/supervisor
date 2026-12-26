@@ -101,3 +101,21 @@ The authenticated build-role check runs before the selection is committed.
 The old selection and failed attempts remain in the workspace.
 Continue with `--continue-onboarding --prepare-only` after the rebind.
 Prepared profiles use the existing reviewed profile binding workflow.
+
+## Three-stage contract checkpoint (v0.3.9 development)
+
+After reviewed compilation, the control workspace retains a version 1 project
+contract under `agency/project-contracts/<identity>.json`. The active pointer
+binds the contract to the original approved plan hash. It includes requirements,
+checks, tasks, dependencies, capability intentions and intake provenance.
+Compilation and approval remain authoritative. The catalogue identifies local
+restricted execution and platform observation requirements; a requested
+capability does not establish an available provider.
+
+`agency/onboarding-stages.json` records stage transitions and previous
+checkpoints. `--stage-status` reads them without launching agents or probes.
+A prepared profile can explicitly measure restricted local readiness using
+`--continue-onboarding --readiness-only`. Passing local probes retain a
+configuration-bound receipt and hashed worker log under the profile state.
+Preparation is distinct from measured readiness. Older profiles remain usable
+and are identified as legacy approval when no versioned contract exists.

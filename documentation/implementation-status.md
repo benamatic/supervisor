@@ -30,3 +30,14 @@ observed candidates and native inputs.
 ## v0.3.0 local candidate
 
 The unified service has six project views and Settings. A real Codex-operated neutral project passed restricted scoped pytest against project quiet/addopts configuration, both cases of its compound criterion, and final candidate-bound independent review. A reviewed execution binding corrected a missing runtime executable and retained the same approved plan and candidate. Historical QA-only omission recovery was exercised on a neutral historical-format fixture. Alternate engines and providers remain unverified and are outside the approved supported engine scope for this candidate. Separately owned Windows and Linux fixture builds produced exact artifact hashes and candidate-bound independent GUI receipts, with closed leases and released capacity. The refreshed Windows role passed positive and negative visual checks and restricted role probes. The normal service selected a retained compatible version, returned to the new version and rejected an unavailable version while preserving the selected registration. Complex-project acceptance remains subject to current live proof.
+
+### Development status for the three-stage architecture
+
+Versioned discovery contracts, task capability intentions, provisioning
+checkpoints, a bounded local readiness continuation, and stage projections
+are implemented in the v0.3.9 development branch. The normal existing
+approved-plan and independent candidate acceptance mechanisms remain in use.
+Full native readiness, capability-specific provisioning/reuse, selective
+invalidation and release acceptance require additional evidence before the
+milestone can be declared complete. Alternate live engine verification is
+deferred to v0.4.0.

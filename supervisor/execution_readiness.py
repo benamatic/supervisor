@@ -15,7 +15,7 @@ _cache = {}
 _reports = {}
 
 
-def probe(cfg):
+def probe(cfg, *, force=False):
     qa = cfg.get("project_qa") or {}
     try:
         tools = project_runner.system_tools(cfg)
@@ -36,7 +36,7 @@ def probe(cfg):
                                [(str(p), sha(p)) for p in tools]])
     except (OSError, ValueError, KeyError) as exc:
         return "Execution resource prerequisite: " + str(exc)[:1000]
-    if not (qa.get("scratch_root") or qa.get("system_tools") or qa.get("command_probes")):
+    if not (force or qa.get("scratch_root") or qa.get("system_tools") or qa.get("command_probes")):
         return None
     probes = [[str(p), *item.get("probe_args", ["--version"])]
               for p, item in zip(tools, qa.get("system_tools", []))]
@@ -53,13 +53,24 @@ def probe(cfg):
         if key not in seen and program != runtime / "python.exe":
             probes.append([str(program), *overrides.get(name, ["--version"])])
             seen.add(key)
+    state = Path(cfg["state_dir"])
+    receipt = state / "execution-readiness" / (identity + ".json")
+    if receipt.is_file():
+        try:
+            saved = json.loads(receipt.read_text(encoding="utf-8"))
+            log = Path(saved["evidence"])
+            if (saved["identity"] == identity and saved["status"] == "passed"
+                    and log.is_relative_to(state / "runs") and sha(log) == saved["sha256"]):
+                _reports[identity] = str(log)
+                return None
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     if identity in _cache:
         result, when = _cache[identity]
-        if result is None or time.monotonic() - when < 300:
+        if result is not None and time.monotonic() - when < 300:
             return result
     if os.name != "nt":
         return "Execution resource prerequisite: Windows AppContainer is required"
-    state = Path(cfg["state_dir"])
     cycle = state / "runs" / ("cycle-000000-" + uuid.uuid4().hex[:8])
     evidence = cycle / "evidence"
     evidence.mkdir(parents=True)
@@ -87,6 +98,8 @@ print('restricted resource probe passed')
     env = dict(os.environ, PATH=os.pathsep.join(map(str, [*command_parents, runtime, *tool_paths, *[p.parent for p in tools]])))
     boundary = dict(boundary_dir=evidence / "worker-boundaries", directory_metadata=[scratch.parent]) if root else {}
     error = None
+    started = time.monotonic()
+    gov.atomic(receipt, {"identity": identity, "status": "running", "cycle": cycle.name, "at": gov.utc()})
     try:
         code = isolated_worker.run([str(runtime / "python.exe"), "-c", script, json.dumps(probes)],
             cwd=work, scratch=scratch, readonly=readonly, env=env, log=evidence / "readiness.worker.log",
@@ -95,17 +108,28 @@ print('restricted resource probe passed')
             error = f"Execution resource prerequisite: restricted probe exit {code}; see {evidence / 'readiness.worker.log'}"
     except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
         error = "Execution resource prerequisite: " + str(exc)[:1000] + "; evidence " + str(evidence)
+    try:
+        for journal in (evidence / "scratch-ownership").glob("*.json"):
+            project_scratch.dispose(journal, cfg, evidence)
+    except (OSError, ValueError) as exc:
+        error = "Execution resource prerequisite: scratch cleanup requires reconciliation: " + str(exc)
+    log = evidence / "readiness.worker.log"
+    record = {"identity": identity, "status": "blocked" if error else "passed",
+              "reason": error, "evidence": str(log), "sha256": sha(log) if log.is_file() else None,
+              "elapsed_seconds": time.monotonic() - started, "at": gov.utc()}
+    gov.atomic(cycle / "readiness.json", record)
+    gov.atomic(receipt, record)
     gov.atomic(cycle / "result.json", {"outcome": "rejected" if error else "accepted", "readiness": identity, "error": error})
     _cache[identity] = (error, time.monotonic())
     _reports[identity] = str(evidence / "readiness.worker.log")
     return error
 
 
-def describe(cfg):
+def describe(cfg, *, force=False):
     qa = cfg.get("project_qa") or {}
-    if not (qa.get("scratch_root") or qa.get("system_tools") or qa.get("command_probes")):
+    if not (force or qa.get("scratch_root") or qa.get("system_tools") or qa.get("command_probes")):
         return None
-    error = probe(cfg)
+    error = probe(cfg, force=force)
     try:
         tools = project_runner.system_tools(cfg)
         identity = gov.digest([project_runner.check_configuration(cfg), [(str(p), sha(p)) for p in tools]])
