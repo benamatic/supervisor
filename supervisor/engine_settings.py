@@ -101,13 +101,24 @@ def connections(root):
         return {"version": 1, "connections": {}}
     return validate_connections(json.loads(path.read_text(encoding="utf-8")), root)
 
+def named_selector(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", value)
+
+
+def supported_route(engine, provider, discovered=None):
+    if provider in PROVIDERS:
+        return engine in PROVIDERS[provider]
+    return engine == "opencode" and (discovered is None or provider in discovered)
+
+
 def validate_connections(value, root=None):
     if not isinstance(value, dict) or set(value) != {"version", "connections"} or value["version"] != 1:
         raise ValueError("Unsupported connection registry")
     if not isinstance(value["connections"], dict):
         raise ValueError("Invalid connection registry")
+    discovered = {p["id"] for p in catalog(root)["providers"]} if root and value["connections"] else set(PROVIDERS)
     for name, item in value["connections"].items():
-        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", name):
+        if not named_selector(name):
             raise ValueError("Invalid connection name")
         if not isinstance(item, dict) or set(item) not in ({"engine", "provider", "native_profile"},
                                                             {"engine", "provider", "native_profile", "environment"}):
@@ -115,11 +126,9 @@ def validate_connections(value, root=None):
         engine, provider, profile = (item[k] for k in ("engine", "provider", "native_profile"))
         if not isinstance(engine, str) or not isinstance(provider, str):
             raise ValueError("Invalid native connection route")
-        discovered = {p["id"] for p in catalog(root)["providers"]} if root else set(PROVIDERS)
-        dynamic = engine == "opencode" and provider in discovered and provider not in PROVIDERS
-        if not dynamic and (engine not in ENGINES or provider not in PROVIDERS or engine not in PROVIDERS[provider]):
+        if not supported_route(engine, provider, discovered):
             raise ValueError("Unsupported connection route")
-        if not isinstance(profile, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", profile):
+        if not named_selector(profile):
             raise ValueError("Invalid native profile")
         environment = item.get("environment")
         if environment is not None:
@@ -181,7 +190,7 @@ def _preset(p):
     engine, provider, model = (p.get(k) for k in ("engine","provider","model"))
     if engine not in ENGINES or not isinstance(provider,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}",provider):
         raise ValueError("Invalid engine or provider")
-    if provider in PROVIDERS and engine not in PROVIDERS[provider] or provider not in PROVIDERS and engine != "opencode":
+    if not supported_route(engine, provider):
         raise ValueError("Unsupported engine/provider route")
     if not isinstance(model,str) or model.lower() == "auto" or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,160}",model):
         raise ValueError("Explicit native model ID required")
@@ -190,7 +199,7 @@ def _preset(p):
         raise ValueError("Reasoning effort is unsupported by the selected engine")
     result = {"engine":engine,"provider":provider,"model":model,"reasoning_effort":effort}
     if "connection" in p:
-        if not isinstance(p["connection"], str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", p["connection"]):
+        if not named_selector(p["connection"]):
             raise ValueError("Invalid named connection")
         result["connection"] = p["connection"]
     if "options" in p:
@@ -244,8 +253,8 @@ def update_settings(root,payload,expected_revision):
     finally:
         lock.close()
 
-def resolve(root,role=None):
-    s=read_settings(root)
+def resolve(root, role=None, *, settings=None):
+    s = settings if settings is not None else read_settings(root)
     area=agent_settings.PHASE_AREAS.get(role,role)
     preset = s["areas"].get(area,s["default"])
     connection = _connection(root, preset)

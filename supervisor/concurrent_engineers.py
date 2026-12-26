@@ -87,7 +87,11 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
     inputs = packet.get("_frozen_inputs", {})
     frozen_tasks = inputs.get("tasks_file") or a.sha_file(Path(cfg["tasks_file"]))
     frozen_spec = inputs.get("requirements_file") or (a.sha_file(Path(cfg["requirements_file"])) if cfg.get("requirements_file") else None)
-    if a.sha_file(Path(cfg["tasks_file"])) != frozen_tasks or (frozen_spec and a.sha_file(Path(cfg["requirements_file"])) != frozen_spec):
+    def inputs_unchanged():
+        return (a.sha_file(Path(cfg["tasks_file"])) == frozen_tasks and
+                (not frozen_spec or a.sha_file(Path(cfg["requirements_file"])) == frozen_spec))
+
+    if not inputs_unchanged():
         raise a.AgencyError("Planning inputs changed before parallel assignment")
     import adapter
     if not all(adapter.assignment_authorized(cfg, state, task["id"]) for task in tasks):
@@ -110,8 +114,7 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
             raise a.Rejected("Engineer supplied no diagnostic evidence")
         if task.get("verification_only") and base["files"] != target["files"]:
             raise a.Rejected("Verification-only assignment changed the candidate")
-        if (a.sha_file(Path(cfg["tasks_file"])) != frozen_tasks or
-                (frozen_spec and a.sha_file(Path(cfg["requirements_file"])) != frozen_spec)):
+        if not inputs_unchanged():
             raise a.Rejected("Assignment specification changed during engineering")
         proposal = cycle / "proposal.json"
         gov.atomic(proposal, {"base": base, "target": target, "result": result,

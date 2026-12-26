@@ -21,6 +21,15 @@ import unittest_observation as observation
 
 
 class RegressionTests(unittest.TestCase):
+    def test_shared_validation_modules_bind_trusted_runner_identity(self):
+        baseline = project_runner.check_configuration({})
+        original = project_runner.sha
+        for module in ("inventory.py", "governance.py"):
+            with self.subTest(module=module):
+                with patch.object(project_runner, "sha",
+                                  side_effect=lambda path: "changed" if path.name == module else original(path)):
+                    self.assertNotEqual(project_runner.check_configuration({}), baseline)
+
     def test_real_behavior_error_and_setup_import_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

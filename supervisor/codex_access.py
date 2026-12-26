@@ -24,24 +24,40 @@ def failure_kind(stderr):
     return "error"
 
 
-def event_accounting(path):
-    """Read bounded Codex event fields for the shared phase accounting record."""
+def event_summary(path):
+    """Read terminal and accounting fields together from the native event stream."""
     usage, agents, model = {}, set(), None
-    with Path(path).open(encoding="utf-8", errors="replace") as stream:
+    cost = native_hash = observed_provider = None
+    terminal = False
+    with Path(path).open(encoding="utf-8-sig", errors="replace") as stream:
         for line in stream:
             try:
                 item = json.loads(line)
-                if item.get("type") == "thread.started" and isinstance(item.get("thread_id"), str):
+                kind = item.get("type")
+                if kind == "thread.started" and isinstance(item.get("thread_id"), str):
                     agents.add(item["thread_id"])
                 if isinstance(item.get("model"), str):
                     model = item["model"][:128]
-                if item.get("type") == "turn.completed" and isinstance(item.get("usage"), dict):
-                    usage = {k: v for k, v in item["usage"].items()
-                             if k in ("input_tokens", "cached_input_tokens", "output_tokens")
-                             and type(v) is int and v >= 0}
+                if kind == "turn.completed":
+                    terminal = True
+                    native_hash = item.get("native_events_sha256")
+                    observed_provider = item.get("observed_provider")
+                    value = item.get("cost_usd")
+                    if type(value) in (int, float) and 0 <= value < 1e12:
+                        cost = value
+                    if isinstance(item.get("usage"), dict):
+                        usage = {k: v for k, v in item["usage"].items()
+                                 if k in ("input_tokens", "cached_input_tokens", "output_tokens")
+                                 and type(v) is int and v >= 0}
             except (ValueError, AttributeError):
                 continue
-    return usage, agents, model
+    return {"usage": usage, "agents": agents, "model": model, "observed_provider": observed_provider,
+            "terminal": terminal, "cost_usd": cost, "native_events_sha256": native_hash}
+
+
+def event_accounting(path):
+    measured = event_summary(path)
+    return measured["usage"], measured["agents"], measured["model"]
 
 
 class PlanningInvocationError(RuntimeError):
@@ -287,6 +303,32 @@ def previous_qa_evidence(path, run_root):
     return files
 
 
+REFERENCE_FORMATS = {".md", ".json", ".txt", ".log"}
+SENSITIVE_REFERENCE_PARTS = {".git", ".codex", "keys", "credentials", "evaluation"}
+RESTRICTED_EVIDENCE_PARTS = {"policy", "worker-boundaries"}
+
+
+def reference_boundary(config):
+    """Resolve the same operator-owned reference roots for every engine."""
+    bases = [Path(config[k]).resolve() for k in ("source_root", "agency_root") if config.get(k)]
+    exact = {Path(config[k]).resolve() for k in ("goal_file", "lab_contract", "handoff_file",
+                                               "tasks_file", "project_tasks_file") if config.get(k)}
+    if config.get("_config_path"):
+        bases.append(Path(config["_config_path"]).resolve().parent.parent)
+    run_root = (Path(config["state_dir"]).resolve() / "runs") if config.get("state_dir") else None
+    return bases, exact, run_root
+
+
+def reference_location(path, boundary, cycle_dir):
+    bases, exact, run_root = boundary
+    direct = path in exact or any(path.is_relative_to(base) for base in bases)
+    run_evidence = False
+    if run_root and path.is_relative_to(run_root):
+        parts = {part.lower() for part in path.relative_to(run_root).parts}
+        run_evidence = "evidence" in parts and not parts & RESTRICTED_EVIDENCE_PARTS
+    return direct, run_evidence, review_artifact(path, cycle_dir, run_root)
+
+
 def command(config, stage, *, writable=False, references=None, cycle_dir=None, preset=None):
     if config.get("mode") == "project" and config.get("protected_codex_permissions") is not True:
         raise ValueError("Project mode requires protected Codex permissions")
@@ -320,16 +362,14 @@ def command(config, stage, *, writable=False, references=None, cycle_dir=None, p
         for root in pinned:
             profile[str(root)] = "read"
             profile[str(root / ".git")] = "deny"
-        bases = [Path(config[k]).resolve() for k in ("source_root", "agency_root") if config.get(k)]
-        exact = {Path(config[k]).resolve() for k in ("goal_file", "lab_contract", "handoff_file", "tasks_file", "project_tasks_file") if config.get(k)}
-        if config.get("_config_path"):
-            bases.append(Path(config["_config_path"]).resolve().parent.parent)
-        run_root = (Path(config["state_dir"]).resolve() / "runs") if config.get("state_dir") else None
+        boundary = reference_boundary(config)
+        run_root = boundary[2]
         supplied = list(references)
         if cycle_dir and run_root:
+            cycle = Path(cycle_dir).resolve()
+            catalog = cycle / "evidence/citation-index.json"
             for value in list(supplied):
                 path = Path(value)
-                catalog = Path(cycle_dir).resolve() / "evidence/citation-index.json"
                 if path.is_absolute() and path.resolve() == catalog and catalog.is_file():
                     originals = {(proof["summary"], proof["sha256"]) for proof in
                                  json.loads(catalog.read_text(encoding="utf-8")).get("retained_proofs", [])}
@@ -340,25 +380,22 @@ def command(config, stage, *, writable=False, references=None, cycle_dir=None, p
                             raise ValueError("Retained QA evidence changed")
                         supplied.extend([original, *project_check_evidence(original, original.parent.parent)])
                 if (path.is_absolute() and path.name == "qa-decision.json" and path.is_file()
-                        and path.resolve() != Path(cycle_dir).resolve() / "evidence/qa-decision.json"
+                        and path.resolve() != cycle / "evidence/qa-decision.json"
                         and path.resolve().is_relative_to(run_root)):
                     supplied.extend(previous_qa_evidence(path, run_root))
+            absolute = {Path(value).resolve() for value in supplied if Path(value).is_absolute()}
             for name in ("validation_commands.json", "test_commands.json", "protected_commands.json"):
-                summary = Path(cycle_dir).resolve() / "evidence" / name
-                if any(Path(value).is_absolute() and Path(value).resolve() == summary for value in supplied):
-                    checks = json.loads(summary.read_text(encoding="utf-8"))["results"]
-                    if config["mode"] == "project" or any("worker_record" in c or c.get("worker_error") for c in checks):
-                        supplied.extend(project_check_evidence(summary, cycle_dir))
-        for value in supplied:
+                summary = cycle / "evidence" / name
+                if summary in absolute and (config["mode"] == "project" or any(
+                        "worker_record" in c or c.get("worker_error")
+                        for c in json.loads(summary.read_text(encoding="utf-8"))["results"])):
+                    supplied.extend(project_check_evidence(summary, cycle_dir))
+        for value in dict.fromkeys(supplied):
             path = Path(value)
             if not path.is_absolute() or not path.is_file():
                 continue
             path = path.resolve()
-            run_evidence = False
-            if run_root and path.is_relative_to(run_root):
-                parts = {part.lower() for part in path.relative_to(run_root).parts}
-                run_evidence = "evidence" in parts and not parts & {"policy", "worker-boundaries"}
-            cycle_artifact = review_artifact(path, cycle_dir, run_root)
+            direct, run_evidence, cycle_artifact = reference_location(path, boundary, cycle_dir)
             native_artifact = bool(run_root and verified_native_file(path, run_root.parent))
             pytest_artifact = False
             if run_evidence and path.name.endswith(".pytest.xml"):
@@ -367,11 +404,9 @@ def command(config, stage, *, writable=False, references=None, cycle_dir=None, p
                     data = json.loads(record.read_text(encoding="utf-8"))
                     pytest_artifact = (data.get("pytest_report") == str(path)
                                        and data.get("pytest_report_sha256") == hashlib.sha256(path.read_bytes()).hexdigest())
-            if ((path.suffix.lower() in {".md", ".json", ".txt", ".log"} or cycle_artifact or pytest_artifact)
-                    and (path in exact or run_evidence or cycle_artifact or native_artifact
-                         or any(path.is_relative_to(base) for base in bases))
-                    and not any(part.lower() in {".git", ".codex", "keys", "credentials", "evaluation"}
-                                for part in path.parts)):
+            if ((path.suffix.lower() in REFERENCE_FORMATS or cycle_artifact or pytest_artifact)
+                    and (direct or run_evidence or cycle_artifact or native_artifact)
+                    and not {part.lower() for part in path.parts} & SENSITIVE_REFERENCE_PARTS):
                 profile[str(path)] = "read"
     # TOML inline tables use '=' between keys and values.
     def toml_table(values):

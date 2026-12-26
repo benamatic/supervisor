@@ -167,6 +167,10 @@ def event_exists(root, event_id):
         return db.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone() is not None
 
 
+def allowed_transition(before, after):
+    return after in (("assigned",) if before is None else TRANSITIONS[before])
+
+
 def append(root, event, *, allow_existing=True):
     """Commit an event and its transition check under a single write transaction."""
     with _database(root, write=True) as db:
@@ -182,7 +186,7 @@ def append(root, event, *, allow_existing=True):
             aid, before, after = event["attempt_id"], event["from"], event["to"]
             if not aid or _attempt_state(db, aid) != before:
                 raise ValueError("Stale lifecycle transition")
-            if (before is None and after != "assigned") or (before is not None and after not in TRANSITIONS[before]):
+            if not allowed_transition(before, after):
                 raise ValueError("Illegal lifecycle transition")
         row = dict(event, version=VERSION, at=utc())
         _insert(db, row)
@@ -237,7 +241,7 @@ def contract(task, baseline, run_id, attempt_id, policy=POLICY, limits=None, res
 
 
 def transition(root, contract, before, after, reason, **details):
-    if (before is None and after != "assigned") or (before is not None and after not in TRANSITIONS[before]):
+    if not allowed_transition(before, after):
         raise ValueError("Illegal task transition")
     aid = contract["attempt_id"]
     return append(root, {"id": digest([aid, before, after]), "event": "transition",

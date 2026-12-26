@@ -933,19 +933,12 @@ def thread_registry_signature(path):
         return None
 
 
-def register_observed(path, root, cycle_id, phase):
+def register_observed(path, root, cycle_id, phase, *, ids=None):
     """Index even interrupted or malformed turns without retaining their context."""
     if not path.is_file():
         return False
-    ids = set()
-    with path.open(encoding="utf-8-sig", errors="replace") as f:
-        for line in f:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(event, dict) and event.get("type") == "thread.started" and isinstance(event.get("thread_id"), str):
-                ids.add(event["thread_id"])
+    if ids is None:
+        ids = codex_access.event_summary(path)["agents"]
     registry = root / "threads.jsonl"
     signature = thread_registry_signature(registry)
     cached = _thread_indexes.get(registry)
@@ -1225,7 +1218,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
     write_json(schema_path, schema)
     selection_root = engines.settings_root(cfg)
     settings = engine_settings.read_settings(selection_root)
-    preset = engine_settings.resolve(selection_root, agent_settings.PHASE_AREAS.get(phase, phase))
+    preset = engine_settings.resolve(selection_root, phase, settings=settings)
     settings_revision = gov.digest(settings)
     references = []
     # Guest selection consumes only its bound compact host facts. General role
@@ -1377,16 +1370,16 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             raise
         finally:
             with REGISTRY_LOCK:
-                duplicate = register_observed(events, root, cycle_dir.name, label)
+                duplicate = False
                 if events.is_file():
-                    measured = engines.parse_result(events, preset)
-                    usage, agents, model = codex_access.event_accounting(events)
-                    usage = measured.get("usage") or usage
-                    model = measured.get("model") or model
+                    observation = codex_access.event_summary(events)
+                    duplicate = register_observed(events, root, cycle_dir.name, label, ids=observation["agents"])
+                    measured = engines.parse_result(events, preset, observed=observation)
+                    model = measured["model"]
                     gov.append(root, {"id": gov.digest([cycle_dir.name, "finished", label]),
                         "event": "phase_finished", "attempt_id": cycle_dir.name, "phase": label,
                         "run_id": active["run_id"], "task_id": binding["task_id"],
-                        "agent_id": next(iter(agents)) if len(agents) == 1 else None,
+                        "agent_id": measured["agent_id"],
                         "policy": binding["policy"], "candidate_id": binding["candidate_id"],
                         "tool_version": native_version, "model": model,
                         "engine": preset["engine"], "provider": preset["provider"],
@@ -1399,7 +1392,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                         "connection": preset.get("connection"), "role": agent_settings.PHASE_AREAS.get(phase, phase),
                         "requested_model": preset["model"], "connection_revision": preset.get("connection_revision"),
                         "selection": preset, "settings_revision": settings_revision,
-                        "usage": usage or None, "cost": measured.get("cost_usd"),
+                        "usage": measured["usage"], "cost": measured.get("cost_usd"),
                         "cost_usd": measured.get("cost_usd"),
                         "evidence_path": str(events.relative_to(root)), "events_sha256": sha_file(events)})
                 else:
@@ -2546,6 +2539,9 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
     def control_stop():
         return STOPPED or control(root) != "run"
 
+    def assignment_cancelled():
+        return bool(monitor and monitor.cancelled.is_set() and control(root) == "run")
+
     should_stop.control_stop = control_stop
     should_stop.for_assignment = lambda tid, cycle: bool(monitor and monitor.cancelled_for(tid, cycle))
 
@@ -2640,7 +2636,7 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                                              tool_version, should_stop, None if limit is None else limit - completed)
             except (Interrupted, KeyboardInterrupt):
                 concurrent_engineers.recover(sys.modules[__name__], root, state, "Control requested during assignment")
-                if monitor and monitor.cancelled.is_set() and control(root) == "run":
+                if assignment_cancelled():
                     monitor.reset()
                     continue
                 if control(root) == "run":
@@ -2652,7 +2648,7 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                 write_json(root / "state.json", state)
                 raise
             if should_stop():
-                if monitor and monitor.cancelled.is_set() and control(root) == "run":
+                if assignment_cancelled():
                     concurrent_engineers.recover(sys.modules[__name__], root, state, monitor.reason)
                     monitor.reset()
                     continue
@@ -2839,7 +2835,7 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             gov.finish(root, state["active"], "blocked" if exc.block else "failed", str(exc))
             print(f"Cycle {state['cycle']} rejected {tid}: {exc}", flush=True)
         except (Interrupted, KeyboardInterrupt) as exc:
-            cancelled = bool(monitor and monitor.cancelled.is_set() and control(root) == "run")
+            cancelled = assignment_cancelled()
             if control(root) == "run" and not cancelled:
                 signal_control(root, "stop")
             state["status"] = "interrupted"
@@ -2938,10 +2934,11 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             optional_policy.maybe_review(sys.modules[__name__], cfg, root, should_stop)
 
     concurrent_engineers.recover(sys.modules[__name__], root, state, "Run ended before proposal verification")
-    if continuous and control(root) != "run" and not state.get("reconciliation_required"):
-        state["status"] = "paused" if control(root) == "pause" else "stopped"
+    signal_value = control(root)
+    if continuous and signal_value != "run" and not state.get("reconciliation_required"):
+        state["status"] = "paused" if signal_value == "pause" else "stopped"
     if state["status"] not in ("blocked", "no_work", "interrupted", "completed"):
-        state["status"] = "paused" if control(root) == "pause" else "stopped" if control(root) == "stop" else "idle"
+        state["status"] = {"pause": "paused", "stop": "stopped"}.get(signal_value, "idle")
     write_json(root / "state.json", state)
     return 1 if terminal_blocker else 0
 

@@ -38,6 +38,11 @@ batch's approved index. The coordinator still validates the returned bindings.
 
 ## Durable records
 
+Each native invocation uses a single event observation for tolerant thread identity,
+provider/model, token and cost accounting. Strict result protocol validation and
+the raw event hash remain separate checks. Role selection and its recorded settings
+revision use the same settings document.
+
 | Record | Producer and use |
 | --- | --- |
 | `state.json` | Coordinator checkpoint, active ownership, attempts, blocks and decisions. |
@@ -173,6 +178,8 @@ independent-runner status. Model shell access remains unverified and may differ.
 changed resources produce resource blockers while the coordinator continues
 eligible work. A passing probe establishes infrastructure readiness only.
 Candidate assertions and approval gates remain required.
+The local gate fingerprint includes the shared inventory and governance modules
+that validate trusted executable and copied-file contracts.
 
 ### Deferred local pytest evidence
 

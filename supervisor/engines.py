@@ -25,8 +25,8 @@ def build_command(cfg, role, workspace, schema_path, output_path, *, writable=Fa
     selected=cfg.get("_engine_selection") or engine_settings.resolve(root,role)
     if selected["engine"] == "codex":
         import shutil
-        executable = cfg.get("codex") or ([shutil.which("codex")] if shutil.which("codex") else None)
-        if not executable:
+        executable = cfg.get("codex") or [shutil.which("codex")]
+        if not executable[0]:
             raise RuntimeError("Codex CLI is unavailable for the selected role")
         cfg = dict(cfg, codex=executable)
         preset={k:selected[k] for k in ("model","reasoning_effort")}
@@ -41,11 +41,7 @@ def build_command(cfg, role, workspace, schema_path, output_path, *, writable=Fa
         from native_proposal import collect_context
         context.extend({"path": row["path"], "text": row["content"]}
                        for row in collect_context(workspace, cfg["_role_scope"]))
-    bases = [Path(cfg[k]).resolve() for k in ("source_root", "agency_root") if cfg.get(k)]
-    if cfg.get("_config_path"):
-        bases.append(Path(cfg["_config_path"]).resolve().parent.parent)
-    exact = {Path(cfg[k]).resolve() for k in ("goal_file", "lab_contract", "handoff_file", "tasks_file", "project_tasks_file") if cfg.get(k)}
-    run_root = (Path(cfg["state_dir"]).resolve() / "runs") if cfg.get("state_dir") else None
+    boundary = codex_access.reference_boundary(cfg)
     budget = 512 * 1024
     for value in references or ():
         raw = Path(value)
@@ -53,15 +49,11 @@ def build_command(cfg, role, workspace, schema_path, output_path, *, writable=Fa
             raise ValueError("Required native reference is missing or is not an absolute file: " + str(raw))
         path = raw.resolve()
         parts = {part.lower() for part in path.parts}
-        if parts & {".git", ".codex", "keys", "credentials", "evaluation", "policy", "worker-boundaries"}:
+        if parts & (codex_access.SENSITIVE_REFERENCE_PARTS | codex_access.RESTRICTED_EVIDENCE_PARTS):
             raise ValueError("Required native reference is sensitive: " + str(path))
-        if path.suffix.lower() not in {".md", ".json", ".txt", ".log"}:
+        if path.suffix.lower() not in codex_access.REFERENCE_FORMATS:
             raise ValueError("Required native reference has an unsupported format: " + str(path))
-        allowed = path in exact or any(path.is_relative_to(base) for base in bases)
-        if run_root and path.is_relative_to(run_root):
-            allowed = allowed or "evidence" in {part.lower() for part in path.relative_to(run_root).parts}
-            allowed = allowed or bool(cycle_dir and codex_access.review_artifact(path, cycle_dir, run_root))
-        if not allowed:
+        if not any(codex_access.reference_location(path, boundary, cycle_dir)):
             raise ValueError("Required native reference is outside the authorized boundary: " + str(path))
         with path.open("rb") as stream:
             data = stream.read(budget + 1)
@@ -74,27 +66,11 @@ def build_command(cfg, role, workspace, schema_path, output_path, *, writable=Fa
     return [sys.executable,"-B",str(Path(__file__).with_name("native_bridge.py")),
             json.dumps(selected),str(schema_path or ""),str(output_path),str(context_path)]
 
-def parse_result(events, selection=None):
-    usage, ids, model=codex_access.event_accounting(events)
-    cost = None
-    native_hash = None
-    observed_provider = None
-    terminal = False
-    for line in Path(events).read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            event = json.loads(line)
-            value = event.get("cost_usd")
-            if event.get("type") == "turn.completed":
-                native_hash = event.get("native_events_sha256")
-                observed_provider = event.get("observed_provider")
-                terminal = True
-            if event.get("type") == "turn.completed" and type(value) in (int, float) and 0 <= value < 1e12:
-                cost = value
-        except (ValueError, AttributeError):
-            continue
-    return {"usage":usage or None,"agent_id":next(iter(ids)) if len(ids)==1 else None,
-            "model":model,"observed_provider":observed_provider,"terminal":terminal,
-            "cost_usd":cost,"selection":selection,"native_events_sha256":native_hash}
+def parse_result(events, selection=None, *, observed=None):
+    measured = dict(observed if observed is not None else codex_access.event_summary(events))
+    ids = measured.pop("agents")
+    measured["usage"] = measured["usage"] or None
+    return {**measured, "agent_id": next(iter(ids)) if len(ids) == 1 else None, "selection": selection}
 
 
 def tool_version(selection, cfg=None):
