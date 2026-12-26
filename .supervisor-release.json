@@ -1,5 +1,5 @@
 {
-  "version": "4a333aef831bfafef0fc4807b80b0e80977f5137945fd1920cd4f2b28dcc0cef",
+  "version": "5e8a2e24adf7c00ee862b7bd2394f8603b673b414bb5f96acc08ff6009e2ed1a",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -93,7 +93,7 @@
     "supervisor/isolated_worker.py": "3e100eafc85da1905c4bc9c8d65dfea6101b2e04c6a7ee50adf5b4553b5681cc",
     "supervisor/kpi_projection.py": "3973b46b5dde04fc1042710aba72a1ef7948c2cb502568b550c97878914568a1",
     "supervisor/legacy_cycle.py": "85f6648e2650d01595d3f11caeff8634632ebdde4dc33e93a809c7371693c854",
-    "supervisor/local_observation.py": "516b34eaa68ae55b4287562201a6433a236e45d1ba37d8881e5c511da3f0095d",
+    "supervisor/local_observation.py": "9150e6e223226d4650021ba6626582d38d8981bc531b1287f74b1eb34cddee83",
     "supervisor/local_service.py": "e04687529402ef9e293e667a74d0d28146003ff9a075f09ee6e02a28e0ed4c6c",
     "supervisor/migrate_state.py": "1e1e687eff4ff530212de752dfd96b8f779453a55df29fc5fad3d7dd61cc8cef",
     "supervisor/native_bridge.py": "50c160fdbaf36ae13443e7d6dc637e2f70dd9f629d3ee320e96024d2ceea132a",
