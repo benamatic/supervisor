@@ -1270,12 +1270,12 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 raise a.Rejected("Independent QA review protocol unavailable: " + str(exc),
                                  kind="infrastructure", block=isinstance(exc, TimeoutError)) from exc
 
-        assessments, batch_hashes, assessment_hashes = assess_criteria(
+        assessments, batch_hashes, assessment_hashes, retained_observations = assess_criteria(
             a, cfg, state, root, cycle_dir, target, required, ids, valid, failed_requirements,
             isolated, deferred, plan_config, index, prior, checks, invoke_review,
             verify_existing, task, criterion_proofs, stage, evidence_hash)
     else:
-        assessments, batch_hashes, assessment_hashes = [], {}, {}
+        assessments, batch_hashes, assessment_hashes, retained_observations = [], {}, {}, []
     local_requests = [request for assessment in assessments for request in assessment.get("local_requests", [])]
     if local_requests:
         if not isolated or not deferred or not valid:
@@ -1285,8 +1285,8 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                                                              for p in criterion_proofs.get(c["id"], []))}
         import local_observation
         try:
-            ref, observed = local_observation.observe(a, cfg, state, root, cycle_dir, base, target, task,
-                                                      local_requests, candidates, should_stop)
+            ref, observed = observe_with_candidate_reuse(a, cfg, state, root, cycle_dir, base, target, task,
+                                                         local_requests, candidates, should_stop, retained_observations)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             raise a.Rejected("Independent local observation unavailable: " + str(exc), kind="infrastructure") from exc
         if any(row.get("collection_error") or row.get("status") == "insufficient_execution" for row in observed):
@@ -1496,18 +1496,26 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                     except (ValueError, KeyError, TypeError):
                         continue
                     retained_requests[request["requirement_id"]] = request
+    retained_observations = []
     if isolated and deferred and valid and verify_existing:
-        from execution_reuse import accepted_origin
-        origin = accepted_origin(a, cfg, root, state, a.identity(target), task)
-        if origin:
-            previous, decision, _ = origin
-            reference = (decision.get("validation") or {}).get("local_verification")
-            if reference:
-                try:
-                    measured = local_observation.verify(a, reference, previous, a.identity(target), required, plan_config)
-                except (OSError, ValueError, KeyError, TypeError):
-                    measured = {}
-                retained_requests.update({rid: row["request"] for rid, row in measured.items()})
+        import local_observation
+        for previous, decision, _ in compatible_candidate_origins(a, cfg, root, state, a.identity(target), task):
+            reference = (decision.get("validation") or {}).get("local_verification") or {}
+            path = previous / "evidence/local-verification.json"
+            try:
+                if str(path) != reference.get("path") or a.sha_file(path) != reference.get("sha256"):
+                    continue
+                document = a.load_json(path)
+                if document.get("candidate") != a.identity(target):
+                    continue
+                retained_observations.append((path, document))
+                for row in document["rows"]:
+                    rid = row["requirement_id"]
+                    if rid in required and rid not in retained_requests:
+                        local_observation.verify_row(a, row, previous, a.identity(target), required, plan_config)
+                        retained_requests[rid] = row["request"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
     saved_requests.update(retained_requests)
     for number, batch in enumerate(batches):
         batch_requirements = {rid: required[rid] for rid in batch}
@@ -1614,7 +1622,7 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
         for output in cycle_dir.glob("routed_qa*.result.json"):
             if output.is_file() and output.stat().st_size:
                 assessment_hashes[output] = a.sha_file(output)
-    return assessments, batch_hashes, assessment_hashes
+    return assessments, batch_hashes, assessment_hashes, retained_observations
 
 
 def verify_native(a, cfg, state, root, cycle_dir, stage, target, required, checks, valid, should_stop, result, task):
@@ -1891,6 +1899,52 @@ def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, s
     return result
 
 
+def compatible_candidate_origins(a, cfg, root, state, candidate, task):
+    """Find verified local evidence on the exact candidate after a reviewed native binding."""
+    from execution_reuse import accepted_origin
+    tasks = [task]
+    if cfg.get("tasks_file"):
+        tasks.extend(a.load_json(Path(cfg["tasks_file"])))
+    seen = set()
+    for contract in tasks:
+        if contract["id"] in seen:
+            continue
+        seen.add(contract["id"])
+        origin = accepted_origin(a, cfg, root, state, candidate, contract)
+        if origin:
+            yield origin
+
+
+def observe_with_candidate_reuse(a, cfg, state, root, cycle, base, target, task,
+                                 requests, allowed, stop, retained):
+    import local_observation
+    candidate = a.identity(target)
+    configuration = __import__("project_runner").check_configuration(cfg)
+    reused = {}
+    for path, document in retained:
+        for row in document.get("rows", []):
+            request = row.get("request")
+            if request not in requests or request["requirement_id"] in reused:
+                continue
+            try:
+                local_observation.verify_row(a, row, path.parent.parent, candidate, allowed, configuration)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            reused[request["requirement_id"]] = dict(row, reused_from={
+                "path": str(path), "sha256": a.sha_file(path)})
+    fresh = [r for r in requests if r["requirement_id"] not in reused]
+    measured = []
+    if fresh:
+        _, measured = local_observation.observe(a, cfg, state, root, cycle, base, target, task,
+                                                fresh, allowed, stop)
+    rows = {r["requirement_id"]: r for r in measured}
+    rows.update(reused)
+    ordered = [rows[r["requirement_id"]] for r in requests]
+    path = cycle / "evidence/local-verification.json"
+    a.write_json(path, {"candidate": candidate, "rows": ordered})
+    return {"path": str(path), "sha256": a.sha_file(path), "results": []}, ordered
+
+
 def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task,
                    should_stop, required, ledger, ids, verify_existing, replay, plan_config):
     isolated = cfg["mode"] == "project"
@@ -1924,12 +1978,11 @@ def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task
                 check["reasons"] = ["dependent task" if r == "assigned requirement" else r for r in check["reasons"]]
     reusable = {}
     if isolated and verify_existing and not replay and not cfg.get("check_artifacts"):
-        from execution_reuse import accepted_origin
         import codex_access
-        origin = accepted_origin(a, cfg, root, state, a.identity(target), task)
-        if origin:
-            previous, decision, _ = origin
+        for previous, decision, _ in compatible_candidate_origins(a, cfg, root, state, a.identity(target), task):
             for name in groups:
+                if name in reusable:
+                    continue
                 ref = (decision.get("validation") or {}).get(name) or {}
                 path = previous / "evidence" / (name + ".json")
                 try:
@@ -1938,6 +1991,11 @@ def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task
                     codex_access.project_check_evidence(path, previous)
                     plan = a.load_json(previous / "evidence/project-qa-plan.json")
                     document = a.load_json(path)
+                    if name == "protected_commands":
+                        import project_runner
+                        if (project_runner.selected_checks(cfg, plan.get("protected_requirement_ids"))
+                                != project_runner.selected_checks(cfg, required)):
+                            continue
                     if impact and name == "protected_commands":
                         selected = {c["index"] for c in impact["checks"] if c["selected"]}
                         measured = {r.get("check_index", i) for i, r in enumerate(document["results"])}
