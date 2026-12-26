@@ -80,9 +80,14 @@ def browser_status(source, root):
     agency = root / "agency"
     if profile_path.parent.name == "profile" and (profile_path.parent.parent / "onboarding.json").is_file():
         agency = profile_path.parent.parent
+    profile = read(profile_path, {})
+    approved_path = (profile.get("approved_plan") or {}).get("path")
+    if approved_path:
+        approved_dir = (profile_path.parent / approved_path).resolve().parent
+        if (approved_dir / "project-contract.json").is_file():
+            agency = approved_dir
     plan = agency / "plan.json"
     state = read(agency / "onboarding.json", {})
-    profile = read(profile_path, {})
     progress = read((profile_path.parent / profile["state_dir"]).resolve() / "state.json", {}) if profile.get("state_dir") else {}
     observed = observation(root)
     prerequisites = []

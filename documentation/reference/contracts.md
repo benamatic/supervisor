@@ -221,3 +221,10 @@ disposable file. Existing candidate inventory remains immutable. Undeclared
 outputs or changed candidate content produce a separate integrity error while
 retaining the command exit code. Prefer declared scratch artifact outputs for
 tools that support them.
+
+A reviewed execution binding can supply missing desktop application metadata
+with `resources.native_metadata`, keyed by platform. The update must refer to
+the exact current profile, plan, gate, and candidate checkpoint. The host
+checks the enrolled app descriptor against the current verified smoke receipt,
+matching VM, application and template. An existing descriptor cannot be
+replaced through this additive operation.

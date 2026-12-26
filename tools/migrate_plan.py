@@ -97,6 +97,8 @@ def migrate(profile, workspace, fingerprint, allow_assertion_revision=False):
         agency.write_json(revision / "after.json", dict(original, **changes))
         agency.write_json(profile, dict(original, **changes))
         agency.write_json(revision / "committed.json", {"plan_sha256": fingerprint, "at": agency.now()})
+        import adoption
+        adoption.record_prepared(workspace / "agency", profile)
     print("Migrated profile. Resume to revalidate the delivered regression floor.")
 
 

@@ -119,3 +119,9 @@ A prepared profile can explicitly measure restricted local readiness using
 configuration-bound receipt and hashed worker log under the profile state.
 Preparation is distinct from measured readiness. Older profiles remain usable
 and are identified as legacy approval when no versioned contract exists.
+
+An explicitly scoped verification-only sprint retains the original acceptance
+IDs without synthesizing an implementation criterion. The existing
+verification-only task constraint forbids candidate edits. The planner still
+separates local implementation from live acceptance when implementation is
+required.

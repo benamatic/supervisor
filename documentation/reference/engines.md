@@ -101,3 +101,9 @@ invocation error, alongside observed model/session/usage when supplied.
 A protocol failure is an infrastructure rejection. A task timeout retains
 its actual phase and reviewed recovery requirement. Readiness receipts and
 role results do not substitute for independently observed product outcomes.
+
+Guest-selection and guest-recovery calls use the same independent QA role,
+with a narrower final-result schema containing the assignment binding,
+context identity, disposition and guest observation requests. The bounded
+live context is included directly when it fits. Actual actions and evidence
+remain the responsibility of the existing trusted provider and runner.

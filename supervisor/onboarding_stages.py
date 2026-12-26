@@ -111,10 +111,15 @@ def project(directory):
             reviewed = candidate
     ledger = read(directory / "onboarding-stages.json")
     stages = ledger.get("stages", {})
+    profile_path = Path(stages.get("provisioning", {}).get("profile_path") or directory / "profile/project.json")
+    profile = read(profile_path)
+    active_plan = (profile.get("approved_plan") or {}).get("sha256")
+    if active_plan and plan_hash != active_plan:
+        reviewed = {}
     result = []
     for name in ("discovery", "provisioning", "readiness"):
         row = dict(stages.get(name, {"status": "pending"}))
-        profile_hash = file_identity(directory / "profile/project.json")
+        profile_hash = file_identity(profile_path)
         if row.get("identity") and (not reviewed or row.get("contract") != identity
                                     or row.get("profile_sha256") and row["profile_sha256"] != profile_hash):
             row["status"] = "stale"
@@ -125,6 +130,8 @@ def project(directory):
         result.append({"id": name, **row})
     if reviewed:
         result[0].update(status="approved", identity=identity)
+    elif active_plan and plan_hash != active_plan:
+        result[0]["status"] = "historical approval"
     elif state.get("stage") in ("approved", "prepared", "launched", "completed"):
         result[0]["status"] = "legacy approval"
     capabilities = {cap: dict(spec, status="required", tasks=[tid for tid, task in reviewed.get("graph", {}).items()
@@ -149,7 +156,7 @@ def project(directory):
         elapsed = (timestamps[-1] - timestamps[0]).total_seconds() if len(timestamps) > 1 else None
         measurements.append({"stage": row["id"], "elapsed_checkpoint_seconds": elapsed,
                              "recorded_transitions": len(timestamps)})
-    return {"version": VERSION, "contract_identity": identity if reviewed else None,
+    return {"version": VERSION, "contract_identity": identity if reviewed else None, "active_plan_sha256": active_plan,
             "stages": result, "capabilities": capabilities, "measurements": measurements,
             "planning_calls": planning_calls, "clarifications": len(state.get("clarifications", [])),
             "graph": reviewed.get("graph", {}), "history": ledger.get("history", [])}

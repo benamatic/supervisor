@@ -96,6 +96,7 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
         result = a.invoke(cfg, {"active": active}, root, cycle, role, envelope, stage, assignment_stop, track_phase=False)
         target = a.snapshot(a.stage_config(cfg, stage, base))
         a.change_manifest(cfg, cycle, base, target, stage, task)
+        a.record_engineer_handoff(cycle, task, result, base, target)
         a.check_reference_revisions(cfg, cycle, assignment_stop, "after")
         if not result["tests"]:
             raise a.Rejected("Engineer supplied no diagnostic evidence")

@@ -127,3 +127,61 @@ def advance(root, checkpoint, rows, files):
 def next_record(record, checkpoint, rows, files):
     """Predict the durable baseline update for promotion recovery."""
     return dict(record, checkpoint=checkpoint, observations=rows, test_inputs=test_inputs(files))
+
+
+
+def readiness(a, cfg, root, stop):
+    """Measure the exact approved baseline commands without granting exceptions."""
+    import project_runner
+    import codex_access
+    base = a.snapshot(cfg)
+    key = gov.digest([a.identity(base), project_runner.check_configuration(cfg)])
+    path = root / "baseline-readiness" / (key + ".json")
+    if path.is_file():
+        prior = a.load_json(path)
+        if prior.get("identity") == key and prior.get("status") in ("passed", "product_defects"):
+            try:
+                for ref in prior["checks"]:
+                    summary = Path(ref["path"])
+                    if a.sha_file(summary) != ref["sha256"]:
+                        raise ValueError("Baseline summary changed")
+                    codex_access.project_check_evidence(summary, summary.parent.parent)
+                return dict(prior, reused=True)
+            except (OSError, ValueError, KeyError):
+                pass
+    cycle = root / "runs" / ("cycle-000000-" + uuid.uuid4().hex[:8])
+    a.create_cycle(cycle)
+    (cycle / "evidence").mkdir()
+    stage = cycle / "stage"
+    gov.atomic(path, {"identity": key, "status": "running", "cycle": cycle.name, "at": gov.utc()})
+    started = time.monotonic()
+    a.make_stage(cfg, base, stage, cycle, stop)
+    rows, refs = [], []
+    for group in ("validation_commands", "test_commands"):
+        results, _ = a.run_checks(cfg, {"active": {"started_epoch": time.time()}}, root, cycle,
+            a.stage_config(cfg, stage, base), base, base, {"id": "READINESS"}, stop, group,
+            isolated=True, continue_on_failure=True)
+        summary = cycle / "evidence" / (group + ".json")
+        refs.append({"path": str(summary), "sha256": a.sha_file(summary)})
+        for result in results:
+            if result.get("worker_error") or result.get("integrity_error"):
+                category = "infrastructure"
+            elif result.get("collection_error"):
+                category = "collection_unavailable"
+            elif result.get("exit_code"):
+                category = "product_defect" if (result.get("test_count") or 0) > 0 else "command_failed"
+            else:
+                category = "passed"
+            rows.append({"command": result.get("project_command"), "category": category,
+                         "exit_code": result.get("exit_code"), "worker_record": result.get("worker_record"),
+                         "seconds": result.get("seconds")})
+    if a.identity(a.snapshot(cfg)) != a.identity(base):
+        raise ValueError("Baseline candidate changed during readiness")
+    categories = {r["category"] for r in rows}
+    status = ("incomplete" if categories - {"passed", "product_defect"} else
+              "product_defects" if "product_defect" in categories else "passed")
+    document = {"identity": key, "candidate": a.identity(base), "status": status, "checks": refs,
+                "rows": rows, "elapsed_seconds": time.monotonic() - started, "at": gov.utc()}
+    gov.atomic(cycle / "baseline-readiness.json", document)
+    gov.atomic(path, document)
+    return document

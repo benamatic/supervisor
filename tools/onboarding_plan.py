@@ -368,7 +368,8 @@ def cycle_ids(rows):
 
 
 SPRINTS = array(obj(id=STRING, summary=STRING, requirement_ids=STRINGS,
-                    dependencies=STRINGS, scope=STRINGS, engineering_criterion=STRING))
+                    dependencies=STRINGS, scope=STRINGS, engineering_criterion=STRING,
+                    verification_only={"type": "boolean"}))
 BLOCKERS = array(obj(id=STRING, reason=STRING))
 SPRINT_SCHEMA = obj(
     requirements=array(obj(id=STRING, text=STRING, refs=STRINGS)),
@@ -432,7 +433,10 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
      Record every explicitly requested live acceptance in live_acceptance with its
      requirement ID and platform, including when a provider is currently unavailable.
      Use multiple entries for a requirement that needs multiple platforms.
-    For sprints containing live or externally dependent acceptance, supply an engineering_criterion
+    Set verification_only true only when the client explicitly requests verification of existing behavior
+    without implementation, or explicitly accepts a separate verification-only assignment. Separate
+    verification-only tasks by their resource obligations. Leave engineering_criterion empty for them.
+    For implementation sprints containing live or externally dependent acceptance, supply an engineering_criterion
     describing the exact independently testable local implementation outcomes and regressions.
     Original live effects remain separate acceptance outcomes. The engineering criterion must be
     demonstrable by local code behavior and tests, even when all live resources are absent.
@@ -544,7 +548,8 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
                       "evidence": list(dict.fromkeys(ref for r in requirements if r["id"] in refs for ref in r["refs"])),
                       "criteria": [next(r["text"] for r in requirements if r["id"] == rid) for rid in refs],
                       "requirement_ids": refs, "dependencies": sprint["dependencies"],
-                      "queue": "integration", **({"prerequisite": engineering_blocks[sprint["id"]]}
+                      "queue": "integration", **({"verification_only": True} if sprint.get("verification_only") is True else {}),
+                      **({"prerequisite": engineering_blocks[sprint["id"]]}
                       if sprint["id"] in engineering_blocks else {})})
     blocked = {r["id"]: r["reason"] for r in result["acceptance_blockers"]}
     if not set(blocked) <= ids or any(not reason.strip() for reason in blocked.values()):
@@ -708,7 +713,7 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
     engineering_criteria = {s["id"]: s.get("engineering_criterion", "").strip()
                             for s in result["sprints"]}
     missing_criteria = [t for t in tasks
-                        if set(t["requirement_ids"]) & (blocked.keys() | live.keys() |
+                        if not t.get("verification_only") and set(t["requirement_ids"]) & (blocked.keys() | live.keys() |
                             {rid for rid, check in plan["checks"].items() if "native" in check})
                         and not engineering_criteria[t["id"]]]
     if missing_criteria:
@@ -751,7 +756,7 @@ def separate_pending_acceptance(plan, engineering_criteria):
     task_ids = {t["id"] for t in plan["tasks"]}
     for task in plan["tasks"]:
         blocked = [rid for rid in task["requirement_ids"] if rid in pending]
-        if not blocked:
+        if not blocked or task.get("verification_only"):
             continue
         tid = task["id"]
         rid = tid + ":engineering"

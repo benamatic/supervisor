@@ -114,6 +114,15 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in routed.offered({}, {"decisions": []}, plan["tasks"])], ["S1"])
         self.assertEqual(json.loads(approved_plan.render(plan, "review")["checks.json"]), [])
 
+    def test_explicit_verification_only_retains_original_native_gate(self):
+        plan = {"requirements": [{"id": "LIVE", "text": "Existing desktop behavior", "version": "1"}],
+                "checks": {"LIVE": {"deferred": True}}, "guest_acceptance": {"LIVE": "windows"},
+                "tasks": [{"id": "VERIFY", "requirement_ids": ["LIVE"], "verification_only": True}],
+                "adoption": {"requirements": {}}}
+        planning.separate_pending_acceptance(plan, {})
+        self.assertEqual([r["id"] for r in plan["requirements"]], ["LIVE"])
+        self.assertEqual(plan["tasks"], [{"id": "VERIFY", "requirement_ids": ["LIVE"], "verification_only": True}])
+
     def test_full_matrix_and_source_reference_contract(self):
         rows = [{"id": f"REQ-{i:03}", "acceptance": f"Outcome {i}"} for i in range(44)]
         with tempfile.TemporaryDirectory() as directory:

@@ -206,3 +206,9 @@ hashed actual worker output. Re-entry verifies the pinned inventories and
 compatible receipt before reuse. Changed configuration or unavailable evidence
 requires a new probe. A restricted resource probe is distinct from baseline
 build/test results and candidate-specific independent acceptance.
+
+The readiness command also measures the approved baseline validation and test
+commands through the protected runner in a disposable stage. The resulting
+candidate and configuration identity distinguish a passed baseline, observed
+test failures, unavailable collection and infrastructure failure. Compatible
+measured summaries and worker evidence are reused on re-entry.

@@ -899,7 +899,7 @@ def record_prepared(directory, profile):
                  "commands": {key: cfg.get(key, []) for key in ("test_commands", "validation_commands")},
                  "native_platforms": sorted((cfg.get("native_qa") or {}).get("builds", {}))}
     onboarding_stages.checkpoint(directory, "provisioning", identity, "configured",
-                                contract=contract_id, profile_sha256=identity, resources=resources)
+                                contract=contract_id, profile_sha256=identity, profile_path=str(profile.resolve()), resources=resources)
 
 
 def verify_readiness(directory, profile):
@@ -918,39 +918,53 @@ def verify_readiness(directory, profile):
         onboarding_stages.checkpoint(directory, "readiness", identity, "running", contract=contract_id)
         try:
             report = execution_readiness.describe(cfg, force=True)
-        except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
-            onboarding_stages.checkpoint(directory, "readiness", identity, "interrupted" if isinstance(exc, KeyboardInterrupt) else "blocked",
+            error = report["independent_runner"]["reason"]
+            baseline = None
+            if not error:
+                import baseline_observation
+                baseline = baseline_observation.readiness(agency, cfg, root, lambda: agency.control(root) != "run")
+            native_roles = {}
+            if not error and cfg.get("native_qa"):
+                from native_qa import integration
+                policy = integration.policy(cfg)
+                try:
+                    integration.preflight_guest_roles(cfg, root, lambda: agency.control(root) != "run")
+                except RuntimeError as exc:
+                    if "cleanup requires reconciliation" in str(exc):
+                        current = agency.read_state(root)
+                        current.update(reconciliation_required=True, status="interrupted")
+                        agency.write_json(root / "state.json", current)
+                    raise
+                if policy:
+                    platforms = set(policy.get("guest_acceptance", {}).values()) | {
+                        check["platform"] for check in policy["checks"] if check.get("guest_job")}
+                    for platform in sorted(platforms):
+                        try:
+                            integration.desktop_recipe_ready(policy, platform)
+                            role = integration.guest_role_record(root, policy, platform)
+                            native_roles[platform] = role or {"status": "pending", "reason": "Role observation unavailable"}
+                        except (ValueError, OSError, KeyError, TypeError) as exc:
+                            native_roles[platform] = {"status": "blocked", "reason": str(exc)}
+        except (OSError, ValueError, RuntimeError, KeyboardInterrupt, agency.Interrupted) as exc:
+            if agency.pending_worker_records(root):
+                current = agency.read_state(root)
+                current.update(reconciliation_required=True, status="interrupted")
+                agency.write_json(root / "state.json", current)
+            interrupted = isinstance(exc, (KeyboardInterrupt, agency.Interrupted))
+            onboarding_stages.checkpoint(directory, "readiness", identity, "interrupted" if interrupted else "blocked",
                                         contract=contract_id, blockers=[{"category": "resource", "owner": "operator", "reason": str(exc)}])
             raise
-        error = report["independent_runner"]["reason"]
-        native_roles = {}
-        if not error and cfg.get("native_qa"):
-            from native_qa import integration
-            policy = integration.policy(cfg)
-            try:
-                integration.preflight_guest_roles(cfg, root, lambda: agency.control(root) != "run")
-            except RuntimeError as exc:
-                if "cleanup requires reconciliation" in str(exc):
-                    current = agency.read_state(root)
-                    current.update(reconciliation_required=True, status="interrupted")
-                    agency.write_json(root / "state.json", current)
-                raise
-            if policy:
-                platforms = set(policy.get("guest_acceptance", {}).values()) | {
-                    check["platform"] for check in policy["checks"] if check.get("guest_job")}
-                for platform in sorted(platforms):
-                    try:
-                        integration.desktop_recipe_ready(policy, platform)
-                        role = integration.guest_role_record(root, policy, platform)
-                        native_roles[platform] = role or {"status": "pending", "reason": "Role observation unavailable"}
-                    except (ValueError, OSError, KeyError, TypeError) as exc:
-                        native_roles[platform] = {"status": "blocked", "reason": str(exc)}
         log = report["independent_runner"].get("evidence")
+        if not error and baseline and any(row["category"] == "infrastructure" for row in baseline["rows"]):
+            error = "Restricted baseline worker infrastructure failed; inspect baseline evidence"
+        blockers = [{"category": "resource", "owner": "operator", "reason": error}] if error else []
+        blockers.extend({"category": "native resource", "owner": "operator", "platform": platform,
+                         "reason": role.get("reason", "Native role observation pending")}
+                        for platform, role in native_roles.items() if role.get("status") != "passed")
         onboarding_stages.checkpoint(directory, "readiness", identity, "blocked" if error else "local verified",
                                     contract=contract_id, profile_sha256=onboarding_stages.file_identity(profile),
-                                    local=report, native_roles=native_roles, evidence_sha256=onboarding_stages.file_identity(log) if log else None,
-                                    blockers=[{"category": "resource", "owner": "operator",
-                                                             "reason": error}] if error else [])
+                                    local=report, baseline=baseline, native_roles=native_roles, evidence_sha256=onboarding_stages.file_identity(log) if log else None,
+                                    blockers=blockers)
         print(encoded({"execution_readiness": report}), flush=True)
         return error is None
 

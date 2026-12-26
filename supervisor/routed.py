@@ -1023,6 +1023,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     lineage = task.get("lineage")
     rows = a.change_manifest(cfg, cycle_dir, base, target, stage,
                              dict(task, scope=lineage["parent_scope"] if lineage else task["scope"]))
+    a.record_engineer_handoff(cycle_dir, task, result, base, target)
     # Check this engineer's changes against its own scope as well as the parent's.
     initial = initial_identity
     if any(not a.scoped(n, task["scope"]) for n in a.snapshot_changes(initial, target)):

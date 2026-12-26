@@ -41,3 +41,10 @@ Full native readiness, capability-specific provisioning/reuse, selective
 invalidation and release acceptance require additional evidence before the
 milestone can be declared complete. Alternate live engine verification is
 deferred to v0.4.0.
+
+The local reading-list cohort retained both exact acceptance definitions,
+approved with its runtime absent, configured an isolated compatible runtime,
+passed restricted readiness and completed a real Codex engineering cycle and
+independent final review. Subsequent baseline measurement and compatible
+receipt reuse passed. Native project acceptance remains separate from this
+ordinary-project result.

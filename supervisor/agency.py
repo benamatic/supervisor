@@ -1020,7 +1020,17 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             if len(history) >= 2:
                 break
         envelope["recent_task_failures"] = history
-    template = (BASE / "templates" / f"{phase}.txt").read_text(encoding="utf-8-sig")
+    prior = envelope.get("prior") or {}
+    guest_selection = (cfg.get("mode") == "project" and phase == "oversight_qa"
+                       and bool(prior.get("guest_selection") or prior.get("guest_recovery")))
+    if guest_selection:
+        context_file = Path(prior["citation_index"])
+        if sha_file(context_file) != prior["context_sha256"]:
+            raise AgencyError("Guest selection context changed before invocation")
+        if context_file.stat().st_size <= 12000:
+            envelope["selection_context"] = load_json(context_file)
+    template_name = "guest_selection" if guest_selection else phase
+    template = (BASE / "templates" / f"{template_name}.txt").read_text(encoding="utf-8-sig")
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
     packet_reference = None
     evidence_hash = (envelope.get("prior") or {}).get("evidence_sha256")
@@ -1036,6 +1046,10 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                            "instruction": "Read the complete packet file before acting. It contains the assigned contract, criteria, and evidence references. The sha256 identifies the packet file; use evidence_sha256 for an evidence-bound result when supplied."})
     prompt = template.replace("{packet}", body)
     schema = load_json(BASE / "schemas" / f"{schema_name}.json")
+    if guest_selection:
+        fields = ("binding", "context_sha256", "status", "guest_requests")
+        schema["properties"] = {name: schema["properties"][name] for name in fields}
+        schema["required"] = list(fields)
     # Bind exact identities in the output schema so the model need not
     # transcribe long hashes. The coordinator still verifies the binding.
     for key, expected in binding.items():
@@ -1634,6 +1648,20 @@ def change_manifest(cfg, cycle_dir, base, target, stage, task):
             except (UnicodeError, ValueError):
                 patch.write(f"Binary or large file {n}: {row['before']} -> {row['after']}\n")
     return rows
+
+
+def record_engineer_handoff(cycle_dir, task, result, base, target):
+    """Host-owned candidate facts and model claims are recorded separately."""
+    changes = cycle_dir / "changes.json"
+    write_json(cycle_dir / "engineer-handoff.json", {
+        "version": 1, "task_id": task["id"], "requirement_ids": task.get("requirement_ids", []),
+        "baseline": identity(base), "candidate": identity(target),
+        "changes": {"path": str(changes), "sha256": sha_file(changes)},
+        "reported_changes": result.get("changes", []),
+        "reported_verification": [{"request": claim, "disposition": "agent_reported"}
+                                  for claim in result.get("tests", [])],
+        "discoveries": result.get("discoveries", []),
+        "acceptance": "pending independent evidence"})
 
 
 def unique_ids(items, key):
