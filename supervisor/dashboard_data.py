@@ -190,6 +190,24 @@ def signature(path):
         return None
 
 
+def check_projection(check, group, index, summary):
+    """Project the shared command result fields for current and historical views."""
+    code = check.get("exit_code")
+    unavailable = (check.get("worker_error") or check.get("collection_error")
+                   or check.get("integrity_error") or type(code) is not int)
+    return {"group": group, "number": index + 1,
+            "status": "unavailable" if unavailable else "pass" if code == 0 else "fail",
+            "test_count": number(check.get("test_count")),
+            "worker_record_sha256": check.get("worker_record_sha256"),
+            "reused": bool(check.get("reused_from") or summary.get("reused_from"))
+                      if check.get("worker_record_sha256") else None,
+            "seconds": number(check.get("seconds")),
+            "host_batch_seconds": number(check.get("host_batch_seconds")),
+            "command_exit_code": check.get("command_exit_code", code),
+            "integrity_error": text(check.get("integrity_error")),
+            "collection_error": bool(check.get("collection_error"))}
+
+
 def resource_values(metrics):
     """Extract numeric resource measurements without exposing paths or logs."""
     values = {}
@@ -661,7 +679,8 @@ class SnapshotReader:
                 summary = self.evidence_record(root, aid, group + ".json", obj(validation.get(group)).get("sha256"))
                 for i, check in enumerate(rows(summary.get("results"))):
                     code = check.get("exit_code")
-                    outcome = "unavailable" if check.get("worker_error") or check.get("collection_error") or check.get("integrity_error") or type(code) is not int else "pass" if code == 0 else "fail"
+                    item = check_projection(check, group, i, summary)
+                    outcome = item["status"]
                     if outcome == "pass":
                         checks_passed += 1
                         if group != "validation_commands":
@@ -670,17 +689,8 @@ class SnapshotReader:
                         checks_failed += 1
                         if group != "validation_commands":
                             test_failed += 1
-                    item = {"group": group, "number": i + 1, "status": outcome, "test_count": number(check.get("test_count")),
-                            "worker_record_sha256": check.get("worker_record_sha256"),
-                            "reused": bool(check.get("reused_from") or summary.get("reused_from"))
-                                      if check.get("worker_record_sha256") else None,
-                            "seconds": number(check.get("seconds")),
-                            "host_batch_seconds": number(check.get("host_batch_seconds")),
-                            "host_batch_id": aid + "/" + check["host_stem"]
-                                             if check.get("worker_record_sha256") and check.get("host_stem") else None,
-                            "command_exit_code": check.get("command_exit_code", code),
-                            "integrity_error": text(check.get("integrity_error")),
-                            "collection_error": bool(check.get("collection_error"))}
+                    item["host_batch_id"] = aid + "/" + check["host_stem"] if (
+                        check.get("worker_record_sha256") and check.get("host_stem")) else None
                     if group == "protected_commands":
                         worker = self.evidence_record(root, aid, f"{group}-{i}.worker.json", check.get("worker_record_sha256"))
                         expected = ids(worker.get("expected_tests"))
@@ -953,19 +963,9 @@ class SnapshotReader:
             for group in ("validation_commands", "test_commands", "protected_commands"):
                 summary = verified(group + ".json", obj(validation.get(group)).get("sha256"))
                 for i, check in enumerate(rows(summary.get("results"))):
-                    code = check.get("exit_code")
-                    checks.append({"group": group, "number": i + 1, "test_count": number(check.get("test_count")),
-                                   "worker_record_sha256": check.get("worker_record_sha256"),
-                                   "reused": bool(check.get("reused_from") or summary.get("reused_from"))
-                                             if check.get("worker_record_sha256") else None,
-                                   "seconds": number(check.get("seconds")),
-                                   "host_batch_seconds": number(check.get("host_batch_seconds")),
-                                   "host_stem": check.get("host_stem"),
-                                   "command_exit_code": check.get("command_exit_code", code),
-                                   "integrity_error": text(check.get("integrity_error")),
-                                   "collection_error": bool(check.get("collection_error")),
-                                   "status": "unavailable" if check.get("worker_error") or check.get("collection_error") or check.get("integrity_error") or type(code) is not int
-                                   else "pass" if code == 0 else "fail"})
+                    item = check_projection(check, group, i, summary)
+                    item["host_stem"] = check.get("host_stem")
+                    checks.append(item)
             if not qa and not checks:
                 return None
             return {"id": aid, "qa": "pass" if qa.get("passed") is True else "fail" if qa.get("passed") is False else None,
