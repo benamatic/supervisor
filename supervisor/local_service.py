@@ -365,7 +365,9 @@ def worker(source, jid):
             code = child.wait()
         r.update(state="completed" if code == 0 else "failed", exit_code=code)
         if data.get("readiness_only"):
-            stage = read(workspace / "agency/onboarding-stages.json", {}).get("stages", {}).get("readiness", {})
+            from onboarding_stages import profile_directory
+            directory = profile_directory(workspace / "agency", project_profile(root))
+            stage = read(directory / "onboarding-stages.json", {}).get("stages", {}).get("readiness", {})
             r["readiness"] = {"status": stage.get("status", "unknown"),
                               "identity": stage.get("identity"), "blockers": stage.get("blockers", []),
                               "recorded_at": stage.get("recorded_at")}

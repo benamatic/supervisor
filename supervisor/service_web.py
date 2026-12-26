@@ -75,17 +75,19 @@ def result_view(action, result):
 
 def browser_status(source, root):
     from local_service import read, observation
+    from onboarding_stages import project, profile_directory
     import hashlib
     profile_path = profile_for(root)
     agency = root / "agency"
     if profile_path.parent.name == "profile" and (profile_path.parent.parent / "onboarding.json").is_file():
         agency = profile_path.parent.parent
     profile = read(profile_path, {})
-    approved_path = (profile.get("approved_plan") or {}).get("path")
-    if approved_path:
-        approved_dir = (profile_path.parent / approved_path).resolve().parent
-        if (approved_dir / "project-contract.json").is_file():
-            agency = approved_dir
+    intake_agency = agency
+    try:
+        agency = profile_directory(agency, profile_path)
+    except (OSError, ValueError, TypeError, KeyError):
+        # The stage projection exposes the unavailable active approval.
+        pass
     plan = agency / "plan.json"
     state = read(agency / "onboarding.json", {})
     progress = read((profile_path.parent / profile["state_dir"]).resolve() / "state.json", {}) if profile.get("state_dir") else {}
@@ -115,8 +117,7 @@ def browser_status(source, root):
     runtime = read(agency / "runtime.json", {}).get("root")
     if state.get("stage") in ("approved", "prepared", "intake") and not runtime:
         prerequisites.append("Select the pinned runtime to continue preparation")
-    from onboarding_stages import project
-    return {"source": Path(source).name, "stages": clean(project(agency, service_root=root)),
+    return {"source": Path(source).name, "stages": clean(project(intake_agency, service_root=root, profile_path=profile_path)),
             "external_profile": profile_path != root / "agency/profile/project.json", "prerequisites": prerequisites, "onboarding": clean({k: state.get(k) for k in
             ("mode", "stage", "objective", "desktop_scope", "planning_accounting")}),
             "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else

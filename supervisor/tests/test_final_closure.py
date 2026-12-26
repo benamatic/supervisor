@@ -14,6 +14,53 @@ from native_qa.integration import validate_guest_selection, select_declared_gues
 
 
 class FinalClosure(unittest.TestCase):
+    def test_migrated_stage_selects_active_plan_and_retains_pending_platforms(self):
+        import onboarding_stages as stages
+        import governance as gov
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            original = root / "original" / "agency"
+            revision = root / "revision" / "agency"
+            profile = original / "profile" / "project.json"
+            delegation = root / "migration" / "delegation-approval.json"
+            state = {"source_id": "base", "source": str(root / "product"), "objective": "Finish", "delegated": True}
+            plan = {"requirements": [{"id": "E"}, {"id": "W"}, {"id": "L"}],
+                    "checks": {"E": {"deferred": True}, "W": {"blocked": "native required"},
+                               "L": {"blocked": "native required"}},
+                    "tasks": [{"id": "engineering", "requirement_ids": ["E"]},
+                              {"id": "verification", "requirement_ids": ["W", "L"], "dependencies": ["engineering"]}],
+                    "live_requirements": {"W": ["windows"], "L": ["linux"]},
+                    "guest_acceptance": {"W": "windows", "L": "linux"}}
+            prior_plan = dict(plan, live_requirements={}, guest_acceptance={})
+            for directory, current in ((original, prior_plan), (revision, plan)):
+                gov.atomic(directory / "plan.json", current)
+                gov.atomic(directory / "onboarding.json", state)
+            old_hash = stages.file_identity(original / "plan.json")
+            new_hash = stages.file_identity(revision / "plan.json")
+            gov.atomic(original / "delegation-approval.json", {"mode": "delegated", "source": state["source"],
+                "authority": "Finish", "plan_sha256": old_hash, "review": {"accepted": True}})
+            old = stages.contract(original, prior_plan, old_hash, state)
+            gov.atomic(delegation, {"mode": "delegated", "source": state["source"], "authority": "Finish",
+                                    "plan_sha256": new_hash, "review": {"accepted": True}})
+            binding = {"path": str(delegation), "sha256": stages.file_identity(delegation)}
+            current = stages.contract(revision, plan, new_hash, state, delegation=binding)
+            gov.atomic(profile, {"approved_plan": {"path": str(revision / "plan.json"),
+                                                   "sha256": new_hash, "delegation": binding}})
+            stages.checkpoint(original, "discovery", old["identity"], "approved", contract=old["identity"])
+            stages.checkpoint(revision, "discovery", current["identity"], "approved", contract=current["identity"])
+            stages.checkpoint(revision, "provisioning", stages.file_identity(profile), "configured", contract=current["identity"],
+                              profile_sha256=stages.file_identity(profile), profile_path=str(profile.resolve()), resources={"native_platforms": []})
+            resource = stages.resource_plan(revision, current["identity"], None, None, None, [], prepared_profile=profile)
+            view = stages.project(original)
+            self.assertEqual(view["contract_identity"], current["identity"])
+            self.assertEqual(view["previous_plan_stages"]["stages"]["discovery"]["identity"], old["identity"])
+            self.assertEqual(view["graph"]["engineering"]["capabilities"], ["local.restricted"])
+            self.assertEqual(view["capabilities"]["windows.observe"]["status"], "required")
+            self.assertIn("linux.build", view["capabilities"])
+            self.assertIn("windows-build", {op["id"] for op in resource["operations"]})
+            delegation.write_text("{}", encoding="utf-8")
+            self.assertIsNone(stages.project(original)["contract_identity"])
+
     def test_reviewed_reuse_requires_same_local_contract(self):
         import execution_reuse
         import governance as gov

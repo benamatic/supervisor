@@ -36,20 +36,32 @@ def file_identity(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
-def contract(directory, plan, plan_hash, state, evidence=None):
+def profile_directory(directory, profile):
+    """Resolve the selected approved revision from the exact active profile."""
+    directory = Path(directory)
+    profile = Path(profile).resolve()
+    binding = read(profile).get("approved_plan") or {}
+    if binding.get("path"):
+        plan = (profile.parent / binding["path"]).resolve()
+        expected = binding.get("sha256")
+        if not isinstance(expected, str) or plan.name != "plan.json" or file_identity(plan) != expected:
+            raise ValueError("Profile approved plan changed")
+        return plan.parent
+    return directory
+
+
+def contract(directory, plan, plan_hash, state, evidence=None, delegation=None):
     """Called only after normal reviewed compilation succeeds."""
     directory = Path(directory)
-    existing = project(directory)
-    if existing["contract_identity"]:
-        prior = read(directory / "project-contracts" / (existing["contract_identity"] + ".json"))
-        if prior.get("plan_sha256") == plan_hash and prior.get("source_id") == state.get("source_id"):
-            return prior
     requirements = {row["id"]: row for row in plan["requirements"]}
     graph = {}
     for task in plan["tasks"]:
         capabilities = {"local.restricted", *task.get("required_capabilities", [])}
         for rid in task["requirement_ids"]:
             capabilities.update(p + ".observe" for p in requirements[rid].get("native_platforms", []))
+            capabilities.update(p + ".observe" for p in plan.get("live_requirements", {}).get(rid, []))
+            if rid in plan.get("guest_acceptance", {}):
+                capabilities.add(plan["guest_acceptance"][rid] + ".observe")
             capabilities.update(check["platform"] + ".observe" for check in plan.get("native_checks", [])
                                 if rid in check.get("requirements", []))
         capabilities.update(p + ".build" for p in ("windows", "linux") if p + ".observe" in capabilities)
@@ -57,11 +69,18 @@ def contract(directory, plan, plan_hash, state, evidence=None):
                              "dependencies": task.get("dependencies", []),
                              "requirements": task["requirement_ids"]}
     used = {cap for task in graph.values() for cap in task["capabilities"]}
+    receipt = Path(delegation["path"]) if delegation else directory / "delegation-approval.json"
+    receipt_hash = file_identity(receipt)
+    if delegation and receipt_hash != delegation["sha256"]:
+        raise ValueError("Delegated approval record changed")
+    approval = {"kind": "delegated" if state.get("delegated") or delegation else "manual",
+                "receipt_sha256": receipt_hash}
+    if receipt_hash:
+        approval["receipt_path"] = str(receipt.resolve())
     value = {"version": VERSION, "plan_sha256": plan_hash,
              "source_id": state.get("source_id"), "source": state.get("source"),
              "objective": state.get("objective"), "mode": state.get("mode"),
-             "approval": {"kind": "delegated" if state.get("delegated") else "manual",
-                          "receipt_sha256": file_identity(directory / "delegation-approval.json")},
+             "approval": approval,
              "intake_sha256": state.get("intake_evidence_sha256"),
              "references": state.get("references", []),
              "intake_inputs": {key: state[key] for key in ("spec", "acceptance_matrix", "handoff") if state.get(key)},
@@ -79,7 +98,9 @@ def contract(directory, plan, plan_hash, state, evidence=None):
         raise ValueError("Reviewed project contract differs")
     if not path.exists():
         gov.atomic(path, record)
-    gov.atomic(directory / "project-contract.json", {"identity": identity, "plan_sha256": plan_hash})
+    pointer = {"identity": identity, "plan_sha256": plan_hash}
+    if read(directory / "project-contract.json") != pointer:
+        gov.atomic(directory / "project-contract.json", pointer)
     return record
 
 
@@ -115,14 +136,16 @@ def resource_plan(directory, contract_id, runtime, commands, native_selection, b
          "operation": "bind reviewed offline dependency inputs", "check": "pinned dependency inventories"},
         {"id": "profile", "capability": "local.restricted", "depends_on": ["dependencies"],
          "operation": "compile and prepare approved profile", "check": "approved profile verification"}]
-    for platform in sorted(spec.get("native_qa", {}).get("builds", {})):
+    contract = project(directory)
+    platforms = set(spec.get("native_qa", {}).get("builds", {}))
+    platforms.update(p for p in ("windows", "linux") if p + ".build" in contract["capabilities"])
+    for platform in sorted(platforms):
         nodes.append({"id": platform + "-build", "capability": platform + ".build",
                       "depends_on": ["profile"], "operation": "bind reviewed build recipe",
                       "check": "registered matching build role and deployment"})
         nodes.append({"id": platform + "-observe", "capability": platform + ".observe",
                       "depends_on": [platform + "-build"], "operation": "select independent observation role",
                       "check": "candidate-bound role preflight"})
-    contract = project(directory)
     for cap, details in contract.get("capabilities", {}).items():
         if cap in EXTERNAL_CAPABILITIES:
             nodes.append({"id": cap, "capability": cap, "depends_on": ["profile"],
@@ -304,25 +327,47 @@ def operator_measurements(directory, state_dir=None, service_root=None, cfg=None
             "resource_builds": len(resources) if resources else None, "resource_receipts": resources}
 
 
-def project(directory, *, service_root=None):
+def project(directory, *, service_root=None, profile_path=None):
     """Read-only presentation. Historical profile state is never proof of readiness."""
     directory = Path(directory)
+    original = directory
+    original_ledger = read(directory / "onboarding-stages.json")
+    profile_path = Path(profile_path or original_ledger.get("stages", {}).get("provisioning", {}).get("profile_path")
+                        or directory / "profile/project.json").resolve()
+    profile = read(profile_path)
+    valid_binding = True
+    try:
+        directory = profile_directory(directory, profile_path)
+    except (ValueError, OSError, TypeError, KeyError):
+        valid_binding = False
     state = read(directory / "onboarding.json")
     pointer = read(directory / "project-contract.json")
     plan_hash = file_identity(directory / "plan.json")
     identity = pointer.get("identity")
     reviewed = {}
-    if (isinstance(identity, str) and len(identity) == 64 and all(c in "0123456789abcdef" for c in identity)
+    if (valid_binding and isinstance(identity, str) and len(identity) == 64 and all(c in "0123456789abcdef" for c in identity)
             and pointer.get("plan_sha256") == plan_hash):
         candidate = read(directory / "project-contracts" / (identity + ".json"))
         if (candidate.get("plan_sha256") == plan_hash and candidate.get("identity") == identity
-                and gov.digest({k: v for k, v in candidate.items() if k != "identity"}) == identity
-                and candidate["approval"].get("receipt_sha256") == file_identity(directory / "delegation-approval.json")):
-            reviewed = candidate
+                and gov.digest({k: v for k, v in candidate.items() if k != "identity"}) == identity):
+            approval = candidate.get("approval", {})
+            receipt = Path(approval.get("receipt_path") or directory / "delegation-approval.json").resolve()
+            bound = (profile.get("approved_plan") or {}).get("delegation")
+            if approval.get("kind") == "delegated":
+                matches = approval.get("receipt_sha256") and approval["receipt_sha256"] == file_identity(receipt)
+                record = read(receipt) if matches else {}
+                if (matches
+                        and record.get("mode") == "delegated" and record.get("plan_sha256") == plan_hash
+                        and record.get("authority") == candidate.get("objective")
+                        and record.get("source") == candidate.get("source")
+                        and record.get("review", {}).get("accepted") is True
+                        and (not profile or (bound and (profile_path.parent / bound["path"]).resolve() == receipt
+                                             and bound["sha256"] == approval["receipt_sha256"]))):
+                    reviewed = candidate
+            elif not bound and approval.get("receipt_sha256") == file_identity(receipt):
+                reviewed = candidate
     ledger = read(directory / "onboarding-stages.json")
     stages = ledger.get("stages", {})
-    profile_path = Path(stages.get("provisioning", {}).get("profile_path") or directory / "profile/project.json")
-    profile = read(profile_path)
     active_plan = (profile.get("approved_plan") or {}).get("sha256")
     if active_plan and plan_hash != active_plan:
         reviewed = {}
@@ -364,7 +409,7 @@ def project(directory, *, service_root=None):
             if not path or file_identity(path) != row["evidence_sha256"]:
                 row["status"] = "stale"
         result.append({"id": name, **row})
-    planning_progress = read(directory / "planning-progress.json")
+    planning_progress = read(directory / "planning-progress.json") or read(original / "planning-progress.json")
     if reviewed:
         result[0].update(status="approved", identity=identity)
     elif active_plan and plan_hash != active_plan:
@@ -454,9 +499,10 @@ def project(directory, *, service_root=None):
         state_dir = current_cfg.get("state_dir")
     return {"version": VERSION, "contract_identity": identity if reviewed else None, "active_plan_sha256": active_plan,
             "stages": result, "capabilities": capabilities, "measurements": measurements, "resource_plan": resources,
-            "operator_measurements": operator_measurements(directory, state_dir, service_root, current_cfg),
+            "operator_measurements": operator_measurements(directory, state_dir, service_root or original.parent, current_cfg),
             "planning_calls": planning_calls, "clarifications": len(state.get("clarifications", [])),
-            "graph": reviewed.get("graph", {}), "history": ledger.get("history", [])}
+            "graph": reviewed.get("graph", {}), "history": ledger.get("history", []),
+            "previous_plan_stages": original_ledger if directory != original else None}
 def task_references(cfg, task):
     """Select only approved requirement references from immutable intake evidence."""
     binding = cfg.get("approved_plan") or {}

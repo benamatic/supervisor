@@ -887,11 +887,26 @@ def launch(host, a, state, progress, cycles=None):
 
 def record_prepared(directory, profile):
     import onboarding_stages
-    contract_id = onboarding_stages.project(directory)["contract_identity"]
+    directory = onboarding_stages.profile_directory(directory, profile)
+    cfg = load(profile)
+    binding = cfg.get("approved_plan") or {}
+    if binding and ((directory / "onboarding.json").is_file() or (directory / "project-contract.json").is_file()):
+        import agency
+        # Rebuild the revision contract from the validated bound profile, rather
+        # than reusing the original intake approval after a plan migration.
+        normalized = agency.config_from(profile)
+        approved = normalized["approved_plan"]
+        state = onboarding_stages.read(directory / "onboarding.json")
+        evidence = onboarding_stages.read(directory / "intake-evidence.json")
+        if state.get("intake_evidence_sha256") and state["intake_evidence_sha256"] != onboarding_stages.file_identity(directory / "intake-evidence.json"):
+            raise ValueError("Frozen intake evidence changed")
+        record = onboarding_stages.contract(directory, onboarding_stages.read(approved["path"]),
+                                             approved["sha256"], state, evidence, approved.get("delegation"))
+        onboarding_stages.checkpoint(directory, "discovery", record["identity"], "approved", contract=record["identity"])
+    contract_id = onboarding_stages.project(directory, profile_path=profile)["contract_identity"]
     if not contract_id:
         return
     identity = onboarding_stages.file_identity(profile)
-    cfg = load(profile)
     worker = cfg.get("execution_worker", {})
     pointer = onboarding_stages.read(directory / "resource-plan.json")
     prior = {}
@@ -902,7 +917,7 @@ def record_prepared(directory, profile):
             raise ValueError("Resource plan identity changed")
     inputs = prior.get("inputs", {})
     if (not prior or inputs.get("prepared_profile_sha256") != identity
-            or inputs.get("prepared_profile") != str(profile.resolve())):
+            or inputs.get("prepared_profile") != str(profile.resolve()) or inputs.get("contract") != contract_id):
         runtime = (profile.parent / worker["root"]).resolve() if worker.get("root") else None
         commands = Path(inputs["commands"]) if inputs.get("commands") else directory / "commands.json"
         selection = Path(inputs["native_selection"]) if inputs.get("native_selection") else directory / "native-qa-install.json"
@@ -929,7 +944,10 @@ def verify_readiness(directory, profile):
     import project_runner
     cfg = agency.config_from(profile)
     root = Path(cfg["state_dir"])
-    contract_id = onboarding_stages.project(directory)["contract_identity"]
+    directory = onboarding_stages.profile_directory(directory, profile)
+    contract_id = onboarding_stages.project(directory, profile_path=profile)["contract_identity"]
+    if (cfg.get("approved_plan") or {}).get("delegation") and not contract_id:
+        raise ValueError("Verified active approved contract is unavailable")
     identity = project_runner.check_configuration(cfg)
     with agency.ownership(cfg, root):
         if agency.control(root) != "run":
