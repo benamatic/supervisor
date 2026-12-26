@@ -73,6 +73,26 @@ class PlannerTest(unittest.TestCase):
         self.assertIn("blocked", plan["checks"]["A:platform:ios"])
         approved_plan.render(plan, "review")
 
+    def test_multi_platform_external_prerequisite_survives_ready_providers(self):
+        evidence = {"source_id": "fixture", "required_ids": ["A"], "files": [],
+                    "native_job_platforms": ["windows", "linux"], "excerpts": {
+            "client-acceptance-matrix": json.dumps([{"id": "A", "native_platforms": ["windows", "linux"]}])}}
+        reason = "Externally authorized offline boot is required on both platforms"
+        response = {"requirements": [], "sprints": [{"id": "S", "summary": "Implement behavior",
+                    "requirement_ids": ["A"], "dependencies": [], "scope": ["."],
+                    "engineering_criterion": "Local behavior returns the expected value."}],
+                    "engineering_blockers": [], "acceptance_blockers": [{"id": "A", "reason": reason}],
+                    "live_acceptance": [], "assumptions": [], "questions": []}
+        with tempfile.TemporaryDirectory() as directory:
+            plan = planning.propose({"objective": "Complete behavior"}, evidence, None,
+                lambda *args: response, Path(directory) / "progress.json", adoption.save, adoption.load)
+        for rid in ("A", "A:platform:windows"):
+            self.assertEqual(plan["checks"][rid], {"blocked": reason})
+            self.assertEqual(plan["acceptance_prerequisites"][rid], {"kind": "external", "reason": reason})
+        approved_plan.render(plan, "review")
+        with self.assertRaisesRegex(ValueError, "offline boot"):
+            qa_coverage.require_available(plan, ["A:platform:windows"], resolved=["A:platform:windows"])
+
     def test_blocked_acceptance_cannot_be_promoted(self):
         plan = {"adoption": {"version": 3},
                 "checks": {"A": {"deferred": True}, "B": {"blocked": "Guest unavailable"}}}

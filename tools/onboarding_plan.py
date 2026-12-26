@@ -610,6 +610,13 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
                 plan["requirements"].append({"id": rid, "text": "Verify on " + platform + ": " + definition["text"],
                                              "version": "1", "platform_origin": origin})
                 plan["adoption"]["requirements"][rid] = dict(plan["adoption"]["requirements"][origin])
+                # An explicit origin-level prerequisite applies to the entire
+                # requirement, including when a derived platform is ready.
+                prerequisite = prerequisites.get(origin, {})
+                if prerequisite.get("kind") == "external":
+                    blocked[rid] = prerequisite["reason"]
+                    prerequisites[rid] = dict(prerequisite)
+                    plan["checks"][rid] = {"blocked": blocked[rid]}
                 for task in tasks:
                     if origin in task["requirement_ids"]:
                         task["requirement_ids"].append(rid)

@@ -146,6 +146,14 @@ collection and unclassified command failures block the affected local readiness
 probe. A configuration identity that cannot be established is reported as
 unknown. Resume after reviewing the relevant resource and evidence.
 
+For an approved greenfield brief with an empty product inventory and no
+accepted work, readiness measures the restricted execution environment and
+records the product baseline as not applicable before engineering. Product
+tests and independent criterion evidence remain required for delivery.
+When a matrix requirement expands to multiple platforms, an explicit external
+prerequisite on the original requirement applies to each derived platform.
+Provider readiness alone cannot discharge that separate prerequisite.
+
 ## Remaining-task splits
 
 The reviewed migrate_plan --split-remaining operation validates unchanged milestone requirements, scope, prerequisites and dependency rewiring. Accepted tasks cannot be split. Review the proposed revision through the existing approval path.

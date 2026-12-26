@@ -944,8 +944,19 @@ def verify_readiness(directory, profile):
             error = report["independent_runner"]["reason"]
             baseline = None
             if not error:
-                import baseline_observation
-                baseline = baseline_observation.readiness(agency, cfg, root, lambda: agency.control(root) != "run")
+                intake_path = directory / "onboarding.json"
+                intake = load(intake_path) if intake_path.is_file() else {}
+                if (intake.get("mode") == "brief" and cfg.get("approved_plan")
+                        and Path(intake["source"]).resolve() == Path(cfg["source_root"]).resolve()
+                        and not agency.read_state(root)["decisions"]):
+                    checkpoint = agency.snapshot(cfg)
+                    if not checkpoint["files"]:
+                        baseline = {"status": "not_applicable_greenfield", "candidate": agency.identity(checkpoint),
+                                    "reason": "Approved brief has no product files to test before engineering",
+                                    "checks": [], "rows": []}
+                if baseline is None:
+                    import baseline_observation
+                    baseline = baseline_observation.readiness(agency, cfg, root, lambda: agency.control(root) != "run")
             native_roles = {}
             if not error and cfg.get("native_qa"):
                 from native_qa import integration
@@ -978,7 +989,8 @@ def verify_readiness(directory, profile):
                                         contract=contract_id, blockers=[{"category": "resource", "owner": "operator", "reason": str(exc)}])
             raise
         log = report["independent_runner"].get("evidence")
-        if not error and (not baseline or baseline.get("status") not in ("passed", "product_defects")):
+        if not error and (not baseline or baseline.get("status") not in
+                          ("passed", "product_defects", "not_applicable_greenfield")):
             error = "Restricted baseline is incomplete or unavailable; inspect baseline evidence"
         blockers = [{"category": "resource", "owner": "operator", "reason": error}] if error else []
         blockers.extend({"category": "native resource", "owner": "operator", "platform": platform,
