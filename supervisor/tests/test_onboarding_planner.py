@@ -75,8 +75,8 @@ class PlannerTest(unittest.TestCase):
 
     def test_multi_platform_external_prerequisite_survives_ready_providers(self):
         evidence = {"source_id": "fixture", "required_ids": ["A"], "files": [],
-                    "native_job_platforms": ["windows", "linux"], "excerpts": {
-            "client-acceptance-matrix": json.dumps([{"id": "A", "native_platforms": ["windows", "linux"]}])}}
+                    "native_job_platforms": ["windows", "linux"], "native_platforms": ["web"], "excerpts": {
+            "client-acceptance-matrix": json.dumps([{"id": "A", "native_platforms": ["windows", "linux", "web"]}])}}
         reason = "Externally authorized offline boot is required on both platforms"
         response = {"requirements": [], "sprints": [{"id": "S", "summary": "Implement behavior",
                     "requirement_ids": ["A"], "dependencies": [], "scope": ["."],
@@ -86,7 +86,7 @@ class PlannerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             plan = planning.propose({"objective": "Complete behavior"}, evidence, None,
                 lambda *args: response, Path(directory) / "progress.json", adoption.save, adoption.load)
-        for rid in ("A", "A:platform:windows"):
+        for rid in ("A", "A:platform:windows", "A:platform:web"):
             self.assertEqual(plan["checks"][rid], {"blocked": reason})
             self.assertEqual(plan["acceptance_prerequisites"][rid], {"kind": "external", "reason": reason})
         approved_plan.render(plan, "review")

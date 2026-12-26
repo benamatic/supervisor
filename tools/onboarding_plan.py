@@ -563,6 +563,7 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
     blocked = {r["id"]: r["reason"] for r in result["acceptance_blockers"]}
     if not set(blocked) <= ids or any(not reason.strip() for reason in blocked.values()):
         raise ValueError("Invalid acceptance prerequisite")
+    explicit_external = set(blocked)
     platforms = {rid: set(values) for rid, values in matrix_platforms(evidence).items()}
     for row in result.get("live_acceptance", []):
         platforms.setdefault(row["id"], set()).add(row["platform"])
@@ -612,8 +613,9 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
                 plan["adoption"]["requirements"][rid] = dict(plan["adoption"]["requirements"][origin])
                 # An explicit origin-level prerequisite applies to the entire
                 # requirement, including when a derived platform is ready.
-                prerequisite = prerequisites.get(origin, {})
-                if prerequisite.get("kind") == "external":
+                if origin in explicit_external:
+                    prerequisite = prerequisites[origin]
+                    explicit_external.add(rid)
                     blocked[rid] = prerequisite["reason"]
                     prerequisites[rid] = dict(prerequisite)
                     plan["checks"][rid] = {"blocked": blocked[rid]}
@@ -692,6 +694,7 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
     # Preserve the original blocked obligation if no reviewed contract is available.
     platform_rows = {rid: next(iter(values)) for rid, values in plan.get("live_requirements", {}).items()
                      if len(values) == 1 and next(iter(values)) in ("web", "android", "ios")
+                     and rid not in explicit_external
                      and next(iter(values)) in evidence.get("native_platforms", [])}
     if platform_rows:
         proposals = request(

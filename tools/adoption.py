@@ -947,10 +947,13 @@ def verify_readiness(directory, profile):
                 intake_path = directory / "onboarding.json"
                 intake = load(intake_path) if intake_path.is_file() else {}
                 if (intake.get("mode") == "brief" and cfg.get("approved_plan")
-                        and Path(intake["source"]).resolve() == Path(cfg["source_root"]).resolve()
-                        and not agency.read_state(root)["decisions"]):
+                        and isinstance(intake.get("source"), str)
+                        and Path(intake["source"]).resolve() == Path(cfg["source_root"]).resolve()):
+                    approved_plan.verify_profile(cfg)
+                    state = agency.read_state(root)
                     checkpoint = agency.snapshot(cfg)
-                    if not checkpoint["files"]:
+                    if (not checkpoint["files"] and state["cycle"] == 0 and not state["decisions"]
+                            and not state["attempts"] and not state["active"]):
                         baseline = {"status": "not_applicable_greenfield", "candidate": agency.identity(checkpoint),
                                     "reason": "Approved brief has no product files to test before engineering",
                                     "checks": [], "rows": []}
