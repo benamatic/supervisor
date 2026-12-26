@@ -1005,19 +1005,28 @@ def verified_proof_excerpts(definitions, selected):
         for position, (key, proof) in enumerate(proofs):
             files = []
             proof_budget = min(12000, budget // max(1, len(proofs) - position))
-            kinds = [kind for kind in ("source", "result", "log") if proof.get(kind)]
+            kinds = [kind for kind in ("source", "artifact_source", "result", "log") if proof.get(kind)]
             for number, kind in enumerate(kinds):
-                name, expected = proof.get(kind), proof.get(kind + "_sha256")
+                archive = proof[kind] if kind == "artifact_source" else None
+                name, expected = ((archive["path"], archive["sha256"]) if archive else
+                                  (proof.get(kind), proof.get(kind + "_sha256")))
                 path = Path(name)
                 item = {"kind": kind, "path": name, "sha256": expected}
+                if archive:
+                    item["member"] = archive["member"]
                 if not expected or not path.is_file() or sha_file(path) != expected:
                     item["status"] = "unavailable_or_changed"
                 elif proof_budget <= 0:
                     item["status"] = "budget_exhausted"
                 else:
-                    limit = min(4000, max(1, proof_budget // (len(kinds) - number)))
-                    with path.open("rb") as stream:
-                        raw = stream.read(limit + 1)
+                    limit = min(6000 if archive else 4000, max(1, proof_budget // (len(kinds) - number)))
+                    if archive:
+                        import zipfile
+                        with zipfile.ZipFile(path) as source, source.open(archive["member"]) as stream:
+                            raw = stream.read(limit + 1)
+                    else:
+                        with path.open("rb") as stream:
+                            raw = stream.read(limit + 1)
                     item.update(status="excerpt" if len(raw) > limit else "available",
                                 text=raw[:limit].decode("utf-8", errors="replace"))
                     used = min(limit, len(raw))

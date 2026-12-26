@@ -8,6 +8,26 @@ import agency
 
 
 class ProofExcerptTests(unittest.TestCase):
+    def test_native_archive_source_is_bound_to_verified_bytes(self):
+        import zipfile
+        import qa_coverage
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "application"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("__main__.py", "assert 2 + 2 == 4")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            config = {"artifact": {"path": str(path), "sha256": digest}}
+            source = qa_coverage.native_artifact_source(config)
+            self.assertEqual(source["sha256"], digest)
+            proof = {"assertion": "native", "artifact_source": source}
+            definitions = {"A": {"proofs": {"key": proof}}}
+            excerpt = agency.verified_proof_excerpts(definitions, definitions)[0]["files"][0]
+            self.assertEqual(excerpt["text"], "assert 2 + 2 == 4")
+            path.write_bytes(b"changed")
+            self.assertIsNone(qa_coverage.native_artifact_source(config))
+            excerpt = agency.verified_proof_excerpts(definitions, definitions)[0]["files"][0]
+            self.assertEqual(excerpt["status"], "unavailable_or_changed")
+
     def test_each_criterion_receives_verified_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "proof"

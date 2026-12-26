@@ -1,5 +1,5 @@
 {
-  "version": "e8c989fc00e09d32a5f217eaa2fb2833f22607480ba363fe704b2f0c842e03c5",
+  "version": "d4bf0eca2798a6768a5515e9fceda12156eb3835832f2016e85191be6ebc48f1",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -58,7 +58,7 @@
     "requirements-docs.txt": "a97e1e4c59b20cb8464276f9b97466f0a1aeeb1cdad373c5284fa224b47215eb",
     "supervisor/__init__.py": "2c0b5606f0348378abcfe6c7c196035ec6f697a321724f0c46cd7f14729294c8",
     "supervisor/adapter.py": "fdb093d214d4478c669d64569b2497297bd7914f0197fdebb5a3859329c1750b",
-    "supervisor/agency.py": "dba5f807032fd3074ff71220fa46fc507f1725a50ac8de3e924443284e20a183",
+    "supervisor/agency.py": "5c041cccd90df752a6038ad5b8555f394f67b9f547b835c861a1c7b8959b3f0d",
     "supervisor/agent_settings.py": "437682848e9b1ea192a8223bcacb9c74b39cbffbb68bd314741c48f3abb4cdd4",
     "supervisor/approved_plan.py": "57048a0b4293ae8e8cd8605008fd4c63bb9ac05a037f27ee35b03d2066fbbb70",
     "supervisor/baseline_observation.py": "7a1d044495193a840d48fa5ac5b306c9052c5cca40eea2c2293db648ae179199",
@@ -158,7 +158,7 @@
     "supervisor/project_scratch.py": "c6568d70ef05987e20fda6257422d32801306512e166a55e91184ad5e9c24212",
     "supervisor/protected_assertions.py": "9d171f45ef4498547ca5addb511e93fd3245674ae47043f411b83c999183c555",
     "supervisor/protected_blackbox.py": "5cf3d7dcd6cc3e33bf57a3c1734570600d6c213e1ea68be5904c84fefde54f45",
-    "supervisor/qa_coverage.py": "3f60aea5cdb193d81b33c2c64feda06ea6b624b4a69aed4362121a12a1e18ca4",
+    "supervisor/qa_coverage.py": "f17f9fa8dc695ed665a2c0e6bec563206c75fe2a5f0072ea4ee67f30090318b0",
     "supervisor/qa_oversight.py": "5a63e3d67098c780da421150ff42a0f953e4e3c4037aad94f804f25dbcc2ea9a",
     "supervisor/queue_measurements.py": "bfc93543678369702204204d811fc0e3594bcd7d0ede301d6c7712269696e1f2",
     "supervisor/retention.py": "0e4024d92bbc9e3c5095237832368bb48f7f759c9818b2370375d0e795895927",

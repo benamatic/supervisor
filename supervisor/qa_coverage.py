@@ -6,7 +6,7 @@ from functools import lru_cache
 
 import governance as gov
 
-VERSION = 8
+VERSION = 10
 BATCH_SIZE = 50
 
 
@@ -48,6 +48,21 @@ def require_available(plan, ids=None, resolved=()):
             rid + ": " + reason for rid, reason in sorted(blocked.items())))
 
 
+def native_artifact_source(config):
+    """Identify a verified Python application archive when one is available."""
+    import zipfile
+    artifact = config.get("artifact") or {}
+    path = Path(artifact.get("path", ""))
+    if not artifact.get("sha256") or not path.is_file() or a_sha(path) != artifact["sha256"]:
+        return None
+    if not zipfile.is_zipfile(path):
+        return None
+    with zipfile.ZipFile(path) as archive:
+        if "__main__.py" not in archive.namelist() or archive.getinfo("__main__.py").file_size > 16000:
+            return None
+    return {"path": str(path), "sha256": artifact["sha256"], "member": "__main__.py"}
+
+
 def add_native(cfg, root, checkpoint, index, rows):
     """Extend the final index using only independently verified approved native plans."""
     from native_qa.integration import policy, manager, environment, test_identity, applicable_checks, check_plan
@@ -69,6 +84,7 @@ def add_native(cfg, root, checkpoint, index, rows):
         path = m.root / (row["evidence"] + ".json")
         import hashlib
         result_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+        artifact_source = native_artifact_source(config)
         for rid in check["requirements"]:
             if rid not in index["requirements"]:
                 raise ValueError("Unknown native requirement: " + rid)
@@ -86,6 +102,8 @@ def add_native(cfg, root, checkpoint, index, rows):
                 source = m.root / (row["evidence"] + ("-job.json" if check.get("guest_job") else ".json"))
                 item.update(source=str(source), source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                             native_check=check)
+                if artifact_source:
+                    item["artifact_source"] = artifact_source
                 entry["proofs"][gov.digest(item)] = item
             covered.add((rid, check["platform"]))
     for rid, platforms in p.get("required_platforms", {}).items():
@@ -95,9 +113,9 @@ def add_native(cfg, root, checkpoint, index, rows):
     return index
 
 
-def add_guest_acceptance(cfg, root, checkpoint, index, rows):
-    from native_qa.integration import verify_guest_acceptance, manager
-    if not verify_guest_acceptance(cfg, root, checkpoint, rows, index["requirements"]):
+def add_guest_acceptance(cfg, root, checkpoint, index, rows, definitions):
+    from native_qa.integration import verify_guest_acceptance, manager, environment, policy
+    if not verify_guest_acceptance(cfg, root, checkpoint, rows, definitions):
         raise ValueError("Missing current QA-selected guest acceptance")
     store = manager(root, cfg["native_qa"], readonly=True)
     for row in rows:
@@ -110,6 +128,10 @@ def add_guest_acceptance(cfg, root, checkpoint, index, rows):
                 "receipt_sha256": index["receipt_sha256"], "assertion": "native:guest:" + rid,
                 "source": str(job), "source_sha256": a_sha(job), "result": str(receipt),
                 "result_sha256": a_sha(receipt), "platform": row["platform"]}
+        config = environment(policy(cfg), {"platform": row["platform"]}, checkpoint, root)
+        artifact_source = native_artifact_source(config)
+        if artifact_source:
+            item["artifact_source"] = artifact_source
         entry["proofs"][gov.digest(item)] = item
     return index
 
@@ -488,7 +510,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         # Native receipts are included in the verification digest below.
         add_native(cfg, root, checkpoint, result, data["rows"])
         if (cfg.get("native_qa") or {}).get("guest_acceptance"):
-            add_guest_acceptance(cfg, root, checkpoint, result, data.get("guest_acceptance", []))
+            add_guest_acceptance(cfg, root, checkpoint, result, data.get("guest_acceptance", []), definitions)
             from native_qa.integration import environment, policy, diagnostic_plan
             native = policy(cfg)
             session_files = set()
