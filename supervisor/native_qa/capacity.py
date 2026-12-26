@@ -57,3 +57,9 @@ def renew(identity, owner, expires):
 def owned(owner):
     with database() as db:
         return [row[0] for row in db.execute("SELECT id FROM reservations WHERE owner=?", (str(owner),))]
+
+
+def exclusive(identity, owner):
+    """A recovery stage requires this lease to be the only registered VM."""
+    with database() as db:
+        return db.execute("SELECT id,owner FROM reservations").fetchall() == [(identity, str(owner))]

@@ -113,6 +113,45 @@ class NativeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "exit is unverified"):
             qemu.wait_exited({"pid": os.getpid()}, timeout=0)
 
+    def test_interrupted_recovery_lease_is_not_swept_as_ordinary_qa(self):
+        from native_qa.recovery import RecoveryOperation
+
+        class ControlledVM(VM):
+            def create(self, lease):
+                return {"platform": "windows"}
+
+            def ready(self, lease):
+                return {"passed": True}
+
+            def destroy(self, lease):
+                raise AssertionError("Recovery target must remain retained")
+
+        base = self.root / "base.qcow2"
+        base.touch()
+        provider = ControlledVM(self.root / "vms", "windows", "qemu")
+        contract = {"version": 1, "operation_id": "capture", "plan_sha256": SHA,
+                    "media_sha256": SHA, "repository_bytes": 8 * 1024**2, "target_access": "read_only"}
+        config = {"vm": {"disk": str(base), "sha256": SHA, "qemu": {"root": "fixture"}},
+                  "candidate": CANDIDATE, "artifact": {"sha256": SHA}, "recovery": contract}
+        with patch.dict(os.environ, {"SUPERVISOR_NATIVE_CAPACITY_DIR": str(self.root / "capacity")}):
+            root = self.root / "reviewed-recovery"
+            manager = Manager(root, {"windows": provider}, max_active=1)
+            lease = manager.acquire("test", "windows", CANDIDATE, config)
+            with self.assertRaisesRegex(ValueError, "reviewed plan"):
+                manager.begin_recovery(lease, "b" * 64)
+            with (patch.object(RecoveryOperation, "verify_media"), patch.object(RecoveryOperation, "state"),
+                  patch.object(RecoveryOperation, "prepare", return_value={"phase": "prepared"})):
+                manager.begin_recovery(lease, SHA)
+            manager.unlock(lease)
+            recovered = Manager(root, {"windows": provider}, max_active=1)
+            self.assertEqual(recovered.lease(lease)["state"], "recovery")
+            self.assertEqual(recovered.recover()[0]["lease"], lease)
+            self.assertEqual(recovered.status()["leases"][0]["recovery"]["phase"], "reconciliation_required")
+            with self.assertRaisesRegex(ValueError, "before resetting"):
+                recovered.reset(lease)
+        with self.assertRaisesRegex(ValueError, "Writable recovery"):
+            c.recovery_contract(dict(contract, target_access="writable"))
+
     def test_selection_batch_reuse_and_release(self):
         for check in self.checks:
             check["fixture_state"] = {"version": "1", "paths": ["shared.py"], "reset": "web_context"}

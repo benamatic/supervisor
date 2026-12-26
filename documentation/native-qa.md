@@ -271,6 +271,54 @@ unconfirmed previous process exit. Older retained overlays use the previously
 verified registration and existing restart contract. A powered manual console
 instance is an operator resource and does not produce project acceptance receipts.
 
+### Trusted read-only recovery-stage boundary
+
+The internal native manager has a typed, single-lease recovery lifecycle for
+the supervised **read-only target** feasibility stage. The trusted caller must
+bind its already reviewed plan digest and the exact deployment candidate. Its
+operator-owned lease configuration `recovery` contains `version: 1`,
+`operation_id`, `plan_sha256`, `media_sha256`, `repository_bytes` and
+`target_access: "read_only"`. The approved ISO is staged at
+`native-qa/recovery-media/<media_sha256>.iso` in the manager's state root.
+The manager creates a separate standalone QCOW2 repository and external
+operation journal in `recovery-data/<lease>/`. The original target overlay
+and verified base remain outside that directory. The reviewed caller must
+establish the authorized host VM slot before acquiring the original lease;
+the recovery step additionally requires its exclusive capacity reservation.
+Native QA model actions and job schemas do not expose these host operations.
+
+Under the owning process lock, `Manager.begin_recovery(lease, approved_plan_sha256)`
+binds the resource identities and the observed running guest. Use the internal
+`Manager.recovery_step(lease, approved_plan_sha256, step)` with the following
+ordered steps once the appropriate real guest-side action has occurred:
+
+1. `observe_system_stopped` after actual native full hibernation or a separately
+   measured system power-down.
+2. `boot_recovery` and `observe_recovery` to start the owned ISO, with the
+   selected target and ISO read-only and the external repository writable.
+3. `observe_recovery_stopped` after the recovery environment has powered down.
+4. `boot_system`, `observe_system`, and `finish` to resume the original launch
+   configuration and reconnect to the authenticated guest node.
+
+The host records each boot intent before launch. Unverified state does not
+trigger repeat boot dispatch. Recovery after a coordinator exit can reacquire
+the original lease lock and observe an already-started exact boot. An ordinary
+cleanup cannot sweep an incomplete recovery lease. Remaining lease budget,
+cancelled authority, base/resource identity, approved media digest, verified
+power-off and attached device identities are checked by the lifecycle.
+The `recovery` lease status reports the current durable phase or a
+reconciliation requirement.
+
+This typed host boundary has controlled lifecycle evidence, using actual
+tiny QCOW2 images and simulated VM launches/observers. It does not establish
+full hibernation, bootable media behavior, a native resume, or a product
+archive restoration. The record always leaves `product_verified: false`;
+it is not eligible for the native acceptance receipt store. Writable target
+restore, multiple checkpoint/restore cycles under the same lease, normal
+application access to a repository, external independent recovery-environment
+observations and reviewed product-plan dispatch require further implementation
+and actual compatible Windows/Linux platform acceptance.
+
 For a requirement needing an independently chosen desktop observer, configure
 `native_qa.guest_acceptance` in the operator command configuration. See the
 [native contracts](reference/native-contracts.md#qa-selected-acceptance) for

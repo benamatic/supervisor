@@ -86,19 +86,31 @@ def guest_channel_open(state):
     return channel["frontend-open"]
 
 
+<<<<<<< HEAD
 def launch(directory, state, vm, memory, state_path, platform="windows", bootstrap_port=None, *, retained=False):
     import governance as gov
+=======
+def launch(directory, state, vm, memory, state_path, platform="windows", bootstrap_port=None, *, retained=False,
+           recovery=None, authorize=None):
+>>>>>>> 714e9ca (Introduce reviewed read-only same-lease native recovery lifecycle)
     spec = vm.get("qemu")
     if not spec:
         raise ValueError("A pinned QEMU toolchain is required in vm.qemu")
     system, image = tools(spec)
     disk = directory / "guest.qcow2"
     base = Path(vm["disk"]).resolve(strict=True)
+    base_info = base.stat()
+    base_identity = [str(base), base_info.st_dev, base_info.st_ino, base_info.st_size,
+                     base_info.st_mtime_ns, vm.get("sha256")]
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
     share = Path(spec["root"]) / "share"
     cpu = "max" if spec["accel"] == "tcg" else "host"
     interface = "virtio" if platform == "linux" else "ide"
     network_device = "virtio-net-pci" if platform == "linux" else "e1000e"
+    if recovery is not None and (not retained or bootstrap_port is not None
+                                or recovery.get("mode") not in ("recovery", "system")
+                                or recovery.get("target_access") != "read_only" or not callable(authorize)):
+        raise ValueError("Recovery boot requires a stopped retained QA overlay without bootstrap access")
     # These are the x86 BIOS and boot ROM families available to the existing
     # q35 firmware search path. Do not scan unrelated architecture firmware.
     firmware = {p.name: sha(p) for pattern in ("bios*.bin", "vgabios*.bin", "efi-*.rom", "pxe-*.rom")
@@ -115,6 +127,8 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         confirm_stopped(state)
         if state.get("machine") is not None and state["machine"] != machine:
             raise ValueError("Retained QEMU machine configuration changed")
+        if state.get("base_identity") is not None and state["base_identity"] != base_identity:
+            raise ValueError("Retained QEMU base identity changed")
         info = json.loads(subprocess.run([str(image), "info", "--output=json", str(disk)],
                           capture_output=True, check=True, timeout=60, text=True, creationflags=flags).stdout)
         backing = info.get("full-backing-filename") or info.get("backing-filename")
@@ -128,9 +142,14 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
     while control_port == guest_port:
         control_port = port()
     state.update(endpoint=dict(vm["guest"], host="127.0.0.1", port=guest_port),
-                 qmp_port=control_port, disk=str(disk), machine=machine)
+                 qmp_port=control_port, disk=str(disk), machine=machine, base_identity=base_identity)
+    if recovery is not None:
+        state["recovery"] = recovery
     gov.atomic(state_path, state)
     drive = str(disk).replace(",", ",,")
+    target_drive = f"file={drive},if={interface},index=0,format=qcow2,id=systemdisk"
+    if recovery is not None and recovery["mode"] == "recovery":
+        target_drive += ",readonly=on"
     network = f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{guest_port}-:9443"
     # A guest-external TCP sink exercises the restricted account's outbound
     # firewall without exposing any host service or enabling outside networking.
@@ -138,13 +157,22 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         network += ",guestfwd=tcp:10.0.2.100:9444-chardev:isolationsink"
     argv = [str(system), "-name", state["name"], "-accel", spec["accel"], "-machine", "q35",
             "-cpu", cpu, "-m", str(memory), "-smp", "2", "-display", "none", "-monitor", "none",
-            "-drive", f"file={drive},if={interface},index=0,format=qcow2,id=systemdisk",
+            "-drive", target_drive,
             "-netdev", network,
             "-device", network_device + ",netdev=net0",
             "-device", "qemu-xhci", "-device", "usb-tablet",
             "-qmp", f"tcp:127.0.0.1:{control_port},server=on,wait=off"]
     if platform in ("windows", "linux"):
         argv[1:1] = ["-chardev", "null,id=isolationsink"]
+    if recovery is not None and recovery["mode"] == "recovery":
+        # The trusted recovery owner validated these exact lease-local
+        # resources. Keep the original system disk and normal machine shape.
+        repository = recovery["repository"].replace(",", ",,")
+        media = recovery["media"].replace(",", ",,")
+        argv += ["-drive", f"file={repository},if=none,id=recoveryrepo,format=qcow2",
+                 "-device", f"virtio-blk-pci,drive=recoveryrepo,serial={recovery['serial']}",
+                 "-drive", f"file={media},if=ide,index=2,media=cdrom,readonly=on,format=raw,id=recoverymedia",
+                 "-boot", "order=d,strict=on"]
     if bootstrap_port is not None:
         # This channel exists only on the owned preparation VM, never on leases.
         argv += ["-device", "virtio-serial-pci", "-chardev",
@@ -154,6 +182,8 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         argv += ["-serial", "file:" + str(directory / "serial.log")]
     if share.is_dir():
         argv += ["-L", str(share)]
+    if recovery is not None:
+        authorize()
     with (directory / "qemu.log").open("ab" if retained else "wb") as log:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 creationflags=flags, start_new_session=os.name != "nt")

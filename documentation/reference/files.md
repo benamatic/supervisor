@@ -61,6 +61,7 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`supervisor/native_qa/mobile_node.py`](../../supervisor/native_qa/mobile_node.py)
 - [`supervisor/native_qa/node_server.py`](../../supervisor/native_qa/node_server.py)
 - [`supervisor/native_qa/qemu.py`](../../supervisor/native_qa/qemu.py)
+- [`supervisor/native_qa/recovery.py`](../../supervisor/native_qa/recovery.py) — typed, external read-only recovery lifecycle journal and exact lease/resource binding.
 - [`supervisor/native_qa/remote.py`](../../supervisor/native_qa/remote.py)
 - [`supervisor/native_qa/requirements-browser.txt`](../../supervisor/native_qa/requirements-browser.txt)
 - [`supervisor/native_qa/setup.py`](../../supervisor/native_qa/setup.py)

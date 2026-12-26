@@ -46,6 +46,22 @@ def candidate_identity(value):
     return value
 
 
+def recovery_contract(value):
+    """Operator-reviewed host recovery resources; never a native action/job."""
+    fields = {"version", "operation_id", "plan_sha256", "media_sha256", "repository_bytes", "target_access"}
+    if not isinstance(value, dict) or set(value) != fields or type(value["version"]) is not int or value["version"] != 1:
+        raise ValueError("Invalid reviewed recovery contract")
+    identifier(value["operation_id"])
+    sha(value["plan_sha256"])
+    sha(value["media_sha256"])
+    if value["target_access"] != "read_only":
+        raise ValueError("Writable recovery requires an approved restore contract and independent completion receipt")
+    size = value["repository_bytes"]
+    if type(size) is not int or not 1024**2 <= size < 2**63:
+        raise ValueError("Invalid approved recovery repository size")
+    return dict(value)
+
+
 def action(platform, value):
     """Validate bounded data before an adapter sees it."""
     if platform not in OPERATIONS or not isinstance(value, dict):

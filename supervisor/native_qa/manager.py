@@ -235,6 +235,58 @@ class Manager:
         capacity.renew(lease_id, self.root, expires)
         return self.lease(lease_id)
 
+    def recovery_owner(self, lease_id, approved_plan, *, begin=False, budget=60):
+        """Only the trusted coordinator can enter a reviewed recovery lifecycle."""
+        from .recovery import RecoveryOperation
+        from .vm import VM, BuildVM
+        lease = self.lease(lease_id)
+        provider = self.providers.get(lease["platform"])
+        if (self.readonly or self.max_active != 1 or not isinstance(provider, VM) or isinstance(provider, BuildVM)
+                or lease["state"] not in (("ready", "recovery") if begin else ("recovery",))
+                or lease["cancelled"] or lease["expires"] - time.time() < budget
+                or not capacity.exclusive(lease_id, self.root)):
+            raise ValueError("Recovery requires a single active authorized lease with remaining operation budget")
+        operation = RecoveryOperation(self.root, provider, lease, approved_plan,
+                                      lambda: self.authorize_recovery_effect(lease_id, lease))
+        if lease_id not in self._locks:
+            if lease["state"] != "recovery" or not self.lock(lease_id):
+                raise ValueError("Recovery lease ownership unavailable")
+            if self.lease(lease_id) != lease:
+                self.unlock(lease_id)
+                raise ValueError("Recovery lease changed during ownership acquisition")
+        return lease, operation
+
+    def authorize_recovery_effect(self, lease_id, expected):
+        live = self.lease(lease_id)
+        if (lease_id not in self._locks or live["state"] != "recovery" or live["cancelled"]
+                or live["expires"] <= time.time()
+                or any(live[key] != expected[key] for key in ("config", "candidate", "expires"))
+                or not capacity.exclusive(lease_id, self.root)):
+            raise ValueError("Recovery authority changed before operation")
+
+    def begin_recovery(self, lease_id, approved_plan):
+        lease, operation = self.recovery_owner(lease_id, approved_plan, begin=True, budget=180)
+        operation.verify_media()
+        operation.state()
+        if lease["state"] == "ready" and operation.journal.exists():
+            record = operation.load()
+            if record["phase"] == "finished":
+                return record
+        if lease["state"] == "ready":
+            self.transition(lease_id, "ready", "recovery")
+        return operation.prepare()
+
+    def recovery_step(self, lease_id, approved_plan, step):
+        budget = 180 if step in ("boot_recovery", "boot_system") else 60
+        lease, operation = self.recovery_owner(lease_id, approved_plan, begin=step == "finish", budget=budget)
+        if lease["state"] == "ready" and operation.load()["phase"] != "finished":
+            raise ValueError("Recovery completion must be reconciled by its owning lease")
+        result = operation.step(step)
+        if lease["state"] == "recovery" and step == "finish" and result["phase"] == "finished":
+            self.authorize_recovery_effect(lease_id, lease)
+            self.transition(lease_id, "recovery", "ready")
+        return result
+
     def timing(self, lease_id, **values):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -263,6 +315,8 @@ class Manager:
     def reset(self, lease_id):
         """Restore the mutable state of a compatible lease and attest the reset."""
         lease = self.lease(lease_id)
+        if lease["state"] == "recovery":
+            raise ValueError("Recovery operation must finish before resetting the lease")
         provider = self.providers[lease["platform"]]
         started = time.monotonic()
         try:
@@ -576,6 +630,11 @@ class Manager:
 
     def cleanup(self, lease_id):
         lease = self.lease(lease_id)
+        journal = self.root / "recovery-data" / c.identifier(lease_id) / "operation.json"
+        if journal.exists():
+            record = json.loads(journal.read_text(encoding="utf-8"))
+            if record.get("phase") != "finished" or record.get("lease") != lease_id:
+                raise ValueError("Unfinished recovery operation requires reconciliation; owned resources retained")
         started = time.monotonic()
         # Claim cleanup so two recovery processes cannot destroy the same resource.
         self.transition(lease_id, "cleanup", "destroying")
@@ -641,6 +700,9 @@ class Manager:
                 lease = self.lease(row["id"])
                 if lease["state"] == "closed":
                     continue
+                if lease["state"] == "recovery":
+                    errors.append({"lease": row["id"], "error": "Interrupted owned recovery requires reviewed continuation; target and repository retained"})
+                    continue
                 if lease["state"] == "destroying":
                     self.transition(row["id"], "destroying", "cleanup")
                 elif lease["state"] != "cleanup":
@@ -657,5 +719,17 @@ class Manager:
             leases = [dict(r) for r in db.execute(
                 "SELECT id,project,platform,state,memory,expires,cancelled FROM leases WHERE state != 'closed'")]
             count = db.execute("SELECT count(*) FROM evidence").fetchone()[0]
+        for lease in leases:
+            if lease["state"] != "recovery":
+                continue
+            journal = self.root / "recovery-data" / c.identifier(lease["id"]) / "operation.json"
+            try:
+                record = json.loads(journal.read_text(encoding="utf-8"))
+                if record["lease"] != lease["id"]:
+                    raise ValueError("Recovery journal lease differs")
+                lease["recovery"] = {"phase": record["phase"], "operation_id": record["contract"]["operation_id"],
+                                     "product_verified": False}
+            except (OSError, ValueError, KeyError, TypeError):
+                lease["recovery"] = {"phase": "reconciliation_required", "product_verified": False}
         return {"leases": leases, "evidence_count": count, "max_active": self.max_active,
                 "max_memory_mb": self.max_memory_mb}
