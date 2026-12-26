@@ -84,6 +84,19 @@ class DashboardTests(unittest.TestCase):
     def write(path, data):
         governance.atomic(path, data)
 
+    def test_retained_check_effort_reaches_dashboard_projection(self):
+        from check_measurements import summarize
+        cycle = self.state_root / "runs" / self.accepted
+        path = cycle / "evidence/protected_commands.json"
+        self.write(path, {"results": [{"exit_code": 0, "worker_record_sha256": "worker",
+                                      "seconds": 8, "reused_from": {"sha256": "prior"}}]})
+        self.state["decisions"][0]["validation"]["protected_commands"]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.write(self.state_root / "state.json", self.state)
+        checks = SnapshotReader(self.profile).snapshot()["evidence"][self.accepted]["checks"]
+        effort = summarize([{"results": [dict(c, reused_from=c.get("reused")) for c in checks]}])
+        self.assertEqual(effort["check_seconds"], 0)
+        self.assertEqual(effort["retained_check_seconds"], 8)
+
     def test_accuracy_checkpoint_roles_roadmap_and_history(self):
         view = SnapshotReader(self.profile).snapshot()
         self.assertTrue(view["available"])

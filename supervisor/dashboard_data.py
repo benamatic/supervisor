@@ -671,6 +671,13 @@ class SnapshotReader:
                         if group != "validation_commands":
                             test_failed += 1
                     item = {"group": group, "number": i + 1, "status": outcome, "test_count": number(check.get("test_count")),
+                            "worker_record_sha256": check.get("worker_record_sha256"),
+                            "reused": bool(check.get("reused_from") or summary.get("reused_from"))
+                                      if check.get("worker_record_sha256") else None,
+                            "seconds": number(check.get("seconds")),
+                            "host_batch_seconds": number(check.get("host_batch_seconds")),
+                            "host_batch_id": aid + "/" + check["host_stem"]
+                                             if check.get("worker_record_sha256") and check.get("host_stem") else None,
                             "command_exit_code": check.get("command_exit_code", code),
                             "integrity_error": text(check.get("integrity_error")),
                             "collection_error": bool(check.get("collection_error"))}
