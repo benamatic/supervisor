@@ -95,6 +95,10 @@ def apply(profile, review):
             gov.atomic(history, record)
             temporary.replace(profile)
             gov.atomic(history, dict(record, status="bound"))
+            directory = profile.parent.parent
+            if (directory / "project-contract.json").is_file():
+                import adoption
+                adoption.record_prepared(directory, profile)
         finally:
             temporary.unlink(missing_ok=True)
     return history

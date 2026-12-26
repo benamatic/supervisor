@@ -893,10 +893,19 @@ def record_prepared(directory, profile):
     identity = onboarding_stages.file_identity(profile)
     cfg = load(profile)
     worker = cfg.get("execution_worker", {})
-    if not (directory / "resource-plan.json").is_file():
+    pointer = onboarding_stages.read(directory / "resource-plan.json")
+    prior = {}
+    plan_id = pointer.get("identity", "")
+    if isinstance(plan_id, str) and len(plan_id) == 64 and all(c in "0123456789abcdef" for c in plan_id):
+        prior = onboarding_stages.read(directory / "resource-plans" / (plan_id + ".json"))
+        if prior and __import__("governance").digest(prior) != plan_id:
+            raise ValueError("Resource plan identity changed")
+    inputs = prior.get("inputs", {})
+    if (not prior or inputs.get("prepared_profile_sha256") != identity
+            or inputs.get("prepared_profile") != str(profile.resolve())):
         runtime = (profile.parent / worker["root"]).resolve() if worker.get("root") else None
-        commands = directory / "commands.json"
-        selection = directory / "native-qa-install.json"
+        commands = Path(inputs["commands"]) if inputs.get("commands") else directory / "commands.json"
+        selection = Path(inputs["native_selection"]) if inputs.get("native_selection") else directory / "native-qa-install.json"
         onboarding_stages.resource_plan(directory, contract_id, runtime, commands if commands.is_file() else None,
                                         selection if selection.is_file() else None, [], prepared_profile=profile.resolve())
     resources = {"runtime": {"manifest_sha256": worker.get("manifest_sha256"), "status": "configured"},
