@@ -59,3 +59,6 @@ Historical omitted-local-observation failures are eligible for reviewed QA-only 
 ## Reviewed native plan migration
 
 For a quiescent profile, use the reviewed plan migration command with `--native-policy PATH` when the new approved plan supplies native checks and the provider is already enrolled. The tool validates the plan and policy together before updating the profile. Preserve the migration records and resume through the normal service.
+### Automatic QA continuation
+
+Inspect the scheduler-owned continuation reason and original deadline in the cycle record. Resume normally if the service stopped. Operator-owned blocks, uncertain effects and exhausted allowances still require the recorded recovery action.

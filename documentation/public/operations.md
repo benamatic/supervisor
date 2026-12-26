@@ -30,3 +30,6 @@ again through `qa-request`. A reviewed guest-selection timeout can be recovered
 with the exact rejection hash and a bounded retry or reviewed visual
 observation contract. Actual native observation and candidate-bound final QA
 remain mandatory.
+## Check continuation and reuse
+
+A safe read-only QA timeout can continue within the approved task budget using a verified retained stage. Inspect the recorded reason and owner in the cycle status. Retained check duration is shown separately from fresh work.

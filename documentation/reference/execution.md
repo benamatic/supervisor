@@ -249,3 +249,8 @@ Verification-only tasks recheck the committed candidate without restoring an old
 engineering proposal. A reviewed QA-only protocol mismatch can use the normal
 QA recovery control. Behavioral failures and uncertain ownership retain their
 separate controls.
+## Bounded continuation and compatible checks
+
+A stopped read-only routed QA invocation can continue automatically when the approved plan, staged candidate, engineering result and ownership checks agree. Continuation is bounded by the original task deadline and approved phase ceiling. Repeated or uncertain failures remain blocked for reconciliation or review.
+
+Ordinary check reuse requires the reviewed command mapping, unchanged transitive input inventory, matching check configuration and a hash-verified released original worker. Unknown impact widens execution. Final coverage revalidates each retained boundary. Identical structured pytest results may supply a local observation when the exact command, directory, candidate, complete passing cases and original evidence agree. Independent criterion judgment remains required.

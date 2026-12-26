@@ -948,6 +948,12 @@ class SnapshotReader:
                 for i, check in enumerate(rows(summary.get("results"))):
                     code = check.get("exit_code")
                     checks.append({"group": group, "number": i + 1, "test_count": number(check.get("test_count")),
+                                   "worker_record_sha256": check.get("worker_record_sha256"),
+                                   "reused": bool(check.get("reused_from") or summary.get("reused_from"))
+                                             if check.get("worker_record_sha256") else None,
+                                   "seconds": number(check.get("seconds")),
+                                   "host_batch_seconds": number(check.get("host_batch_seconds")),
+                                   "host_stem": check.get("host_stem"),
                                    "command_exit_code": check.get("command_exit_code", code),
                                    "integrity_error": text(check.get("integrity_error")),
                                    "collection_error": bool(check.get("collection_error")),

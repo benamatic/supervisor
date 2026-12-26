@@ -245,3 +245,6 @@ changed files separately. Claims do not replace independent verification.
 ## Operation budgets
 
 Optional operation_budgets entries select bounded test and cleanup allowances. Build and guest operations retain their existing native recipe limits. Configuration identity includes the approved values. Legacy profiles retain the existing defaults.
+## Retained check evidence
+
+A retained command row identifies its original summary and hash. Reuse also validates the original worker and the current closed dependency boundary. Generated inter-check artifacts require fresh verification unless their transfer boundary is independently validated. Historical records lacking sufficient identity cannot establish reuse.

@@ -1,12 +1,14 @@
 # Implementation status
 
-## v0.3.10 local release candidate
+## v0.3.10 development candidate
 
-Task-scoped prerequisites, reviewed remaining-task splits, bounded operation budgets, explicit orchestration phases and exact-candidate local evidence reuse are implemented. A neutral VM-management milestone completed with Codex engineering and independent QA on Linux QEMU using TCG. The reviewed native-only rebind retained compatible local evidence and the corrected continuation launched no fresh local workers. The earlier continuation launched one unnecessary worker before the correction.
+Task-scoped prerequisites, reviewed remaining-task splits and bounded operation budgets are implemented. Safe read-only QA continuation retains a verified staged candidate within the original task deadline. Closed-input ordinary checks and exact structured observations can reuse validated proof. Identical approved native jobs can share a current verified receipt. Distinct native jobs retain separate executions.
 
-The route and dashboard hotspots decreased substantially. Aggregate production Python lines and the number of functions above complexity 30 increased. Broader platform coverage and further simplification remain open.
+The prior neutral VM-management milestone completed with Codex and Linux QEMU TCG. Its corrected native-only rebind launched no fresh local workers. The prior dynamic and declared native probes differed and cannot be counted as equivalent. Current Windows dynamic acceptance requires an independently owned compatible registration and backing chain. Local closure acceptance remains subject to the final evidence ledger.
 
-Supervisor provides governed adoption, scoped engineering, independent QA and release checks. The supported workflow requires a compatible Python runtime, Git and an authorized Codex installation. Native acceptance additionally requires a provisioned provider and candidate-specific evidence.
+Fresh and retained check effort are projected separately. Historical measurements without unique worker identity remain unknown. Broader platform coverage and alternate live engines remain outside the verified scope.
+
+Supervisor requires a compatible Python runtime, Git and an authorized Codex installation. Native acceptance additionally requires a provisioned provider and candidate-specific evidence.
 
 ## Verification boundaries
 

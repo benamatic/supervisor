@@ -37,3 +37,5 @@ scope for v0.3.9.
 ## Complex-project execution
 
 Keep independently eligible work moving while a specific acceptance capability is unavailable. Retain the complete approved milestone and require current independent proof before promotion and release.
+
+Bounded recovery and validated dependency-scoped check reuse should preserve the complete approved milestone and independent final judgment.

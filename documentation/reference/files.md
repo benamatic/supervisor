@@ -248,3 +248,7 @@ Public source paths by component. Generated state and credentials belong in oper
 - supervisor/check_execution.py validates exact-candidate ordinary command reuse and records original receipt ancestry.
 - supervisor/execution_reuse.py locates reviewed native-only binding ancestry for compatible local proof.
 - supervisor/prerequisites.py supplies the typed task prerequisite disposition used by dispatch.
+## Acceptance closure helpers
+
+- `supervisor/check_measurements.py` projects fresh and retained check effort from unique worker identities.
+- `supervisor/check_execution.py` validates closed-input ordinary check reuse.

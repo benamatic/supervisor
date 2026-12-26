@@ -39,3 +39,5 @@ The dashboard and control API share the Python service. Onboarding, Supervisor, 
 - [All documentation](documentation/public/index.md)
 
 Released under the [MIT License](LICENSE).
+
+See [implementation status](documentation/implementation-status.md) for the current v0.3.10 verification scope and remaining prerequisites.

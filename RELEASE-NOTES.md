@@ -1,4 +1,4 @@
-# Supervisor v0.3.10 local release candidate
+# Supervisor v0.3.10 development candidate
 
 - Route engineering, deterministic checks, native verification, independent review and promotion through explicit phases.
 - Record task-scoped prerequisite dispositions and validate reviewed operation budgets.
@@ -37,3 +37,11 @@ reserved for v0.4.0.
 - Windows and Linux native targets require compatible, independently verified managed resources. Mobile QA remains experimental.
 
 This is a local release candidate. See [capability status](documentation/public/capabilities.md) and [implementation status](documentation/implementation-status.md) for support and remaining verification. The accompanying source manifest identifies the exact candidate commit, file hashes, archive hash and content-addressed installation identity.
+## v0.3.10 acceptance closure
+
+- Bound safe read-only QA timeout continuation to the original task deadline and retained candidate identity.
+- Validate ordinary command reuse against reviewed closed dependency inputs and original worker evidence. Reuse identical structured assertions when the full criterion is independently assessed.
+- Share native observations only for identical approved jobs and verified current receipts. Distinct dynamic and declared jobs remain separate.
+- Report fresh and retained check effort separately. Legacy receipts without unique worker identity remain unknown.
+
+Local acceptance and platform limits are recorded in implementation status. Codex remains the verified engine; other live engines remain deferred to v0.4.0.

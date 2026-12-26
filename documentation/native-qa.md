@@ -392,3 +392,7 @@ A uniquely bound approved typed guest job can be selected using fresh enrolled
 environment facts. Dynamic selection uses a structured response and the host
 validates requirement coverage and the job. A selection alone never proves
 native behavior. Retain reviewed recovery and failed observation history.
+
+## Shared observations
+
+Only identical approved jobs with matching current verified evidence may share a native observation. Distinct dynamic and declared actions retain separate execution.

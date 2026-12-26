@@ -116,3 +116,6 @@ Native acquisition timing uses durable lease identities. Historical leases witho
 The current criterion projection and lifecycle history are derived separately
 from the same approved scope. Recorded control and binding receipts contribute
 to intervention counts, with duplicate receipts counted once.
+## Fresh and retained check effort
+
+Cycle resource details distinguish fresh check seconds, retained original seconds, fresh host batches and unique receipt counts. Unknown legacy measurements are reported separately. These values describe recorded work and can differ from elapsed wall time.

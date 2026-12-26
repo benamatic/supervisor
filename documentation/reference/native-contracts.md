@@ -183,3 +183,6 @@ A prepared guest lease is consumed once per platform. Further observations
 acquire their own lease. Final review can inspect the verified Python archive
 entry point and host-measured syntax structure alongside the native receipt.
 These excerpts do not replace behavioral observations or cleanup verification.
+## Shared native observations
+
+A declared guest observation may satisfy a mapped native obligation only when the approved job and current verified receipt match exactly. Distinct actions, negative controls, roles or freshness requirements retain separate executions.

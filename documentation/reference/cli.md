@@ -275,3 +275,6 @@ baseline is incomplete. Inspect the stage status and evidence before retrying.
 Standalone readiness-only commands return an unsuccessful exit when readiness is blocked. Reviewed remaining-task splits preserve the approved requirement set through the plan migration workflow.
 
 `tools/migrate_plan.py --native-policy PATH` binds an approved native policy during reviewed plan migration. Use it with `--profile`, `--workspace` and the reviewed `--approve` fingerprint.
+## Continuation
+
+Use normal resume or serve after a safe scheduler continuation. Check the recorded owner and reason in status. A blocked or uncertain worker boundary requires the existing reconciliation procedure.
