@@ -1,5 +1,5 @@
 {
-  "version": "a7e13ae298b54d339cb8e9e58ca33e83883a8cb4ced1c1dbbece6a1d66fea73c",
+  "version": "4a333aef831bfafef0fc4807b80b0e80977f5137945fd1920cd4f2b28dcc0cef",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -154,7 +154,7 @@
     "supervisor/policy_evolution.py": "890ecda366f116f6d394092fd904787da4c36cf46fe7c70c145975d357142ca3",
     "supervisor/prerequisites.py": "040526b8070d6be3bc4fdabb986309639749f9b8d49439db7a3618269fc90ee0",
     "supervisor/project_commands.py": "db2b2a3a5485a8c4bafad76a67440dbe745b76a729d94ab626a721609104c103",
-    "supervisor/project_runner.py": "f824735dc40af6a74613adf8f68ff3763a5641fbff882dd52309ece4ed04a93a",
+    "supervisor/project_runner.py": "7a3e11116229ec3441039eb254808f67dd542da878c9db6847b7b1b710ec03d3",
     "supervisor/project_scope.py": "8d696589063fbadbe7dea99cdb3c7f97e4d6bcdf6c7c2c998c994c5b7194250b",
     "supervisor/project_scratch.py": "c6568d70ef05987e20fda6257422d32801306512e166a55e91184ad5e9c24212",
     "supervisor/protected_assertions.py": "9d171f45ef4498547ca5addb511e93fd3245674ae47043f411b83c999183c555",
