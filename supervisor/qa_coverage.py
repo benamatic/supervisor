@@ -293,8 +293,8 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     index = {}
     if cfg.get("mode") == "project" and deferred:
         import check_execution
-        plan = a.load_json(cycle / "evidence/project-qa-plan.json")
-        if plan.get("candidate") != checkpoint:
+        execution_plan = a.load_json(cycle / "evidence/project-qa-plan.json")
+        if execution_plan.get("candidate") != checkpoint:
             raise ValueError("Project check plan changed")
         for name in ("validation_commands", "test_commands"):
             path = cycle / "evidence" / (name + ".json")
@@ -309,7 +309,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
             for row in results:
                 worker = verified_receipt(Path(row["worker_record"]), row["worker_record_sha256"])
                 if row.get("reused_from"):
-                    if not check_execution.compatible_row(a, cfg, definitions, name, row, plan):
+                    if not check_execution.compatible_row(a, cfg, definitions, name, row, execution_plan):
                         raise ValueError("Retained project check boundary changed")
                 elif worker.get("candidate") != checkpoint or worker.get("exit_code") != 0 or worker.get("worker_released") is not True:
                     raise ValueError("Project checks do not match the final candidate")

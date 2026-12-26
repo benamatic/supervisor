@@ -36,6 +36,56 @@ class ReleaseBoundaries(unittest.TestCase):
                 qa_coverage.build(agency, cfg, root, state, {}, "candidate", "gate")
                 self.assertEqual(build.call_count, 2)
 
+    def test_deferred_final_coverage_uses_approved_prerequisites(self):
+        import governance as gov
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cycle = root / "runs/cycle-000001-12345678"
+            evidence = cycle / "evidence"
+            evidence.mkdir(parents=True)
+            checkpoint = {"source_id": "a" * 64, "tree_id": "b" * 64}
+            definition = {"id": "R", "text": "External evidence is required", "version": "1"}
+            definitions = {"R": definition}
+
+            def write(path, value):
+                agency.write_json(path, value)
+                return {"path": str(path), "sha256": agency.sha_file(path)}
+
+            approved = root / "approved-plan.json"
+            execution = {"candidate": checkpoint, "configuration_sha256": "configuration"}
+            write(evidence / "project-qa-plan.json", execution)
+            write(cycle / "target.json", checkpoint)
+            write(cycle / "task-contract.json", {"queue": "integration"})
+            write(cycle / "promotion.json", {"target": checkpoint, "status": "committed"})
+            worker = write(evidence / "test_commands-0.worker.json", {
+                "candidate": checkpoint, "exit_code": 0, "worker_released": True})
+            row = {"worker_record": worker["path"], "worker_record_sha256": worker["sha256"], "exit_code": 0}
+            checks = {name: write(evidence / (name + ".json"), dict(checkpoint, results=rows))
+                      for name, rows in (("validation_commands", []), ("test_commands", [row]))}
+            digest = gov.digest({"candidate": checkpoint, "contract": "contract", "requirements": definitions,
+                                 "checks": checks, "baseline_observation": None, "suite": None, "runtime": None})
+            receipt = write(evidence / "engineering-verification.json", {
+                "candidate": checkpoint, "passed": True, "contract_hash": "contract", "evidence_sha256": digest})
+            verification = gov.digest({"check_evidence_sha256": digest, "qa_sha256": receipt["sha256"]})
+            receipt["evidence_sha256"] = verification
+            state = {"decisions": [{"outcome": "accepted", "checkpoint": checkpoint, "cycle_id": cycle.name,
+                                    "validation": dict(checks, engineering_verification=receipt)}]}
+            ledger = {"active": definitions, "lifecycle": {"R": "delivered"}, "verification": {
+                "R": {"status": "verified", "definition": gov.digest(definition), "candidate": checkpoint,
+                      "gate_sha256": "gate", "evidence_sha256": verification}}}
+            cfg = {"mode": "project", "test_commands": [["test"]], "protected_suite": {"checks": []}}
+            with patch("codex_access.project_check_evidence"):
+                cfg["approved_plan"] = write(approved, {"adoption": {"version": 3}, "checks": {"R": {}}})
+                qa_coverage.build(agency, cfg, root, state, ledger, checkpoint, "gate")
+                cfg["approved_plan"] = write(approved, {"adoption": {"version": 3},
+                    "checks": {"R": {"blocked": "Owned fixture pending"}},
+                    "acceptance_prerequisites": {"R": {"kind": "external", "reason": "Owned fixture pending"}}})
+                with self.assertRaisesRegex(ValueError, "Acceptance prerequisites remain: R: Owned fixture pending"):
+                    qa_coverage.build(agency, cfg, root, state, ledger, checkpoint, "gate")
+                cfg["approved_plan"] = write(approved, {"adoption": {"version": 3}, "checks": {"R": {"deferred": True}}})
+                with self.assertRaisesRegex(ValueError, "Missing required verification proof: R"):
+                    qa_coverage.build(agency, cfg, root, state, ledger, checkpoint, "gate")
+
     def test_observation_python_flags_keep_candidate_binding(self):
         self.assertTrue(local_observation.matches("5\r\n", {"operator": "equal", "expected": "5\n"}))
         self.assertFalse(local_observation.matches("4\n", {"operator": "equal", "expected": "5\n"}))
