@@ -1,5 +1,5 @@
 {
-  "version": "d4fa2061ab0fd21d7f595aacb602579017033d5b38b5c17cd1237d1c80f6a513",
+  "version": "62eb2baff61f9d0a329b01b31c1b49abafd56cef82c8a9bcaa8ff27061ca633c",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -58,7 +58,7 @@
     "requirements-docs.txt": "a97e1e4c59b20cb8464276f9b97466f0a1aeeb1cdad373c5284fa224b47215eb",
     "supervisor/__init__.py": "2c0b5606f0348378abcfe6c7c196035ec6f697a321724f0c46cd7f14729294c8",
     "supervisor/adapter.py": "fdb093d214d4478c669d64569b2497297bd7914f0197fdebb5a3859329c1750b",
-    "supervisor/agency.py": "f0e1250dff31a5e7a516d2cb6c6c077de0ffd6d05bc4ed6171fee8344b213a76",
+    "supervisor/agency.py": "04613e8f185623073d7150f319e9d52b0b65a52ced7ddbc328e608dc73930830",
     "supervisor/agent_settings.py": "437682848e9b1ea192a8223bcacb9c74b39cbffbb68bd314741c48f3abb4cdd4",
     "supervisor/approved_plan.py": "57048a0b4293ae8e8cd8605008fd4c63bb9ac05a037f27ee35b03d2066fbbb70",
     "supervisor/baseline_observation.py": "7a1d044495193a840d48fa5ac5b306c9052c5cca40eea2c2293db648ae179199",
@@ -203,7 +203,7 @@
     "supervisor/templates/verify.txt": "e131b49c1a3d3911cc452307dd7eb074edea02eeabfba39ceac4dc4e6b694c3a",
     "supervisor/unittest_observation.py": "fdeeaf6696a681f333cfab4852dbdac5a5cae49a9a9ceaa4d9df6101014530aa",
     "supervisor/verification.py": "2a9cb4cff6103a3c77e711727f0dedde2c81dbfab1cadbace545a824e3dc09fb",
-    "tools/adoption.py": "04b5970d30c28540b21151d220490d3edb1449584c3c53b8df4a1e309336be16",
+    "tools/adoption.py": "c272adfbc66384ce18856974f3375072062bf9378ebd539c69ad3c970aea0b84",
     "tools/bind_execution.py": "19dba050f5fbe9f1c1f9af5838a706278c3978393e8b96092ecedbdb4bb7784e",
     "tools/build_linux_seed.py": "a6f0b5e962e7957fa70dd002d9e0fd44ce8205703a76bc5a4630553cbf76fcef",
     "tools/deploy_demo.py": "334c52d9caf5bd256f9f23b11f0271937e33826ec21297f90fb7ba2a7251c094",

@@ -14,6 +14,15 @@ from native_qa.integration import validate_guest_selection, select_declared_gues
 
 
 class FinalClosure(unittest.TestCase):
+    def test_recovered_coverage_does_not_redispatch(self):
+        import agency
+        with patch("agency.load_json", return_value={}), patch("agency.identity", return_value={}), \
+             patch("routed.gate_identity", return_value="gate"), patch("qa_coverage.build", return_value={}):
+            task = agency.final_verification_task({}, Path("."), {
+                "independent_qa": {"coverage_recovery": "verification"}, "decisions": []},
+                {}, {"ready_tasks": [], "requirements_status": {"verified_current": True}})
+            self.assertIsNone(task)
+
     def test_final_native_coverage_uses_approved_definitions(self):
         import qa_coverage
         definitions = {"R": {"text": "The demo displays Cancelled after clicking Cancel."}}
