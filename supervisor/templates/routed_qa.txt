@@ -40,6 +40,15 @@ Do not use -k, discovery of entire directories, or arbitrary plugins.
 When observation_review is true, return no requests. Review the measured
 observations and the initial assessment, and cite exact mapped plans and worker results. Keep partial
 criteria blocked. An empty native group supplies zero native observations.
+When measured_pytest_cases is supplied, each entry identifies one exact passing
+case in a verified aggregate worker report. Inspect its bound source assertion,
+request and complete criterion. The aggregate command may report multiple passes
+and need not equal the scoped invocation. The host verified the selected case,
+interpreter, candidate and structured report. Do not treat the aggregate count
+as a scoped invocation or infer that unrelated assertions were executed.
+Pass only if that exact source assertion establishes every part of the criterion.
+Keep compound, negative and state-transition obligations blocked when the selected
+case does not establish them. Cite the mapped plan and worker result as required.
 Return empty local_requests only when all criteria have mapped protected or
 native observations, when observation_review is true, or when reviewing a diagnostic failure. Return actionable findings
 with reproduction evidence and proposed scope for demonstrated defects. For a

@@ -1305,6 +1305,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
         checks["local_verification"] = ref
         allowed[ref["path"]] = ref["sha256"]
+        measured_cases = []
         for row in observed:
             rid = row["requirement_id"]
             for key in ("plan", "worker_record", "log"):
@@ -1313,6 +1314,19 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 allowed[row["pytest_report"]] = row["pytest_report_sha256"]
             if row.get("reused_from"):
                 allowed[row["reused_from"]["path"]] = row["reused_from"]["sha256"]
+            case = (row.get("measured_command") or {}).get("case")
+            if case:
+                # Recheck the same bound evidence before projecting a case to QA.
+                local_observation.verify_row(a, row, cycle_dir, a.identity(target), candidates, plan_config)
+                filename = case.split("::", 1)[0]
+                source = stage / filename
+                if filename not in target["files"] or a.sha_file(source) != target["files"][filename]:
+                    raise a.Rejected("Measured pytest case source changed", kind="infrastructure")
+                allowed[str(source)] = target["files"][filename]
+                measured_cases.append({"requirement_id": rid, "case": case, "outcome": "passed",
+                                       "source": str(source), "source_sha256": target["files"][filename],
+                                       "plan": row["plan"], "worker": row["worker_record"],
+                                       "aggregate": row["measured_command"]["summary"]})
             proof_paths.add(row["worker_record"])
             criterion_proofs[rid] = [{"kind": "local", "assertions": [row["plan"]], "results": [row["worker_record"]]}]
         evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
@@ -1332,6 +1346,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
             review_ids = [c["id"] for c in assessment["criteria"]]
             review_prior = dict(prior, evidence_sha256=evidence_hash,
                                 required_local_observations=[], measured_local_observations=observed,
+                                measured_pytest_cases=[c for c in measured_cases if c["requirement_id"] in review_ids],
                                 criterion_proofs={rid: criterion_proofs.get(rid, []) for rid in review_ids},
                                 requirements_index=str(index if len(assessments) == 1 else cycle_dir / "evidence" / f"requirements-batch-{number}.json"),
                                 requirements={rid: required[rid] for rid in review_ids},
