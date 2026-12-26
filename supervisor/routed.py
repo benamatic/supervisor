@@ -1039,90 +1039,10 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
 
 
 
-def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, base, task, should_stop,
-                     required, ledger, ids, verify_existing, replay, plan_config, isolated, checks, impact,
-                     valid, guest_rows, deferred, bound, prior, requirement_packet, envelope, result,
-                     origin, lineage, queue, index, index_hash):
-    import qa_oversight
+def build_citation_catalog(a, cfg, root, cycle_dir, checks, required, isolated, deferred,
+                           impact, approved_checks, binding, valid, index, index_hash, prior):
+    """Associate independently measured results with the criteria they can establish."""
     import project_runner
-    binding = cfg.get("approved_plan") or {}
-    approved_checks = project_runner.selected_checks(cfg, required) if impact else []
-    # Every repair runs the ordinary acceptance floor. The original failing
-    # behavior must also be present and pass, even under a baseline exception.
-    repair_checks = (origin or lineage or {}).get("failed_check", [])
-    if valid and any(not repair_check_passed(a, check, checks) for check in repair_checks):
-        raise a.Rejected("Original failed check did not pass", attempt={
-            "hypothesis": result["hypothesis"], "source_id": target["source_id"],
-            "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
-    if not valid:
-        failures = [(group, row) for group, data in checks.items() for row in data["results"]
-                    if row.get("exit_code") or row.get("worker_error") or row.get("collection_error")]
-        if any(row.get("worker_error") or row.get("collection_error") for _, row in failures):
-            raise a.Rejected("Isolated check infrastructure failed; inspect check evidence", kind="infrastructure")
-        # One bounded diagnostic review may classify the actual failed check.
-        # A failing candidate can never enter the acceptance path.
-        if not failures:
-            raise a.Rejected("Required checks were not executed", kind="infrastructure")
-    diagnostic_replay = (task.get("origin") or {}).get("native_diagnostic_replay")
-    if diagnostic_replay and valid:
-        from native_qa.integration import diagnostic_replay as run_diagnostic, policy as native_policy, diagnostic_plan, test_identity
-        from native_qa import contracts as native_contracts
-        from native_qa.manager import Manager
-        p = native_policy(cfg)
-        request = diagnostic_replay["request"]
-        allowed = {r: {} for r in next(c for c in p["checks"] if c["id"] == request["check_id"])["requirements"]}
-        check, actions = diagnostic_plan(p, request, allowed)
-        identity = native_contracts.digest(["diagnostic", test_identity(p, check), actions])
-        if identity != diagnostic_replay["identity"]:
-            raise a.Rejected("Native diagnostic contract changed", kind="infrastructure")
-        evidence, diagnostic_binding = run_diagnostic(cfg, root, a.identity(target), request, allowed, stage, target["files"],
-                                           should_stop, purpose="repair")
-        m = Manager(root / "native-qa", {}, readonly=True)
-        if not m.verify(evidence, **diagnostic_binding):
-            raise a.Rejected("Original native diagnostic did not pass", kind="infrastructure")
-        path = cycle_dir / "evidence/native-diagnostic-replay.json"
-        a.write_json(path, {"candidate": a.identity(target), "identity": identity, "evidence": evidence})
-        checks["native_replay"] = {"results": [], "path": str(path), "sha256": a.sha_file(path)}
-    native_replay = (task.get("origin") or {}).get("native_replay")
-    if native_replay and valid:
-        from native_qa.integration import policy as native_policy, run_review, test_identity
-        p = native_policy(cfg)
-        check = next((c for c in (p or {}).get("checks", []) if c["id"] == native_replay["id"]), None)
-        if not check or test_identity(p, check) != native_replay["identity"]:
-            raise a.Rejected("Native repair contract changed; renewed review required", kind="infrastructure")
-        rows = run_review(cfg, root, a.identity(target), stop=should_stop, final=True, only=check["id"],
-                          source=stage, files=target["files"], purpose="repair")
-        if len(rows) != 1 or rows[0]["status"] != "passed":
-            raise a.Rejected("Native repair replay did not pass", kind="infrastructure")
-        path = cycle_dir / "evidence/native-replay.json"
-        a.write_json(path, {"candidate": a.identity(target), "check": native_replay, "rows": rows})
-        checks["native_replay"] = {"results": [], "path": str(path), "sha256": a.sha_file(path)}
-    if isolated and deferred:
-        inventory_path = cycle_dir / "evidence/candidate-inventory.json"
-        a.write_json(inventory_path, {"baseline": a.identity(base), "candidate": a.identity(target),
-                                      "baseline_files": base["files"], "candidate_files": target["files"]})
-        checks["candidate_inventory"] = {"path": str(inventory_path), "sha256": a.sha_file(inventory_path),
-                                         "results": []}
-    impact_ref = None
-    if impact:
-        impact_path = cycle_dir / "evidence" / "change-qa.json"
-        a.write_json(impact_path, impact)
-        impact_ref = {"path": str(impact_path), "sha256": a.sha_file(impact_path)}
-    evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
-                                "candidate": a.identity(target), "contract": bound["contract_hash"],
-                                "requirements": required, "checks": checks,
-                                "baseline_observation": prior.get("baseline_observation"),
-                                "suite": (cfg.get("protected_suite") or {}).get("sha256"),
-                                "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")})
-    prior = {**prior, **requirement_packet, "checks": {name: {"path": group["path"], "sha256": group["sha256"]}
-                                                   for name, group in checks.items()}, "evidence_sha256": evidence_hash,
-             "changes": str(cycle_dir / "changes.json"), "diff": str(cycle_dir / "changes.patch")}
-    if isolated and valid and not replay:
-        a.write_json(cycle_dir / "qa-checkpoint.json", {
-            "candidate": a.identity(target), "baseline": a.identity(base), "gate": gate_identity(cfg),
-            "task": a.task_signature(task), "configuration": plan_config,
-            "local_gate": gate_identity(cfg, include_native=False),
-            "checks": {name: group for name, group in checks.items() if name in CHECK_GROUPS}})
     allowed = {group["path"]: group["sha256"] for group in checks.values()}
     # The frozen requirement index is valid context, never behavioral proof.
     allowed[str(index)] = index_hash
@@ -1131,8 +1051,6 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
     for key in ("changes", "diff"):
         path = Path(prior[key])
         allowed[str(path)] = a.sha_file(path)
-    if impact_ref:
-        prior["change_qa"] = impact_ref["path"]
     proof_paths = {checks["protected_commands" if isolated else "test_commands"]["path"]}
     assertion_paths = set()
     criterion_proofs = {}
@@ -1227,6 +1145,98 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                            "retained_proofs": retained,
                            "protected_assertions": sorted(assertion_paths), "criterion_proofs": criterion_proofs})
     catalog_hash = a.sha_file(catalog)
+    return allowed, proof_paths, assertion_paths, criterion_proofs, catalog, catalog_hash, retained
+
+
+def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, base, task, should_stop,
+                     required, ledger, ids, verify_existing, replay, plan_config, isolated, checks, impact,
+                     valid, guest_rows, deferred, bound, prior, requirement_packet, envelope, result,
+                     origin, lineage, queue, index, index_hash):
+    import qa_oversight
+    import project_runner
+    binding = cfg.get("approved_plan") or {}
+    approved_checks = project_runner.selected_checks(cfg, required) if impact else []
+    # Every repair runs the ordinary acceptance floor. The original failing
+    # behavior must also be present and pass, even under a baseline exception.
+    repair_checks = (origin or lineage or {}).get("failed_check", [])
+    if valid and any(not repair_check_passed(a, check, checks) for check in repair_checks):
+        raise a.Rejected("Original failed check did not pass", attempt={
+            "hypothesis": result["hypothesis"], "source_id": target["source_id"],
+            "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+    if not valid:
+        failures = [(group, row) for group, data in checks.items() for row in data["results"]
+                    if row.get("exit_code") or row.get("worker_error") or row.get("collection_error")]
+        if any(row.get("worker_error") or row.get("collection_error") for _, row in failures):
+            raise a.Rejected("Isolated check infrastructure failed; inspect check evidence", kind="infrastructure")
+        # One bounded diagnostic review may classify the actual failed check.
+        # A failing candidate can never enter the acceptance path.
+        if not failures:
+            raise a.Rejected("Required checks were not executed", kind="infrastructure")
+    diagnostic_replay = (task.get("origin") or {}).get("native_diagnostic_replay")
+    if diagnostic_replay and valid:
+        from native_qa.integration import diagnostic_replay as run_diagnostic, policy as native_policy, diagnostic_plan, test_identity
+        from native_qa import contracts as native_contracts
+        from native_qa.manager import Manager
+        p = native_policy(cfg)
+        request = diagnostic_replay["request"]
+        allowed = {r: {} for r in next(c for c in p["checks"] if c["id"] == request["check_id"])["requirements"]}
+        check, actions = diagnostic_plan(p, request, allowed)
+        identity = native_contracts.digest(["diagnostic", test_identity(p, check), actions])
+        if identity != diagnostic_replay["identity"]:
+            raise a.Rejected("Native diagnostic contract changed", kind="infrastructure")
+        evidence, diagnostic_binding = run_diagnostic(cfg, root, a.identity(target), request, allowed, stage, target["files"],
+                                           should_stop, purpose="repair")
+        m = Manager(root / "native-qa", {}, readonly=True)
+        if not m.verify(evidence, **diagnostic_binding):
+            raise a.Rejected("Original native diagnostic did not pass", kind="infrastructure")
+        path = cycle_dir / "evidence/native-diagnostic-replay.json"
+        a.write_json(path, {"candidate": a.identity(target), "identity": identity, "evidence": evidence})
+        checks["native_replay"] = {"results": [], "path": str(path), "sha256": a.sha_file(path)}
+    native_replay = (task.get("origin") or {}).get("native_replay")
+    if native_replay and valid:
+        from native_qa.integration import policy as native_policy, run_review, test_identity
+        p = native_policy(cfg)
+        check = next((c for c in (p or {}).get("checks", []) if c["id"] == native_replay["id"]), None)
+        if not check or test_identity(p, check) != native_replay["identity"]:
+            raise a.Rejected("Native repair contract changed; renewed review required", kind="infrastructure")
+        rows = run_review(cfg, root, a.identity(target), stop=should_stop, final=True, only=check["id"],
+                          source=stage, files=target["files"], purpose="repair")
+        if len(rows) != 1 or rows[0]["status"] != "passed":
+            raise a.Rejected("Native repair replay did not pass", kind="infrastructure")
+        path = cycle_dir / "evidence/native-replay.json"
+        a.write_json(path, {"candidate": a.identity(target), "check": native_replay, "rows": rows})
+        checks["native_replay"] = {"results": [], "path": str(path), "sha256": a.sha_file(path)}
+    if isolated and deferred:
+        inventory_path = cycle_dir / "evidence/candidate-inventory.json"
+        a.write_json(inventory_path, {"baseline": a.identity(base), "candidate": a.identity(target),
+                                      "baseline_files": base["files"], "candidate_files": target["files"]})
+        checks["candidate_inventory"] = {"path": str(inventory_path), "sha256": a.sha_file(inventory_path),
+                                         "results": []}
+    impact_ref = None
+    if impact:
+        impact_path = cycle_dir / "evidence" / "change-qa.json"
+        a.write_json(impact_path, impact)
+        impact_ref = {"path": str(impact_path), "sha256": a.sha_file(impact_path)}
+    evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
+                                "candidate": a.identity(target), "contract": bound["contract_hash"],
+                                "requirements": required, "checks": checks,
+                                "baseline_observation": prior.get("baseline_observation"),
+                                "suite": (cfg.get("protected_suite") or {}).get("sha256"),
+                                "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")})
+    prior = {**prior, **requirement_packet, "checks": {name: {"path": group["path"], "sha256": group["sha256"]}
+                                                   for name, group in checks.items()}, "evidence_sha256": evidence_hash,
+             "changes": str(cycle_dir / "changes.json"), "diff": str(cycle_dir / "changes.patch")}
+    if isolated and valid and not replay:
+        a.write_json(cycle_dir / "qa-checkpoint.json", {
+            "candidate": a.identity(target), "baseline": a.identity(base), "gate": gate_identity(cfg),
+            "task": a.task_signature(task), "configuration": plan_config,
+            "local_gate": gate_identity(cfg, include_native=False),
+            "checks": {name: group for name, group in checks.items() if name in CHECK_GROUPS}})
+    if impact_ref:
+        prior["change_qa"] = impact_ref["path"]
+    (allowed, proof_paths, assertion_paths, criterion_proofs, catalog, catalog_hash, retained) = build_citation_catalog(
+        a, cfg, root, cycle_dir, checks, required, isolated, deferred, impact, approved_checks,
+        binding, valid, index, index_hash, prior)
     prior["citation_index"] = str(catalog)
     failed_requirements = []
     if isolated and "protected_commands" in checks:
