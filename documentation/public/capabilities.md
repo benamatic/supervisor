@@ -56,9 +56,9 @@ The v0.3.9 completion work remains under verification. Focused worker and
 selection checks do not establish current integrated native release acceptance.
 Codex remains the verified engine scope.
 
-## v0.3.10 checkpoint
+## v0.3.10 release
 
-Task prerequisite reporting, bounded test allowances and reviewed plan migration are available. Compatible exact-candidate evidence can be retained after reviewed native-only changes. Live mixed-project release acceptance remains under verification. Native software emulation establishes only the exercised backend and guest scope.
+Task prerequisite reporting, bounded test allowances and reviewed plan migration are available. Compatible exact-candidate evidence can be retained after reviewed native-only changes. Recorded mixed-project, ordinary, pytest and Linux native release checks passed. Native software emulation establishes the exercised backend and guest scope.
 ## v0.3.10 closure scope
 
 The verified engine remains Codex. Compatible ordinary checks can reuse independently verified results within reviewed closed input boundaries. Native observations remain bound to the approved job and resource identity. Current Windows dynamic native acceptance requires an independently owned compatible registration; historical Windows declared evidence does not establish this gate.

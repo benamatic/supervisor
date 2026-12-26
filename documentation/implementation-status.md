@@ -1,10 +1,10 @@
 # Implementation status
 
-## v0.3.10 development candidate
+## v0.3.10 release
 
 Task-scoped prerequisites, reviewed remaining-task splits and bounded operation budgets are implemented. Safe read-only QA continuation retains a verified staged candidate within the original task deadline. Closed-input ordinary checks and exact structured observations can reuse validated proof. Identical approved native jobs can share a current verified receipt. Distinct native jobs retain separate executions.
 
-The prior neutral VM-management milestone completed with Codex and Linux QEMU TCG. Its corrected native-only rebind launched no fresh local workers. The prior dynamic and declared native probes differed and cannot be counted as equivalent. Current Windows dynamic acceptance requires an independently owned compatible registration and backing chain. Local closure acceptance remains subject to the final evidence ledger.
+The prior neutral VM-management milestone completed with Codex and Linux QEMU TCG. Its corrected native-only rebind launched no fresh local workers. The prior dynamic and declared native probes differed and cannot be counted as equivalent. Current Windows dynamic acceptance requires an independently owned compatible registration and backing chain. The release covers the observed local workflows; current Windows dynamic acceptance remains open.
 
 Focused installed ordinary proof covers changed-candidate selection and final full checks. A staged read-only QA timeout continued automatically within its original deadline, and a reviewed split preserved the original requirements and dependencies. Other operation timeouts require their own safe ownership and checkpoint evidence before automatic continuation can be supported.
 

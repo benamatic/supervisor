@@ -1,4 +1,4 @@
-# Supervisor v0.3.10 development candidate
+# Supervisor v0.3.10
 
 - Route engineering, deterministic checks, native verification, independent review and promotion through explicit phases.
 - Record task-scoped prerequisite dispositions and validate reviewed operation budgets.
@@ -8,7 +8,7 @@
 
 A neutral VM-management project completed through delegated Codex engineering and independent QA on Linux QEMU with TCG. The reviewed native-only rebind retained compatible local proof. The corrected continuation launched no fresh local workers. An earlier continuation launched one unnecessary worker before the correction.
 
-The central route and dashboard projection hotspots were reduced. Total production Python lines and the count of functions above complexity 30 increased, so further simplification remains desirable. Other live engines remain deferred to v0.4.0. No public release or deployment is included.
+The central route and dashboard projection hotspots were reduced. The closure pass subsequently reduced the count of functions above complexity 30 from 94 to 92 while total production lines and aggregate complexity increased. Further simplification remains open. Other live engines remain deferred to v0.4.0.
 
 # Supervisor v0.3.9 development checkpoint
 
@@ -36,7 +36,7 @@ reserved for v0.4.0.
 - Codex is the verified execution engine. Alternate native adapters and provider routes are experimental and unverified in the approved release scope. Named connections require authorized native-account access.
 - Windows and Linux native targets require compatible, independently verified managed resources. Mobile QA remains experimental.
 
-This is a local release candidate. See [capability status](documentation/public/capabilities.md) and [implementation status](documentation/implementation-status.md) for support and remaining verification. The accompanying source manifest identifies the exact candidate commit, file hashes, archive hash and content-addressed installation identity.
+See [capability status](documentation/public/capabilities.md) and [implementation status](documentation/implementation-status.md) for support and remaining verification. The accompanying source manifest identifies the exact candidate commit, file hashes, archive hash and content-addressed installation identity.
 ## v0.3.10 acceptance closure
 
 - Bound safe read-only QA timeout continuation to the original task deadline and retained candidate identity.
@@ -50,4 +50,4 @@ Local acceptance and platform limits are recorded in implementation status. Code
 
 The focused ordinary and scheduler proofs cover changed-candidate selection, full final checks, bounded staged QA continuation and reviewed task splitting. Automatic continuation currently requires a verified staged candidate and a safely stopped read-only QA operation. Exact structured pytest cases can satisfy compatible scoped observations without another worker. Final review can request one fresh judgment for missing citations to valid bound evidence.
 
-The count of production functions above cyclomatic complexity 30 decreased from 94 to 92 against the starting checkpoint. Total production lines and aggregate complexity increased. Windows live dynamic acceptance and further aggregate simplification remain open. This remains a local development candidate.
+The count of production functions above cyclomatic complexity 30 decreased from 94 to 92 against the starting checkpoint. Total production lines and aggregate complexity increased. Windows live dynamic acceptance and further aggregate simplification remain open. This release includes the observed local acceptance scope. Current Windows dynamic acceptance, broader safe build/test/guest continuation and further aggregate simplification remain follow-up work.

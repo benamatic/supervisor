@@ -50,6 +50,6 @@ native, evidence reuse, handoff and operator acceptance are demonstrated.
 
 ## v0.3.10
 
-Complex-project progress, bounded recovery, selective QA and VM-oriented live acceptance are in development. Release remains subject to the candidate-bound acceptance ledger. Alternate live engines remain in v0.4.0.
+v0.3.10 includes demonstrated scoped complex-project progress, bounded read-only QA continuation, selective QA and VM-oriented live acceptance. Broader automatic recovery, current Windows dynamic proof and aggregate simplification remain open. Alternate live engines remain in v0.4.0.
 
 The v0.3.10 closure work targets bounded QA continuation, compatible ordinary evidence and truthful fresh-versus-retained metrics. Current Windows dynamic native acceptance remains open pending an independently owned compatible resource.
