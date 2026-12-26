@@ -230,10 +230,24 @@ def operator_measurements(directory, state_dir=None, service_root=None, cfg=None
                                 "created": record.get("created"), "finished": record.get("finished")}
             if kind:
                 actions[child.name] = kind
+    requests = control / "control-requests"
+    if requests.is_dir():
+        for path in requests.glob("*.json"):
+            receipt = read(path)
+            if receipt.get("state") == "completed" and receipt.get("action") in (
+                    "pause", "resume", "stop", "qa-request", "infrastructure-installation"):
+                actions["control:" + path.stem] = receipt["action"]
     reused, fresh = set(), set()
     resources = {}
     if state_dir:
         root = Path(state_dir)
+        for path in root.glob("execution-binding-*.json"):
+            record = read(path)
+            review = record.get("review") or {}
+            if (record.get("status") == "bound" and review
+                    and path.stem == "execution-binding-" + gov.digest(review)
+                    and review.get("resources_sha256") == gov.digest(review.get("resources"))):
+                actions["binding:" + path.stem] = "rebind"
         ledger = read(root / "state.json")
         for decision in ledger.get("decisions", []):
             if decision.get("outcome") != "accepted":
@@ -261,6 +275,8 @@ def operator_measurements(directory, state_dir=None, service_root=None, cfg=None
                 if file_identity(path) != group["sha256"]:
                     continue
                 doc = read(path)
+                if path.name in ("validation_commands.json", "test_commands.json", "protected_commands.json") and not doc.get("results"):
+                    continue
                 ref = doc.get("reused_from")
                 if ref and file_identity(ref.get("path") or "") == ref.get("sha256"):
                     reused.add((str(path), group["sha256"]))
@@ -275,7 +291,7 @@ def operator_measurements(directory, state_dir=None, service_root=None, cfg=None
                         else:
                             fresh.add(key)
     return {"cohort": "retained service jobs and accepted decisions",
-            "operator_actions": len(actions) if jobs else None, "actions_by_id": actions,
+            "operator_actions": len(actions) if jobs or actions else None, "actions_by_id": actions,
             "jobs": jobs, "evidence_reused": len(reused) if state_dir else None,
             "evidence_fresh": len(fresh) if state_dir else None,
             "resource_reuse": sum(bool(r["reused_from"]) for r in resources.values()) if resources else None,

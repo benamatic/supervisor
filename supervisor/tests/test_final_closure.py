@@ -78,6 +78,22 @@ class FinalClosure(unittest.TestCase):
             self.assertEqual(first, stages.operator_measurements(root / "agency", service_root=root))
             self.assertIsNone(first["resource_reuse"])
 
+    def test_operator_measurements_count_bound_reviews_once(self):
+        import onboarding_stages as stages
+        import governance as gov
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "state"
+            state.mkdir()
+            review = {"resources": {"native_resources": {"platform": "linux"}}}
+            review["resources_sha256"] = gov.digest(review["resources"])
+            path = state / ("execution-binding-" + gov.digest(review) + ".json")
+            path.write_text(json.dumps({"status": "bound", "review": review}))
+            result = stages.operator_measurements(root, state)
+            self.assertEqual(result["operator_actions"], 1)
+            self.assertEqual(list(result["actions_by_id"].values()), ["rebind"])
+            self.assertEqual(result, stages.operator_measurements(root, state))
+
     def test_standalone_readiness_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
