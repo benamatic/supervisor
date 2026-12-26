@@ -1,4 +1,5 @@
 """Project check effort from current summaries without charging retained work."""
+from pathlib import Path
 
 
 def summarize(documents):
@@ -15,7 +16,11 @@ def summarize(documents):
             reused = group_reused or bool(row.get("reused_from"))
             (retained if reused else fresh)[identity] = row.get("seconds")
             if not reused and "host_batch_seconds" in row:
-                batch = row.get("host_stem")
+                stem = row.get("host_stem")
+                worker = row.get("worker_record")
+                batch = row.get("host_batch_id")
+                if not batch and worker and stem:
+                    batch = (str(Path(worker).parent), stem)
                 if batch:
                     batches[batch] = row["host_batch_seconds"]
                 else:

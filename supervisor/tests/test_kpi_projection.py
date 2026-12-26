@@ -13,7 +13,7 @@ class CohortTest(unittest.TestCase):
         attempts = [dict(id="a", status="accepted", finished="2026-12-25T00:00:00Z")]
         checks = [
             dict(status="pass", worker_record_sha256="fresh", seconds=2,
-                 host_stem="batch", host_batch_seconds=4),
+                 host_batch_id="cycle/batch", host_batch_seconds=4),
             dict(status="pass", worker_record_sha256="old", seconds=8, reused=True,
                  host_stem="prior", host_batch_seconds=9),
             dict(status="pass", worker_record_sha256="old", seconds=8, reused=True),
