@@ -1,5 +1,5 @@
 {
-  "version": "a938f7d93faa07309f3f5cca885dd6375641439b0a80021dac69b638e242d5f9",
+  "version": "45aaf575fa886d84cb20b0efac029645ddebae2a63cf1b220fb656a96ce1d0a0",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -119,7 +119,7 @@
     "supervisor/native_qa/host_ocr.ps1": "1405abc41ffd944a3072e3d8a63def227359d5644242b85c69864485154357c8",
     "supervisor/native_qa/host_visual.py": "70169199afc8e047046534814a04eb73d28b4dcebb5414dd28666f127f014312",
     "supervisor/native_qa/image_activation.py": "08fad2279a9184a69f11a4a49a327cac05a11052ec47d865d54788443f3c69ac",
-    "supervisor/native_qa/integration.py": "668c8c9e3ab2ed17826078734a5d541addfee973f69ba7dd01bca9ac607efc53",
+    "supervisor/native_qa/integration.py": "04a069ec5a876fc6d46f5f9ae587224bf55908c6c401e5d15f5e9c9ce8681a03",
     "supervisor/native_qa/legacy_manifest.json": "d65ac3cb9f47dbdc71437aa19b1921f04f674897274e0bbe5226cb847e957934",
     "supervisor/native_qa/linux-base.json": "85ee571cbd6e88eb4de0e4bbac5e184ae146be1fa67ec4b54b3c00008b5b417b",
     "supervisor/native_qa/linux_setup.sh": "f670a4510fecac864a26abbc99a944750c468d0ee2fe4f13f2eeb3d7a131396d",

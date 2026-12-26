@@ -885,10 +885,13 @@ def diagnose(cfg, root, candidate, requests, allowed, source, files, stop, purpo
     if not isinstance(requests, list) or len(requests) > limit:
         raise ValueError("Native diagnostic request budget exceeded")
     rows = []
+    available_leases = dict(prepared_leases or {})
     for request in requests:
         check, actions = diagnostic_plan(p, request, allowed)
         identity = c.digest(["diagnostic", test_identity(p, check), actions])
-        prepared_lease = (prepared_leases or {}).get(request["check_id"].split(":", 1)[-1])
+        # A verification consumes its prepared lease. Later requests on the
+        # same platform must acquire a fresh lease.
+        prepared_lease = available_leases.pop(request["check_id"].split(":", 1)[-1], None)
         row = run_review(cfg, root, candidate, stop=stop, final=True, only=check["id"],
                          source=source, files=files, purpose=purpose, check_override=check,
                          diagnostic=(identity, actions), prepared_lease=prepared_lease,
