@@ -491,6 +491,7 @@ def _run(config, stem, timeout, *, observation=False):
                PYTHONPATH=os.pathsep.join(str(p) for p in paths if p.is_dir()),
                PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
     log = evidence / (stem + ".worker.log")
+    relative_cwd = None  # Protected host assertions have no candidate command directory.
     rule = plan.get("count_rules", {}).get(stem)
     actual = [str(program), *argv[1:]]
     calls = []
