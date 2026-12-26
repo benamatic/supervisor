@@ -48,6 +48,7 @@ QA_RECOVERY_PREFIXES = ("Independent QA omitted required local observations",
                         "Independent QA observation selection:", "Independent QA did not select the required guest observations",
                         "Independent local observation",
                         "Independent QA evidence insufficient:", "Independent QA sufficiency review differs",
+                        "Independent QA evidence or coverage differs",
                         "Missing mapped native evidence:", "QA review interrupted",
                         "Independent QA review protocol unavailable:", "Independent QA reviewer unavailable:")
 

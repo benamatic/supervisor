@@ -1,5 +1,5 @@
 {
-  "version": "45aaf575fa886d84cb20b0efac029645ddebae2a63cf1b220fb656a96ce1d0a0",
+  "version": "f81c78fd7ccc40942482826c879e5e072042c2ed7600d63b7ee493800c84404b",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -182,7 +182,7 @@
     "supervisor/schemas/task-contract.schema.json": "9655fe61877b9ebcea35d1095f7d50e0d2eb7b8f348121c17144dd7241eaf6fe",
     "supervisor/schemas/verify.json": "e26e7c661dd034a752f2d727c6f365b1ef5c3f8a8eb1c55392db2617774c42ce",
     "supervisor/service_web.py": "36d951fc5732dcb25e1a8608b23fbd57aee0bb47b652384a3ca6409c9d45bbbf",
-    "supervisor/staged_candidate.py": "9e81d2a6703b810807e837732241f804dba591908ccd6d6b4b6bc67d4e5fdd4e",
+    "supervisor/staged_candidate.py": "56e905099a32c769653125110bc07501c35feb48c115bfe20aca20a99d63344e",
     "supervisor/templates/break-fix.txt": "6c74fcaa26bb15862f1ee0e338549e99261b6cbf42154000634f66b0688d44ed",
     "supervisor/templates/close.txt": "f8afb581a1e3cc825c6479e312bf775b4b6e21364f751e059b655c2f57e91eaf",
     "supervisor/templates/guest-qa.md": "ddbfb1a95ba4de6a656aa8104106338d7fc806c6d3f551357ed152e735db91e9",
