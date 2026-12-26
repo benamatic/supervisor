@@ -68,29 +68,28 @@ def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
     import re
     import sys
     import project_runner
+    from codex_access import project_check_evidence
 
     evidence = cycle / "evidence"
     try:
         if (gov.attempt_state(root, cycle.name) != "failed"
                 or a.load_json(cycle / "result.json") != rejection
                 or not rejection.get("staged_candidate_sha256")
-                or (cycle / "promotion.json").exists()
-                or (evidence / "native-verification.json").exists()
-                or any(evidence.glob("*.worker.json"))
-                or any((evidence / "worker-boundaries").glob("*.json"))
-                or any((evidence / "scratch-ownership").glob("*.json"))
-                or any(evidence.glob("project-worker-*"))):
+                or any(cycle.glob("promotion.json"))
+                or any(path for pattern in ("native-verification.json", "*.worker.json", "worker-boundaries/*.json",
+                                            "scratch-ownership/*.json", "project-worker-*") for path in evidence.glob(pattern))):
             return False
         plan = a.load_json(evidence / "project-qa-plan.json")
         contract = a.load_json(cycle / "task-contract.json")
         candidate = a.identity(saved["target"])
-        if (plan["candidate"] != candidate or plan["files"] != saved["target"]["files"]
-                or plan["task_id"] != task["id"] or contract["task_id"] != task["id"]
-                or contract["attempt_id"] != cycle.name or contract["task_revision"] != a.task_signature(task)
-                or contract["baseline"] != a.identity(saved["baseline"])
-                or plan["contract_hash"] != contract["contract_hash"]
-                or gov.digest({k: v for k, v in contract.items() if k != "contract_hash"}) != contract["contract_hash"]
-                or plan["configuration_sha256"] != project_runner.check_configuration(cfg)):
+        contract_binding = {"task_id": task["id"], "attempt_id": cycle.name,
+                            "task_revision": a.task_signature(task), "baseline": a.identity(saved["baseline"])}
+        plan_binding = {"task_id": task["id"], "candidate": candidate, "files": saved["target"]["files"],
+                        "contract_hash": contract["contract_hash"],
+                        "configuration_sha256": project_runner.check_configuration(cfg)}
+        if (any(contract.get(k) != v for k, v in contract_binding.items())
+                or any(plan.get(k) != v for k, v in plan_binding.items())
+                or gov.digest({k: v for k, v in contract.items() if k != "contract_hash"}) != contract["contract_hash"]):
             return False
         failures = []
         for group in ("validation_commands", "test_commands", "protected_commands"):
@@ -107,21 +106,17 @@ def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
         argv = row["argv"]
         runner = Path(argv[3])
         current = Path(project_runner.__file__)
+        expected_command = [sys.executable, "-I", "-B", str(runner), "--config", cfg["_config_path"],
+                            "--stem", stem, "--timeout"]
+        same_runner = runner.name == current.name and all(a.sha_file(runner.with_name(name)) == a.sha_file(current.with_name(name))
+                                                          for name in (current.name, "inventory.py"))
         if (row["check_index"] != 0 or row["host_stem"] != stem
-                or plan["commands"][stem] != cfg[group][0] or len(argv) != 10
-                or argv[:3] != [sys.executable, "-I", "-B"]
-                or argv[4:9] != ["--config", cfg["_config_path"], "--stem", stem, "--timeout"]
-                or runner.name != current.name or a.sha_file(runner) != a.sha_file(current)
-                or a.sha_file(runner.with_name("inventory.py")) != a.sha_file(current.with_name("inventory.py"))):
+                or plan["commands"][stem] != cfg[group][0] or argv[:-1] != expected_command or not same_runner):
             return False
-        for stream in ("stdout", "stderr"):
-            path = evidence / (stem + "." + stream + ".log")
-            if row[stream] != str(path) or a.sha_file(path) != row[stream + "_sha256"]:
-                return False
-        if (evidence / (stem + ".stdout.log")).stat().st_size != 0:
+        stdout, stderr = (evidence / (stem + "." + stream + ".log") for stream in ("stdout", "stderr"))
+        if stdout.stat().st_size != 0 or stderr.stat().st_size > 32768:
             return False
-        stderr = evidence / (stem + ".stderr.log")
-        if stderr.stat().st_size > 32768:
+        if set(project_check_evidence(evidence / (group + ".json"), cycle)) != {stdout, stderr}:
             return False
         lines = stderr.read_text(encoding="utf-8", errors="strict").splitlines()
         frames = [re.fullmatch(r'  File "(.+)", line [0-9]+, in (.+)', line) for line in lines if line.startswith('  File "')]
