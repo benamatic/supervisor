@@ -212,6 +212,14 @@ def build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     return index
 
 
+def clean_check(row):
+    return row.get("exit_code") == 0 and not row.get("worker_error") and not row.get("collection_error")
+
+
+def current_worker(worker, checkpoint):
+    return worker.get("candidate") == checkpoint and worker.get("exit_code") == 0 and worker.get("worker_released") is True
+
+
 def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     import routed
     import project_runner
@@ -220,12 +228,13 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     definitions = routed.applicable(ledger, [])
     if not definitions:
         raise ValueError("No delivered requirements to review")
+    native_policy = cfg.get("native_qa") or {}
+    native_plans = {(rid, check["platform"]) for check in native_policy.get("checks", []) for rid in check["requirements"]}
+    native_required = {rid for rid, platform in native_plans}
+    approved_native = native_plans | set(native_policy.get("guest_acceptance", {}).items())
     for rid, definition in definitions.items():
-        for platform in definition.get("native_platforms", []):
-            if (not any(rid in check["requirements"] and check["platform"] == platform
-                        for check in (cfg.get("native_qa") or {}).get("checks", []))
-                    and (cfg.get("native_qa") or {}).get("guest_acceptance", {}).get(rid) != platform):
-                raise ValueError("Required native platform has no approved check: " + rid)
+        if any((rid, platform) not in approved_native for platform in definition.get("native_platforms", [])):
+            raise ValueError("Required native platform has no approved check: " + rid)
     binding = cfg.get("approved_plan") or {}
     plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig")) if binding else {}
     deferred = plan.get("adoption", {}).get("version") == 3
@@ -251,8 +260,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         ref = checks["native_replay"]
         path = Path(ref["path"]).resolve()
         if (path not in (cycle / "evidence/native-replay.json", cycle / "evidence/native-diagnostic-replay.json")
-                or a.sha_file(path) != ref["sha256"]
-                or json.loads(path.read_text(encoding="utf-8")).get("candidate") != checkpoint):
+                or verified_receipt(path, ref["sha256"]).get("candidate") != checkpoint):
             raise ValueError("Native repair replay evidence changed")
     inventory_path = None
     if "candidate_inventory" in checks:
@@ -270,8 +278,8 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     impact = validation.get("change_qa")
     if impact:
         path = Path(impact["path"]).resolve()
-        if (path != cycle / "evidence/change-qa.json" or a.sha_file(path) != impact["sha256"]
-                or any(c["status"] != "executed" for c in json.loads(path.read_text(encoding="utf-8"))["checks"])):
+        if (path != cycle / "evidence/change-qa.json"
+                or any(c["status"] != "executed" for c in verified_receipt(path, impact["sha256"])["checks"])):
             raise ValueError("Final verification requires fresh protected checks")
     check_hash = gov.digest({**({"change_qa": impact} if impact else {}),
                              "candidate": checkpoint, "contract": receipt_data["contract_hash"],
@@ -299,19 +307,20 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         for name in ("validation_commands", "test_commands"):
             path = cycle / "evidence" / (name + ".json")
             ref = validation[name]
-            if str(path) != ref["path"] or a.sha_file(path) != ref["sha256"]:
+            if str(path) != ref["path"]:
                 raise ValueError("Project check summary changed")
+            check_document = document if name == group_name else verified_receipt(path, ref["sha256"])
             codex_access.project_check_evidence(path, cycle)
-            results = a.load_json(path)["results"]
+            results = check_document["results"]
             if (len(results) != len(cfg.get(name, [])) or (name == "test_commands" and not results)
-                    or any(r.get("exit_code") != 0 or r.get("worker_error") or r.get("collection_error") for r in results)):
+                    or not all(clean_check(row) for row in results)):
                 raise ValueError("Final project checks did not pass")
             for row in results:
                 worker = verified_receipt(Path(row["worker_record"]), row["worker_record_sha256"])
                 if row.get("reused_from"):
                     if not check_execution.compatible_row(a, cfg, definitions, name, row, execution_plan):
                         raise ValueError("Retained project check boundary changed")
-                elif worker.get("candidate") != checkpoint or worker.get("exit_code") != 0 or worker.get("worker_released") is not True:
+                elif not current_worker(worker, checkpoint):
                     raise ValueError("Project checks do not match the final candidate")
         # Aggregate command success is a prerequisite, never criterion proof.
         # Deferred criteria require protected assertions, native evidence or
@@ -323,7 +332,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
             protected_summary = Path(protected_group.get("path", "")).resolve()
             if protected_summary != cycle / "evidence/protected_commands.json":
                 raise ValueError("Final protected check summary changed")
-            protected_document = verified_receipt(protected_summary, protected_group["sha256"])
+            protected_document = document if group_name == "protected_commands" else verified_receipt(protected_summary, protected_group["sha256"])
             if any(protected_document.get(k) != checkpoint[k] for k in ("source_id", "tree_id")):
                 raise ValueError("Final protected summary belongs to another candidate")
             codex_access.project_check_evidence(protected_summary, cycle)
@@ -344,9 +353,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
             expected = rule.get("expected_tests") or []
             command = [v.replace("{suite}", cfg["protected_suite"]["root"]) for v in rule["argv"]]
             if (not expected or row.get("project_command") != command
-                    or row.get("exit_code") != 0 or row.get("worker_error") or row.get("collection_error")
-                    or worker.get("candidate") != checkpoint or worker.get("exit_code") != 0
-                    or worker.get("worker_released") is not True or worker.get("collection_error")
+                    or not clean_check(row) or not current_worker(worker, checkpoint) or worker.get("collection_error")
                     or worker.get("failed_test_identities")
                     or worker.get("expected_tests") != expected
                     or sorted(worker.get("executed_test_identities") or []) != sorted(expected)
@@ -362,11 +369,10 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
                             or any(type(c.get("exit_code")) is not int for c in calls)):
                         raise ValueError("Protected candidate calls were not verified")
                 assertion = (Path(cfg["protected_suite"]["root"]) / test.split("::")[0]).resolve()
-                for rid in rule.get("requirement_ids") or definitions:
-                    if rid in definitions:
-                        index.setdefault(rid, []).append({"assertion": test, "source": str(assertion),
-                            "source_sha256": a.sha_file(assertion), "result": str(worker_path),
-                            "result_sha256": row["worker_record_sha256"], "protected": True})
+                proof = {"assertion": test, "source": str(assertion), "source_sha256": a.sha_file(assertion),
+                         "result": str(worker_path), "result_sha256": row["worker_record_sha256"], "protected": True}
+                for rid in set(rule.get("requirement_ids") or definitions) & definitions.keys():
+                    index.setdefault(rid, []).append(proof)
     elif cfg.get("mode") == "fixture":
         if not rows or any(r.get("exit_code") != 0 or r.get("worker_error") for r in rows):
             raise ValueError("Fixture checks did not pass")
@@ -402,17 +408,18 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     output = {}
     for rid, definition in definitions.items():
         proof = ledger.get("verification", {}).get(rid, {})
-        if (ledger["lifecycle"].get(rid) != "delivered" or proof.get("status") != "verified"
-                or proof.get("definition") != gov.digest(definition) or proof.get("candidate") != checkpoint
-                or proof.get("gate_sha256") != gate or proof.get("evidence_sha256") != receipt.get("evidence_sha256")):
+        definition_hash = gov.digest(definition)
+        binding = {"status": "verified", "definition": definition_hash, "candidate": checkpoint,
+                   "gate_sha256": gate, "evidence_sha256": receipt.get("evidence_sha256")}
+        if ledger["lifecycle"].get(rid) != "delivered" or {key: proof.get(key) for key in binding} != binding:
             raise ValueError("Missing current requirement verification: " + rid)
         entries = {}
         for item in index.get(rid, []):
-            item = dict(item, requirement=rid, definition=gov.digest(definition),
+            item = dict(item, requirement=rid, definition=definition_hash,
                         checkpoint=checkpoint, gate=gate, summary_sha256=group["sha256"],
                         receipt_sha256=receipt["sha256"])
             entries[gov.digest(item)] = item
-        output[rid] = {"definition": gov.digest(definition), "proofs": entries}
+        output[rid] = {"definition": definition_hash, "proofs": entries}
     result = {"version": VERSION, "checkpoint": checkpoint, "gate": gate, "requirements": output,
               "summary_sha256": group["sha256"], "receipt_sha256": receipt["sha256"]}
     # A guest-only retry may retain an earlier engineering proposal. Follow its
@@ -441,10 +448,11 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     if engineering.is_file():
         data = json.loads(engineering.read_text(encoding="utf-8"))
         binding = data.get("binding", {})
+        engineering_hash = a.sha_file(engineering)
         if (binding.get("attempt_id") != origin.name or binding.get("task_id") != decision["task_id"]
-                or (expected_result_hash and a.sha_file(engineering) != expected_result_hash)):
+                or (expected_result_hash and engineering_hash != expected_result_hash)):
             raise ValueError("Engineering result binding differs")
-        result["engineering_record"] = {"path": str(engineering), "sha256": a.sha_file(engineering),
+        result["engineering_record"] = {"path": str(engineering), "sha256": engineering_hash,
                                         "candidate": checkpoint}
     journal = cycle / "promotion.json"
     if journal.is_file():
@@ -452,18 +460,17 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         if (promotion.get("status") != "committed" or any(
                 promotion.get("target", {}).get(k) != checkpoint[k] for k in ("source_id", "tree_id"))):
             raise ValueError("Promotion journal does not match the checkpoint")
+        journal_hash = a.sha_file(journal)
         for rid, entry in output.items():
             item = {"requirement": rid, "definition": entry["definition"], "checkpoint": checkpoint,
                     "gate": gate, "summary_sha256": group["sha256"], "receipt_sha256": receipt["sha256"],
-                    "assertion": "promotion:local", "source": str(journal), "source_sha256": a.sha_file(journal),
-                    "result": str(journal), "result_sha256": a.sha_file(journal)}
+                    "assertion": "promotion:local", "source": str(journal), "source_sha256": journal_hash,
+                    "result": str(journal), "result_sha256": journal_hash}
             entry["proofs"][gov.digest(item)] = item
     release_evidence = cfg.get("release_evidence")
     if release_evidence:
         path = Path(release_evidence["path"]).resolve(strict=True)
-        if a.sha_file(path) != release_evidence["sha256"]:
-            raise ValueError("Release evidence changed")
-        report = json.loads(path.read_text(encoding="utf-8"))
+        report = verified_receipt(path, release_evidence["sha256"])
         if report.get("candidate") != checkpoint or report.get("promotion_sha256") != a.sha_file(journal):
             raise ValueError("Release evidence differs from promotion")
         for source in report.get("original_source_comparison", []) + report.get("prior_evidence", []):
@@ -512,9 +519,9 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     native = validation.get("native_verification")
     if native:
         path = Path(native["path"]).resolve()
-        if path != cycle / "evidence/native-verification.json" or a.sha_file(path) != native["sha256"]:
+        if path != cycle / "evidence/native-verification.json":
             raise ValueError("Native verification receipt changed")
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = verified_receipt(path, native["sha256"])
         if data.get("candidate") != checkpoint:
             raise ValueError("Native verification candidate differs")
         checks["native_verification"] = native
@@ -528,26 +535,24 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
             store = __import__("native_qa.integration", fromlist=["manager"]).manager(root, native, readonly=True)
             for name, record in data.get("guest_session_records", {}).items():
                 session_path = Path(record["path"]).resolve()
-                if (session_path != cycle / "evidence" / name or a.sha_file(session_path) != record["sha256"]):
+                if session_path != cycle / "evidence" / name:
                     raise ValueError("Guest session record changed")
                 session_files.add(str(session_path))
-                session = json.loads(session_path.read_text(encoding="utf-8"))
+                session = verified_receipt(session_path, record["sha256"])
                 if name == "guest-selection-context.json":
                     if session["candidate"] != checkpoint:
                         raise ValueError("Guest readiness candidate differs")
-                    for report in session["live_environment_reports"].values():
-                        observation = store.describe(report["evidence"])
-                        if observation["candidate"] != checkpoint or observation["lease"] != report["lease"]:
-                            raise ValueError("Guest readiness lease differs")
-                        receipt = Path(observation["artifact"])
-                        session_files.update((str(receipt), str(receipt.with_name(receipt.stem + "-job.json"))))
-                if name == "guest-recovery-result.json":
-                    for initial in session["initial"]:
-                        observation = store.describe(initial["evidence"])
-                        if observation["candidate"] != checkpoint or observation["lease"] != initial["retained_lease"]:
-                            raise ValueError("Guest recovery lease differs")
-                        receipt = Path(observation["artifact"])
-                        session_files.update((str(receipt), str(receipt.with_name(receipt.stem + "-job.json"))))
+                    reports, lease_key, phase = session["live_environment_reports"].values(), "lease", "readiness"
+                elif name == "guest-recovery-result.json":
+                    reports, lease_key, phase = session["initial"], "retained_lease", "recovery"
+                else:
+                    continue
+                for report in reports:
+                    observation = store.describe(report["evidence"])
+                    if observation["candidate"] != checkpoint or observation["lease"] != report[lease_key]:
+                        raise ValueError("Guest " + phase + " lease differs")
+                    receipt = Path(observation["artifact"])
+                    session_files.update((str(receipt), str(receipt.with_name(receipt.stem + "-job.json"))))
             result["guest_session_files"] = sorted(session_files)
             guest = []
             for row in data.get("guest_acceptance", []):
@@ -564,10 +569,9 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         if (not output[rid]["proofs"] or
                 (rid in protected and not any(p.get("protected") for p in proofs)) or
                 (deferred and plan.get("checks", {}).get(rid) == {"deferred": True}
-                 and not any(p.get("criterion_review") or p.get("protected") or p["assertion"].startswith("native:")
-                             or p["assertion"].startswith("release:observation:") for p in proofs)) or
-                ((definitions[rid].get("native_platforms") or rid in plan.get("guest_acceptance", {}) or any(
-                    rid in c["requirements"] for c in (cfg.get("native_qa") or {}).get("checks", [])))
+                 and not any(p.get("criterion_review") or p.get("protected")
+                             or p["assertion"].startswith(("native:", "release:observation:")) for p in proofs)) or
+                ((definitions[rid].get("native_platforms") or rid in plan.get("guest_acceptance", {}) or rid in native_required)
                  and not any(p["assertion"].startswith("native:") for p in proofs))):
             raise ValueError("Missing required verification proof: " + rid)
         output[rid]["proof_aliases"] = {"P" + str(i): key for i, key in enumerate(sorted(output[rid]["proofs"]), 1)}
@@ -661,9 +665,26 @@ def normalize_review(criteria, index):
         criterion["assertions"] = sorted({entry["proofs"][key]["assertion"] for key in criterion["evidence"]})
 
 
+def criterion_ids_match(criteria, ids):
+    return isinstance(criteria, list) and len(criteria) == len(ids) and {c.get("id") for c in criteria} == set(ids)
+
+
+def current_proofs(proofs, entry, rid, index):
+    binding = {"checkpoint": index["checkpoint"], "gate": index["gate"],
+               "requirement": rid, "definition": entry["definition"]}
+    return all({field: proof.get(field) for field in binding} == binding and gov.digest(proof) == key
+               for key, proof in proofs.items())
+
+
+def complete_citations(criterion, proofs):
+    fields = {"evidence": set(proofs), "assertions": {p["assertion"] for p in proofs.values()}}
+    return all(len(criterion.get(field, [])) == len(expected) and set(criterion.get(field, [])) == expected
+               for field, expected in fields.items())
+
+
 def citation_corrections(criteria, index, ids):
     """Describe citation errors for passing judgments without changing them."""
-    if not isinstance(criteria, list) or len(criteria) != len(ids) or {c.get("id") for c in criteria} != set(ids):
+    if not criterion_ids_match(criteria, ids):
         return {}
     corrections = {}
     for criterion in criteria:
@@ -673,18 +694,13 @@ def citation_corrections(criteria, index, ids):
         if criterion.get("status") != "pass" or not proofs:
             continue
         # Never ask a reviewer to repair an invalid proof index.
-        if any(p.get("checkpoint") != index["checkpoint"] or p.get("gate") != index["gate"]
-               or p.get("requirement") != rid or p.get("definition") != entry["definition"]
-               or gov.digest(p) != key for key, p in proofs.items()):
+        if not current_proofs(proofs, entry, rid, index):
             continue
-        evidence, assertions = criterion.get("evidence", []), criterion.get("assertions", [])
-        expected = {p["assertion"] for p in proofs.values()}
-        if (len(evidence) != len(set(evidence)) or set(evidence) != set(proofs)
-                or len(assertions) != len(set(assertions)) or set(assertions) != expected):
+        if not complete_citations(criterion, proofs):
             aliases = entry.get("proof_aliases", {})
             corrections[rid] = {"proofs": [next((alias for alias, key in aliases.items() if key == proof), proof)
                                            for proof in sorted(proofs)],
-                                "assertions": sorted(expected)}
+                                "assertions": sorted({p["assertion"] for p in proofs.values()})}
     return corrections
 
 
@@ -692,7 +708,7 @@ def validate(criteria, index, ids=None):
     """Require exactly the approved proofs for each requested criterion."""
     required = index["requirements"]
     ids = set(required if ids is None else ids)
-    if not isinstance(criteria, list) or len(criteria) != len(ids) or {c.get("id") for c in criteria} != ids:
+    if not criterion_ids_match(criteria, ids):
         raise ValueError("Missing, duplicate or unknown final criteria")
     for c in criteria:
         rid = c["id"]
@@ -701,13 +717,6 @@ def validate(criteria, index, ids=None):
             raise ValueError("Final criterion is not covered: " + rid + ": " + str(c.get("rationale", "")))
         if not isinstance(c.get("rationale"), str) or len(c["rationale"].strip()) < 20:
             raise ValueError("Insufficient rationale: " + rid)
-        evidence = c.get("evidence", [])
-        assertions = c.get("assertions", [])
-        expected = {p["assertion"] for p in proofs.values()}
-        if (not proofs or len(evidence) != len(set(evidence)) or set(evidence) != set(proofs)
-                or len(assertions) != len(set(assertions)) or set(assertions) != expected
-                or any(p["checkpoint"] != index["checkpoint"] or p["gate"] != index["gate"]
-                       or p["requirement"] != rid or p["definition"] != required[rid]["definition"]
-                       or gov.digest(p) != key for key, p in proofs.items())):
+        if not proofs or not complete_citations(c, proofs) or not current_proofs(proofs, required[rid], rid, index):
             raise ValueError("Mismatched or insufficient protected evidence: " + rid)
     return gov.digest([index, sorted(criteria, key=lambda c: c["id"])])
