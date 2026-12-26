@@ -1332,7 +1332,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             write_json(root / "state.json", state)
         invocation_status = "completed"
         try:
-            remaining = gov.LIMITS["task_seconds"] - (time.time() - active["started_epoch"])
+            remaining = min(gov.LIMITS["task_seconds"] - (time.time() - active["started_epoch"]),
+                            (active.get("continuation") or {}).get("deadline", float("inf")) - time.time())
             used = gov.phase_count(root, cycle_dir.name, active.get("proposal_attempt"))
             reserved = max(1, active.get("planned_model_calls", 1) - used + 1)
             if remaining < reserved * phase_reserve(cfg, active):
@@ -1340,6 +1341,13 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             timeout = min(active["policy"]["settings"]["phase_seconds"],
                           (bound or {}).get("budgets", {}).get("phase_seconds", gov.LIMITS["phase_seconds"]),
                           cfg.get("phase_timeout_seconds") or gov.LIMITS["phase_seconds"], remaining / reserved)
+            continuation = active.get("continuation") or {}
+            if phase == continuation.get("phase"):
+                # The retry may use the approved phase ceiling, bounded by the
+                # original task deadline and the remaining acceptance reserve.
+                timeout = min(continuation["phase_seconds"], active["policy"]["settings"]["phase_seconds"],
+                              (bound or {}).get("budgets", {}).get("phase_seconds", gov.LIMITS["phase_seconds"]),
+                              remaining / reserved)
             if guest_selection and prior.get("guest_selection"):
                 reviewed = next((row for row in reversed(state.get("historical_task_blocks", []))
                                  if row.get("recovery") == "guest-selection-timeout"
@@ -1496,7 +1504,8 @@ def phase_reserve(cfg, active):
 
 def check_budget(cfg, state, ceiling):
     active = state.get("active") or {}
-    remaining = gov.LIMITS["task_seconds"] - (time.time() - active.get("started_epoch", time.time()))
+    remaining = min(gov.LIMITS["task_seconds"] - (time.time() - active.get("started_epoch", time.time())),
+                    (active.get("continuation") or {}).get("deadline", float("inf")) - time.time())
     used = gov.phase_count(Path(cfg["state_dir"]), active.get("cycle_id"), active.get("proposal_attempt"))
     reserved = max(0, active.get("planned_model_calls", 0) - used) if active.get("cycle_id") else 0
     configured = (cfg.get("operation_budgets") or {}).get("test", cfg.get("check_timeout_seconds") or ceiling)
@@ -1504,6 +1513,46 @@ def check_budget(cfg, state, ceiling):
     if limit <= 0:
         raise TimeoutError("Task deadline exhausted")
     return limit
+
+
+def safe_timeout_continuation(cfg, root, state, cycle, base, task):
+    """Admit only a stopped read-only QA invocation with a verified retained candidate."""
+    active = state["active"]
+    plan = (cfg.get("approved_plan") or {}).get("sha256")
+    path = cycle / "staged-candidate.json"
+    if not plan or active.get("phase") != "routed_qa" or not path.is_file():
+        return None
+    import isolated_worker
+    if uncertain_effects(active) or pending_worker_records(root) or isolated_worker.pending(cycle):
+        return None
+    saved = load_json(path)
+    if saved.get("task_signature") != task_signature(task) or saved.get("baseline") != identity(base):
+        return None
+    previous = active.get("continuation") or {}
+    deadline = previous.get("deadline", active["started_epoch"] + gov.LIMITS["task_seconds"])
+    count = previous.get("count", 0)
+    ceiling = min(gov.LIMITS["phase_seconds"], active["policy"]["settings"]["phase_seconds"])
+    initial = cfg.get("phase_timeout_seconds") or ceiling
+    seconds = min(ceiling, initial * (2 ** (count + 1)))
+    if count >= 2 or seconds <= min(ceiling, initial * (2 ** count)) or deadline - time.time() < seconds:
+        return None
+    # Verify the retained stage and engineering result using the same restore
+    # checks on the next dispatch; bind this decision to the approved task.
+    stage_cfg = stage_config(cfg, cycle / "stage", base)
+    if identity(snapshot(stage_cfg)) != identity(saved["target"]):
+        return None
+    result = cycle / (task.get("queue", "integration") + ".result.json")
+    if result.is_file():
+        result_hash = sha_file(result)
+    elif (cycle / "staged-reuse.json").is_file():
+        result_hash = load_json(cycle / "staged-reuse.json").get("result_sha256")
+    else:
+        return None
+    if result_hash != saved.get("result_sha256"):
+        return None
+    return {"phase": "routed_qa", "phase_seconds": seconds, "deadline": deadline,
+            "count": count + 1, "task_signature": task_signature(task), "approved_plan": plan,
+            "reason": "safe QA timeout; retained candidate", "previous_cycle": cycle.name}
 
 
 def check_unchanged(stage_cfg, target):
@@ -2667,6 +2716,13 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
         state["status"] = "running"
         if routed.enabled(cfg):
             routed.record_dispatch(state, packet["ready_tasks"][0])
+        task = packet["ready_tasks"][0]
+        prior_continuation = next((r["continuation"] for r in reversed(state.get("rejections", []))
+                                   if r.get("task_id") == task["id"] and r.get("baseline") == current["tree_id"]
+                                   and r.get("continuation", {}).get("task_signature") == task_signature(task)
+                                   and r["continuation"].get("approved_plan") == (cfg.get("approved_plan") or {}).get("sha256")), None)
+        if prior_continuation:
+            state["active"]["continuation"] = prior_continuation
         write_json(root / "state.json", state)
         write_json(cycle_dir / "base.json", identity(current))
         try:
@@ -2787,18 +2843,26 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                 state["status"] = "blocked"
                 write_json(root / "state.json", state)
                 raise
-            state["task_blocks"][tid] = {"reason": "Task budget exhausted: " + str(exc),
-                                         "tree_id": current["tree_id"], "category": "agent_timeout",
-                                         "phase": active.get("phase"), "owner": "operator",
-                                         "retry": "reviewed budget or recovery"}
+            continuation = safe_timeout_continuation(cfg, root, state, cycle_dir, current, task=next(
+                (t for t in packet["ready_tasks"] if t["id"] == tid), {}))
+            if not continuation:
+                state["task_blocks"][tid] = {"reason": "Task budget exhausted: " + str(exc),
+                    "tree_id": current["tree_id"], "category": "agent_timeout",
+                    "phase": active.get("phase"), "owner": "operator", "retry": "reviewed budget or recovery"}
             result = {"outcome": "rejected", "task_id": tid, "cycle_id": cycle_dir.name,
                       "reason": str(exc), "at": now(), "category": "agent_timeout",
-                      "phase": active.get("phase"), "owner": "operator"}
-            result["sprint_metrics"] = sprint_metrics(cfg, root, state["active"], cycle_dir)
+                      "phase": active.get("phase"), "owner": "scheduler" if continuation else "operator"}
+            if continuation:
+                result.update(classification="staged", continuation=continuation, baseline=current["tree_id"],
+                              staged_candidate_sha256=sha_file(cycle_dir / "staged-candidate.json"))
+                checkpoint = cycle_dir / "qa-checkpoint.json"
+                if checkpoint.is_file():
+                    result["qa_checkpoint_sha256"] = sha_file(checkpoint)
+            result["sprint_metrics"] = sprint_metrics(cfg, root, active, cycle_dir)
             state["last_result"] = result
             state["rejections"].append(result)
             write_json(cycle_dir / "result.json", result)
-            gov.finish(root, active, "quarantined", str(exc))
+            gov.finish(root, active, "interrupted" if continuation else "quarantined", str(exc))
         except Exception as exc:
             state["status"] = "blocked"
             state["last_result"] = {"outcome": "rejected", "task_id": state["active"].get("task_id"),
