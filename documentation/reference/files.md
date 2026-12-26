@@ -252,3 +252,5 @@ Public source paths by component. Generated state and credentials belong in oper
 
 - `supervisor/check_measurements.py` projects fresh and retained check effort from unique worker identities.
 - `supervisor/check_execution.py` validates closed-input ordinary check reuse.
+
+- `supervisor/pytest_case_probe.py` records pytest phase outcomes for structured case verification in the restricted worker.
