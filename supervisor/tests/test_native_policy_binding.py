@@ -13,6 +13,26 @@ spec.loader.exec_module(binding)
 
 
 class NativePolicyBindingTest(unittest.TestCase):
+    def test_approved_native_checks_only(self):
+        from native_qa import binding as native_binding
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, plan = Path(tmp) / "profile.json", Path(tmp) / "plan.json"
+            profile.write_text(json.dumps({"test_commands": [], "validation_commands": []}))
+            check = {"id": "storage", "platform": "linux", "requirements": ["R1"],
+                     "paths": ["vm_manager.py"], "guest_job": {"approved": True}}
+            plan.write_text(json.dumps({"guest_acceptance": {"R1": "linux"}, "native_checks": [check],
+                "checks": {"R1": {"blocked": "provider missing"}}, "acceptance_prerequisites": {
+                    "R1": {"kind": "provider", "platform": "linux", "reason": "provider missing"}}}))
+            cfg = {"_config_path": str(profile), "approved_plan": {"path": str(plan)},
+                   "test_commands": [], "validation_commands": []}
+            api = SimpleNamespace(load_json=lambda p: json.loads(p.read_text()))
+            data = dict(cfg, native_qa={"builds": {"linux": {}}, "checks": [check]})
+            self.assertEqual(native_binding.candidate(api, cfg, data)["native_qa"]["checks"], [check])
+            data["native_qa"]["checks"] = [dict(check, id="unapproved")]
+            with self.assertRaises(ValueError):
+                native_binding.candidate(api, cfg, data)
+
     def test_only_approved_provider_is_added(self):
         with tempfile.TemporaryDirectory() as tmp:
             profile = Path(tmp) / "profile.json"

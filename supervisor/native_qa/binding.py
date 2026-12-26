@@ -18,9 +18,15 @@ def candidate(a, cfg, data):
     if working_directories(data) != working_directories(cfg):
         raise ValueError("Existing project command working directories changed")
     incoming = copy.deepcopy(data.get("native_qa"))
-    if not incoming or incoming.get("checks"):
-        raise ValueError("Supply the approved pending provider recipe without new acceptance checks")
     plan = a.load_json(Path(cfg["approved_plan"]["path"]))
+    if not incoming:
+        raise ValueError("Supply the approved pending provider recipe")
+    checks = incoming.get("checks", [])
+    if checks and checks != plan.get("native_checks", []):
+        raise ValueError("Native checks differ from the approved plan")
+    previous_checks = (previous.get("native_qa") or {}).get("checks", [])
+    if previous_checks and checks and checks != previous_checks:
+        raise ValueError("Existing native checks require a reviewed plan revision")
     approved = {rid: platform for rid, platform in plan.get("guest_acceptance", {}).items()
                 if provider_block(plan, rid)}
     additions = {rid: platform for rid, platform in approved.items() if platform in incoming.get("builds", {})}
@@ -43,6 +49,8 @@ def candidate(a, cfg, data):
     else:
         native = incoming
     native.setdefault("checks", [])
+    if checks:
+        native["checks"] = checks
     native.setdefault("guest_acceptance", {}).update(additions)
     return dict(previous, native_qa=native)
 
