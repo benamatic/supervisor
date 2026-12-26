@@ -57,16 +57,100 @@ def qa_recoverable(reason):
     return reason.startswith(QA_RECOVERY_PREFIXES)
 
 
+def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
+    """Recover a host-observed pre-execution pinned-runtime inventory failure.
+
+    Legacy runner failures have no typed resource receipt. Accept only the
+    exact trusted runtime-validation traceback, the recorded host command and
+    matching frozen candidate/contract. No worker or native action may have
+    started. This restores engineering only; all QA runs normally.
+    """
+    import re
+    import sys
+    import project_runner
+
+    evidence = cycle / "evidence"
+    try:
+        if (gov.attempt_state(root, cycle.name) != "failed"
+                or a.load_json(cycle / "result.json") != rejection
+                or not rejection.get("staged_candidate_sha256")
+                or (cycle / "promotion.json").exists()
+                or (evidence / "native-verification.json").exists()
+                or any(evidence.glob("*.worker.json"))
+                or any((evidence / "worker-boundaries").glob("*.json"))
+                or any((evidence / "scratch-ownership").glob("*.json"))
+                or any(evidence.glob("project-worker-*"))):
+            return False
+        plan = a.load_json(evidence / "project-qa-plan.json")
+        contract = a.load_json(cycle / "task-contract.json")
+        candidate = a.identity(saved["target"])
+        if (plan["candidate"] != candidate or plan["files"] != saved["target"]["files"]
+                or plan["task_id"] != task["id"] or contract["task_id"] != task["id"]
+                or contract["attempt_id"] != cycle.name or contract["task_revision"] != a.task_signature(task)
+                or contract["baseline"] != a.identity(saved["baseline"])
+                or plan["contract_hash"] != contract["contract_hash"]
+                or gov.digest({k: v for k, v in contract.items() if k != "contract_hash"}) != contract["contract_hash"]
+                or plan["configuration_sha256"] != project_runner.check_configuration(cfg)):
+            return False
+        failures = []
+        for group in ("validation_commands", "test_commands", "protected_commands"):
+            document = a.load_json(evidence / (group + ".json"))
+            if document["task_id"] != task["id"] or document["tree_id"] != candidate["tree_id"]:
+                return False
+            failures.extend((group, row) for row in document["results"])
+        if len(failures) != 1:
+            return False
+        group, row = failures[0]
+        if group == "protected_commands" or row.get("worker_error") is not True or row.get("exit_code") != 1:
+            return False
+        stem = group + "-0"
+        argv = row["argv"]
+        runner = Path(argv[3])
+        current = Path(project_runner.__file__)
+        if (row["check_index"] != 0 or row["host_stem"] != stem
+                or plan["commands"][stem] != cfg[group][0] or len(argv) != 10
+                or argv[:3] != [sys.executable, "-I", "-B"]
+                or argv[4:9] != ["--config", cfg["_config_path"], "--stem", stem, "--timeout"]
+                or runner.name != current.name or a.sha_file(runner) != a.sha_file(current)
+                or a.sha_file(runner.with_name("inventory.py")) != a.sha_file(current.with_name("inventory.py"))):
+            return False
+        for stream in ("stdout", "stderr"):
+            path = evidence / (stem + "." + stream + ".log")
+            if row[stream] != str(path) or a.sha_file(path) != row[stream + "_sha256"]:
+                return False
+        if (evidence / (stem + ".stdout.log")).stat().st_size != 0:
+            return False
+        stderr = evidence / (stem + ".stderr.log")
+        if stderr.stat().st_size > 32768:
+            return False
+        lines = stderr.read_text(encoding="utf-8", errors="strict").splitlines()
+        frames = [re.fullmatch(r'  File "(.+)", line [0-9]+, in (.+)', line) for line in lines if line.startswith('  File "')]
+        expected = [(runner, phase) for phase in ("<module>", "main", "run", "_run", "runtime", "verify_inventory")]
+        expected.append((runner.with_name("inventory.py"), "verify_inventory"))
+        if (lines[0] != "Traceback (most recent call last):"
+                or lines[-1] != "ValueError: Tool inventory differs from the pinned manifest"
+                or [(Path(match[1]), match[2]) for match in frames if match] != expected
+                or "    root = runtime(config)" not in lines):
+            return False
+        # Verify the current approved contents, not a relaxed or rewritten
+        # manifest. Runtime verifies its pinned toolchains as well.
+        project_runner.runtime(cfg)
+        return True
+    except (OSError, ValueError, KeyError, IndexError, TypeError, a.AgencyError):
+        return False
+
+
 def find(a, cfg, root, state, base, task, gate):
     for rejection in reversed(state.get("rejections", [])):
         if rejection.get("task_id") != task["id"]:
             continue
         if rejection.get("classification") == "behavioral":
             break
-        if (
-                rejection.get("classification") != "staged" and not
-                (rejection.get("classification") == "infrastructure" and
-                 qa_recoverable(rejection.get("reason", "")))):
+        infrastructure = rejection.get("classification") == "infrastructure"
+        resource_failure = infrastructure and rejection.get("reason") == "Isolated check infrastructure failed; inspect check evidence"
+        if (rejection.get("classification") != "staged"
+                and not (infrastructure and qa_recoverable(rejection.get("reason", "")))
+                and not resource_failure):
             continue
         name = rejection.get("cycle_id", "")
         cycle = root / "runs" / name
@@ -86,6 +170,8 @@ def find(a, cfg, root, state, base, task, gate):
         if saved["gate"] != gate and not (
                 saved.get("version") == 2 and
                 compatible(saved["engineering_binding"], engineering_binding(cfg))):
+            continue
+        if resource_failure and not pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
             continue
         old, target = saved["baseline"], saved["target"]
         if any(base["files"].get(n) not in (old["files"].get(n), target["files"].get(n))
