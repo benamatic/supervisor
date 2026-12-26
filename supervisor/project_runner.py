@@ -654,9 +654,24 @@ def _run(config, stem, timeout, *, observation=False):
             env.pop("PYTEST_ADDOPTS", None)
             env.pop("PYTEST_PLUGINS", None)
             actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true", "-p", "no:cacheprovider"])
-        code = isolated_worker.run(actual, cwd=cwd, scratch=scratch,
-                                   readonly=readonly, env=env, log=log, timeout=timeout,
-                                   writable_cwd=True, metrics=worker_metrics, **boundary)
+        try:
+            code = isolated_worker.run(actual, cwd=cwd, scratch=scratch,
+                                       readonly=readonly, env=env, log=log, timeout=timeout,
+                                       writable_cwd=True, metrics=worker_metrics, **boundary)
+        except TimeoutError:
+            # Only direct local commands with an actual stopped/drained worker
+            # may produce a retry receipt. The candidate cannot write here.
+            if observation or rule or isolated_worker.pending(cycle):
+                raise
+            for path in (evidence / "worker-boundaries").glob("*.json"):
+                record = json.loads(path.read_text(encoding="utf-8"))
+                if record.get("scratch") == str(scratch) and timeout_boundary_released(record):
+                    gov.atomic(evidence / (stem + ".timeout.json"), {
+                        "stem": stem, "candidate": target, "task_id": plan["task_id"],
+                        "plan_sha256": sha(plan_path), "boundary": str(path),
+                        "boundary_sha256": sha(path)})
+                    return CHECK_TIMEOUT_EXIT
+            raise
         generated = {"node_modules"} if npm else set()
         if dependency:
             generated.update({"dotnet": {"obj", "bin"}, "gradle": {".gradle", "build"},
@@ -731,11 +746,50 @@ def _run(config, stem, timeout, *, observation=False):
     return 0
 
 
+CHECK_TIMEOUT_EXIT = 124
+
+
+def timeout_boundary_released(record):
+    return (record.get("state") == "released" and record.get("timed_out") is True
+            and record.get("job_drained") is True and bool(record.get("pid"))
+            and not record.get("unsafe"))
+
+
+def verified_check_timeout(config, cycle, stem):
+    """Validate a trusted local timeout checkpoint, never a candidate exit code."""
+    cycle = Path(cycle)
+    evidence = cycle / "evidence"
+    receipt = evidence / (stem + ".timeout.json")
+    try:
+        document = json.loads(receipt.read_text(encoding="utf-8"))
+        boundary = Path(document["boundary"])
+        if (boundary.resolve().parent != (evidence / "worker-boundaries").resolve()
+                or sha(boundary) != document["boundary_sha256"]
+                or isolated_worker.pending(cycle)):
+            return None
+        record = json.loads(boundary.read_text(encoding="utf-8"))
+        scratch = Path(record["scratch"])
+        name = "project-worker-" + stem
+        if (scratch.name != name and not re.fullmatch(re.escape(name) + "-[a-f0-9]{32}", scratch.name)):
+            return None
+        path, plan = isolated_worker.project_plan_for_scratch(scratch, cycle, config)
+        if (not timeout_boundary_released(record) or path != evidence / "project-qa-plan.json"
+                or document["stem"] != stem or stem not in plan["commands"]
+                or document["plan_sha256"] != sha(path) or document["candidate"] != plan["candidate"]
+                or document["task_id"] != plan["task_id"]):
+            return None
+        return {"stem": stem, "path": str(receipt), "sha256": sha(receipt)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def run(config, stem, timeout, *, observation=False):
     import inventory
     started = time.monotonic()
     with inventory.measure() as counters:
         result = _run(config, stem, timeout, observation=observation)
+    if result == CHECK_TIMEOUT_EXIT:
+        return result
     stage = Path(os.environ["AGENCY_STAGE"])
     record_path = stage.parent / "evidence" / (stem + ".worker.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))

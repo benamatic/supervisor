@@ -541,6 +541,9 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
                 raise ctypes.WinError(ctypes.get_last_error())
             while k.WaitForSingleObject(pi.hProcess, 100) == 0x102:
                 if time.monotonic() >= deadline:
+                    output.flush()
+                    record["timed_out"] = True
+                    gov.atomic(record_path, record)
                     raise TimeoutError("Isolated worker timed out")
             code = w.DWORD()
             checked(k.GetExitCodeProcess(pi.hProcess, ctypes.byref(code)))

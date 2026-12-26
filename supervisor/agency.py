@@ -1545,9 +1545,12 @@ def safe_timeout_continuation(cfg, root, state, cycle, base, task):
     phase = active.get("phase")
     if not plan or phase not in ("routed_qa", "trusted_checks") or not path.is_file():
         return None
-    if phase == "trusted_checks" and (cfg.get("mode") != "project" or not cfg.get("execution_worker")
-                                      or task.get("origin") or task.get("lineage")):
-        return None
+    if phase == "trusted_checks":
+        from project_runner import verified_check_timeout
+        timeout = active.get("check_timeout")
+        if (not timeout or task.get("origin") or task.get("lineage")
+                or verified_check_timeout(cfg, cycle, timeout["stem"]) != timeout):
+            return None
     import isolated_worker
     if uncertain_effects(active) or pending_worker_records(root) or isolated_worker.pending(cycle):
         return None
@@ -1727,6 +1730,13 @@ def run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, shoul
                 worker = [sys.executable, "-I", "-B", str(BASE / "project_runner.py"), "--config", cfg["_config_path"],
                           "--stem", stem, "--timeout", str(max(1, timeout - 20))]
                 result = command(cfg, worker, stage, evidence, stem, env, should_stop, timeout=timeout)
+            if result["exit_code"] == 124 and key != "protected_commands":
+                import project_runner
+                receipt = project_runner.verified_check_timeout(cfg, cycle_dir, stem)
+                if receipt:
+                    state["active"]["check_timeout"] = receipt
+                    write_json(root / "state.json", state)
+                    raise TimeoutError("Isolated worker timed out after confirmed release")
             result["check_index"] = i
             result["host_stem"] = (f"{key}-batch-{(i // 16) * 16}" if key == "protected_commands" and only_indices is None else stem)
             record = evidence / (stem + ".worker.json")
@@ -2897,6 +2907,8 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             if continuation:
                 result.update(classification="staged", continuation=continuation, baseline=current["tree_id"],
                               staged_candidate_sha256=sha_file(cycle_dir / "staged-candidate.json"))
+                if active.get("check_timeout"):
+                    result["check_timeout"] = active["check_timeout"]
                 checkpoint = cycle_dir / "qa-checkpoint.json"
                 if checkpoint.is_file():
                     result["qa_checkpoint_sha256"] = sha_file(checkpoint)

@@ -1023,6 +1023,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     isolated, checks, impact, valid, baseline_rows = execute_checks(
         a, cfg, state, root, cycle_dir, stage_cfg, target, base, task, should_stop,
         required, ledger, ids, verify_existing, replay, plan_config)
+    state["active"]["phase"] = "native_verification"
+    a.write_json(root / "state.json", state)
     guest_rows = verify_native(a, cfg, state, root, cycle_dir, stage, target, required, checks, valid, should_stop, result, task)
     passed, qa_path, qa_hash, impact_ref, qa_required, verification_hash = review_candidate(
         a, cfg, state, root, cycle_dir, stage, stage_cfg, target, base, task, should_stop,

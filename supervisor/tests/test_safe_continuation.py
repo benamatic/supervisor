@@ -44,11 +44,16 @@ class ContinuationTests(unittest.TestCase):
                 state["active"]["phase"] = "trusted_checks"
                 self.assertIsNone(agency.safe_timeout_continuation(cfg, root, state, cycle, base, task))
                 cfg.update(mode="project", execution_worker={"root": "pinned"}, operation_budgets={"test": 30})
-                retry = agency.safe_timeout_continuation(cfg, root, state, cycle, base, task)
-                self.assertEqual(retry["phase"], "trusted_checks")
-                self.assertEqual(retry["phase_seconds"], 30)
-                state["active"]["continuation"] = retry
                 self.assertIsNone(agency.safe_timeout_continuation(cfg, root, state, cycle, base, task))
+                receipt = {"stem": "test_commands-0", "path": "trusted-receipt", "sha256": "sha"}
+                state["active"]["check_timeout"] = receipt
+                with patch("project_runner.verified_check_timeout", return_value=receipt):
+                    retry = agency.safe_timeout_continuation(cfg, root, state, cycle, base, task)
+                    self.assertEqual(retry["phase"], "trusted_checks")
+                    self.assertEqual(retry["phase_seconds"], 30)
+                    state["active"]["continuation"] = retry
+                    self.assertIsNone(agency.safe_timeout_continuation(cfg, root, state, cycle, base, task))
                 state["active"].pop("continuation")
                 result.write_text("tampered")
-                self.assertIsNone(agency.safe_timeout_continuation(cfg, root, state, cycle, base, task))
+                with patch("project_runner.verified_check_timeout", return_value=receipt):
+                    self.assertIsNone(agency.safe_timeout_continuation(cfg, root, state, cycle, base, task))
