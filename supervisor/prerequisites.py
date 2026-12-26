@@ -25,7 +25,7 @@ class Disposition:
                 "blockers": [asdict(b) for b in self.blockers]}
 
 
-def disposition(cfg, task_id, required_capabilities=()):
+def disposition(cfg, task_id, required_capabilities=(), *, requires_binding=True):
     bindings = (cfg.get("task_prerequisites") or {}).get(task_id, [])
     required = set(required_capabilities)
     resources = {b.get("id") for b in bindings if b.get("kind") == "resource"}
@@ -37,7 +37,7 @@ def disposition(cfg, task_id, required_capabilities=()):
 
     for capability in sorted(required - resources):
         blocked(capability, "No reviewed resource binding")
-    if not bindings and not required:
+    if requires_binding and not bindings and not required:
         blocked(task_id, "No prerequisite binding")
     for binding in bindings:
         if (binding.get("kind") not in ("engineering", "resource", "acceptance")

@@ -1,5 +1,15 @@
 # Implementation status
 
+## v0.3.11 development checkpoint (core)
+
+The core implementation consolidates the Windows Git index observation, prevents
+parallel engineering from bypassing staged retries, and reports an ordinary
+task's prerequisite disposition as ready. Focused coordinator fixtures verify
+staged reuse while independent work proceeds. A safe retry of isolated local
+checks within the original task deadline is implemented and has focused
+admission checks; actual live isolated-check interruption recovery remains an
+open integrated acceptance gate.
+
 ## v0.3.10 release
 
 Task-scoped prerequisites, reviewed remaining-task splits and bounded operation budgets are implemented. Safe read-only QA continuation retains a verified staged candidate within the original task deadline. Closed-input ordinary checks and exact structured observations can reuse validated proof. Identical approved native jobs can share a current verified receipt. Distinct native jobs retain separate executions.

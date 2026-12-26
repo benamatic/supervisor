@@ -13,6 +13,9 @@ class PrerequisiteDispositionTests(unittest.TestCase):
         self.assertFalse(result.ready)
         self.assertEqual(result.record()["blockers"][0]["capability"], "guest.observe")
         self.assertTrue(prerequisites.disposition(cfg, "local", ["local.tool"]).record()["blockers"])
+        self.assertFalse(prerequisites.disposition(cfg, "explicit").ready)
+        self.assertTrue(prerequisites.disposition(cfg, "ordinary", requires_binding=False).ready)
+        self.assertFalse(prerequisites.disposition(cfg, "local", ["local.tool"], requires_binding=False).ready)
 
     def test_reviewed_receipt_requires_current_evidence(self):
         from inventory import sha

@@ -39,7 +39,10 @@ def recover(a, root, state, reason):
 
 def select(state, tasks):
     """Dispatch ordinary assignments; complex repair lineage stays serial."""
-    eligible = [t for t in tasks if not t.get("_agency_stage_only") and not t.get("verification_only") and not t.get("lineage") and not t.get("origin")
+    # A retry may have a retained candidate or proof checkpoint. Only the serial
+    # path validates and restores that evidence before considering fresh engineering.
+    retry_ids = {r.get("task_id") for r in state.get("rejections", [])}
+    eligible = [t for t in tasks if t["id"] not in retry_ids and not t.get("_agency_stage_only") and not t.get("verification_only") and not t.get("lineage") and not t.get("origin")
                 and not t.get("investigate") and not t.get("_agency_revalidate")
                 and sum(row["outcome"] == "failed" for row in state["attempts"].get(t["id"], [])) < 2]
     if not tasks or len(eligible) < 2 or eligible[0]["id"] != tasks[0]["id"]:
@@ -68,7 +71,8 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
     if claims:
         job = _jobs.get(key)
         if job:
-            finish_ready(a, cfg, state, root, job, should_stop)
+            finish_ready(a, cfg, state, root, job, should_stop,
+                         block=all(claim["state"] == "assigned" for claim in claims.values()))
         packet["ready_tasks"].sort(key=lambda task: task["id"] not in claims or claims[task["id"]]["state"] == "assigned")
         return
     if cfg.get("max_concurrent_engineers", 1) != 2 or remaining == 1:
@@ -125,7 +129,7 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
         policy = a.current_policy(cfg, root)
         ledger, ids = routed.requirements(cfg, root, task, current=a.identity(base), persist=False)
         required = routed.applicable(ledger, ids)
-        routed.qa_budget(len(required), proposal=True, review=qa_oversight.reserve_review(cfg, task))
+        budget = routed.qa_budget(len(required), proposal=True, review=qa_oversight.reserve_review(cfg, task))
         bound = gov.contract(dict(task, requirement_ids=ids, task_revision=a.task_signature(task)), a.identity(base), run_id, cycle.name,
                              policy=policy["version"], limits={"phase_seconds": policy["settings"]["phase_seconds"],
                                                               "repair_attempts": policy["settings"]["repair_limit"]})
@@ -134,8 +138,7 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
                   "pid": os.getpid(), "started_at": a.now(), "started_epoch": time.time(),
                   "run_id": run_id, "policy": policy, "tool_version": tool_version,
                   "task_id": task["id"], "contract": bound,
-                  "planned_model_calls": routed.qa_budget(len(required), proposal=True,
-                      review=qa_oversight.reserve_review(cfg, task))["reserved_calls"]}
+                  "planned_model_calls": budget["reserved_calls"]}
         claim = {"active": active, "task_signature": a.task_signature(task), "state": "assigned"}
         claims[task["id"]] = claim
         a.write_json(root / "state.json", state)
@@ -156,12 +159,12 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
     packet["ready_tasks"].sort(key=lambda task: task["id"] not in claims or claims[task["id"]]["state"] == "assigned")
 
 
-def finish_ready(a, cfg, state, root, job, should_stop):
+def finish_ready(a, cfg, state, root, job, should_stop, *, block=True):
     futures = job["futures"]
     if not futures:
         return
-    done, _ = wait(futures, timeout=.1, return_when=FIRST_COMPLETED)
-    while not done and not getattr(should_stop, "control_stop", should_stop)():
+    done, _ = wait(futures, timeout=.1 if block else 0, return_when=FIRST_COMPLETED)
+    while block and not done and not getattr(should_stop, "control_stop", should_stop)():
         done, _ = wait(futures, timeout=.1, return_when=FIRST_COMPLETED)
     for future in done:
         task, claim, cycle, _, _ = futures.pop(future)

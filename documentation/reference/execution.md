@@ -2,7 +2,7 @@
 
 ## Dispatch
 
-`agency.main` validates the profile, handles read-only commands and control signals, and takes ownership for execution. `run_agency` drives the coordinator. The source adapter enumerates files and hashes their contents. Project identities include a tree hash and a candidate ID derived from that hash. A Git working tree can include uncommitted and untracked files.
+`agency.main` validates the profile, handles read-only commands and control signals, and takes ownership for execution. `run_agency` drives the coordinator. The source adapter enumerates files and hashes their contents. Project identities include a tree hash and a candidate ID derived from that hash. A Windows project snapshot uses one observed Git index to enumerate tracked names and executable modes, while independently hashing file contents on each snapshot. A Git working tree can include uncommitted and untracked files.
 
 For project profiles, `routed.offered` combines approved tasks and admitted repairs, checks dependencies and prerequisites, then orders priority and queue. `fair_order` prevents one eligible queue from monopolizing dispatch. A task revision has its own attempt history. An already accepted task can still require revalidation after the source, requirement or gate changes.
 
@@ -10,7 +10,7 @@ For project profiles, `routed.offered` combines approved tasks and admitted repa
 
 ## Engineering and promotion
 
-The routed worker creates or consumes an isolated stage. Integration handles missing behavior and break-fix handles corroborated defects. Verification-only work can retain the baseline unchanged. Parallel engineering proposals are limited to compatible assignments; serial verification evaluates them against the current source.
+The routed worker creates or consumes an isolated stage. Integration handles missing behavior and break-fix handles corroborated defects. Verification-only work can retain the baseline unchanged. Parallel engineering proposals are limited to compatible initial assignments; serial verification evaluates them against the current source. Retried assignments proceed through the serial restoration path so a fresh proposal cannot bypass an available staged candidate. A completed proposal can enter verification while another proposal remains active.
 
 The coordinator records the actual diff, checks scope and protects source identity. `project_runner` freezes command inputs and runs candidate commands in disposable copies through `isolated_worker`. The protected assertion host interprets restricted assertions and invokes candidate commands in the isolated worker. It records the expected test identities and actual calls. A count printed by candidate code cannot establish protected success.
 
@@ -251,6 +251,6 @@ QA recovery control. Behavioral failures and uncertain ownership retain their
 separate controls.
 ## Bounded continuation and compatible checks
 
-A stopped read-only routed QA invocation can continue automatically when the approved plan, staged candidate, engineering result and ownership checks agree. Continuation is bounded by the original task deadline and approved phase ceiling. Repeated or uncertain failures remain blocked for reconciliation or review.
+A stopped read-only routed QA invocation can continue automatically when the approved plan, staged candidate, engineering result and ownership checks agree. Continuation is bounded by the original task deadline and approved phase ceiling. An isolated local-check timeout can also continue once at the unchanged approved test-operation cap, within the original task deadline. This requires the same verified retained engineering candidate, confirmed worker release and no uncertain external effects. Linked or native diagnostic replay is excluded. Incomplete checks run again as required. Repeated or uncertain failures remain blocked for reconciliation or review.
 
 Ordinary check reuse requires the reviewed command mapping, unchanged transitive input inventory, matching check configuration and a hash-verified released original worker. Unknown impact widens execution. Final coverage revalidates each retained boundary. A verified structured pytest result may supply a scoped local observation when the exact selected case, interpreter, directory, candidate and approved assertion agree. The worker records setup, call and teardown outcomes independently of terminal summaries. XPASS, XFAIL, skips, incomplete phase records and changed evidence cannot establish a passing case. Older receipts without sufficient phase evidence require fresh measurement. Independent criterion judgment remains required.

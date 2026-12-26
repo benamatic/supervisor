@@ -561,10 +561,15 @@ def eligible(packet, state, tree_id, candidate_id, mode):
     blocked = {b.get("id") for b in packet.get("blockers", []) if isinstance(b, dict)}
     # Scheduling deduplication only. Every decision remains bound to its
     # recorded candidate; validators must recheck regressions on new candidates.
-    done = {(d["task_id"], d.get("task_signature")) for d in state["decisions"]
-            if d.get("outcome") == "accepted" and
-            (mode == "fixture" or d.get("checkpoint", {}).get("candidate_id") == candidate_id)}
-    verified = {(d["task_id"], d.get("task_signature")) for d in state["decisions"] if d.get("outcome") == "accepted"}
+    verified = set()
+    done = set()
+    for decision in state["decisions"]:
+        if decision.get("outcome") != "accepted":
+            continue
+        pair = decision["task_id"], decision.get("task_signature")
+        verified.add(pair)
+        if mode == "fixture" or decision.get("checkpoint", {}).get("candidate_id") == candidate_id:
+            done.add(pair)
     result = []
     seen = set()
     for task in packet.get("ready_tasks", []):
@@ -574,8 +579,9 @@ def eligible(packet, state, tree_id, candidate_id, mode):
         seen.add(tid)
         b = state["task_blocks"].get(tid)
         failures = failure_count(state, task)
-        if tid in blocked or (((tid, task_signature(task)) in done or
-                (task.get("_agency_verified") and (tid, task_signature(task)) in verified)) and not task.get("_agency_revalidate")) or (b and block_applies(b, task, tree_id)):
+        pair = tid, task_signature(task)
+        accepted = pair in done or (task.get("_agency_verified") and pair in verified)
+        if tid in blocked or (accepted and not task.get("_agency_revalidate")) or (b and block_applies(b, task, tree_id)):
             continue
         if int(task.get("prior_attempts", 0)) + failures >= 3:
             state["task_blocks"][tid] = {"reason": "Three unsuccessful fixes require fresh investigation", "permanent": True,
@@ -612,20 +618,25 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         p = adapter_for(cfg).make_packet(cfg, state)
     if any(sha_file(Path(cfg[key])) != value for key, value in frozen.items()):
         raise AgencyError("Planning inputs changed while reading the packet; retry at a quiescent boundary")
-    import routed
+    settings = current_policy(cfg, Path(cfg["state_dir"]))["settings"]
     if routed.enabled(cfg):
         gate = routed.gate_identity(cfg)
         tasks = p.get("ready_tasks", [])
         signatures = {task["id"]: task_signature(task) for task in tasks}
-        accepted_routed = {d["task_id"] for d in state["decisions"] if d.get("outcome") == "accepted"}
+        latest_cycles = {}
+        for d in state["decisions"]:
+            if d.get("outcome") == "accepted":
+                key = (d["task_id"], d.get("task_signature"))
+                latest_cycles[key] = max(latest_cycles.get(key, ""), d["cycle_id"])
+        accepted_ids = {tid for tid, _ in latest_cycles}
+        reproduction_key = gov.digest([identity(current), gate])
         for tid, repair in state.get("routed_tasks", {}).items():
             origin = repair.get("origin") or {}
             status = state.setdefault("routed_task_status", {})
             stale = origin.get("canonical") != identity(current) or (
                 origin.get("gate") and origin["gate"] != gate)
-            reproduction_key = gov.digest([identity(current), gate])
             prior_status = status.get(tid, {})
-            if (origin.get("canonical") and stale and tid not in accepted_routed and
+            if (origin.get("canonical") and stale and tid not in accepted_ids and
                     prior_status.get("status") != "superseded"):
                 if prior_status.get("status") != "needs_reproduction":
                     status[tid] = {"status": "needs_reproduction", "reason": "Canonical checkpoint or gate changed",
@@ -642,41 +653,32 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         ledger, _ = routed.requirements(cfg, Path(cfg["state_dir"]), current=identity(current),
                                         persist=persist_requirements, planned_tasks=tasks, retained_ids=retained_ids)
         routed.synchronize_task_revisions(state, signatures)
-        decision_pairs = {(d["task_id"], d.get("task_signature")) for d in state["decisions"]
-                          if d.get("outcome") == "accepted"}
-        latest_cycles = {}
-        for d in state["decisions"]:
-            if d.get("outcome") == "accepted":
-                key = (d["task_id"], d.get("task_signature"))
-                latest_cycles[key] = max(latest_cycles.get(key, ""), d["cycle_id"])
         for task in tasks:
             task.pop("_agency_verified", None)
             task.pop("_agency_revalidate", None)
             import prerequisites
-            disposition = prerequisites.disposition(cfg, task["id"], task.get("required_capabilities", []))
+            disposition = prerequisites.disposition(cfg, task["id"], task.get("required_capabilities", []),
+                                                    requires_binding=bool(task.get("prerequisite")))
             task["_agency_prerequisite_ready"] = disposition.ready
             task["_agency_prerequisite"] = disposition.record()
-            ids = task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
-            if all(ledger["lifecycle"].get(rid) == "delivered" for rid in ids):
+            ids = routed.requirement_ids(task)
+            delivered = all(ledger["lifecycle"].get(rid) == "delivered" for rid in ids)
+            accepted_revision = (task["id"], signatures[task["id"]]) in latest_cycles
+            if delivered:
                 task["_agency_verified"] = True
-                if (task["id"], signatures[task["id"]]) not in decision_pairs:
-                    task["_agency_revalidate"] = True
-            if any(ledger["lifecycle"].get(rid) == "regressed" for rid in ids) or (
-                    (task["id"], signatures[task["id"]]) in decision_pairs
-                    and any(ledger["lifecycle"].get(rid) != "delivered" for rid in ids)):
+            if delivered != accepted_revision or any(ledger["lifecycle"].get(rid) == "regressed" for rid in ids):
                 task["_agency_revalidate"] = True
             if task.get("_agency_revalidate"):
                 task["_agency_budget_key"] = gov.digest([task_signature(task), identity(current), gate])
-        settings = current_policy(cfg, Path(cfg["state_dir"]))["settings"]
         for repair in state.get("routed_tasks", {}).values():
             repair_key = gov.digest([task_signature(repair), identity(current), gate])
+            repair["_agency_budget_key"] = repair_key
             failures = sum(row["outcome"] == "failed" and row.get("budget_key") == repair_key
                            for row in state["attempts"].get(repair["id"], []))
             if (failures >= settings["repair_limit"] and
                     state.get("routed_task_status", {}).get(repair["id"], {}).get("status") != "superseded"):
                 state["task_blocks"][repair["id"]] = {"reason": "Linked repair retry budget exhausted", "permanent": True,
                                                       "budget_key": repair_key}
-        accepted_ids = {d["task_id"] for d in state["decisions"] if d.get("outcome") == "accepted"}
         for tid, repair in state.get("routed_tasks", {}).items():
             lineage = repair.get("lineage")
             if (lineage and tid not in accepted_ids and
@@ -699,41 +701,31 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 if repair["id"] not in accepted_ids:
                     state["task_blocks"][repair["id"]] = {"reason": "Linked baseline or parent contract superseded", "permanent": True}
         # Retain escalations while removing obsolete blocks from scheduling.
-        for repair in state.get("routed_tasks", {}).values():
-            repair["_agency_budget_key"] = gov.digest([task_signature(repair), identity(current), gate])
         for task in [*tasks, *state.get("routed_tasks", {}).values()]:
             block = state["task_blocks"].get(task["id"])
-            if (block and block.get("reason", "").startswith(routed.GUEST_REGISTRATION_BLOCK)
-                    and routed.available_guest_prerequisite(cfg, task, block["reason"])):
-                state.setdefault("historical_task_blocks", []).append({"task_id": task["id"], **block})
-                state["task_blocks"].pop(task["id"], None)
+            if not block:
                 continue
-            if (block and block.get("reason", "").startswith("Acceptance prerequisites remain:")
+            reason = block.get("reason", "")
+            # Legacy escalations also receive one new verification budget.
+            released = (
+                (reason.startswith(routed.GUEST_REGISTRATION_BLOCK)
+                 and routed.available_guest_prerequisite(cfg, task, reason))
+                or (reason.startswith("Acceptance prerequisites remain:")
                     and (routed.resolved_guest_prerequisite(cfg, Path(cfg["state_dir"]), state, task, current["tree_id"])
-                         or routed.available_guest_prerequisite(cfg, task))):
-                state.setdefault("historical_task_blocks", []).append({"task_id": task["id"], **block})
-                state["task_blocks"].pop(task["id"], None)
-                continue
-            if (block and (block.get("reason") in ("Required guest observations did not pass", "Required native verification did not pass")
-                           or block.get("reason", "").startswith("Live guest readiness probe failed:"))
-                    and block.get("guest_retry_revision") != guest_retry_revision(cfg, task)):
-                state.setdefault("historical_task_blocks", []).append({"task_id": task["id"], **block})
-                state["task_blocks"].pop(task["id"], None)
-                continue
-            if block and not block.get("budget_key") and task.get("_agency_revalidate"):
-                # Legacy escalations predate checkpoint keys. Preserve them as
-                # history and grant the new verification identity one budget.
-                state.setdefault("historical_task_blocks", []).append({"task_id": task["id"], **block})
-                state["task_blocks"].pop(task["id"], None)
-                continue
-            if block and block.get("budget_key") and block["budget_key"] != task.get("_agency_budget_key"):
+                         or routed.available_guest_prerequisite(cfg, task)))
+                or ((reason in ("Required guest observations did not pass", "Required native verification did not pass")
+                     or reason.startswith("Live guest readiness probe failed:"))
+                    and block.get("guest_retry_revision") != guest_retry_revision(cfg, task))
+                or (not block.get("budget_key") and task.get("_agency_revalidate"))
+                or (block.get("budget_key") and block["budget_key"] != task.get("_agency_budget_key")))
+            if released:
                 state.setdefault("historical_task_blocks", []).append({"task_id": task["id"], **block})
                 state["task_blocks"].pop(task["id"], None)
         revalidating = {task["id"] for task in tasks if task.get("_agency_revalidate")}
         revalidating.update(tid for tid, repair in state.get("routed_tasks", {}).items()
                             if any(ledger["lifecycle"].get(rid) != "delivered" for rid in routed.requirement_ids(repair)))
-        accepted = {d["task_id"] for d in state["decisions"] if d.get("outcome") == "accepted" and d["task_id"] not in revalidating and
-                    (d["task_id"] not in signatures or d["task_signature"] == signatures[d["task_id"]])}
+        accepted = {tid for tid, signature in latest_cycles
+                    if tid not in revalidating and (tid not in signatures or signature == signatures[tid])}
         for task in tasks:
             if task.get("prerequisite") and not task.get("_agency_prerequisite_ready"):
                 bindings = (cfg.get("task_prerequisites") or {}).get(task["id"], [])
@@ -746,20 +738,17 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         p["ready_tasks"] = routed.offered(cfg, state, tasks, accepted_dependencies=accepted)
         for task in p["ready_tasks"]:
             if task["id"] in state.get("routed_tasks", {}) and task["id"] in accepted_ids:
-                ids = task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
+                ids = routed.requirement_ids(task)
                 if all(ledger["lifecycle"].get(rid) == "delivered" for rid in ids):
                     task["_agency_verified"] = True
                 else:
                     task["_agency_revalidate"] = True
-            if task.get("_agency_revalidate"):
-                task["_agency_budget_key"] = gov.digest([task_signature(task), identity(current), gate])
-                if not failure_count(state, task) and any(
-                        decision.get("outcome") == "accepted" and decision.get("task_id") == task["id"]
-                        and decision.get("task_signature") == task_signature(task)
-                        for decision in state["decisions"]):
+            if task.get("_agency_revalidate") or task.get("lineage") or task.get("origin"):
+                signature = task_signature(task)
+                task["_agency_budget_key"] = gov.digest([signature, identity(current), gate])
+                if (task.get("_agency_revalidate") and not failure_count(state, task)
+                        and (task["id"], signature) in latest_cycles):
                     task["_agency_verify_existing"] = True
-            elif task.get("lineage") or task.get("origin"):
-                task["_agency_budget_key"] = gov.digest([task_signature(task), identity(current), gate])
         p["requirements_status"] = routed.lifecycle_summary(ledger)
         if any(status in ("planned", "open", "regressed") for status in ledger["lifecycle"].values()):
             p.setdefault("blockers", []).append({"reason": "Requirements remain unverified",
@@ -771,6 +760,8 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         feasible = []
         import execution_readiness
         resource_error = execution_readiness.probe(cfg) if cfg["mode"] == "project" else None
+        binding = cfg.get("approved_plan")
+        deferred_review = bool(binding and load_json(Path(binding["path"])).get("adoption", {}).get("version") == 3)
         for task in tasks:
             if resource_error:
                 p.setdefault("blockers", []).append({"id": task["id"], "kind": "resource", "reason": resource_error})
@@ -801,7 +792,7 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                     investigation=not (task.get("verification_only") or task.get("_agency_verify_existing")) and
                         (failure_count(state, task) >= 2 or task.get("investigate")),
                     engineering=not (task.get("verification_only") or task.get("_agency_verify_existing")), review=qa_oversight.reserve_review(cfg, task),
-                    deferred=bool(cfg.get("approved_plan") and load_json(Path(cfg["approved_plan"]["path"])).get("adoption", {}).get("version") == 3),
+                    deferred=deferred_review,
                     guest=bool(set(required) & set((cfg.get("native_qa") or {}).get("guest_acceptance", {}))))
             except ValueError as exc:
                 p.setdefault("blockers", []).append({"id": task["id"], "reason": str(exc)})
@@ -825,7 +816,6 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 p.setdefault("blockers", []).append({"id": task["id"], "reason": block["reason"],
                     "kind": "resource" if block["reason"].startswith(routed.GUEST_REGISTRATION_BLOCK)
                     or block.get("guest_retry_revision") else "operator"})
-    settings = current_policy(cfg, Path(cfg["state_dir"]))["settings"]
     deferred = [{"id": t["id"], "reason": "Current policy repair limit reached; independent investigation required."}
                 for t in tasks if int(t.get("prior_attempts", 0)) + failure_count(state, t) >= settings["repair_limit"]]
     tasks = [dict(t, _agency_history=policies.context_history([
@@ -1548,11 +1538,15 @@ def pending_continuation(state, task, current, cfg):
 
 
 def safe_timeout_continuation(cfg, root, state, cycle, base, task):
-    """Admit only a stopped read-only QA invocation with a verified retained candidate."""
+    """Continue safe stopped QA or isolated local checks with a verified retained candidate."""
     active = state["active"]
     plan = (cfg.get("approved_plan") or {}).get("sha256")
     path = cycle / "staged-candidate.json"
-    if not plan or active.get("phase") != "routed_qa" or not path.is_file():
+    phase = active.get("phase")
+    if not plan or phase not in ("routed_qa", "trusted_checks") or not path.is_file():
+        return None
+    if phase == "trusted_checks" and (cfg.get("mode") != "project" or not cfg.get("execution_worker")
+                                      or task.get("origin") or task.get("lineage")):
         return None
     import isolated_worker
     if uncertain_effects(active) or pending_worker_records(root) or isolated_worker.pending(cycle):
@@ -1563,10 +1557,21 @@ def safe_timeout_continuation(cfg, root, state, cycle, base, task):
     previous = active.get("continuation") or {}
     deadline = previous.get("deadline", active["started_epoch"] + gov.LIMITS["task_seconds"])
     count = previous.get("count", 0)
-    ceiling = min(gov.LIMITS["phase_seconds"], active["policy"]["settings"]["phase_seconds"])
-    initial = cfg.get("phase_timeout_seconds") or ceiling
-    seconds = min(ceiling, initial * (2 ** (count + 1)))
-    if count >= 2 or seconds <= min(ceiling, initial * (2 ** count)) or deadline - time.time() < seconds:
+    if phase == "trusted_checks":
+        # The approved test-operation cap is unchanged. A single safe retry may
+        # consume the remaining original task allowance after clean worker release.
+        ceiling = gov.operation_seconds(cfg, "test")
+        seconds = min(ceiling, (cfg.get("operation_budgets") or {}).get(
+            "test", cfg.get("check_timeout_seconds") or ceiling))
+        if count:
+            return None
+    else:
+        ceiling = min(gov.LIMITS["phase_seconds"], active["policy"]["settings"]["phase_seconds"])
+        initial = cfg.get("phase_timeout_seconds") or ceiling
+        seconds = min(ceiling, initial * (2 ** (count + 1)))
+        if count >= 2 or seconds <= min(ceiling, initial * (2 ** count)):
+            return None
+    if deadline - time.time() < seconds + (phase_reserve(cfg, active) if phase == "trusted_checks" else 0):
         return None
     # Verify the retained stage and engineering result using the same restore
     # checks on the next dispatch; bind this decision to the approved task.
@@ -1582,9 +1587,10 @@ def safe_timeout_continuation(cfg, root, state, cycle, base, task):
         return None
     if result_hash != saved.get("result_sha256"):
         return None
-    return {"phase": "routed_qa", "phase_seconds": seconds, "deadline": deadline,
+    return {"phase": phase, "phase_seconds": seconds, "deadline": deadline,
             "count": count + 1, "task_signature": task_signature(task), "approved_plan": plan,
-            "reason": "safe QA timeout; retained candidate", "previous_cycle": cycle.name}
+            "reason": "safe QA timeout; retained candidate" if phase == "routed_qa" else
+                      "safe isolated check timeout; retained candidate", "previous_cycle": cycle.name}
 
 
 def check_unchanged(stage_cfg, target):
@@ -2379,10 +2385,25 @@ def idle_signature(cfg, root, *, native_resources_only=False):
         paths.extend(Path(b["receipt"]) for bindings in (cfg.get("task_prerequisites") or {}).values() for b in bindings)
         paths.extend(root.glob("*.json"))
         # Native receipts can arrive while the coordinator is idle.
-        native = root / "native-qa"
-        if native.is_dir():
-            paths.extend(native.glob("*.json"))
+        paths.extend((root / "native-qa").glob("*.json"))
         paths.extend((root / "runs").glob("*/evidence/native-verification.json"))
+        binding = cfg.get("approved_plan") or {}
+        if binding.get("path"):
+            paths.append(Path(binding["path"]))
+        worker = cfg.get("execution_worker") or {}
+        suite = cfg.get("protected_suite") or {}
+        roots = [Path(item["root"]) for item in (worker, suite) if item.get("root")]
+        roots.extend(Path(item["root"]) for item in worker.get("toolchains", []))
+        qa = cfg.get("project_qa") or {}
+        roots.extend(Path(item["path"]) for item in qa.get("read_roots", []))
+        paths.extend(Path(item["path"]) for item in qa.get("system_tools", []))
+        for item in cfg.get("locked_dependencies", []):
+            paths.extend((Path(item["cache_manifest"]), Path(item["cache"])))
+        if qa.get("scratch_root"):
+            paths.append(Path(qa["scratch_root"]))
+        for tree in set(roots):
+            for directory, dirs, files in os.walk(tree, followlinks=False):
+                paths.extend(Path(directory) / name for name in dirs + files)
     native_install = (cfg.get("native_qa") or {}).get("install_root")
     if native_install:
         paths.append(Path(native_install) / "capabilities.json")
@@ -2393,27 +2414,6 @@ def idle_signature(cfg, root, *, native_resources_only=False):
                     paths.extend(desktop_resource_paths(recipe))
                 except (KeyError, TypeError):
                     pass
-    if not native_resources_only:
-        binding = cfg.get("approved_plan") or {}
-        if binding.get("path"):
-            paths.append(Path(binding["path"]))
-        roots = []
-        worker = cfg.get("execution_worker") or {}
-        roots.extend(Path(item["root"]) for item in worker.get("toolchains", []))
-        suite = cfg.get("protected_suite") or {}
-        for item, key in ((worker, "root"), (suite, "root")):
-            if item.get(key):
-                roots.append(Path(item[key]))
-        roots.extend(Path(item["path"]) for item in (cfg.get("project_qa") or {}).get("read_roots", []))
-        qa = cfg.get("project_qa") or {}
-        paths.extend(Path(item["path"]) for item in qa.get("system_tools", []))
-        paths.extend(Path(item["cache_manifest"]) for item in cfg.get("locked_dependencies", []))
-        paths.extend(Path(item["cache"]) for item in cfg.get("locked_dependencies", []))
-        if qa.get("scratch_root"):
-            paths.append(Path(qa["scratch_root"]))
-        for tree in roots:
-            for directory, dirs, files in os.walk(tree, followlinks=False):
-                paths.extend(Path(directory) / name for name in dirs + files)
     result = []
     for path in sorted(set(paths), key=str):
         try:
@@ -2778,13 +2778,16 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                                       ("task_id", "test_id", "outcome", "cycle_id", "checkpoint", "proof_path", "task_signature", "validation")})
             state["decisions"][-1]["generation"] = state.get("generation", 0)
             state["checkpoint"] = result["checkpoint"]
-            if os.name == "nt" and cfg["mode"] == "project":
-                state["checkpoint_git_modes"] = snapshot(cfg).get("git_modes", {})
-            if qa_oversight.policy(cfg)["mode"] == "asynchronous":
-                task = next(t for t in packet["ready_tasks"] if t["id"] == result["task_id"])
+            windows_project = os.name == "nt" and cfg["mode"] == "project"
+            asynchronous = qa_oversight.policy(cfg)["mode"] == "asynchronous"
+            if windows_project or asynchronous:
                 accepted_snapshot = snapshot(cfg)
                 if identity(accepted_snapshot) != result["checkpoint"]:
-                    raise AgencyError("Accepted checkpoint changed before QA scheduling")
+                    raise AgencyError("Accepted checkpoint changed before recording acceptance")
+            if windows_project:
+                state["checkpoint_git_modes"] = accepted_snapshot.get("git_modes", {})
+            if asynchronous:
+                task = next(t for t in packet["ready_tasks"] if t["id"] == result["task_id"])
                 qa_oversight.accepted(state, result["checkpoint"], accepted_snapshot["files"], task,
                                       result["sprint_metrics"]["seconds"])
             state["last_result"] = result

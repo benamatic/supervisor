@@ -62,18 +62,24 @@ def executable_modes(root, files):
             and (mode := (root / name).stat().st_mode & 0o111)}
 
 
-def windows_git_modes(root, files):
+def git_index(root):
+    """Read a single Git index observation for tracked names and Windows modes."""
+    raw = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root),
+                                   "ls-files", "-z", "--stage", "--recurse-submodules"], timeout=60, env=git_environment())
+    entries = []
+    for row in raw.decode("utf-8", "surrogateescape").split("\0"):
+        if row:
+            metadata, name = row.split("\t", 1)
+            entries.append((metadata.split(), name))
+    return entries
+
+
+def windows_git_modes(root, files, index=None):
     """Windows has no executable bit. Preserve Git's index modes as topology."""
     if os.name != "nt" or not (root / ".git").exists():
         return {}
-    raw = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root),
-                                   "ls-files", "-z", "--stage", "--recurse-submodules"], timeout=60, env=git_environment())
     modes = {}
-    for row in raw.decode("utf-8", "surrogateescape").split("\0"):
-        if not row:
-            continue
-        metadata, name = row.split("\t", 1)
-        mode, _, stage = metadata.split()
+    for (mode, _, stage), name in git_index(root) if index is None else index:
         if stage != "0":
             raise ValueError("Resolve Git index conflicts before supervision")
         if mode not in ("100644", "100755", "120000"):
@@ -103,22 +109,17 @@ def checked_file(root: Path, name: str) -> Path:
     return path
 
 
-def git_names(root: Path) -> list[str]:
-    tracked = git_tracked_names(root)
+def git_names(root: Path, index=None) -> list[str]:
+    tracked = git_tracked_names(root, index)
     others = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root), "ls-files",
         "-z", "--others", "--exclude-standard"], timeout=60, env=git_environment())
     return sorted(set(tracked) | (set(others.decode("utf-8", "surrogateescape").split("\0")) - {""}))
 
 
-def git_tracked_names(root: Path) -> list[str]:
-    raw = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root), "ls-files",
-        "-z", "--stage", "--recurse-submodules"], timeout=60, env=git_environment())
+def git_tracked_names(root: Path, index=None) -> list[str]:
     names = []
-    for entry in raw.decode("utf-8", "surrogateescape").split("\0"):
-        if not entry:
-            continue
-        metadata, name = entry.split("\t", 1)
-        if metadata.startswith("160000 "):
+    for (mode, _, _), name in git_index(root) if index is None else index:
+        if mode == "160000":
             raise ValueError("Initialize the pinned submodule before adoption: " + name)
         names.append(name)
     return names
@@ -170,11 +171,11 @@ def fixture_names(root: Path, exclusions=()) -> list[str]:
     return sorted(names)
 
 
-def source_names(config: dict) -> list[str]:
+def source_names(config: dict, *, index=None) -> list[str]:
     root = Path(config["source_root"]).resolve()
     exclusions = [] if config.get("_staged") else config.get("source_excludes", [])
     if config["mode"] == "project" and not config.get("_staged") and (root / ".git").exists():
-        names = git_names(root)
+        names = git_names(root, index)
     else:
         names = sorted(set(fixture_names(root, exclusions)) | set(config.get("_inventory_names", [])))
     return [name for name in names if not excluded_source_path(name, exclusions)]
@@ -187,14 +188,15 @@ def snapshot(config: dict) -> dict:
     mode = config["mode"]
     if mode not in ("fixture", "project"):
         raise ValueError(f"Unknown profile mode: {mode}")
-    names = source_names(config)
+    index = git_index(root) if mode == "project" and not config.get("_staged") and (root / ".git").exists() else None
+    names = source_names(config, index=index)
     files = {}
     for name in names:
         path = checked_file(root, name)
         if mode != "project" or path.is_file():
             files[name] = digest(path) if path.is_file() else None
     modes = executable_modes(root, files)
-    git_modes = windows_git_modes(root, files) if mode == "project" else {}
+    git_modes = windows_git_modes(root, files, index) if mode == "project" else {}
     tree_id = tree_identity(files, modes)
     return {"source_id": tree_id, "tree_id": tree_id, "files": files,
             "candidate_id": ("project-" if mode == "project" else "fixture-") + tree_id[:12],

@@ -189,6 +189,33 @@ class ProjectIntelligenceTests(unittest.TestCase):
             cycle = self.project / "state/runs" / state["decisions"][-1]["cycle_id"]
             self.assertTrue((cycle / "staged-reuse.json").is_file())
 
+    def test_parallel_dispatch_preserves_staged_engineering(self):
+        import routed
+        cfg = json.loads(self.config.read_text())
+        tasks = Path(cfg["tasks_file"])
+        plan = json.loads(tasks.read_text())
+        tasks.write_text(json.dumps([plan[0], plan[2]]))
+        cfg["max_concurrent_engineers"] = 2
+        self.config.write_text(json.dumps(cfg))
+        original = routed.pending_prerequisites
+        ready = False
+        def pending(config, task, ids=None):
+            if not ready and task.get("id") == "T-INIT":
+                return {"audio": "provider offline"}
+            return original(config, task, ids)
+        with patch.object(routed, "pending_prerequisites", side_effect=pending), \
+             patch.object(routed, "resource_prerequisites", return_value={"audio"}):
+            state, output = self.run_cycles(1)
+            self.assertEqual(state["rejections"][-1]["classification"], "staged", output)
+            self.assertIn("v0", (self.source / "audio.py").read_text())
+            ready = True
+            state, output = self.run_cycles(2)
+            self.assertEqual([row["task_id"] for row in state["decisions"]], ["T-INIT", "T-SHARED"], output)
+            self.assertIn("v1", (self.source / "audio.py").read_text())
+            cycle = self.project / "state/runs" / state["decisions"][0]["cycle_id"]
+            self.assertTrue((cycle / "staged-reuse.json").is_file())
+            self.assertFalse(list((self.project / "state/runs").rglob("proposal.json")))
+
     def test_missing_mandatory_worker_blocks_admission(self):
         original = agency.run_checks
         def omit(*args, **kwargs):
