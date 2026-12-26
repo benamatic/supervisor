@@ -9,10 +9,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agency
 import qa_oversight as qa
 import qa_coverage as coverage
+import governance
 from fixture import create_fixture
 
 
 class OversightTests(unittest.TestCase):
+    def test_citation_correction_requires_valid_bound_proofs(self):
+        proof = {"checkpoint": "C", "gate": "G", "requirement": "R", "definition": "D", "assertion": "test"}
+        key = governance.digest(proof)
+        index = {"checkpoint": "C", "gate": "G", "requirements": {
+            "R": {"definition": "D", "proofs": {key: proof}, "proof_aliases": {"P1": key}}}}
+        criteria = [{"id": "R", "status": "pass", "evidence": [], "assertions": []}]
+        self.assertEqual(coverage.citation_corrections(criteria, index, ["R"])["R"],
+                         {"proofs": ["P1"], "assertions": ["test"]})
+        self.assertEqual(criteria[0]["evidence"], [])
+        proof["gate"] = "changed"
+        self.assertEqual(coverage.citation_corrections(criteria, index, ["R"]), {})
+
     def test_final_review_attaches_validated_proofs_only_to_passes(self):
         key = "a" * 64
         index = {"requirements": {"R": {"proofs": {key: {"assertion": "test"}}}}}

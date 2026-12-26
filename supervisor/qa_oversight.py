@@ -372,6 +372,19 @@ def _worker(a, cfg, root, cycle, active, current, context, stop, available_defin
                 if assessment["context_sha256"] != index_hash:
                     raise ValueError("Batch context changed")
                 qa_coverage.normalize_review(assessment["criteria"], context["coverage"])
+                corrections = qa_coverage.citation_corrections(assessment["criteria"], context["coverage"], batches[number])
+                if assessment["status"] == "pass" and corrections:
+                    # One fresh judgment of the same immutable batch. The index
+                    # supplies available references, and the reviewer must
+                    # independently select them and retain its actual verdict.
+                    correction_envelope = dict(batch_envelope, prior=dict(batch_envelope["prior"],
+                        citation_correction=corrections))
+                    assessment = a.invoke(cfg, {"active": active}, root, cycle, "oversight_qa",
+                        correction_envelope, stage, stop, track_phase=False,
+                        invocation_label="oversight_qa.citations" + str(number))
+                    if assessment["context_sha256"] != index_hash:
+                        raise ValueError("Correction context changed")
+                    qa_coverage.normalize_review(assessment["criteria"], context["coverage"])
                 results.append(assessment)
             if len(results) < len(batches):
                 a.check_unchanged(stage_cfg, current)

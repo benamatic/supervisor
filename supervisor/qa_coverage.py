@@ -661,6 +661,33 @@ def normalize_review(criteria, index):
         criterion["assertions"] = sorted({entry["proofs"][key]["assertion"] for key in criterion["evidence"]})
 
 
+def citation_corrections(criteria, index, ids):
+    """Describe citation errors for passing judgments without changing them."""
+    if not isinstance(criteria, list) or len(criteria) != len(ids) or {c.get("id") for c in criteria} != set(ids):
+        return {}
+    corrections = {}
+    for criterion in criteria:
+        rid = criterion["id"]
+        entry = index["requirements"].get(rid, {})
+        proofs = entry.get("proofs", {})
+        if criterion.get("status") != "pass" or not proofs:
+            continue
+        # Never ask a reviewer to repair an invalid proof index.
+        if any(p.get("checkpoint") != index["checkpoint"] or p.get("gate") != index["gate"]
+               or p.get("requirement") != rid or p.get("definition") != entry["definition"]
+               or gov.digest(p) != key for key, p in proofs.items()):
+            continue
+        evidence, assertions = criterion.get("evidence", []), criterion.get("assertions", [])
+        expected = {p["assertion"] for p in proofs.values()}
+        if (len(evidence) != len(set(evidence)) or set(evidence) != set(proofs)
+                or len(assertions) != len(set(assertions)) or set(assertions) != expected):
+            aliases = entry.get("proof_aliases", {})
+            corrections[rid] = {"proofs": [next((alias for alias, key in aliases.items() if key == proof), proof)
+                                           for proof in sorted(proofs)],
+                                "assertions": sorted(expected)}
+    return corrections
+
+
 def validate(criteria, index, ids=None):
     """Require exactly the approved proofs for each requested criterion."""
     required = index["requirements"]
