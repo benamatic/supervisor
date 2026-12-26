@@ -627,6 +627,10 @@ def _run(config, stem, timeout, *, observation=False):
             actual.extend(["--junitxml=" + str(report), "-o", "junit_family=xunit1"])
             if not any(arg.startswith("-r") for arg in pytest_options):
                 actual.extend(["-r", "fEX"])
+        if not observation and pytest_options is not None:
+            # Candidate checkouts are immutable outside declared outputs.
+            # Pytest's default cache is incidental to the approved test command.
+            actual.extend(["-p", "no:cacheprovider"])
         if observation and pytest_options is not None:
             # Observation selection is explicit and must be executed even if a
             # candidate's default addopts would collect or deselect cases.
