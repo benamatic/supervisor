@@ -6,8 +6,16 @@ from pathlib import Path
 from contextlib import closing
 import json
 import sqlite3
+from check_measurements import summarize as check_effort
 
 DIMENSIONS = ("role", "engine", "provider", "connection", "model", "settings_revision")
+
+
+def by_field(rows, field):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row.get(field)].append(row)
+    return groups
 
 
 def timestamp(value):
@@ -61,17 +69,19 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     delivered = [r for r in active if r.get("status") == "delivered"]
     rate("requirement_coverage", "Verified requirements", "Scope", len(delivered), len(active),
          [r["id"] for r in delivered])
+    task_status = by_field(tasks, "status")
+    requirement_status = by_field(requirements, "status")
     for status in ("pending", "in_progress", "blocked", "regressed", "awaiting_verification"):
-        subset = [t for t in tasks if t.get("status") == status]
+        subset = task_status[status]
         if subset:
             metric("flow_tasks_" + status, "Task state · " + status.replace("_", " "), "Flow", "tasks",
                    len(subset), len(subset), len(tasks), len(tasks), [t["id"] for t in subset])
     for status in ("planned", "in_progress", "blocked", "regressed", "awaiting_verification", "superseded"):
-        rows = [r for r in requirements if r.get("status") == status]
+        rows = requirement_status[status]
         metric("requirements_" + status, status.replace("_", " ").title(), "Scope", "requirements",
                len(rows), len(rows), len(requirements), len(requirements), [r["id"] for r in rows])
     for status in ("pending", "in_progress", "blocked", "delivered"):
-        rows = [t for t in tasks if t.get("status") == status]
+        rows = task_status[status]
         metric("tasks_" + status, "Tasks " + status.replace("_", " "), "Flow", "tasks",
                len(rows), len(rows), len(tasks), len(tasks), [t["id"] for t in rows])
     if matrix:
@@ -79,16 +89,19 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
              sum(r["status"] == "verified" for r in matrix), len(matrix), [r["criterion"] for r in matrix])
     else:
         rate("criterion_coverage", "Current criterion coverage", "QA", 0, 0)
-    for platform in sorted({r.get("platform") or "unknown" for r in matrix}):
-        subset = [r for r in matrix if (r.get("platform") or "unknown") == platform]
+    platforms = defaultdict(list)
+    for row in matrix:
+        platforms[row.get("platform") or "unknown"].append(row)
+    for platform, subset in sorted(platforms.items()):
         rate("criterion_" + platform, "Current proof · " + platform, "QA",
              sum(r["status"] == "verified" for r in subset), len(subset), [r["criterion"] for r in subset])
     scopes = []
+    active_index = {r["id"]: (i, r) for i, r in enumerate(active)}
     for task in tasks:
         linked = set(task.get("requirements", []))
         if not linked:
             continue
-        scope = [r for r in active if r["id"] in linked]
+        scope = [r for _, r in sorted(active_index[rid] for rid in linked if rid in active_index)]
         if scope:
             scopes.append({"task": task["id"], "requirements": [r["id"] for r in scope],
                            "verified": sum(r.get("status") == "delivered" for r in scope), "applicable": len(scope)})
@@ -167,6 +180,19 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     checks = [c for a in selected for c in evidence.get(a["id"], {}).get("checks", []) if c.get("status") in ("pass", "fail")]
     rate("command_pass", "Observed command pass rate", "QA", sum(c["status"] == "pass" for c in checks),
          len(checks), [a["id"] for a in selected if a["id"] in evidence], "partial")
+    receipts = [c for a in selected for c in evidence.get(a["id"], {}).get("checks", [])]
+    effort = check_effort([{"results": [dict(c, reused_from=c.get("reused_from") or c.get("reused"))
+                                        for c in receipts]}])
+    observed = any(c.get("worker_record_sha256") or c.get("worker_record") for c in receipts)
+    for key, label, unit in (
+            ("check_seconds", "Fresh check effort", "seconds"),
+            ("retained_check_seconds", "Retained original check effort", "seconds"),
+            ("fresh_check_receipts", "Fresh check receipts", "records"),
+            ("retained_check_receipts", "Retained check receipts", "records"),
+            ("host_batch_seconds", "Fresh host batch effort", "seconds"),
+            ("fresh_host_batches", "Fresh host batches", "records")):
+        metric(key, label, "Resources", unit, round(effort[key], 3) if observed else None,
+               samples=len(receipts), quality="partial" if effort["unknown_check_measurements"] else "observed")
     calls = [c for a in selected for c in a.get("invocations", [])
              if all((c.get(k) or "unknown") == v for k, v in dimensions.items())]
     known = [c for c in calls if c.get("cost") is not None]

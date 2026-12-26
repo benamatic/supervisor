@@ -9,6 +9,21 @@ from queue_measurements import observe
 
 
 class CohortTest(unittest.TestCase):
+    def test_fresh_and_retained_effort(self):
+        attempts = [dict(id="a", status="accepted", finished="2026-12-25T00:00:00Z")]
+        checks = [
+            dict(status="pass", worker_record_sha256="fresh", seconds=2,
+                 host_stem="batch", host_batch_seconds=4),
+            dict(status="pass", worker_record_sha256="old", seconds=8, reused=True,
+                 host_stem="prior", host_batch_seconds=9),
+            dict(status="pass", worker_record_sha256="old", seconds=8, reused=True),
+        ]
+        metrics = {m["id"]: m for m in project(attempts, [], [], {"a": {"checks": checks}})["metrics"]}
+        self.assertEqual(metrics["check_seconds"]["value"], 2)
+        self.assertEqual(metrics["retained_check_seconds"]["value"], 8)
+        self.assertEqual(metrics["host_batch_seconds"]["value"], 4)
+        self.assertEqual(metrics["retained_check_receipts"]["value"], 1)
+
     def test_observed_blocker_intervals(self):
         state = {}
         observe(state, [{"id": "T1", "kind": "resource"}], "2026-12-25T00:00:00Z")
