@@ -309,72 +309,9 @@ class SnapshotReader:
                 return dict(self.last_good, stale=True, notice="Records are being updated or could not be verified. Showing the last consistent snapshot.")
             return {"available": False, "stale": True, "notice": "Waiting for readable, consistent supervisor records."}
 
-    def collect(self):
-        config = obj(self.read(self.profile))
-        root = self.configured_path(config, "state_dir")
-        if root is None:
-            raise ValueError("Missing profile state directory")
-        raw_state = self.state_file(root, "state.json", limit=None)
-        raw_ledger = self.state_file(root, "requirements.json", limit=None)
-        if raw_state is not None and (not isinstance(raw_state, dict) or raw_state.get("version") != 1 or not isinstance(raw_state.get("decisions"), list)):
-            raise ValueError("Invalid supervisor state record")
-        if raw_ledger is not None and (not isinstance(raw_ledger, dict) or raw_ledger.get("version") not in (1, 2) or not isinstance(raw_ledger.get("active"), dict)):
-            raise ValueError("Invalid requirement record")
-        self.history_root = root
-        state = obj(raw_state)
-        ledger = obj(raw_ledger)
-        control = obj(self.state_file(root, "control.json"))
-        if self.event_root != root:
-            self.event_root, self.event_offset, self.event_id = root, 0, None
-            self.event_groups.clear()
-            self.cycle_projections.clear()
-            self.resource_projections.clear()
-        offset, last_id, additions = governance.events_since(root, self.event_offset, self.event_id)
-        if offset != self.event_offset:
-            self.event_groups.clear()
-            self.cycle_projections.clear()
-            self.resource_projections.clear()
-        for event in additions:
-            aid = event.get("attempt_id")
-            if isinstance(aid, str) and CYCLE.fullmatch(aid):
-                self.event_groups[aid].append(event)
-        self.event_offset = offset + len(additions)
-        self.event_id = last_id
-        events = self.event_offset
-        task_path = self.configured_path(config, "tasks_file")
-        spec_path = self.configured_path(config, "requirements_file")
-        tasks = self.read(task_path) if task_path else None
-        tasks = rows(tasks.get("tasks")) if isinstance(tasks, dict) else rows(tasks)
-        spec = obj(self.read(spec_path)) if spec_path else {}
-        binding = obj(config.get("approved_plan"))
-        roadmap = None
-        if binding.get("path") and binding.get("sha256"):
-            path = (self.profile.parent / binding["path"]).resolve()
-            def load_approved():
-                with path.open("rb") as stream:
-                    raw = stream.read(FILE_LIMIT + 1)
-                if len(raw) > FILE_LIMIT or hashlib.sha256(raw).hexdigest() != binding["sha256"]:
-                    raise ValueError("Approved plan changed")
-                return json.loads(raw.decode("utf-8-sig"))
-            # The approval hash is part of the cache key, so always verify this small file.
-            self.cache.pop(path, None)
-            plan = obj(self.read(path, loader=load_approved))
-            roadmap = plan.get("roadmap")
-        now = time.time()
-        current = obj(state.get("checkpoint"))
-        claims = obj(state.get("engineering_claims"))
-        actives = [obj(state.get("active")), *(obj(obj(c).get("active")) for c in claims.values())]
-        active_tasks = {a.get("task_id") for a in actives if a.get("task_id")}
-        active_cycles = {a.get("cycle_id"): a for a in actives if a.get("cycle_id")}
-        dead_cycles = {aid for aid, active in active_cycles.items() if pid_alive(active.get("pid")) is False}
-        decisions = [d for d in rows(state.get("decisions")) if d.get("outcome") == "accepted"]
-        accepted_tasks = {(d.get("task_id"), d.get("task_signature")) for d in decisions}
-        accepted_ids = {d.get("task_id") for d in decisions}
-        block_records = {tid: b for tid, b in obj(state.get("task_blocks")).items()
-                         if obj(b).get("permanent") or (current.get("tree_id") and obj(b).get("tree_id") == current["tree_id"])}
-        current_blockers = obj(state.get("queue")).get("blockers", obj(state.get("last_result")).get("blockers"))
-        block_records.update({b["id"]: b for b in rows(current_blockers) + rows(config.get("blockers")) if identifier(b.get("id"))})
-        blocks = set(block_records)
+    def scope_projection(self, *, root, config, state, ledger, spec, tasks, current,
+                         accepted_tasks, accepted_ids, active_tasks, blocks, block_records):
+        """Project the approved scope and its checkpoint-bound criterion coverage."""
         routed = obj(state.get("routed_tasks"))
         superseded = {tid for tid, s in obj(state.get("routed_task_status")).items() if obj(s).get("status") == "superseded"}
         tasks += [task for tid, task in routed.items() if tid not in superseded and isinstance(task, dict)]
@@ -474,6 +411,10 @@ class SnapshotReader:
                                "status": "verified" if matched else "awaiting_verification",
                                "candidate": identifier(current.get("candidate_id")),
                                "proofs": len(matched), "requirement_status": req["status"]})
+        return tasks, task_map, reqs, definitions, native, matrix
+
+    def cycle_projection(self, *, root, state, decisions, active_cycles, dead_cycles, task_map, now):
+        """Project retained lifecycle events once per cycle, caching terminal results."""
         grouped = dict(self.event_groups)
         for decision in decisions + rows(state.get("rejections")):
             aid = decision.get("cycle_id")
@@ -486,7 +427,7 @@ class SnapshotReader:
         decision_cycles = set(decision_records)
         rejection_records = {d.get("cycle_id"): d for d in rows(state.get("rejections"))}
         reject_cycles = set(rejection_records)
-        sprints, intervals, roles, proposals = [], [], defaultdict(list), set()
+        sprints, intervals, roles = [], [], defaultdict(list)
         usage_fields = ("input_tokens", "output_tokens", "cached_input_tokens")
         usage_totals = {key: [] for key in usage_fields}
         model_calls = 0
@@ -591,6 +532,83 @@ class SnapshotReader:
             for phase in contributions:
                 roles[phase["role"]].append(phase)
             sprints.append(dict(sprint))
+        return sprints, intervals, roles, usage_totals, model_calls, decision_records, rejection_records
+
+    def collect(self):
+        config = obj(self.read(self.profile))
+        root = self.configured_path(config, "state_dir")
+        if root is None:
+            raise ValueError("Missing profile state directory")
+        raw_state = self.state_file(root, "state.json", limit=None)
+        raw_ledger = self.state_file(root, "requirements.json", limit=None)
+        if raw_state is not None and (not isinstance(raw_state, dict) or raw_state.get("version") != 1 or not isinstance(raw_state.get("decisions"), list)):
+            raise ValueError("Invalid supervisor state record")
+        if raw_ledger is not None and (not isinstance(raw_ledger, dict) or raw_ledger.get("version") not in (1, 2) or not isinstance(raw_ledger.get("active"), dict)):
+            raise ValueError("Invalid requirement record")
+        self.history_root = root
+        state = obj(raw_state)
+        ledger = obj(raw_ledger)
+        control = obj(self.state_file(root, "control.json"))
+        if self.event_root != root:
+            self.event_root, self.event_offset, self.event_id = root, 0, None
+            self.event_groups.clear()
+            self.cycle_projections.clear()
+            self.resource_projections.clear()
+        offset, last_id, additions = governance.events_since(root, self.event_offset, self.event_id)
+        if offset != self.event_offset:
+            self.event_groups.clear()
+            self.cycle_projections.clear()
+            self.resource_projections.clear()
+        for event in additions:
+            aid = event.get("attempt_id")
+            if isinstance(aid, str) and CYCLE.fullmatch(aid):
+                self.event_groups[aid].append(event)
+        self.event_offset = offset + len(additions)
+        self.event_id = last_id
+        events = self.event_offset
+        task_path = self.configured_path(config, "tasks_file")
+        spec_path = self.configured_path(config, "requirements_file")
+        tasks = self.read(task_path) if task_path else None
+        tasks = rows(tasks.get("tasks")) if isinstance(tasks, dict) else rows(tasks)
+        spec = obj(self.read(spec_path)) if spec_path else {}
+        binding = obj(config.get("approved_plan"))
+        roadmap = None
+        if binding.get("path") and binding.get("sha256"):
+            path = (self.profile.parent / binding["path"]).resolve()
+            def load_approved():
+                with path.open("rb") as stream:
+                    raw = stream.read(FILE_LIMIT + 1)
+                if len(raw) > FILE_LIMIT or hashlib.sha256(raw).hexdigest() != binding["sha256"]:
+                    raise ValueError("Approved plan changed")
+                return json.loads(raw.decode("utf-8-sig"))
+            # The approval hash is part of the cache key, so always verify this small file.
+            self.cache.pop(path, None)
+            plan = obj(self.read(path, loader=load_approved))
+            roadmap = plan.get("roadmap")
+        now = time.time()
+        current = obj(state.get("checkpoint"))
+        claims = obj(state.get("engineering_claims"))
+        actives = [obj(state.get("active")), *(obj(obj(c).get("active")) for c in claims.values())]
+        active_tasks = {a.get("task_id") for a in actives if a.get("task_id")}
+        active_cycles = {a.get("cycle_id"): a for a in actives if a.get("cycle_id")}
+        dead_cycles = {aid for aid, active in active_cycles.items() if pid_alive(active.get("pid")) is False}
+        decisions = [d for d in rows(state.get("decisions")) if d.get("outcome") == "accepted"]
+        accepted_tasks = {(d.get("task_id"), d.get("task_signature")) for d in decisions}
+        accepted_ids = {d.get("task_id") for d in decisions}
+        block_records = {tid: b for tid, b in obj(state.get("task_blocks")).items()
+                         if obj(b).get("permanent") or (current.get("tree_id") and obj(b).get("tree_id") == current["tree_id"])}
+        current_blockers = obj(state.get("queue")).get("blockers", obj(state.get("last_result")).get("blockers"))
+        block_records.update({b["id"]: b for b in rows(current_blockers) + rows(config.get("blockers")) if identifier(b.get("id"))})
+        blocks = set(block_records)
+        tasks, task_map, reqs, definitions, native, matrix = self.scope_projection(
+            root=root, config=config, state=state, ledger=ledger, spec=spec, tasks=tasks,
+            current=current, accepted_tasks=accepted_tasks, accepted_ids=accepted_ids,
+            active_tasks=active_tasks, blocks=blocks, block_records=block_records)
+        (sprints, intervals, roles, usage_totals, model_calls,
+         decision_records, rejection_records) = self.cycle_projection(
+            root=root, state=state, decisions=decisions, active_cycles=active_cycles,
+            dead_cycles=dead_cycles, task_map=task_map, now=now)
+        proposals = set()
         # The event ledger counts proposal work once. Serial verification cycles retain provenance for display.
         recent = sprints[-HISTORY_LIMIT:]
         # Revision identity belongs to the approved contract, including older
