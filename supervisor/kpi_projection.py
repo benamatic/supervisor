@@ -2,6 +2,10 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from math import ceil
+from pathlib import Path
+from contextlib import closing
+import json
+import sqlite3
 
 DIMENSIONS = ("role", "engine", "provider", "connection", "model", "settings_revision")
 
@@ -263,7 +267,48 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
                             "Queue wait, deployment and billing require recorded transitions or receipts"]}
 
 
-def operations(view, observation):
+def native_operations(root, since=None, until=None):
+    """Read durable native records without creating a database or probing a host.
+
+    Lease rows identify acquisitions, while attempts identify observations.
+    Reused observations do not create a new attempt. Missing tables or old
+    records remain unknown rather than being interpreted as zero launches.
+    """
+    path = (Path(root) / "native-qa" / "native.sqlite").resolve()
+    if not path.is_file():
+        return None
+    lo, hi = timestamp(since), timestamp(until)
+    def inside(value):
+        return isinstance(value, (int, float)) and (lo is None or value >= lo) and (hi is None or value < hi)
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            leases = list(db.execute("SELECT l.id,t.data FROM leases l LEFT JOIN timings t ON t.lease=l.id"))
+            attempts = list(db.execute("SELECT seq,started,finished,evidence FROM attempts"))
+        acquired, failed = [], []
+        for identity, raw in leases:
+            try:
+                timing = json.loads(raw) if raw else {}
+            except (ValueError, TypeError):
+                continue
+            # Older timing rows have no timestamp. Never assign them to a window.
+            acquired_at = timing.get("acquired_at")
+            if not inside(acquired_at):
+                continue
+            if isinstance(timing.get("acquisition_seconds"), (int, float)):
+                acquired.append(identity)
+            elif (timing.get("readiness") or {}).get("status") == "failed":
+                failed.append(identity)
+        started = [str(seq) for seq, start, _, _ in attempts if inside(start)]
+        measured = [str(seq) for seq, start, end, evidence in attempts
+                    if inside(start) and isinstance(end, (int, float)) and evidence]
+        return {"acquired": acquired, "failed_acquisitions": failed,
+                "attempts": started, "completed_observations": measured,
+                "untimed_leases": sum(not raw or '"acquired_at"' not in raw for _, raw in leases)}
+    except (sqlite3.Error, OSError, ValueError):
+        return None
+
+
+def operations(view, observation, native=None):
     """Add recorded service and capacity measurements without probing a guest."""
     window = view.get("window") or {}
     lo, hi = timestamp(window.get("since")), timestamp(window.get("until"))
@@ -308,4 +353,12 @@ def operations(view, observation):
     images = [i for i in infra.get("images", []) if i.get("selected")]
     add("image_roles", "Selected image registrations", "Infrastructure", "images",
         len(images) if infra else None, len(images), len(images), [i["version"] for i in images if i.get("version")])
+    for key, label in (("acquired", "Native leases acquired"),
+                       ("failed_acquisitions", "Native acquisitions failed"),
+                       ("attempts", "Native observation attempts"),
+                       ("completed_observations", "Native observations with evidence")):
+        rows = native.get(key, []) if native is not None else []
+        add("native_" + key, label, "Infrastructure", "records",
+            len(rows) if native is not None else None, len(rows), len(rows), rows,
+            "partial" if native and native.get("untimed_leases") else "observed")
     return view

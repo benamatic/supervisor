@@ -175,6 +175,7 @@ class Manager:
             raise
         started = time.monotonic()
         try:
+            self.timing(lease_id, acquired_at=time.time())
             deployment = self.providers[platform].create(self.lease(lease_id))
             provider = self.providers[platform]
             readiness = provider.ready(self.lease(lease_id)) if hasattr(provider, "ready") else None

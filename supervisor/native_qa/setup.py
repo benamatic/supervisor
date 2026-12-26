@@ -247,12 +247,14 @@ def docker_ready(authorize):
     raise ValueError("Docker engine did not become available; inspect the Docker service and repair")
 
 
-def desktop_host(enable, qemu_root=None):
+def desktop_host(enable, qemu_root=None, accel=None):
     """Validate the QEMU toolchain without enabling Windows Hyper-V."""
     from .qemu import toolchain
     if host() not in ("windows", "linux"):
         raise ValueError("QEMU desktop guests require Windows or Linux")
-    spec = toolchain(qemu_root)
+    spec = toolchain(qemu_root, accel)
+    if spec["accel"] == "tcg":
+        return spec
     if host() == "linux" and not os.access("/dev/kvm", os.R_OK | os.W_OK):
         raise ValueError("QEMU requires access to /dev/kvm")
     if host() == "windows":
@@ -611,7 +613,8 @@ def enrolled_probe(root, platform, args):
         vm["backend"] = backend
         if backend == "qemu":
             from .qemu import toolchain
-            vm["qemu"] = toolchain(args.qemu_root or saved.get("qemu", {}).get("root"))
+            vm["qemu"] = toolchain(args.qemu_root or saved.get("qemu", {}).get("root"),
+                                   getattr(args, "qemu_accel", None) or saved.get("qemu", {}).get("accel"))
         else:
             if not switch:
                 raise ValueError("Supply the dedicated internal --vm-switch")
@@ -1198,6 +1201,8 @@ def setup_parser():
     parser.add_argument("--remote-root", help="Dedicated absolute installation root on the Apple host")
     parser.add_argument("--node-port", type=int, default=9443)
     parser.add_argument("--qemu-root", type=Path, help="Portable QEMU directory containing system and image executables")
+    parser.add_argument("--qemu-accel", choices=("whpx", "kvm", "tcg"),
+                        help="Explicit QEMU accelerator; tcg proves software emulation only")
     parser.add_argument("--vm-disk", type=Path, help="Clean QCOW2 guest template")
     parser.add_argument("--vm-sha256")
     parser.add_argument("--managed-image", type=Path, help="Import an authorized exported Windows image and matching enrollment")
@@ -1501,7 +1506,8 @@ def _main(parser, args, root):
                             internal_switch(args.vm_switch or saved["switch"], args.enable_host_features,
                                             args.vm_host_address)
                         elif not (saved.get("switch") and not saved.get("qemu") and not args.qemu_root):
-                            desktop_host(args.enable_host_features, args.qemu_root or saved.get("qemu", {}).get("root"))
+                            desktop_host(args.enable_host_features, args.qemu_root or saved.get("qemu", {}).get("root"),
+                                         args.qemu_accel or saved.get("qemu", {}).get("accel"))
                     if component == "windows" and args.managed_image:
                         # A changed role must be prepared from the selected imported image.
                         saved = json.loads((root / "enrollment/windows/vm-input.json").read_text(encoding="utf-8"))

@@ -182,7 +182,7 @@ def get(source, root, path):
         return snapshot(source, root)
     if route.path == "/api/kpis":
         from local_service import observation
-        from kpi_projection import operations, project
+        from kpi_projection import native_operations, operations, project
         q = parse_qs(route.query, keep_blank_values=True)
         dimensions = {"role", "engine", "provider", "connection", "model", "settings_revision"}
         scopes = {"task", "queue", "attempt", "outcome"}
@@ -198,7 +198,13 @@ def get(source, root, path):
         else:
             view = projection(profile).kpi_page(q.get("since", [None])[0], q.get("until", [None])[0],
                                                 dimensions=cohort, scope=scope)
-        return operations(view, observation(root))
+        if profile.exists() and not (scope or cohort):
+            from local_service import read
+            state_root = (profile.parent / read(profile, {})["state_dir"]).resolve()
+            native = native_operations(state_root, q.get("since", [None])[0], q.get("until", [None])[0])
+        else:
+            native = None
+        return operations(view, observation(root), native)
     if route.path == "/api/settings":
         import engine_settings
         return settings_view(settings_root(root), engine_settings)

@@ -10,7 +10,7 @@ from . import contracts as c
 from .build import sha
 
 
-def toolchain(root=None):
+def toolchain(root=None, accel=None):
     import shutil
     root = root or os.environ.get("SUPERVISOR_QEMU_ROOT")
     if not root:
@@ -23,12 +23,14 @@ def toolchain(root=None):
     system, image = root / ("qemu-system-x86_64" + suffix), root / ("qemu-img" + suffix)
     if not system.is_file() or not image.is_file():
         raise ValueError("QEMU system and image executables are required in " + str(root))
-    return {"root": str(root), "system_sha256": sha(system), "image_sha256": sha(image),
-            "accel": "whpx" if os.name == "nt" else "kvm"}
+    accel = accel or ("whpx" if os.name == "nt" else "kvm")
+    if accel not in ("whpx", "kvm", "tcg") or accel == "whpx" and os.name != "nt" or accel == "kvm" and os.name != "posix":
+        raise ValueError("Unsupported QEMU accelerator for this host")
+    return {"root": str(root), "system_sha256": sha(system), "image_sha256": sha(image), "accel": accel}
 
 
 def tools(spec):
-    actual = toolchain(spec["root"])
+    actual = toolchain(spec["root"], spec["accel"])
     if actual != spec:
         raise ValueError("Pinned QEMU toolchain changed")
     root = Path(spec["root"])
@@ -109,7 +111,7 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
     if platform in ("windows", "linux"):
         network += ",guestfwd=tcp:10.0.2.100:9444-chardev:isolationsink"
     argv = [str(system), "-name", state["name"], "-accel", spec["accel"], "-machine", "q35",
-            "-cpu", "host", "-m", str(memory), "-smp", "2", "-display", "none", "-monitor", "none",
+            "-cpu", "max" if spec["accel"] == "tcg" else "host", "-m", str(memory), "-smp", "2", "-display", "none", "-monitor", "none",
             "-drive", f"file={drive},if={interface},index=0,format=qcow2,id=systemdisk",
             "-netdev", network,
             "-device", network_device + ",netdev=net0",
