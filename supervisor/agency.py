@@ -2492,7 +2492,10 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
         resource_signature = idle_signature(cfg, root, native_resources_only=True) if cfg.get("native_qa") else None
         try:
             packet = packet_for(cfg, state, current)
-            if cfg.get("native_qa") and not packet["ready_tasks"]:
+            # Staged engineering cannot advance until the native role is ready.
+            # Preflight before repeatedly staging an otherwise eligible task.
+            ready = packet["ready_tasks"]
+            if cfg.get("native_qa") and (not ready or all(t.get("_agency_stage_only") for t in ready)):
                 from native_qa.integration import preflight_guest_roles
                 try:
                     preflight_guest_roles(cfg, root, should_stop)
