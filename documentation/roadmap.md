@@ -53,3 +53,13 @@ native, evidence reuse, handoff and operator acceptance are demonstrated.
 v0.3.10 includes demonstrated scoped complex-project progress, bounded read-only QA continuation, selective QA and VM-oriented live acceptance. Broader automatic recovery, current Windows dynamic proof and aggregate simplification remain open. Alternate live engines remain in v0.4.0.
 
 The v0.3.10 closure work targets bounded QA continuation, compatible ordinary evidence and truthful fresh-versus-retained metrics. Current Windows dynamic native acceptance remains open pending an independently owned compatible resource.
+
+## v0.3.11 development
+
+Integrated greenfield planning, task-scoped prerequisites, independent local
+checks, comparable metrics, and bounded safe recovery are being exercised
+through a demanding new cross-platform milestone. The scoped local
+continuation and readiness improvements have observed evidence. Actual
+Windows/Linux full-session feasibility, candidate-bound native acceptance,
+aggregate complexity reduction and current installed release verification
+remain open.

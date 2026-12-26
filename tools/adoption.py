@@ -1415,51 +1415,43 @@ def _run(host, work, args):
         print("Review the plan and assertions, then use --approve HASH.")
         return
     approval = a / "delegation-approval.json"
-    if not approval.exists() and plan.get("adoption", {}).get("version") == 3:
-        result = review(state, evidence, plan, plan_hash, args.runtime)
-        if digest(plan_path.read_bytes()) != plan_hash:
-            raise ValueError("Inputs changed during delegated planning")
-        recheck_intake(state)
-        record = {"mode": "delegated", "authority": state["objective"], "source": str(source),
-                  "source_id": state["source_id"], "scope": state["scope"],
-                  "decision_policy": state["decision_policy"], "plan_sha256": plan_hash, "review": result}
-        if state.get("source_excludes"):
-            record["source_excludes"] = state["source_excludes"]
-        host.dump(approval, record)
     if not approval.exists():
-        revisions = [a / "review-revision.json", a / "review-revision-2.json"]
-        for revision in revisions:
-            saved = load(revision) if revision.exists() else None
-            feedback = saved["review"] if saved and saved["original_sha256"] == plan_hash else None
-            if saved and feedback is None:
-                continue
-            if feedback is None:
+        if plan.get("adoption", {}).get("version") == 3:
+            result = review(state, evidence, plan, plan_hash, args.runtime)
+        else:
+            revisions = [a / "review-revision.json", a / "review-revision-2.json"]
+            for revision in revisions:
+                saved = load(revision) if revision.exists() else None
+                feedback = saved["review"] if saved and saved["original_sha256"] == plan_hash else None
+                if saved and feedback is None:
+                    continue
+                if feedback is None:
+                    try:
+                        result = review(state, evidence, plan, plan_hash, args.runtime)
+                        break
+                    except ReviewRejected as exc:
+                        scope_revision = exc.result.get("scope_ok") is False and bool(exc.result.get("invalid_requirements"))
+                        if (scope_revision is False and
+                                (exc.result.get("scope_ok") is not True or exc.result.get("assertions_ok") is not False)):
+                            raise
+                        host.dump(a / ("rejected-" + plan_hash + ".json"), plan)
+                        host.dump(revision, {"original_sha256": plan_hash, "review": exc.result,
+                                             "scope_revision": scope_revision})
+                        feedback = exc.result
+                if feedback.get("scope_ok") is False:
+                    revised = revise_scope(state, evidence, plan, feedback, a / "planning-progress.json")
+                else:
+                    revised = revise_assertions(state, evidence, plan, feedback)
+                save(plan_path, revised)
+                plan = revised
+                plan_hash = digest(plan_path.read_bytes())
+            else:
+                # Review the final revision once. Persist rejection for operator review.
                 try:
                     result = review(state, evidence, plan, plan_hash, args.runtime)
-                    break
                 except ReviewRejected as exc:
-                    scope_revision = exc.result.get("scope_ok") is False and bool(exc.result.get("invalid_requirements"))
-                    if (scope_revision is False and
-                            (exc.result.get("scope_ok") is not True or exc.result.get("assertions_ok") is not False)):
-                        raise
-                    host.dump(a / ("rejected-" + plan_hash + ".json"), plan)
-                    host.dump(revision, {"original_sha256": plan_hash, "review": exc.result,
-                                         "scope_revision": scope_revision})
-                    feedback = exc.result
-            if feedback.get("scope_ok") is False:
-                revised = revise_scope(state, evidence, plan, feedback, a / "planning-progress.json")
-            else:
-                revised = revise_assertions(state, evidence, plan, feedback)
-            save(plan_path, revised)
-            plan = revised
-            plan_hash = digest(plan_path.read_bytes())
-        else:
-            # Review the final revision once. Persist rejection for operator review.
-            try:
-                result = review(state, evidence, plan, plan_hash, args.runtime)
-            except ReviewRejected as exc:
-                host.dump(a / ("review-blocked-" + plan_hash + ".json"), exc.result)
-                raise
+                    host.dump(a / ("review-blocked-" + plan_hash + ".json"), exc.result)
+                    raise
         if digest(plan_path.read_bytes()) != plan_hash:
             raise ValueError("Plan changed during independent review")
         recheck_intake(state)

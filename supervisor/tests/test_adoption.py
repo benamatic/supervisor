@@ -272,7 +272,7 @@ class AdoptionTest(unittest.TestCase):
             work = root / "control"
             args = SimpleNamespace(mode="adopt", source=source, objective="Finish this reading list",
                 delegate=True, continue_onboarding=False, runtime=None, commands_file=None,
-                clarification=None, cycles=None)
+                clarification=None, cycles=None, plan_only=True)
             evidence = adoption.inventory(source)
             plan = fixture_plan(evidence)
             bad_checks = copy.deepcopy(plan["checks"])

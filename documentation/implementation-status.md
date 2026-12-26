@@ -10,6 +10,28 @@ checks within the original task deadline is implemented and has focused
 admission checks; actual live isolated-check interruption recovery remains an
 open integrated acceptance gate.
 
+The development intake now retains the exact externally blocked requirements
+for every required platform and measures restricted execution for an approved
+empty brief before product tests exist. In a real cross-platform greenfield
+intake, the original matrix and both platform obligations survived a reviewed
+plan migration, local readiness and the first independently accepted
+engineering assignment. Native provider readiness and full project acceptance
+remain open. The independent local-check timeout trial also completed actual
+automatic candidate retention and current release verification within its
+reviewed operation allowance. Broader native interruption recovery remains
+unverified.
+
+QEMU cleanup and retained launch now share exit/ownership checks and pinned
+guest configuration. The focused host lifecycle proof verifies cleanup after
+an exited process and retained launch configuration using disposable image
+fixtures. It does not establish actual operating-system hibernation or resume.
+
+The operational scorecard projects original requirements and platform
+obligations separately even when providers are pending. Receipt validation
+reuses a verified immutable input within a single verification call while
+retaining changed-evidence rejection. Comparable static and operational
+measurements remain part of the open release gate.
+
 ## v0.3.10 release
 
 Task-scoped prerequisites, reviewed remaining-task splits and bounded operation budgets are implemented. Safe read-only QA continuation retains a verified staged candidate within the original task deadline. Closed-input ordinary checks and exact structured observations can reuse validated proof. Identical approved native jobs can share a current verified receipt. Distinct native jobs retain separate executions.
