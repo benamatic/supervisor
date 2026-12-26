@@ -1,9 +1,10 @@
 # Implementation status
 
-## v0.3.10 development checkpoint
+## v0.3.10 local release candidate
 
-Task-scoped prerequisite dispositions, reviewed remaining-task splits, bounded operation budgets, explicit orchestration phases and exact-candidate local evidence reuse are implemented. Native lease timing is derived from durable receipts. Focused tests cover these paths. Full mixed native rebind, live VM-oriented delivery and final release acceptance require current candidate-bound evidence. See the private acceptance ledger for actual gate dispositions.
+Task-scoped prerequisites, reviewed remaining-task splits, bounded operation budgets, explicit orchestration phases and exact-candidate local evidence reuse are implemented. A neutral VM-management milestone completed with Codex engineering and independent QA on Linux QEMU using TCG. The reviewed native-only rebind retained compatible local evidence and the corrected continuation launched no fresh local workers. The earlier continuation launched one unnecessary worker before the correction.
 
+The route and dashboard hotspots decreased substantially. Aggregate production Python lines and the number of functions above complexity 30 increased. Broader platform coverage and further simplification remain open.
 
 Supervisor provides governed adoption, scoped engineering, independent QA and release checks. The supported workflow requires a compatible Python runtime, Git and an authorized Codex installation. Native acceptance additionally requires a provisioned provider and candidate-specific evidence.
 

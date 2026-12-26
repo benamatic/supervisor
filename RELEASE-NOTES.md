@@ -1,4 +1,4 @@
-# Supervisor v0.3.10 development checkpoint
+# Supervisor v0.3.10 local release candidate
 
 - Route engineering, deterministic checks, native verification, independent review and promotion through explicit phases.
 - Record task-scoped prerequisite dispositions and validate reviewed operation budgets.
@@ -6,7 +6,9 @@
 - Retain compatible local evidence across reviewed native-only bindings and expose native lease timing.
 - Add conservative ordinary command selection contracts and exact-candidate receipt reuse.
 
-Live mixed-project acceptance and final release gates remain open until independently verified. Codex is the verified engine scope. Other live engines remain deferred to v0.4.0.
+A neutral VM-management project completed through delegated Codex engineering and independent QA on Linux QEMU with TCG. The reviewed native-only rebind retained compatible local proof. The corrected continuation launched no fresh local workers. An earlier continuation launched one unnecessary worker before the correction.
+
+The central route and dashboard projection hotspots were reduced. Total production Python lines and the count of functions above complexity 30 increased, so further simplification remains desirable. Other live engines remain deferred to v0.4.0. No public release or deployment is included.
 
 # Supervisor v0.3.9 development checkpoint
 

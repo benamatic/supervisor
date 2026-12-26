@@ -11,7 +11,7 @@ git clone https://github.com/benamatic/supervisor.git supervisor
 python -B supervisor/tools/supervisor.py serve
 ```
 
-This is the v0.3.10 development candidate. Release acceptance remains open. Review the [capability status](documentation/public/capabilities.md) before configuring execution.
+This is the v0.3.10 local release candidate. Codex and Linux QEMU software emulation were verified for the recorded neutral workflow. Review the [capability status](documentation/public/capabilities.md) before configuring execution.
 
 Leave Supervisor running and open the **Operator dashboard** link printed in the terminal. The link is single use and expires after ten minutes. Run `python -B supervisor/tools/supervisor.py operator-link` from the same project folder to obtain another link. Keep the link private. Open your project in your coding assistant and give it a request like this.
 

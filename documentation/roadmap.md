@@ -4,6 +4,10 @@ Supervisor's goal is to turn a project roadmap into completed, independently ver
 
 This roadmap is the product-level backlog. Each item has a stable ID and an observable completion condition. Current results and limitations are recorded in [implementation status](implementation-status.md). See the [capability status](public/capabilities.md) for the current supported release scope.
 
+## v0.3.10 evidence
+
+A neutral VM-management milestone completed with Codex and Linux QEMU TCG. The corrected native-only rebind continuation reused local evidence without fresh local workers. Other accelerators and live execution engines remain outside this verification scope.
+
 ## Current priorities
 
 | ID | Priority | Product outcome | Status | Complete when |
