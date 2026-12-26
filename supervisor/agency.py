@@ -1515,6 +1515,30 @@ def check_budget(cfg, state, ceiling):
     return limit
 
 
+def pending_continuation(state, task, current, cfg):
+    """Use only the latest outcome for this task, never an older timeout."""
+    latest = next((r for r in reversed(state.get("rejections", []))
+                   if r.get("task_id") == task["id"]), {})
+    continuation = latest.get("continuation")
+    if (not continuation or latest.get("baseline") != current["tree_id"]
+            or continuation.get("task_signature") != task_signature(task)
+            or continuation.get("approved_plan") != (cfg.get("approved_plan") or {}).get("sha256")):
+        return None
+    # A later acceptance consumes the continuation even if the same task is
+    # subsequently revalidated against an unchanged tree.
+    cycle = latest.get("cycle_id", "")
+    match = re.fullmatch(r"cycle-(\d+)-[a-f0-9]+", cycle)
+    if not match:
+        return None
+    for decision in state.get("decisions", []):
+        if decision.get("task_id") != task["id"] or decision.get("outcome") != "accepted":
+            continue
+        accepted = re.fullmatch(r"cycle-(\d+)-[a-f0-9]+", decision.get("cycle_id", ""))
+        if accepted and int(accepted[1]) >= int(match[1]):
+            return None
+    return continuation
+
+
 def safe_timeout_continuation(cfg, root, state, cycle, base, task):
     """Admit only a stopped read-only QA invocation with a verified retained candidate."""
     active = state["active"]
@@ -2717,10 +2741,7 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
         if routed.enabled(cfg):
             routed.record_dispatch(state, packet["ready_tasks"][0])
         task = packet["ready_tasks"][0]
-        prior_continuation = next((r["continuation"] for r in reversed(state.get("rejections", []))
-                                   if r.get("task_id") == task["id"] and r.get("baseline") == current["tree_id"]
-                                   and r.get("continuation", {}).get("task_signature") == task_signature(task)
-                                   and r["continuation"].get("approved_plan") == (cfg.get("approved_plan") or {}).get("sha256")), None)
+        prior_continuation = pending_continuation(state, task, current, cfg)
         if prior_continuation:
             state["active"]["continuation"] = prior_continuation
         write_json(root / "state.json", state)
