@@ -904,12 +904,13 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         concurrent_engineers.clear_claim(a, root, state, task["id"], "Issue changed during proposal")
         raise a.Rejected("Issue changed during proposal", kind="cancelled")
     import staged_candidate
-    result = concurrent_engineers.consume(a, cfg, state, root, base, task, stage, should_stop)
+    result = None if verify_existing else concurrent_engineers.consume(a, cfg, state, root, base, task, stage, should_stop)
     if result is None:
         a.make_stage(cfg, base, stage, cycle_dir, should_stop)
-        result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
-        if result is None:
-            result = restore_guest_retry(a, cfg, root, state, base, task, stage)
+        if not verify_existing:
+            result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
+            if result is None:
+                result = restore_guest_retry(a, cfg, root, state, base, task, stage)
     stage_cfg = a.stage_config(cfg, stage, base)
     restore_lineage(a, cfg, root, stage, base, task)
     origin = task.get("origin")
