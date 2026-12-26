@@ -8,6 +8,7 @@ import time
 
 from . import contracts as c
 from .build import sha
+import governance as gov
 
 
 def toolchain(root=None, accel=None):
@@ -101,7 +102,7 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         control_port = port()
     state.update(endpoint=dict(vm["guest"], host="127.0.0.1", port=guest_port),
                  qmp_port=control_port, disk=str(disk))
-    state_path.write_text(json.dumps(state), encoding="utf-8")
+    gov.atomic(state_path, state)
     drive = str(disk).replace(",", ",,")
     interface = "virtio" if platform == "linux" else "ide"
     network_device = "virtio-net-pci" if platform == "linux" else "e1000e"
@@ -133,36 +134,68 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 creationflags=flags, start_new_session=os.name != "nt")
     state["pid"] = proc.pid
-    state_path.write_text(json.dumps(state), encoding="utf-8")
+    gov.atomic(state_path, state)
     return proc
 
 
-def stop(state):
-    if "pid" not in state:
-        return
-    qmp(state["qmp_port"], state["name"], Path(state["disk"]), quit=True)
-    # Wait for the owned process to release the overlay. Never kill by process name.
+def exited(pid):
+    """Determine whether a recorded PID has exited; access failure is uncertain."""
+    if type(pid) is not int or pid <= 0:
+        raise ValueError("Missing owned QEMU process identity")
     if os.name == "nt":
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                "if (Get-Process -Id " + str(int(state["pid"])) + " -ErrorAction SilentlyContinue) { exit 1 }"],
-                capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
-            if p.returncode == 0:
-                return
-            time.sleep(0.3)
-        raise RuntimeError("Owned QEMU process has not exited; reconcile before deleting its overlay")
-    else:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            try:
-                pid, _ = os.waitpid(state["pid"], os.WNOHANG)
-                if pid:
-                    return
-            except ChildProcessError:
-                try:
-                    os.kill(state["pid"], 0)
-                except ProcessLookupError:
-                    return
-            time.sleep(0.3)
-        raise RuntimeError("Owned QEMU process has not exited; reconcile before deleting its overlay")
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE only
+        if not handle:
+            error = ctypes.get_last_error()
+            if error == 87:  # ERROR_INVALID_PARAMETER: no such process
+                return True
+            raise ctypes.WinError(error)
+        try:
+            result = kernel.WaitForSingleObject(handle, 0)
+            if result in (0, 258):  # WAIT_OBJECT_0, WAIT_TIMEOUT
+                return result == 0
+            raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        child, _ = os.waitpid(pid, os.WNOHANG)
+        return bool(child)
+    except ChildProcessError:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+
+def wait_exited(state, timeout=30):
+    deadline = time.monotonic() + timeout
+    while True:
+        if exited(state.get("pid")):
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Owned QEMU exit is unverified; reconcile before deleting its overlay")
+        time.sleep(0.3)
+
+
+def stop(state):
+    # Hibernation or powerdown can close QMP before cleanup starts. Confirm
+    # actual process exit; an unavailable QMP endpoint alone proves nothing.
+    gone = exited(state.get("pid"))
+    identity = (state["qmp_port"], state["name"], Path(state["disk"]))
+    try:
+        if gone:
+            qmp(*identity, query="query-status")
+            raise ValueError("Recorded QEMU PID exited but its control endpoint remains active")
+        qmp(*identity, quit=True)
+    except (OSError, RuntimeError):
+        # QMP may disconnect after accepting quit. Ownership errors propagate.
+        pass
+    wait_exited(state)

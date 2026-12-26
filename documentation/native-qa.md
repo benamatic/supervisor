@@ -243,6 +243,15 @@ flowchart LR
 
 When a check is unavailable, inspect provider capabilities, enrollment, build receipts and the latest attempt. Restore the specific authorized prerequisite. Once other work is quiescent, `agency.py --config PROFILE native-recover --check ID` explicitly reverifies one approved check. Uncertain boundaries require reconciliation. Never substitute a mock provider for live evidence.
 
+For an owned QEMU lease whose guest has already powered down, cleanup checks
+both the recorded process exit and the control endpoint. A missing endpoint
+alone does not release capacity. A missing process identity, mismatched lease
+or overlay, or an active endpoint after the recorded PID exited retains the
+lease for reconciliation. Process exit is checked through the operating
+system without launching a shell or terminating another process. The manual
+console and managed QA share the same exit verification. This is cleanup
+evidence only and does not establish guest hibernation or session restoration.
+
 For a requirement needing an independently chosen desktop observer, configure
 `native_qa.guest_acceptance` in the operator command configuration. See the
 [native contracts](reference/native-contracts.md#qa-selected-acceptance) for

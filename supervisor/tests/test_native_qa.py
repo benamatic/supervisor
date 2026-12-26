@@ -1,8 +1,10 @@
 """Focused native coordinator contracts. Providers here are controlled doubles."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,6 +19,8 @@ from native_qa import contracts as c, integration as n
 from native_qa.manager import Manager
 from native_qa.node_server import Service
 from native_qa.build import Builds
+from native_qa import qemu
+from native_qa.vm import VM
 
 SHA = "a" * 64
 CANDIDATE = {"source_id": SHA, "tree_id": SHA, "candidate_id": "project-aaaaaaaaaaaa"}
@@ -70,6 +74,39 @@ class NativeTests(unittest.TestCase):
                         "audio": {"paths": ["audio.py"], "depends_on": ["shared"], "complete": True},
                         "display": {"paths": ["display.py"], "depends_on": ["shared"], "complete": True},
                         "shared": {"paths": ["shared.py"], "complete": True}}}}
+
+    def test_exited_guest_cleanup_and_uncertain_ownership(self):
+        provider = VM(self.root / "disposable", "windows", "qemu")
+        lease = {"id": "exit-probe"}
+        folder = provider.directory(lease)
+        folder.mkdir()
+        disk = folder / "guest.qcow2"
+        disk.touch()
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait(timeout=10)
+        state = {"name": "sqa-exit-probe", "disk": str(disk), "qmp_port": 1}
+        vm_state = folder / "vm.json"
+        vm_state.write_text(json.dumps(state), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Missing owned QEMU process identity"):
+            provider.destroy(lease)
+        self.assertTrue(disk.exists())
+        state.update(pid=child.pid, name="sqa-other-lease")
+        vm_state.write_text(json.dumps(state), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "ownership mismatch"):
+            provider.destroy(lease)
+        self.assertTrue(disk.exists())
+        state["name"] = "sqa-exit-probe"
+        vm_state.write_text(json.dumps(state), encoding="utf-8")
+        with patch.object(qemu, "qmp", return_value={"status": "running"}):
+            with self.assertRaisesRegex(ValueError, "control endpoint remains active"):
+                provider.destroy(lease)
+        self.assertTrue(disk.exists())
+        with patch.object(qemu, "qmp", side_effect=ConnectionRefusedError) as control:
+            provider.destroy(lease)
+            self.assertEqual(control.call_args.kwargs, {"query": "query-status"})
+        self.assertFalse(folder.exists())
+        with self.assertRaisesRegex(RuntimeError, "exit is unverified"):
+            qemu.wait_exited({"pid": os.getpid()}, timeout=0)
 
     def test_selection_batch_reuse_and_release(self):
         for check in self.checks:

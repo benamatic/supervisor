@@ -82,7 +82,7 @@ def reconcile(root):
                     status = qemu.qmp(state["qmp_port"], state["name"], disk, query="query-status")
                 except (OSError, RuntimeError):
                     # A missing QMP endpoint alone does not establish exit.
-                    _wait_exited(state, timeout=0)
+                    qemu.wait_exited(state, timeout=0)
                     capacity.release(identity, root)
                     with _db(root) as db:
                         db.execute("UPDATE instances SET state='off',retained=1,updated=? WHERE id=?",
@@ -298,7 +298,7 @@ def _stop(root, payload, force=False):
         try:
             qemu.qmp(port, name, disk, query="system_powerdown")
         except (OSError, RuntimeError):
-            _wait_exited(state)
+            qemu.wait_exited(state)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
@@ -311,45 +311,11 @@ def _stop(root, payload, force=False):
         else:
             raise RuntimeError("Guest did not shut down; use explicit force stop if required")
     # Quit only after ownership verification. The overlay remains available for inspection.
-    try:
-        qemu.stop(state)
-    except (OSError, RuntimeError):
-        # QEMU may exit immediately after ACPI shutdown and close QMP before
-        # quit can be issued. Release only after confirming process exit.
-        _wait_exited(state)
+    qemu.stop(state)
     capacity.release(identity, root)
     with _db(root) as db:
         db.execute("UPDATE instances SET state='off',retained=?,updated=? WHERE id=?", (int(retain), time.time(), identity))
     return {"instance": identity, "state": "off", "overlay": "retained" if retain else "archived"}
-
-
-def _wait_exited(state, timeout=30):
-    import subprocess
-    pid = state.get("pid")
-    if type(pid) is not int or pid <= 0:
-        raise ValueError("Missing owned QEMU process identity")
-    deadline = time.monotonic() + timeout
-    while True:
-        if os.name == "nt":
-            p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                "if (Get-Process -Id " + str(pid) + " -ErrorAction SilentlyContinue) { exit 1 }"],
-                capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
-            if p.returncode == 0:
-                return
-        else:
-            try:
-                child, _ = os.waitpid(pid, os.WNOHANG)
-                if child:
-                    return
-            except ChildProcessError:
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
-                    return
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(0.5)
-    raise RuntimeError("Owned QEMU exit is unverified; capacity remains reserved")
 
 
 def _select(root, payload):

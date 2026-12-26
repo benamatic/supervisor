@@ -237,6 +237,9 @@ class VM:
         state = json.loads(path.read_text(encoding="utf-8"))
         if self.backend == "qemu" and "qmp_port" in state:
             from . import qemu
+            if (state.get("name") != "sqa-" + lease["id"]
+                    or Path(state["disk"]).resolve() != (directory / "guest.qcow2").resolve()):
+                raise ValueError("QEMU lease or overlay ownership mismatch")
             qemu.stop(state)
         elif self.backend == "hyperv":
             self.ps("""
