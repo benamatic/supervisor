@@ -1535,6 +1535,74 @@ def previous_insufficient_observations(a, state, root, cycle, candidate, require
     return result
 
 
+def accepted_regression_requests(a, state, root, cycle, candidate, required, configuration):
+    """Offer previously sufficient requests for fresh observation of a changed candidate."""
+    import local_observation
+    try:
+        ledger = a.load_json(root / "requirements.json")
+    except (OSError, ValueError):
+        return {}
+    prior_proofs = {rid: proof for rid, proof in ledger["verification"].items()
+                    if rid in required and ledger["lifecycle"].get(rid) == "delivered"
+                    and proof.get("status") == "verified" and proof.get("candidate") != candidate
+                    and proof.get("definition") == gov.digest(required[rid])}
+    result = {}
+    runs = (root / "runs").resolve()
+    for decision in reversed(state.get("decisions", [])):
+        if not prior_proofs:
+            break
+        old_candidate = decision.get("checkpoint")
+        if decision.get("outcome") != "accepted" or old_candidate == candidate:
+            continue
+        previous = (runs / decision["cycle_id"]).resolve()
+        if previous.parent != runs or previous.name >= cycle.name:
+            continue
+        validation = decision.get("validation", {})
+        receipt = validation.get("independent_qa", {})
+        related = {rid: proof for rid, proof in prior_proofs.items()
+                   if proof.get("candidate") == old_candidate and proof.get("evidence_sha256") == receipt.get("evidence_sha256")}
+        if not related or "local_verification" not in validation:
+            continue
+        try:
+            documents = {}
+            for name, relative in (("local_verification", "evidence/local-verification.json"),
+                                   ("independent_qa", "evidence/qa-decision.json"),
+                                   ("qa_checkpoint", "qa-checkpoint.json")):
+                ref = validation[name]
+                path = previous / relative
+                if Path(ref["path"]).resolve() != path or a.sha_file(path) != ref["sha256"]:
+                    raise ValueError("Historical regression request receipt changed")
+                documents[name] = a.load_json(path)
+            measured, reviewed, checkpoint = (documents[name] for name in
+                ("local_verification", "independent_qa", "qa_checkpoint"))
+            verification_hash = gov.digest({"check_evidence_sha256": reviewed["evidence_sha256"],
+                                            "qa_sha256": receipt["sha256"]})
+            if (any(record.get("candidate") != old_candidate for record in documents.values())
+                    or checkpoint.get("configuration") != configuration or reviewed.get("passed") is not True
+                    or verification_hash != receipt["evidence_sha256"]):
+                continue
+            criteria = {item["id"]: item for item in reviewed["criteria"]}
+            for row in measured["rows"]:
+                rid = row["requirement_id"]
+                if rid not in related or rid in result:
+                    continue
+                criterion = criteria.get(rid, {})
+                if (related[rid].get("gate_sha256") != checkpoint.get("gate")
+                        or criterion.get("status") != "pass"
+                        or not {row["plan"], row["worker_record"]} <= set(criterion.get("evidence", []))):
+                    continue
+                try:
+                    local_observation.verify_row(a, row, previous, old_candidate, required, configuration)
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+                result[rid] = {"request": row["request"], "reason": criterion["rationale"],
+                               "candidate": old_candidate, "cycle_id": previous.name}
+                prior_proofs.pop(rid, None)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return result
+
+
 def repeats_insufficient_observation(request, previous):
     """Reject an identical invocation or the same/subset of insufficient pytest selections."""
     import local_observation
@@ -1561,9 +1629,11 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
     retained_requests = {}
     saved_requests = {}
     insufficient = {}
+    regression_requests = {}
     if isolated and deferred and valid:
         import local_observation
         insufficient = previous_insufficient_observations(a, state, root, cycle_dir, a.identity(target), required, plan_config)
+        regression_requests = accepted_regression_requests(a, state, root, cycle_dir, a.identity(target), required, plan_config)
         retained_selection = local_observation.retained_summary(a, state, root, cycle_dir,
             "local-request-selection.json", "local_request_selection_sha256")
         if retained_selection:
@@ -1627,6 +1697,8 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
         batch_prior["retained_local_requests"] = list(existing.values())
         batch_prior["required_local_observations"] = sorted(wanted)
         batch_prior["previous_insufficient_observations"] = {rid: item for rid, item in insufficient.items() if rid in wanted}
+        batch_prior["previous_accepted_regression_requests"] = {
+            rid: item for rid, item in regression_requests.items() if rid in wanted}
         if isolated and deferred and wanted:
             import local_observation
             batch_prior["candidate_pytest_inventory"] = local_observation.pytest_inventory(stage, target["files"])
@@ -1667,6 +1739,8 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                             raise ValueError("Previous invocation did not prove this criterion: " + insufficient[rid]["reason"])
                         if rid in valid_requests or rid in invalid:
                             raise ValueError("Duplicate local observation")
+                        if rid in regression_requests:
+                            request = dict(request, fresh_execution=True)
                         valid_requests[rid] = request
                     except (ValueError, KeyError, TypeError) as exc:
                         valid_requests.pop(rid, None)

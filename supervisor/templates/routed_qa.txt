@@ -26,6 +26,15 @@ pinned product executable or interpreter and the actual product entry point,
 project-relative cwd, expected exit code, expected output and rationale.
 Choose concrete inputs and outputs that distinguish the requested behavior.
 For Python use the supplied pinned_python path as argv[0].
+When previous_accepted_regression_requests contains an ID, read its prior
+independently accepted request and the reason it established the full criterion.
+This is a regression probe hint for a different candidate, requiring a fresh
+execution and independent semantic review now. Prefer the same concrete probe
+when its entry point still applies. Adapt it to changed candidate interfaces
+while preserving every asserted behavior and covering any current changes.
+Do not substitute a weaker test count or cite the previous acceptance as current
+proof. If previous_insufficient_observations also contains this ID, address the
+current insufficient observation as well.
 When previous_insufficient_observations contains an ID, read the precise
 unproved condition and the prior measured request. Select a different concrete
 candidate observation that exercises and asserts every missing condition.

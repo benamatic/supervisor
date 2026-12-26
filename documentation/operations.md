@@ -54,6 +54,11 @@ QA-only task block using `qa-recover --task ID --acknowledge` after stopping or
 reconciling active ownership. Resume normally. See the
 [execution reference](reference/execution.md#deferred-local-pytest-evidence).
 
+A changed candidate can use earlier independently accepted criterion requests
+as fresh regression-probe hints when the required definition and execution
+configuration match the earlier verified receipts. The reviewer must measure
+and assess the full criterion on the new candidate before it receives credit.
+
 Historical omitted-local-observation failures are eligible for reviewed QA-only recovery. Keep the original rejection and task history. Inspect the current candidate and saved worker evidence before acknowledging recovery.
 
 ## Reviewed native plan migration
