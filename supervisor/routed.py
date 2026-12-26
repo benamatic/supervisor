@@ -1977,7 +1977,7 @@ def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task
                         except (OSError, ValueError, KeyError, TypeError):
                             continue
     ordinary_reuse = {}
-    if impact and not replay and not reusable:
+    if impact and not impact.get("fallback") and not replay and not reusable:
         import check_execution
         import change_qa
         selection = change_qa.ordinary_selection(cfg, required, base["files"], target["files"])
