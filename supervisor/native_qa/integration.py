@@ -121,7 +121,7 @@ def verify_guest_acceptance(cfg, root, candidate, rows, definitions):
             return False
         seen.add(rid)
         check, job = diagnostic_plan(p, request, definitions)
-        identity = c.digest(["diagnostic", test_identity(p, check), job])
+        identity = guest_identity(p, request, check, job)
         config = environment(p, check, candidate, root)
         if (row.get("status") != "passed" or row.get("test") != identity or
                 not m.verify(row.get("evidence"), project=p["project"], platform=platform,
@@ -746,6 +746,17 @@ def approved_guest_job(policy, requirement, platform):
     return matches[0] if matches else None
 
 
+def guest_identity(p, request, check, job):
+    """Use the declared check identity only for its exact single-criterion job."""
+    rid = request["requirement_id"]
+    platform = request["check_id"].removeprefix("guest:")
+    matches = [item for item in p["checks"] if item["platform"] == platform
+               and item["requirements"] == [rid] and item.get("guest_job") == job]
+    if request["check_id"].startswith("guest:") and len(matches) == 1:
+        return test_identity(p, matches[0])
+    return c.digest(["diagnostic", test_identity(p, check), job])
+
+
 def visual_selection_option(definition, report, candidate):
     """Offer a bounded proposal for independent selection from current facts."""
     intent = visual_intent(definition, allow_reordered=True)
@@ -888,7 +899,7 @@ def diagnose(cfg, root, candidate, requests, allowed, source, files, stop, purpo
     available_leases = dict(prepared_leases or {})
     for request in requests:
         check, actions = diagnostic_plan(p, request, allowed)
-        identity = c.digest(["diagnostic", test_identity(p, check), actions])
+        identity = guest_identity(p, request, check, actions)
         # A verification consumes its prepared lease. Later requests on the
         # same platform must acquire a fresh lease.
         prepared_lease = available_leases.pop(request["check_id"].split(":", 1)[-1], None)
@@ -1023,12 +1034,22 @@ def matches_failure(cfg, root, candidate, check_id, evidence, config=None):
 def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=False, only=None,
                impact=None, source=None, files=None, definitions=None, purpose="verification",
                expected_config=None, diagnostic=None, check_override=None, prepared_lease=None,
-               preserve_leases=(), retain_on_miss=False):
+               preserve_leases=(), retain_on_miss=False, guest_rows=()):
     p = policy(cfg)
     if not p:
         return []
     ordinary = purpose == "verification"
     m = manager(root, p)
+    shared = {}
+    if guest_rows and ordinary and definitions is not None and verify_guest_acceptance(
+            cfg, root, candidate, guest_rows, definitions):
+        for guest in guest_rows:
+            rid = guest["request"]["requirement_id"]
+            for check in applicable_checks(p, definitions):
+                if (check["requirements"] == [rid] and check.get("guest_job") == guest["request"].get("job")
+                        and check["platform"] == p["guest_acceptance"][rid]
+                        and guest["test"] == test_identity(p, check)):
+                    shared[check["id"]] = guest
     m.recover(preserve=preserve_leases)
     results = []
     bindings = {}
@@ -1070,6 +1091,13 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                 binding = dict(project=p["project"], platform=check["platform"], candidate=candidate,
                                config=config, test_id=identity, actions=actions)
                 bindings[check["id"]] = binding
+                if check["id"] in shared and m.matches(shared[check["id"]]["evidence"], **binding, failed=False):
+                    m.reuse_attempt(attempt)
+                    attempt = None
+                    evidence = shared[check["id"]]["evidence"]
+                    row.update(status="passed", evidence=evidence, reused=True, observation=m.describe(evidence),
+                               shared_obligation="guest:" + check["requirements"][0])
+                    continue
                 evidence = m.find_verified(exclude=attempt[0], **binding) if ordinary and not final and only is None else None
                 if evidence:
                     m.reuse_attempt(attempt)
