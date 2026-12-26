@@ -1,5 +1,5 @@
 {
-  "version": "ab010f9c8671e996905cb2e769e34f0c8c8035afabdf7f7396cae5eb8f4c1b3c",
+  "version": "f840d0a1a785521e1ffd6a86b9034ab5c7413a1d829ebb7b7d19f77b1028faae",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -103,7 +103,7 @@
     "supervisor/native_qa/appium/package-lock.json": "c3ab4c0c4439fea790980c65aabacfe9eef359c4aaca8654d1df9a1bfd73d3e6",
     "supervisor/native_qa/appium/package.json": "876be610f2ae806017f7b1ed070971cc86ef8638f1dbbe43184e4670b1562e51",
     "supervisor/native_qa/atspi.py": "d765d6fc2dc0ca6fa995483603a7b844638c5d5d26ba135729ba7ff0dd9dd360",
-    "supervisor/native_qa/binding.py": "a9f93992421eede28f7dac6405fe6f57ff3095a62c54bbc71f5fa0f838793891",
+    "supervisor/native_qa/binding.py": "7313905b76b57a2478fe18ac93315da3bf8500c1264bb647c8f3a08a71066bf9",
     "supervisor/native_qa/browser_runner.py": "236b95742eb44125d2d76a162fff8ed9512feed14898b8aace1100f34386940f",
     "supervisor/native_qa/build.py": "4a10841900d860fe19d4802f8ea774bcd0efef686cd574b91c0b480a1989c266",
     "supervisor/native_qa/capacity.py": "5a7a6e27f3e4e7343fdd1cc2ee7249c17c7b927f4a5efe41a50c53479289c037",
