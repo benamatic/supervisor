@@ -993,6 +993,28 @@ def register_observed(path, root, cycle_id, phase):
     return duplicate
 
 
+def archive_python_syntax(path):
+    """Parse bounded Python members of a verified application archive without executing them."""
+    import ast
+    import hashlib
+    import zipfile
+    results = []
+    with zipfile.ZipFile(path) as archive:
+        members = [info for info in archive.infolist() if info.filename.endswith(".py")]
+        if len(members) > 128 or sum(info.file_size for info in members) > 1048576:
+            return {"status": "outside_budget"}
+        for info in members:
+            raw = archive.read(info)
+            row = {"member": info.filename, "sha256": hashlib.sha256(raw).hexdigest()}
+            try:
+                ast.parse(raw, filename=info.filename)
+                row["status"] = "parsed"
+            except (SyntaxError, ValueError, RecursionError) as exc:
+                row.update(status="invalid", error=str(exc))
+            results.append(row)
+    return {"status": "measured", "members": results}
+
+
 def verified_proof_excerpts(definitions, selected):
     """Allocate bounded proof excerpts fairly across the requested criteria."""
     selected = sorted(set(selected) & definitions.keys())
@@ -1022,6 +1044,7 @@ def verified_proof_excerpts(definitions, selected):
                     limit = min(6000 if archive else 4000, max(1, proof_budget // (len(kinds) - number)))
                     if archive:
                         import zipfile
+                        item["python_syntax"] = archive_python_syntax(path)
                         with zipfile.ZipFile(path) as source, source.open(archive["member"]) as stream:
                             raw = stream.read(limit + 1)
                     else:
@@ -1111,6 +1134,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         if excerpts:
             envelope["verified_proof_excerpts"] = excerpts
             envelope["verified_proof_instructions"] = ("Review the actual host-verified proof excerpts and their indexed aliases. "
+                "Archive python_syntax results are host measurements from ast.parse on the exact hashed member bytes. "
+                "Use those results when assessing syntax and inspect the source and execution receipts for behavior. "
                 "Read the original file only when needed for incomplete evidence. Report a reference unavailable only after "
                 "an actual failed read or an explicit unavailable_or_changed disposition.")
     template_name = "guest_selection" if guest_selection else phase
