@@ -12,7 +12,7 @@ For project profiles, `routed.offered` combines approved tasks and admitted repa
 
 The routed worker creates or consumes an isolated stage. Integration handles missing behavior and break-fix handles corroborated defects. Verification-only work can retain the baseline unchanged. Parallel engineering proposals are limited to compatible initial assignments; serial verification evaluates them against the current source. Retried assignments proceed through the serial restoration path so a fresh proposal cannot bypass an available staged candidate. A completed proposal can enter verification while another proposal remains active.
 
-The coordinator records the actual diff, checks scope and protects source identity. `project_runner` freezes command inputs and runs candidate commands in disposable copies through `isolated_worker`. The protected assertion host interprets restricted assertions and invokes candidate commands in the isolated worker. It records the expected test identities and actual calls. A count printed by candidate code cannot establish protected success.
+The coordinator records the actual diff, checks scope and protects source identity. `project_runner` freezes command inputs and runs candidate commands in disposable copies through `isolated_worker`. The copy and original are hashed against the frozen inventory before worker execution, without an additional redundant source hash just before copying. The protected assertion host interprets restricted assertions and invokes candidate commands in the isolated worker. It records the expected test identities and actual calls. A count printed by candidate code cannot establish protected success.
 
 High-risk changes and relevant repairs require independent review before promotion. A failed deterministic check cannot be waived by a reviewer. Promotion checks source identity and scope, records a journal and preserves backups. A concurrent source edit or changed reference revision can block promotion. Accepted evidence is bound to the candidate and gate configuration.
 
@@ -61,6 +61,9 @@ at release. Missing or changed evidence prevents release.
 
 The idle scheduler watches provider registration, selected VM and toolchain
 resources, restricted guest role results and native verification receipts.
+Unresolved worker boundaries are indexed by owning cycle and rechecked on each
+readiness or promotion boundary. Known quiescent history requires renewed
+enumeration on an observed runs-directory change.
 Before dispatch, `routed.pending_prerequisites` checks the exact approved ID,
 platform, build recipe, desktop template and restricted-job role. Known
 unavailable acceptance assignments stay pending without engineering or QA
@@ -161,8 +164,10 @@ Python versions that apply private ACLs to mode-0700 directories.
 
 Configured execution resources are checked before dispatch. The trusted
 probe launches pinned Python and selected literal tool probes inside the
-actual boundary. Its log is linked from the packet's independent-runner
-status. Model shell access remains unverified and may differ. Missing or
+actual boundary. The scheduling disposition and independent-runner status
+share the same validated readiness observation. Each new scheduling pass still
+validates actual pinned contents. Its log is linked from the packet's
+independent-runner status. Model shell access remains unverified and may differ. Missing or
 changed resources produce resource blockers while the coordinator continues
 eligible work. A passing probe establishes infrastructure readiness only.
 Candidate assertions and approval gates remain required.

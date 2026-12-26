@@ -147,34 +147,33 @@ class Lock:
             self.file.close()
 
 
+def resolve_paths(base, mapping, keys, *, optional=False):
+    """Normalize configured resource paths at the owning profile's directory."""
+    for key in keys:
+        if not optional or mapping.get(key):
+            mapping[key] = str((base / mapping[key]).resolve())
+
+
 def config_from(path, *, validate=True):
     path = Path(path).resolve()
     cfg = load_json(path)
-    for bindings in (cfg.get("task_prerequisites") or {}).values():
-        for binding in bindings:
-            receipt = (path.parent / binding["receipt"]).resolve()
-            if receipt.is_relative_to(Path(cfg["source_root"] if Path(cfg["source_root"]).is_absolute()
-                                          else path.parent / cfg["source_root"]).resolve()):
-                raise AgencyError("Prerequisite receipts must be operator-owned outside the source")
-            binding["receipt"] = str(receipt)
-    if cfg.get("mode") == "project" and cfg.get("disposable_stage_retention") is None:
-        cfg["disposable_stage_retention"] = 2
     for key in ("source_root", "state_dir"):
         if not isinstance(cfg.get(key), str):
             raise AgencyError(f"Missing config {key}")
-        p = Path(cfg[key])
-        cfg[key] = str((path.parent / p).resolve() if not p.is_absolute() else p.resolve())
-    for key in ("tasks_file", "toolchain_root", "ownership_lock_root", "requirements_file"):
-        if cfg.get(key):
-            cfg[key] = str((path.parent / cfg[key]).resolve())
-    worker = cfg.get("execution_worker")
-    if worker:
-        for key in ("root", "manifest"):
-            if worker.get(key):
-                worker[key] = str((path.parent / worker[key]).resolve())
-        for tool in worker.get("toolchains", []):
-            for key in ("root", "manifest"):
-                tool[key] = str((path.parent / tool[key]).resolve())
+    resolve_paths(path.parent, cfg, ("source_root", "state_dir"))
+    source = Path(cfg["source_root"])
+    for bindings in (cfg.get("task_prerequisites") or {}).values():
+        for binding in bindings:
+            resolve_paths(path.parent, binding, ("receipt",))
+            if Path(binding["receipt"]).is_relative_to(source):
+                raise AgencyError("Prerequisite receipts must be operator-owned outside the source")
+    if cfg.get("mode") == "project" and cfg.get("disposable_stage_retention") is None:
+        cfg["disposable_stage_retention"] = 2
+    resolve_paths(path.parent, cfg, ("tasks_file", "toolchain_root", "ownership_lock_root", "requirements_file"), optional=True)
+    worker = cfg.get("execution_worker") or {}
+    resolve_paths(path.parent, worker, ("root", "manifest"), optional=True)
+    for tool in worker.get("toolchains", []):
+        resolve_paths(path.parent, tool, ("root", "manifest"))
     from project_scope import reference_path
     if "codex_read_roots" in cfg:
         cfg["codex_read_roots"] = [str((path.parent / p).resolve()) for p in cfg["codex_read_roots"]]
@@ -185,7 +184,7 @@ def config_from(path, *, validate=True):
                                       for p, revision in cfg["reference_revisions"].items()}
     manifest = (cfg.get("change_qa") or {}).get("dependency_manifest")
     if manifest:
-        manifest["path"] = str((path.parent / manifest["path"]).resolve())
+        resolve_paths(path.parent, manifest, ("path",))
     native = cfg.get("native_qa")
     binding = cfg.get("approved_plan") or {}
     if binding.get("path") and binding.get("sha256"):
@@ -204,35 +203,28 @@ def config_from(path, *, validate=True):
         native["contract_sha256"] = gov.digest({key: sha_file(Path(cfg[key]))
             for key in ("requirements_file", "tasks_file") if cfg.get(key)})
         native_policy(cfg)
-        for key in ("attestations", "install_root"):
-            if native.get(key):
-                native[key] = str((path.parent / native[key]).resolve())
-        for node in native.get("nodes", {}).values():
-            for key in ("ca", "cert", "key"):
-                node[key] = str((path.parent / node[key]).resolve())
+        resolve_paths(path.parent, native, ("attestations", "install_root"), optional=True)
+        endpoints = list(native.get("nodes", {}).values())
         for recipe in native.get("builds", {}).values():
             endpoint = (recipe.get("remote") or {}).get("endpoint")
             if endpoint:
-                for key in ("ca", "cert", "key"):
-                    endpoint[key] = str((path.parent / endpoint[key]).resolve())
-            guest = recipe.get("guest_build") or {}
-            vm = guest.get("vm")
-            if vm:
-                vm["disk"] = str((path.parent / vm["disk"]).resolve())
-                for key in ("ca", "cert", "key"):
-                    vm["guest"][key] = str((path.parent / vm["guest"][key]).resolve())
-            vm = (recipe.get("deployment", {}).get("config") or {}).get("vm")
-            if vm:
-                vm["disk"] = str((path.parent / vm["disk"]).resolve())
-                for key in ("ca", "cert", "key"):
-                    vm["guest"][key] = str((path.parent / vm["guest"][key]).resolve())
+                endpoints.append(endpoint)
+            vm_definitions = ((recipe.get("guest_build") or {}).get("vm"),
+                              (recipe.get("deployment", {}).get("config") or {}).get("vm"))
+            for vm in vm_definitions:
+                if vm:
+                    resolve_paths(path.parent, vm, ("disk",))
+                    endpoints.append(vm["guest"])
+        for endpoint in endpoints:
+            resolve_paths(path.parent, endpoint, ("ca", "cert", "key"))
     if cfg.get("requirements_file"):
         requirements = load_json(Path(cfg["requirements_file"])).get("requirements", [])
+        native = native or {}
+        covered = set(native.get("guest_acceptance", {}).items())
+        covered.update((rid, check["platform"]) for check in native.get("checks", []) for rid in check["requirements"])
         for requirement in requirements:
             for platform in requirement.get("native_platforms", []):
-                if not native or (native.get("guest_acceptance", {}).get(requirement["id"]) != platform
-                        and not any(requirement["id"] in check["requirements"] and check["platform"] == platform
-                                    for check in native.get("checks", []))):
+                if (requirement["id"], platform) not in covered:
                     raise AgencyError("Required native platform lacks an approved check: " + requirement["id"])
     qa = cfg.get("project_qa") or {}
     if qa.get("generated_outputs"):
@@ -242,12 +234,10 @@ def config_from(path, *, validate=True):
         qa["scratch_root"] = str((path.parent / qa["scratch_root"]).absolute())
     for item in qa.get("system_tools", []):
         item["path"] = str((path.parent / item["path"]).absolute())
-    for item in (cfg.get("project_qa") or {}).get("read_roots", []):
-        for key in ("path", "manifest"):
-            item[key] = str((path.parent / item[key]).resolve())
+    for item in qa.get("read_roots", []):
+        resolve_paths(path.parent, item, ("path", "manifest"))
     if cfg.get("protected_suite"):
-        for key in ("root", "manifest"):
-            cfg["protected_suite"][key] = str((path.parent / cfg["protected_suite"][key]).resolve())
+        resolve_paths(path.parent, cfg["protected_suite"], ("root", "manifest"))
     if cfg.get("adapter_module") == "github_issues" and cfg.get("workflow", "routed" if cfg["mode"] == "project" else "legacy") != "routed":
         raise AgencyError("GitHub issue routing requires the routed workflow")
     cfg["_config_path"] = str(path)
@@ -270,10 +260,11 @@ def config_from(path, *, validate=True):
     if (not isinstance(roots, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in roots)
             or not isinstance(revisions, dict)):
         raise AgencyError("Invalid reference roots or revisions")
+    resolved_roots = {Path(p).resolve() for p in roots}
     for name, revision in revisions.items():
         if (not isinstance(name, str) or not Path(name).is_absolute() or not isinstance(revision, str)
-                or len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision)
-                or Path(name).resolve() not in {Path(p).resolve() for p in roots}):
+                or not re.fullmatch(r"[0-9a-f]{40}", revision)
+                or Path(name).resolve() not in resolved_roots):
             raise AgencyError("Each reference revision must pin a listed absolute reference root")
     if "codex" in cfg and (not isinstance(cfg["codex"], list) or not cfg["codex"]
                            or not all(isinstance(x, str) and x for x in cfg["codex"])):
@@ -321,20 +312,24 @@ def read_state(root):
         raise AgencyError("Invalid rejection index")
     required = set(empty_state())
     statuses = {"idle", "running", "paused", "stopped", "interrupted", "blocked", "no_work", "completed"}
-    if (not required <= set(s) or not isinstance(s["status"], str) or s["status"] not in statuses
-            or any(type(s[k]) is not int or s[k] < 0 for k in ("cycle", "generation"))
-            or not all(isinstance(s[k], dict) for k in ("attempts", "task_blocks", "queue"))
-            or not isinstance(s["decisions"], list) or type(s["reconciliation_required"]) is not bool
-            or any(s[k] is not None and not isinstance(s[k], dict) for k in ("checkpoint", "active", "last_result"))
-            or (s["yield_sha256"] is not None and not isinstance(s["yield_sha256"], str))):
+    if not required <= set(s):
+        raise AgencyError(f"Malformed supervisor state {p}; preserve it for inspection")
+    required_types = {"status": str, "attempts": dict, "task_blocks": dict, "queue": dict,
+                      "decisions": list}
+    optional_types = {"checkpoint": dict, "active": dict, "last_result": dict, "yield_sha256": str}
+    if (any(not isinstance(s[k], typ) for k, typ in required_types.items())
+            or any(not isinstance(s[k], (typ, type(None))) for k, typ in optional_types.items())
+            or s["status"] not in statuses or type(s["reconciliation_required"]) is not bool
+            or any(type(s[k]) is not int or s[k] < 0 for k in ("cycle", "generation"))):
         raise AgencyError(f"Malformed supervisor state {p}; preserve it for inspection")
     if s["checkpoint"] is not None:
         identity(s["checkpoint"])
+    records = (*s["decisions"], *s["task_blocks"].values())
     if (any(not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)
-            for rows in s["attempts"].values())
-            or any(not isinstance(d, dict) or not {"task_id", "outcome", "cycle_id", "checkpoint", "proof_path", "task_signature"} <= set(d)
+            for rows in s["attempts"].values()) or any(not isinstance(record, dict) for record in records)
+            or any(not {"task_id", "outcome", "cycle_id", "checkpoint", "proof_path", "task_signature"} <= set(d)
                    for d in s["decisions"])
-            or any(not isinstance(b, dict) or not isinstance(b.get("reason"), str) for b in s["task_blocks"].values())):
+            or any(not isinstance(b.get("reason"), str) for b in s["task_blocks"].values())):
         raise AgencyError(f"Malformed attempt history in {p}; preserve it for inspection")
     pending = s.get("routed_tasks", {})
     if not isinstance(pending, dict) or any(
@@ -670,36 +665,34 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 task["_agency_revalidate"] = True
             if task.get("_agency_revalidate"):
                 task["_agency_budget_key"] = gov.digest([task_signature(task), identity(current), gate])
-        for repair in state.get("routed_tasks", {}).values():
+        ledger_changed = False
+        repairs = state.get("routed_tasks", {})
+        statuses = state.setdefault("routed_task_status", {}) if repairs else {}
+        for tid, repair in repairs.items():
             repair_key = gov.digest([task_signature(repair), identity(current), gate])
             repair["_agency_budget_key"] = repair_key
-            failures = sum(row["outcome"] == "failed" and row.get("budget_key") == repair_key
-                           for row in state["attempts"].get(repair["id"], []))
-            if (failures >= settings["repair_limit"] and
-                    state.get("routed_task_status", {}).get(repair["id"], {}).get("status") != "superseded"):
-                state["task_blocks"][repair["id"]] = {"reason": "Linked repair retry budget exhausted", "permanent": True,
-                                                      "budget_key": repair_key}
-        for tid, repair in state.get("routed_tasks", {}).items():
+            failures = failure_count(state, repair)
+            if statuses.get(tid, {}).get("status") == "superseded":
+                continue
+            if failures >= settings["repair_limit"]:
+                state["task_blocks"][tid] = {"reason": "Linked repair retry budget exhausted", "permanent": True,
+                                             "budget_key": repair_key}
             lineage = repair.get("lineage")
-            if (lineage and tid not in accepted_ids and
-                    latest_cycles.get((lineage["parent_task"], signatures.get(lineage["parent_task"])), "")
-                    > lineage["parent_cycle"]):
-                statuses = state.setdefault("routed_task_status", {})
-                if tid not in statuses:
-                    statuses[tid] = {"status": "superseded", "reason": "Parent accepted on a separately verified candidate",
-                                     "block": state["task_blocks"].pop(tid, None)}
-                    for rid in repair.get("requirement_ids", []):
-                        if rid.startswith(tid + ":C") and ledger["lifecycle"].get(rid) in ("planned", "open"):
-                            ledger["lifecycle"][rid] = "superseded"
-                    if persist_requirements:
-                        gov.atomic(Path(cfg["state_dir"]) / "requirements.json", ledger)
-        for repair in state.get("routed_tasks", {}).values():
-            lineage = repair.get("lineage")
-            if (state.get("routed_task_status", {}).get(repair["id"], {}).get("status") != "superseded" and
-                    lineage and ((lineage["base"] != identity(current) and not lineage.get("inventory_sha256")) or
-                            signatures.get(lineage["parent_task"]) != lineage["parent_signature"])):
-                if repair["id"] not in accepted_ids:
-                    state["task_blocks"][repair["id"]] = {"reason": "Linked baseline or parent contract superseded", "permanent": True}
+            if not lineage or tid in accepted_ids:
+                continue
+            parent_signature = signatures.get(lineage["parent_task"])
+            if tid not in statuses and latest_cycles.get((lineage["parent_task"], parent_signature), "") > lineage["parent_cycle"]:
+                statuses[tid] = {"status": "superseded", "reason": "Parent accepted on a separately verified candidate",
+                                 "block": state["task_blocks"].pop(tid, None)}
+                for rid in repair.get("requirement_ids", []):
+                    if rid.startswith(tid + ":C") and ledger["lifecycle"].get(rid) in ("planned", "open"):
+                        ledger["lifecycle"][rid] = "superseded"
+                ledger_changed = True
+            elif ((lineage["base"] != identity(current) and not lineage.get("inventory_sha256"))
+                    or parent_signature != lineage["parent_signature"]):
+                state["task_blocks"][tid] = {"reason": "Linked baseline or parent contract superseded", "permanent": True}
+        if ledger_changed and persist_requirements:
+            gov.atomic(Path(cfg["state_dir"]) / "requirements.json", ledger)
         # Retain escalations while removing obsolete blocks from scheduling.
         for task in [*tasks, *state.get("routed_tasks", {}).values()]:
             block = state["task_blocks"].get(task["id"])
@@ -755,11 +748,13 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 "requirement_ids": sorted(rid for rid, status in ledger["lifecycle"].items()
                                           if status in ("planned", "open", "regressed"))})
     tasks = eligible(p, state, current["tree_id"], current["candidate_id"], cfg["mode"])
+    observation = None
     if routed.enabled(cfg):
         import qa_oversight
         feasible = []
         import execution_readiness
-        resource_error = execution_readiness.probe(cfg) if cfg["mode"] == "project" else None
+        observation = execution_readiness.observe(cfg) if cfg["mode"] == "project" else None
+        resource_error = observation.reason if observation else None
         binding = cfg.get("approved_plan")
         deferred_review = bool(binding and load_json(Path(binding["path"])).get("adoption", {}).get("version") == 3)
         for task in tasks:
@@ -816,14 +811,17 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 p.setdefault("blockers", []).append({"id": task["id"], "reason": block["reason"],
                     "kind": "resource" if block["reason"].startswith(routed.GUEST_REGISTRATION_BLOCK)
                     or block.get("guest_retry_revision") else "operator"})
-    deferred = [{"id": t["id"], "reason": "Current policy repair limit reached; independent investigation required."}
-                for t in tasks if int(t.get("prior_attempts", 0)) + failure_count(state, t) >= settings["repair_limit"]]
-    tasks = [dict(t, _agency_history=policies.context_history([
-        {"hypothesis": str(a.get("hypothesis", ""))[:250], "outcome": a.get("outcome"),
-         "reason": str(a.get("reason", ""))[:250], "source_id": a.get("source_id"),
-         "evidence_dir": str(Path(cfg["state_dir"]) / "runs" / a["cycle_id"])}
-        for a in state["attempts"].get(t["id"], [])[-3:]], settings)) for t in tasks
-        if int(t.get("prior_attempts", 0)) + failure_count(state, t) < settings["repair_limit"]]
+    deferred, ready = [], []
+    for task in tasks:
+        if int(task.get("prior_attempts", 0)) + failure_count(state, task) >= settings["repair_limit"]:
+            deferred.append({"id": task["id"], "reason": "Current policy repair limit reached; independent investigation required."})
+            continue
+        attempts = state["attempts"].get(task["id"], [])[-3:]
+        history = [{"hypothesis": str(a.get("hypothesis", ""))[:250], "outcome": a.get("outcome"),
+                    "reason": str(a.get("reason", ""))[:250], "source_id": a.get("source_id"),
+                    "evidence_dir": str(Path(cfg["state_dir"]) / "runs" / a["cycle_id"])} for a in attempts]
+        ready.append(dict(task, _agency_history=policies.context_history(history, settings)))
+    tasks = ready
     if routed.enabled(cfg):
         routed.fair_order(state, tasks)
     decisions = [{k: d.get(k) for k in ("task_id", "test_id", "outcome", "checkpoint", "proof_path", "cycle_id", "validation")}
@@ -834,18 +832,19 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
     references = list(dict.fromkeys([*cfg.get("reference_roots", []), *p.get("references", [])]))
     backlog = [r["finding"] for r in gov.recent_events(Path(cfg["state_dir"]), "discovery")]
     import execution_readiness
-    execution = execution_readiness.describe(cfg) if cfg["mode"] == "project" else None
+    execution = execution_readiness.describe(cfg, observation=observation) if cfg["mode"] == "project" else None
     if execution and execution["independent_runner"]["evidence"]:
         references.append(execution["independent_runner"]["evidence"])
-    return {**({"execution_capabilities": execution} if execution else {}),
-            "_frozen_inputs": frozen, "_local_dispatch_ids": p.get("_local_dispatch_ids", []), "objective": p.get("objective", ""), "ready_tasks": tasks, "decisions": decisions,
-            "recent_rejections": rejections,
-            "blockers": [*p.get("blockers", []), *deferred], "references": references,
-            **({"observer_readiness": p["observer_readiness"]} if "observer_readiness" in p else {}),
-            **({"pending_discoveries": backlog} if backlog else {}),
-            **({"progress": p["progress"]} if "progress" in p else {}),
-            **({"requirements_status": p["requirements_status"]} if "requirements_status" in p else {}),
-            **({"legacy_state": p["legacy_state"]} if "legacy_state" in p else {})}
+    packet = {"_frozen_inputs": frozen, "_local_dispatch_ids": p.get("_local_dispatch_ids", []),
+              "objective": p.get("objective", ""), "ready_tasks": tasks, "decisions": decisions,
+              "recent_rejections": rejections, "blockers": [*p.get("blockers", []), *deferred], "references": references}
+    packet.update({key: p[key] for key in ("observer_readiness", "progress", "requirements_status", "legacy_state") if key in p})
+    if execution:
+        packet["execution_capabilities"] = execution
+    if backlog:
+        packet["pending_discoveries"] = backlog
+    return packet
+
 
 
 def current_policy(cfg, root):
@@ -1170,9 +1169,11 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             "launch": report.get("launch"), "unavailable": report.get("unavailable")}
             for platform, report in reports.items()}
         from native_qa.integration import visual_selection_option
+        required_platforms = {rid: platform for rid, platform in
+                              (cfg.get("native_qa") or {}).get("guest_acceptance", {}).items() if rid in definitions}
         options = {}
-        for rid, platform in (cfg.get("native_qa") or {}).get("guest_acceptance", {}).items():
-            if rid not in definitions or platform not in reports:
+        for rid, platform in required_platforms.items():
+            if platform not in reports:
                 continue
             report = reports[platform]
             job = visual_selection_option(definitions[rid], report, envelope["identity"])
@@ -1180,13 +1181,10 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                 options[rid] = {"requirement_id": rid, "check_id": "guest:" + platform, "job": job}
         body = json.dumps({"binding": binding, "context_sha256": prior["context_sha256"],
                            "selection_options": options,
-                           "definitions": {rid: definition for rid, definition in definitions.items()
-                               if rid in (cfg.get("native_qa") or {}).get("guest_acceptance", {})},
+                           "definitions": {rid: definition for rid, definition in definitions.items() if rid in required_platforms},
                            "live_environment_reports": compact_reports,
                            "guest_acceptance": context.get("native_catalog", {}).get("guest_platforms", []),
-                           "required_platforms": {rid: platform for rid, platform in
-                               (cfg.get("native_qa") or {}).get("guest_acceptance", {}).items()
-                               if rid in definitions},
+                           "required_platforms": required_platforms,
                            "correction": prior.get("guest_selection_correction")}, separators=(",", ":"))
     prompt = template.replace("{packet}", body)
     schema = load_json(BASE / "schemas" / f"{schema_name}.json")
@@ -1195,7 +1193,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         schema["properties"] = {name: schema["properties"][name] for name in fields}
         schema["required"] = list(fields)
         schema["properties"]["status"]["enum"] = ["pass", "blocked"]
-        if visual_selection and options and len(options) == len(json.loads(body)["required_platforms"]):
+        if visual_selection and options and len(options) == len(required_platforms):
             ids = sorted(options)
             fields = {"requirement_id": {"type": "string", "enum": ids},
                       "check_id": {"type": "string", "enum": sorted({v["check_id"] for v in options.values()})},
@@ -1237,6 +1235,52 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
     settings = engine_settings.read_settings(selection_root)
     preset = engine_settings.resolve(selection_root, agent_settings.PHASE_AREAS.get(phase, phase))
     settings_revision = gov.digest(settings)
+    references = []
+    # Guest selection consumes only its bound compact host facts. General role
+    # references are stable across the one allowed transport retry.
+    if not guest_selection:
+        project = envelope.get("project") or {}
+        references = [*project.get("references", []), *(envelope.get("task") or {}).get("evidence", [])]
+        if packet_reference:
+            references.append(str(packet_reference))
+        prior_files = envelope.get("prior") or {}
+        references.extend(prior_files[k] for k in ("changes", "diff", "research", "prior_review", "candidate_proof", "validation", "tests", "qa_decision", "previous_qa", "requirements_index", "citation_index", "investigation", "change_qa")
+                          if isinstance(prior_files.get(k), str))
+        for task in project.get("ready_tasks", []):
+            references.extend(task.get("evidence", []))
+        if phase == "oversight_qa":
+            if not prior.get("citation_index"):
+                raise AgencyError("Missing independent review context")
+            for entry in context.get("coverage", {}).get("requirements", {}).values():
+                for proof in entry.get("proofs", {}).values():
+                    references.extend(p for p in (proof.get("source"), proof.get("result"), proof.get("log"))
+                                      if p and Path(p).is_file())
+            references.extend(context.get("coverage", {}).get("guest_session_files", []))
+            references.extend(context.get("diagnostics", {}).get("read_paths", []))
+            for row in (context.get("native_qa", []) + context.get("native_diagnostics", [])
+                        + context.get("native_guest_qa", [])):
+                observation = row.get("observation") or {}
+                if row.get("build_receipt"):
+                    references.append(row["build_receipt"])
+                if observation.get("artifact"):
+                    evidence_path = Path(observation["artifact"]).resolve()
+                    references.append(str(evidence_path))
+                    job_source = evidence_path.with_name(evidence_path.stem + "-job.json")
+                    if job_source.is_file():
+                        references.append(str(job_source))
+                    for attachment in observation.get("attachments", []):
+                        references.append(str(evidence_path.parent / attachment["name"]))
+            for attempt in context.get("engineering_attempts", []):
+                for group in attempt.get("observed_checks", {}).values():
+                    references.extend(group.get("read_paths", []))
+        if phase == "routed_qa":
+            references.extend(g["path"] for g in prior_files.get("checks", {}).values())
+            catalog = load_json(Path(prior_files["citation_index"]))
+            for proofs in catalog.get("criterion_proofs", {}).values():
+                for proof in proofs:
+                    references.extend([*proof["assertions"], *proof["results"]])
+            references.extend(path for path in catalog["allowed"] if path.endswith(".pytest.xml"))
+        references = list(dict.fromkeys(references))
     for retry in range(2):
         if should_stop():
             raise Interrupted("Control requested before phase launch")
@@ -1269,52 +1313,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         output = cycle_dir / f"{label}.result.json"
         events = cycle_dir / f"{label}.events.jsonl"
         stderr = cycle_dir / f"{label}.stderr.log"
-        project = envelope.get("project") or {}
-        references = [*project.get("references", []), *(envelope.get("task") or {}).get("evidence", [])]
-        if packet_reference:
-            references.append(str(packet_reference))
-        prior_files = envelope.get("prior") or {}
-        references.extend(prior_files[k] for k in ("changes", "diff", "research", "prior_review", "candidate_proof", "validation", "tests", "qa_decision", "previous_qa", "requirements_index", "citation_index", "investigation", "change_qa")
-                          if isinstance(prior_files.get(k), str))
-        for task in project.get("ready_tasks", []):
-            references.extend(task.get("evidence", []))
-        if phase == "oversight_qa":
-            references.append(prior_files["citation_index"])
-        if phase == "oversight_qa" and not visual_selection:
-            context = load_json(Path(prior_files["citation_index"]))
-            for entry in context.get("coverage", {}).get("requirements", {}).values():
-                for proof in entry.get("proofs", {}).values():
-                    references.extend(p for p in (proof.get("source"), proof.get("result"), proof.get("log"))
-                                      if p and Path(p).is_file())
-            references.extend(context.get("coverage", {}).get("guest_session_files", []))
-            references.extend(context.get("diagnostics", {}).get("read_paths", []))
-            for row in (context.get("native_qa", []) + context.get("native_diagnostics", [])
-                        + context.get("native_guest_qa", [])):
-                observation = row.get("observation") or {}
-                if row.get("build_receipt"):
-                    references.append(row["build_receipt"])
-                if observation.get("artifact"):
-                    evidence_path = Path(observation["artifact"]).resolve()
-                    references.append(str(evidence_path))
-                    job_source = evidence_path.with_name(evidence_path.stem + "-job.json")
-                    if job_source.is_file():
-                        references.append(str(job_source))
-                    for attachment in observation.get("attachments", []):
-                        references.append(str(evidence_path.parent / attachment["name"]))
-            for attempt in context.get("engineering_attempts", []):
-                for group in attempt.get("observed_checks", {}).values():
-                    references.extend(group.get("read_paths", []))
-        if phase == "routed_qa":
-            references.extend(g["path"] for g in prior_files.get("checks", {}).values())
-            catalog = load_json(Path(prior_files["citation_index"]))
-            for proofs in catalog.get("criterion_proofs", {}).values():
-                for proof in proofs:
-                    references.extend([*proof["assertions"], *proof["results"]])
-            references.extend(path for path in catalog["allowed"] if path.endswith(".pytest.xml"))
         writable = phase in ("repair", "integration", "break-fix")
         native_proposal = writable and preset["engine"] != "codex"
-        if guest_selection:
-            references = []
         argv = (["native-proposal"] if native_proposal else
                 engines.build_command(dict(invocation_cfg, _role_scope=(envelope.get("task") or {}).get("scope")), phase, stage, schema_path, output,
                     writable=writable, references=references, cycle_dir=cycle_dir,
@@ -1336,16 +1336,15 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             reserved = max(1, active.get("planned_model_calls", 1) - used + 1)
             if remaining < reserved * phase_reserve(cfg, active):
                 raise TimeoutError("Insufficient task time for reserved acceptance phases")
-            timeout = min(active["policy"]["settings"]["phase_seconds"],
-                          (bound or {}).get("budgets", {}).get("phase_seconds", gov.LIMITS["phase_seconds"]),
-                          cfg.get("phase_timeout_seconds") or gov.LIMITS["phase_seconds"], remaining / reserved)
             continuation = active.get("continuation") or {}
+            requested = cfg.get("phase_timeout_seconds") or gov.LIMITS["phase_seconds"]
             if phase == continuation.get("phase"):
                 # The retry may use the approved phase ceiling, bounded by the
                 # original task deadline and the remaining acceptance reserve.
-                timeout = min(continuation["phase_seconds"], active["policy"]["settings"]["phase_seconds"],
-                              (bound or {}).get("budgets", {}).get("phase_seconds", gov.LIMITS["phase_seconds"]),
-                              remaining / reserved)
+                requested = continuation["phase_seconds"]
+            timeout = min(requested, active["policy"]["settings"]["phase_seconds"],
+                          (bound or {}).get("budgets", {}).get("phase_seconds", gov.LIMITS["phase_seconds"]),
+                          remaining / reserved)
             if guest_selection and prior.get("guest_selection"):
                 reviewed = next((row for row in reversed(state.get("historical_task_blocks", []))
                                  if row.get("recovery") == "guest-selection-timeout"
@@ -1714,18 +1713,14 @@ def run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, shoul
         timeout = check_budget(cfg, state, gov.operation_seconds(cfg, "test"))
         if isolated:
             stem = f"{key}-{i}"
-            if key == "protected_commands":
-                if only_indices is not None:
-                    worker = [sys.executable, "-I", "-B", str(BASE / "project_runner.py"), "--config", cfg["_config_path"],
-                              "--stem", stem, "--timeout", str(max(1, timeout - 20))]
-                    result = command(cfg, worker, stage, evidence, stem, env, should_stop, timeout=timeout)
-                elif i % 16 == 0:
+            batch = key == "protected_commands" and only_indices is None
+            if batch:
+                if i % 16 == 0:
                     stems = [f"{key}-{j}" for j in range(i, min(i + 16, len(commands)))]
                     worker = [sys.executable, "-I", "-B", str(BASE / "project_runner.py"), "--config", cfg["_config_path"],
                               "--stems", ",".join(stems), "--timeout", str(max(1, timeout - 20))]
                     batch_result = command(cfg, worker, stage, evidence, f"{key}-batch-{i}", env, should_stop, timeout=timeout)
-                if only_indices is None:
-                    result = dict(batch_result)
+                result = dict(batch_result)
             else:
                 worker = [sys.executable, "-I", "-B", str(BASE / "project_runner.py"), "--config", cfg["_config_path"],
                           "--stem", stem, "--timeout", str(max(1, timeout - 20))]
@@ -1738,7 +1733,7 @@ def run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, shoul
                     write_json(root / "state.json", state)
                     raise TimeoutError("Isolated worker timed out after confirmed release")
             result["check_index"] = i
-            result["host_stem"] = (f"{key}-batch-{(i // 16) * 16}" if key == "protected_commands" and only_indices is None else stem)
+            result["host_stem"] = f"{key}-batch-{(i // 16) * 16}" if batch else stem
             record = evidence / (stem + ".worker.json")
             log = evidence / (stem + ".worker.log")
             if result["exit_code"] or not record.is_file() or not log.is_file():
@@ -1761,7 +1756,7 @@ def run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, shoul
                     from codex_access import candidate_call_log
                     candidate_call_log(call, call_log)
                 if key == "protected_commands":
-                    if only_indices is None and i % 16 == 0:
+                    if batch and i % 16 == 0:
                         result["host_batch_seconds"] = result.get("seconds", 0)
                     result["seconds"] = data.get("resources", {}).get("worker_seconds", 0)
                 result.update(project_command=argv, exit_code=data["exit_code"], collection_error=data.get("collection_error", False),
@@ -1833,7 +1828,9 @@ def _promote(cfg, state, root, cycle_dir, base, target, stage, task, proof, shou
     import adapter
     if any(adapter.excluded_source_path(n, cfg.get("source_excludes", [])) for n in names):
         raise AgencyError("Promotion contains a change to excluded supervisor tooling")
-    if any(not scoped(n, task["scope"]) for n in names):
+    from project_scope import canonical_scope, matches
+    approved_scope = canonical_scope(task["scope"])
+    if any(not matches(n, approved_scope) for n in names):
         raise AgencyError("Promotion contains a change outside the authorized task scope")
     journal = cycle_dir / "promotion.json"
     entries = []
@@ -2069,6 +2066,11 @@ def task_signature(task):
     return hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def committed_journal_matches(journal, checkpoint):
+    return (journal.get("status") == "committed"
+            and all(journal.get("target", {}).get(k) == checkpoint[k] for k in ("source_id", "tree_id")))
+
+
 def recover_committed_acceptance(cfg, root, state, current, active, directory):
     """Settle a committed, independently verified promotion without rerunning work."""
     import routed
@@ -2087,9 +2089,8 @@ def recover_committed_acceptance(cfg, root, state, current, active, directory):
         journal = load_json(journal_path)
         checkpoint = identity(current)
         task = intent["task"]
-        if (journal.get("status") != "committed" or journal.get("base") != intent["baseline"]
+        if (not committed_journal_matches(journal, checkpoint) or journal.get("base") != intent["baseline"]
                 or intent["baseline"] != active["base"] or intent["checkpoint"] != checkpoint
-                or any(journal["target"].get(k) != checkpoint[k] for k in ("source_id", "tree_id"))
                 or intent["contract_hash"] != active["contract"]["contract_hash"]
                 or intent["task_signature"] != task_signature(task) or intent["gate"] != routed.gate_identity(cfg)):
             return False
@@ -2104,7 +2105,8 @@ def recover_committed_acceptance(cfg, root, state, current, active, directory):
         if baseline_update:
             import baseline_observation
             previous = load_json(root / "unittest-baseline.json")
-            if (gov.digest(previous) not in (baseline_update["before"], baseline_update["after"])
+            previous_digest = gov.digest(previous)
+            if (previous_digest not in (baseline_update["before"], baseline_update["after"])
                     or gov.digest(baseline_update["record"]) != baseline_update["after"]
                     or baseline_update["record"]["checkpoint"] != checkpoint):
                 return False
@@ -2116,19 +2118,17 @@ def recover_committed_acceptance(cfg, root, state, current, active, directory):
                     "outcome": "accepted", "cycle_id": directory.name, "checkpoint": checkpoint,
                     "proof_path": str(directory), "task_signature": intent["task_signature"], "validation": validation}
         lineage = task.get("lineage")
-        parent_decision = ({"task_id": lineage["parent_task"], "test_id": lineage["parent_task"],
-            "outcome": "accepted", "cycle_id": directory.name, "checkpoint": checkpoint,
-            "proof_path": str(directory), "task_signature": lineage["parent_signature"],
-            "validation": validation} if lineage else None)
-        additions = [d for d in (parent_decision, decision) if d and not any(
-            old.get("cycle_id") == directory.name and old.get("task_id") == d["task_id"]
-            and old.get("outcome") == "accepted" for old in state["decisions"])]
+        parent_decision = dict(decision, task_id=lineage["parent_task"], test_id=lineage["parent_task"],
+                               task_signature=lineage["parent_signature"]) if lineage else None
+        settled = {old["task_id"] for old in state["decisions"]
+                   if old.get("cycle_id") == directory.name and old.get("outcome") == "accepted"}
+        additions = [d for d in (parent_decision, decision) if d and d["task_id"] not in settled]
         provisional = dict(state, decisions=[*state["decisions"], *additions], checkpoint=checkpoint)
         qa_coverage.build(sys.modules[__name__], cfg, root, provisional, ledger, checkpoint, intent["gate"])
     except (OSError, ValueError, KeyError, TypeError, AgencyError):
         return False
     gov.atomic(ledger_path, ledger)
-    if baseline_update and gov.digest(previous) == baseline_update["before"]:
+    if baseline_update and previous_digest == baseline_update["before"]:
         baseline_observation.archive(root, previous)
         gov.atomic(root / "unittest-baseline.json", baseline_update["record"])
     state["decisions"].extend(dict(d, generation=state.get("generation", 0)) for d in additions)
@@ -2174,9 +2174,7 @@ def recover_stale(cfg, state, root, current):
             and not active.get("leases")):
         import isolated_worker
         journal = load_json(active["journal"]) if active.get("journal") else None
-        if (not isolated_worker.pending(directory) and
-                (journal is None or (journal.get("status") == "committed" and
-                 all(journal.get("target", {}).get(k) == current[k] for k in ("source_id", "tree_id"))))):
+        if not isolated_worker.pending(directory) and (journal is None or committed_journal_matches(journal, current)):
             gov.finish(root, active, "accepted", "Independent checks and promotion passed")
             state["active"] = None
             state["status"] = "interrupted"
@@ -2218,7 +2216,7 @@ def create_cycle(path):
             index["signature"] = runs_signature(runs)
         else:
             index["signature"] = None
-        index.setdefault("new", set()).add(path.resolve())
+        index["new"].add(path.resolve())
 
 
 def pending_worker_records(root):
@@ -2230,46 +2228,40 @@ def pending_worker_records(root):
         _worker_indexes.pop(root, None)
         return []
     signature = runs_signature(runs)
-    index = _worker_indexes.get(root)
-    if index is None:
-        index = {"signature": None, "known": set(), "unresolved": set()}
-        _worker_indexes[root] = index
+    index = _worker_indexes.setdefault(root, {"signature": None, "known": set(), "unresolved": {}, "new": set()})
+    unresolved, known, new = index["unresolved"], index["known"], index["new"]
     if index["signature"] != signature:
         cycles = {p for p in runs.iterdir() if p.is_dir()}
-        index["known"].intersection_update(cycles)
-        if any(not p.exists() for p in index["unresolved"]):
+        known.intersection_update(cycles)
+        if not set(unresolved) <= cycles:
             raise AgencyError("An unresolved worker cycle disappeared; reconcile before continuing")
         index["signature"] = signature
-        index.setdefault("new", set()).clear()
+        new.clear()
     else:
-        cycles = index["unresolved"] | index.get("new", set())
+        cycles = set(unresolved) | new
     state_path = root / "state.json"
     state = load_json(state_path) if state_path.exists() else {}
     active = [state.get("active") or {}, (state.get("independent_qa") or {}).get("active") or {},
               *((c.get("active") or {}) for c in state.get("engineering_claims", {}).values())]
     live = {Path(a["directory"]).resolve() for a in active if a.get("directory")}
     cycles.update(p for p in live if p.parent == runs and p.is_dir())
-    index.setdefault("new", set()).update(cycles & live)
-    index["known"].difference_update(live)
-    inspect = (cycles - index["known"]) | index["unresolved"] | (cycles & live)
+    new.update(cycles & live)
+    known.difference_update(live)
+    inspect = (cycles - known) | set(unresolved)
     records = []
     for cycle in inspect:
-        prior = {p for p in index.get("records", set()) if p.parent.parent.parent == cycle}
-        for path in prior:
-            if not path.is_file():
-                raise AgencyError("An unresolved worker boundary disappeared; reconcile before continuing")
+        if any(not path.is_file() for path in unresolved.get(cycle, [])):
+            raise AgencyError("An unresolved worker boundary disappeared; reconcile before continuing")
         found = isolated_worker.pending(cycle)
-        index.setdefault("records", set()).difference_update(prior)
-        index["records"].update(found)
         if found:
-            index["unresolved"].add(cycle)
-            index["known"].discard(cycle)
+            unresolved[cycle] = found
+            known.discard(cycle)
         else:
-            index["unresolved"].discard(cycle)
+            unresolved.pop(cycle, None)
             if cycle not in live:
-                index["known"].add(cycle)
+                known.add(cycle)
         records.extend(found)
-    index.setdefault("new", set()).difference_update(inspect - live)
+    new.difference_update(inspect - live)
     # A live oversight worker owns only its immutable audit copy. Its temporary
     # boundaries cannot affect promotion; abandoned boundaries still require
     # reconciliation on the next check.
@@ -2451,35 +2443,31 @@ def final_verification_task(cfg, root, state, current, packet):
             pass
         else:
             recovery = False
-    if cfg.get("observe_unittest_baseline"):
-        try:
-            baseline = load_json(root / "unittest-baseline.json")
-            recovery = recovery or (baseline["checkpoint"] != identity(current) or
-                                    any(row["failed"] for row in baseline["observations"]))
-        except (OSError, ValueError, KeyError, TypeError):
-            recovery = True
-    last = next((d for d in reversed(state["decisions"]) if d.get("outcome") == "accepted"
-                 and d.get("checkpoint") == identity(current)), {})
+    checkpoint = identity(current)
+    last = next((d for d in reversed(state["decisions"])
+                 if d.get("outcome") == "accepted" and d.get("checkpoint") == checkpoint), {})
     review_binding = None
     if cfg.get("mode") == "project":
         import qa_oversight
         if qa_oversight.policy(cfg)["mode"] == "synchronous":
             ledger = load_json(root / "requirements.json")
-            review_binding = qa_oversight.completion_binding(cfg, ledger, identity(current))
+            review_binding = qa_oversight.completion_binding(cfg, ledger, checkpoint)
             recovery = recovery or last.get("validation", {}).get("completion_binding") != review_binding
-    ref = last.get("validation", {}).get("change_qa")
-    if ref and (cfg.get("change_qa") or {}).get("mode") == "targeted":
-        try:
+    try:
+        if cfg.get("observe_unittest_baseline"):
+            baseline = load_json(root / "unittest-baseline.json")
+            recovery = recovery or (baseline["checkpoint"] != checkpoint or
+                                    any(row["failed"] for row in baseline["observations"]))
+        ref = last.get("validation", {}).get("change_qa")
+        if ref and (cfg.get("change_qa") or {}).get("mode") == "targeted":
             path = Path(ref["path"])
-            recovery = recovery or not (path.is_file() and sha_file(path) == ref["sha256"]
+            recovery = recovery or not (sha_file(path) == ref["sha256"]
                                         and all(c["status"] == "executed" for c in load_json(path)["checks"]))
-        except (OSError, ValueError, TypeError, KeyError):
-            recovery = True
+    except (OSError, ValueError, KeyError, TypeError):
+        recovery = True
     if not recovery:
         return None
-    recovery_inputs = [identity(current), routed.gate_identity(cfg)]
-    if review_binding is not None:
-        recovery_inputs.append(review_binding)
+    recovery_inputs = [checkpoint, routed.gate_identity(cfg), *([review_binding] if review_binding is not None else [])]
     tid = "SUPERVISOR-FINAL-" + gov.digest(recovery_inputs)[:12]
     if (tid in state.get("task_blocks", {}) or any(d.get("task_id") == tid and d.get("outcome") == "accepted"
                                                   for d in state["decisions"])):
@@ -2492,6 +2480,16 @@ def final_verification_task(cfg, root, state, current, packet):
             "internal_verification": True, "requirement_ids": list(definitions),
             "criteria": [d["text"] for d in definitions.values()], "evidence": [],
             "scope": ["__supervisor_verification__/"], "summary": "Verify exact release candidate"}
+
+
+def retained_evidence(cycle, *, local=True, required=()):
+    """Current retained proof hashes; no unmeasured state is admitted."""
+    paths = {"qa_checkpoint_sha256": "qa-checkpoint.json", "staged_candidate_sha256": "staged-candidate.json"}
+    if local:
+        paths.update(local_verification_sha256="evidence/local-verification.json",
+                     local_request_selection_sha256="evidence/local-request-selection.json")
+    return {key: sha_file(path) for key, name in paths.items()
+            if (path := cycle / name).is_file() or key in required}
 
 
 def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None):
@@ -2545,9 +2543,10 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
     write_json(root / "state.json", state)
 
     def should_stop():
-        if STOPPED and control(root) == "run":
+        signal_value = control(root)
+        if STOPPED and signal_value == "run":
             signal_control(root, "stop")
-        return STOPPED or control(root) != "run" or bool(monitor and monitor.cancelled.is_set())
+        return STOPPED or signal_value != "run" or bool(monitor and monitor.cancelled.is_set())
 
     def control_stop():
         return STOPPED or control(root) != "run"
@@ -2808,18 +2807,19 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
         except Rejected as exc:
             tid = state["active"].get("task_id")
             task = next((t for t in packet["ready_tasks"] if t["id"] == tid), {})
+            reason = str(exc)
+            readiness_failure = reason.startswith("Live guest readiness probe failed:")
+            guest_failure = readiness_failure or reason in ("Required guest observations did not pass", "Required native verification did not pass")
+            guest_revision = guest_retry_revision(cfg, task) if guest_failure else None
             if exc.attempt and tid and exc.kind == "behavioral":
                 a = dict(exc.attempt, outcome="failed", reason=str(exc), budget_key=task.get("_agency_budget_key"))
                 state["attempts"].setdefault(tid, []).append(a)
-                seed = next((int(t.get("prior_attempts", 0)) for t in packet["ready_tasks"] if t["id"] == tid), 0)
+                seed = int(task.get("prior_attempts", 0))
                 failures = failure_count(state, task)
                 if seed + failures >= 3:
                     state["task_blocks"][tid] = {"reason": "Three unsuccessful fixes require fresh investigation",
                                                  "permanent": True, **({"budget_key": task["_agency_budget_key"]} if task.get("_agency_budget_key") else {})}
             if tid and exc.kind in ("scheduling", "infrastructure", "cancelled"):
-                guest_revision = guest_retry_revision(cfg, task) if (str(exc) in (
-                    "Required guest observations did not pass", "Required native verification did not pass")
-                    or str(exc).startswith("Live guest readiness probe failed:")) else None
                 retries = sum(r.get("task_id") == tid and r.get("classification") == exc.kind
                               and r.get("baseline") == current["tree_id"]
                               and (not guest_revision or r.get("guest_retry_revision") == guest_revision)
@@ -2830,20 +2830,13 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                         state["task_blocks"][tid]["guest_retry_revision"] = guest_revision
             if exc.block and tid:
                 state["task_blocks"][tid] = {"reason": str(exc), "tree_id": current["tree_id"]}
-                if str(exc).startswith("Live guest readiness probe failed:"):
-                    state["task_blocks"][tid].update(permanent=True, guest_retry_revision=guest_retry_revision(cfg, task))
+                if readiness_failure:
+                    state["task_blocks"][tid].update(permanent=True, guest_retry_revision=guest_revision)
             result = {"outcome": "rejected", "task_id": tid, "cycle_id": cycle_dir.name,
                       "reason": str(exc), "classification": exc.kind, "baseline": current["tree_id"], "at": now()}
-            if (str(exc) in ("Required guest observations did not pass", "Required native verification did not pass")
-                    or str(exc).startswith("Live guest readiness probe failed:")):
-                result["guest_retry_revision"] = guest_retry_revision(cfg, task)
-            for name, key in (("qa-checkpoint.json", "qa_checkpoint_sha256"),
-                              ("staged-candidate.json", "staged_candidate_sha256"),
-                              ("evidence/local-verification.json", "local_verification_sha256"),
-                              ("evidence/local-request-selection.json", "local_request_selection_sha256")):
-                path = cycle_dir / name
-                if path.is_file():
-                    result[key] = sha_file(path)
+            if guest_revision:
+                result["guest_retry_revision"] = guest_revision
+            result.update(retained_evidence(cycle_dir))
             result["sprint_metrics"] = sprint_metrics(cfg, root, state["active"], cycle_dir)
             state["last_result"] = result
             state["rejections"].append(result)
@@ -2866,12 +2859,7 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                     retained_result = {"outcome": "rejected", "task_id": state["active"].get("task_id"),
                         "cycle_id": cycle_dir.name, "classification": "infrastructure",
                         "reason": "QA review interrupted", "baseline": current["tree_id"], "at": now(),
-                        "qa_checkpoint_sha256": sha_file(checkpoint), "staged_candidate_sha256": sha_file(retained)}
-                    for name, key in (("local-verification.json", "local_verification_sha256"),
-                                      ("local-request-selection.json", "local_request_selection_sha256")):
-                        path = cycle_dir / "evidence" / name
-                        if path.is_file():
-                            retained_result[key] = sha_file(path)
+                        **retained_evidence(cycle_dir, required=("qa_checkpoint_sha256", "staged_candidate_sha256"))}
                     state["rejections"].append(retained_result)
             write_json(cycle_dir / "result.json", state["last_result"])
             gov.finish(root, state["active"], "quarantined" if uncertain_effects(state["active"])
@@ -2906,12 +2894,9 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                       "phase": active.get("phase"), "owner": "scheduler" if continuation else "operator"}
             if continuation:
                 result.update(classification="staged", continuation=continuation, baseline=current["tree_id"],
-                              staged_candidate_sha256=sha_file(cycle_dir / "staged-candidate.json"))
+                              **retained_evidence(cycle_dir, local=False, required=("staged_candidate_sha256",)))
                 if active.get("check_timeout"):
                     result["check_timeout"] = active["check_timeout"]
-                checkpoint = cycle_dir / "qa-checkpoint.json"
-                if checkpoint.is_file():
-                    result["qa_checkpoint_sha256"] = sha_file(checkpoint)
             result["sprint_metrics"] = sprint_metrics(cfg, root, active, cycle_dir)
             state["last_result"] = result
             state["rejections"].append(result)
@@ -3008,9 +2993,7 @@ def reconcile(cfg, root, state):
     old = state.get("checkpoint")
     if active.get("journal") and current_id != old:
         journal = load_json(active["journal"])
-        if (journal.get("status") != "committed"
-                or any(journal.get("target", {}).get(k) != current_id[k] for k in ("source_id", "tree_id"))
-                or not current.get("candidate_matches_source")):
+        if not committed_journal_matches(journal, current_id) or not current.get("candidate_matches_source"):
             raise AgencyError("Restore the prior checkpoint or resolve the incomplete promotion journal first")
     if old and current_id != old:
         state["generation"] = state.get("generation", 0) + 1
@@ -3057,12 +3040,16 @@ def launch_outside_windows_job(root):
         return process.wait()
 
 
+def require_quiescent_recovery(root, state, operation):
+    if (state.get("active") or state.get("reconciliation_required") or state.get("engineering_claims")
+            or (state.get("independent_qa") or {}).get("active") or pending_worker_records(root)):
+        raise AgencyError("Finish or reconcile active work before " + operation)
+
+
 def recover_guest_timeout(cfg, root, state, task_id, rejection_hash, selection_timeout=None,
                           observations_file=None, observations_hash=None):
     """Reopen a reviewed, candidate-matched verification-only guest-selection timeout."""
-    if (state.get("active") or state.get("reconciliation_required") or state.get("engineering_claims")
-            or (state.get("independent_qa") or {}).get("active") or pending_worker_records(root)):
-        raise AgencyError("Finish or reconcile active work before timeout recovery")
+    require_quiescent_recovery(root, state, "timeout recovery")
     if cfg.get("native_qa") and (root / "native-qa/native.sqlite").is_file():
         from native_qa.integration import manager, policy
         from native_qa import capacity
@@ -3232,10 +3219,7 @@ def main(argv=None):
             state = read_state(root)
             if args.command == "qa-recover":
                 import staged_candidate
-                if (state.get("active") or state.get("reconciliation_required")
-                        or state.get("engineering_claims") or (state.get("independent_qa") or {}).get("active")
-                        or pending_worker_records(root)):
-                    raise AgencyError("Finish or reconcile active work before QA recovery")
+                require_quiescent_recovery(root, state, "QA recovery")
                 block = state["task_blocks"].get(args.task)
                 if not block or not staged_candidate.qa_recoverable(block["reason"]):
                     raise AgencyError("Task has no recoverable QA-only block")

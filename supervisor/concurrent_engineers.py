@@ -48,12 +48,16 @@ def select(state, tasks):
     if not tasks or len(eligible) < 2 or eligible[0]["id"] != tasks[0]["id"]:
         return []
     first = eligible[0]
+    def normalized(scope):
+        from project_scope import canonical_scope
+        return [os.path.normcase(name).replace("\\", "/") for name in canonical_scope(scope)]
     def overlap(left, right):
         return any(a == "." or b == "." or a.rstrip("/") == b.rstrip("/") or
                    (a.endswith("/") and b.startswith(a)) or
                    (b.endswith("/") and a.startswith(b))
                    for a in left for b in right)
-    independent = [t for t in eligible[1:] if not overlap(first["scope"], t["scope"])]
+    first_scope = normalized(first["scope"])
+    independent = [t for t in eligible[1:] if not overlap(first_scope, normalized(t["scope"]))]
     if not independent:
         return []
     second = next((t for t in independent if t.get("queue", "integration") !=

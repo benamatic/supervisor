@@ -160,9 +160,10 @@ def validate(config):
         encoding="utf-8-sig")).get("adoption", {}).get("version") == 3)
     if not checks and not (config.get("native_qa") or {}).get("checks") and not deferred:
         raise ValueError("Protected suite requires at least one check")
+    system = system_tools(config) if checks else []
     for check in checks:
         argv = check["argv"]
-        executable(root, argv[0], tools, system_tools(config))
+        executable(root, argv[0], tools, system)
         if not any("{suite}" in arg for arg in argv[1:]):
             raise ValueError("Protected checks must reference the pinned suite")
         if type(check.get("minimum")) is not int or check["minimum"] < 1:
@@ -177,15 +178,14 @@ def validate(config):
         expected = check.get("expected_tests")
         if not expected:
             raise ValueError("Protected checks require explicit expected_tests; use tools/prepare.py migrate-profile")
-        if expected is not None:
-            if (not isinstance(expected, list) or not all(isinstance(test, str) for test in expected) or
-                    len(expected) < check["minimum"] or len(set(expected)) != len(expected)):
-                raise ValueError("Protected identities must be unique and meet the minimum")
-            for identity in expected:
-                filename, classname, method = identity.split("::")
-                path = relative_file(suite_root, filename)
-                if not path.is_file() or path.suffix != ".py" or not classname.isidentifier() or not method.startswith("test"):
-                    raise ValueError("Invalid protected unittest identity")
+        if (not isinstance(expected, list) or not all(isinstance(test, str) for test in expected) or
+                len(expected) < check["minimum"] or len(set(expected)) != len(expected)):
+            raise ValueError("Protected identities must be unique and meet the minimum")
+        for identity in expected:
+            filename, classname, method = identity.split("::")
+            path = relative_file(suite_root, filename)
+            if not path.is_file() or path.suffix != ".py" or not classname.isidentifier() or not method.startswith("test"):
+                raise ValueError("Invalid protected unittest identity")
         if check.get("pattern") and re.compile(check["pattern"], re.MULTILINE).groups != 1:
             raise ValueError("Test count pattern must have one capture group")
 
@@ -326,6 +326,12 @@ def collect_generated(config, stem, work, files, evidence):
     return records
 
 
+def matches_inventory_file(path, expected):
+    if expected is None:
+        return not path.exists()
+    return path.is_file() and sha(path) == expected
+
+
 def check_files(stage, work, files, *, check_source=True):
     verify_plain_tree(work)
     actual = {p.relative_to(work).as_posix() for p in work.rglob("*") if p.is_file()}
@@ -335,12 +341,10 @@ def check_files(stage, work, files, *, check_source=True):
                          repr(sorted(actual ^ expected_names)))
     for name, expected in files.items():
         source, copy = relative_file(stage, name), relative_file(work, name)
-        if expected is None:
-            if source.exists() or copy.exists():
-                raise ValueError("Unexpected file in QA copy: " + name)
-        elif (not copy.is_file() or sha(copy) != expected or
-              (check_source and (not source.is_file() or sha(source) != expected))):
-            raise ValueError("QA source changed: " + name)
+        if not matches_inventory_file(copy, expected) or (
+                (check_source or expected is None) and not matches_inventory_file(source, expected)):
+            reason = "Unexpected file in QA copy: " if expected is None else "QA source changed: "
+            raise ValueError(reason + name)
 
 
 def prepare_work(stage, work, files):
@@ -352,7 +356,7 @@ def prepare_work(stage, work, files):
         if expected is None:
             continue
         source, dest = relative_file(stage, name), relative_file(work, name)
-        if not source.is_file() or (_batch_inventories is None and sha(source) != expected):
+        if not source.is_file():
             raise ValueError("Candidate changed while preparing QA: " + name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         import inventory
@@ -376,8 +380,7 @@ def verify_stage(stage, files):
     verify_plain_tree(stage)
     for name, expected in files.items():
         path = relative_file(stage, name)
-        if (expected is None and path.exists()) or (expected is not None and
-                (not path.is_file() or sha(path) != expected)):
+        if not matches_inventory_file(path, expected):
             raise ValueError("Pinned candidate stage changed: " + name)
 
 
@@ -644,16 +647,14 @@ def _run(config, stem, timeout, *, observation=False):
             case_report = scratch / "supervisor-pytest-cases.json"
             env["SUPERVISOR_PYTEST_CASES"] = str(case_report)
             actual.extend(["-p", module])
-        if not observation and pytest_options is not None:
-            # Candidate checkouts are immutable outside declared outputs.
-            # Pytest's default cache is incidental to the approved test command.
+        if pytest_options is not None:
+            if observation:
+                # Observation selection is explicit even if candidate defaults
+                # would collect or deselect cases.
+                env.pop("PYTEST_ADDOPTS", None)
+                env.pop("PYTEST_PLUGINS", None)
+                actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true"])
             actual.extend(["-p", "no:cacheprovider"])
-        if observation and pytest_options is not None:
-            # Observation selection is explicit and must be executed even if a
-            # candidate's default addopts would collect or deselect cases.
-            env.pop("PYTEST_ADDOPTS", None)
-            env.pop("PYTEST_PLUGINS", None)
-            actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true", "-p", "no:cacheprovider"])
         try:
             code = isolated_worker.run(actual, cwd=cwd, scratch=scratch,
                                        readonly=readonly, env=env, log=log, timeout=timeout,
