@@ -284,12 +284,27 @@ The manager creates a separate standalone QCOW2 repository and external
 operation journal in `recovery-data/<lease>/`. The original target overlay
 and verified base remain outside that directory. The reviewed caller must
 establish the authorized host VM slot before acquiring the original lease;
-the recovery step additionally requires its exclusive capacity reservation.
+the recovery step additionally requires its exclusive capacity reservation and
+read-only host QEMU process inventory (the original target or no QEMU process,
+depending on the stage). The reservation alone does not establish host ownership.
 Native QA model actions and job schemas do not expose these host operations.
 
-Under the owning process lock, `Manager.begin_recovery(lease, approved_plan_sha256)`
+The trusted operator/coordinator that has independently verified the approved
+plan stages its exact JSON bytes at
+`recovery-approvals/plans/<plan_sha256>.json` under the manager state root.
+It also stages the explicit operation approval at `recovery-approvals/<lease>.json`.
+That record binds `version`, `lease`, `project`, `platform`, `candidate`,
+`artifact_sha256`, `template_sha256`, `expires`, the exact reviewed `contract`,
+fixed `plan` path, `machine_sha256`, `target` path/host file identity,
+`media` path/hash and `repository` path/virtual bytes. The repository's actual
+file identity is subsequently bound when it is created. The internal manager
+revalidates the operation approval's supplied SHA-256 and complete binding,
+the plan's original hash and media identity. There are no caller-selected
+host paths in this interface.
+
+Under the owning process lock, `Manager.begin_recovery(lease, approval_sha256)`
 binds the resource identities and the observed running guest. Use the internal
-`Manager.recovery_step(lease, approved_plan_sha256, step)` with the following
+`Manager.recovery_step(lease, approval_sha256, step)` with the following
 ordered steps once the appropriate real guest-side action has occurred:
 
 1. `observe_system_stopped` after actual native full hibernation or a separately
@@ -305,7 +320,9 @@ trigger repeat boot dispatch. Recovery after a coordinator exit can reacquire
 the original lease lock and observe an already-started exact boot. An ordinary
 cleanup cannot sweep an incomplete recovery lease. Remaining lease budget,
 cancelled authority, base/resource identity, approved media digest, verified
-power-off and attached device identities are checked by the lifecycle.
+power-off and attached device identities are checked by the lifecycle. Capacity
+preflight charges the repository's potential growth during read-only recovery
+and the target's potential growth when it returns to normal writable boot.
 The `recovery` lease status reports the current durable phase or a
 reconciliation requirement.
 

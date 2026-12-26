@@ -235,7 +235,7 @@ class Manager:
         capacity.renew(lease_id, self.root, expires)
         return self.lease(lease_id)
 
-    def recovery_owner(self, lease_id, approved_plan, *, begin=False, budget=60):
+    def recovery_owner(self, lease_id, approval_sha256, *, begin=False, budget=60):
         """Only the trusted coordinator can enter a reviewed recovery lifecycle."""
         from .recovery import RecoveryOperation
         from .vm import VM, BuildVM
@@ -246,14 +246,21 @@ class Manager:
                 or lease["cancelled"] or lease["expires"] - time.time() < budget
                 or not capacity.exclusive(lease_id, self.root)):
             raise ValueError("Recovery requires a single active authorized lease with remaining operation budget")
-        operation = RecoveryOperation(self.root, provider, lease, approved_plan,
+        operation = RecoveryOperation(self.root, provider, lease, approval_sha256,
                                       lambda: self.authorize_recovery_effect(lease_id, lease))
-        if lease_id not in self._locks:
+        claim = lease_id not in self._locks
+        if claim:
             if lease["state"] != "recovery" or not self.lock(lease_id):
                 raise ValueError("Recovery lease ownership unavailable")
             if self.lease(lease_id) != lease:
                 self.unlock(lease_id)
                 raise ValueError("Recovery lease changed during ownership acquisition")
+        try:
+            operation.verify_approval()
+        except BaseException:
+            if claim:
+                self.unlock(lease_id)
+            raise
         return lease, operation
 
     def authorize_recovery_effect(self, lease_id, expected):
@@ -264,8 +271,8 @@ class Manager:
                 or not capacity.exclusive(lease_id, self.root)):
             raise ValueError("Recovery authority changed before operation")
 
-    def begin_recovery(self, lease_id, approved_plan):
-        lease, operation = self.recovery_owner(lease_id, approved_plan, begin=True, budget=180)
+    def begin_recovery(self, lease_id, approval_sha256):
+        lease, operation = self.recovery_owner(lease_id, approval_sha256, begin=True, budget=180)
         operation.verify_media()
         operation.state()
         if lease["state"] == "ready" and operation.journal.exists():
@@ -276,9 +283,9 @@ class Manager:
             self.transition(lease_id, "ready", "recovery")
         return operation.prepare()
 
-    def recovery_step(self, lease_id, approved_plan, step):
+    def recovery_step(self, lease_id, approval_sha256, step):
         budget = 180 if step in ("boot_recovery", "boot_system") else 60
-        lease, operation = self.recovery_owner(lease_id, approved_plan, begin=step == "finish", budget=budget)
+        lease, operation = self.recovery_owner(lease_id, approval_sha256, begin=step == "finish", budget=budget)
         if lease["state"] == "ready" and operation.load()["phase"] != "finished":
             raise ValueError("Recovery completion must be reconciled by its owning lease")
         result = operation.step(step)
@@ -633,7 +640,10 @@ class Manager:
         journal = self.root / "recovery-data" / c.identifier(lease_id) / "operation.json"
         if journal.exists():
             record = json.loads(journal.read_text(encoding="utf-8"))
-            if record.get("phase") != "finished" or record.get("lease") != lease_id:
+            if (record.get("phase") != "finished" or record.get("lease") != lease_id
+                    or record.get("product_verified") is not False
+                    or record.get("candidate") != json.loads(lease["candidate"])
+                    or record.get("contract") != json.loads(lease["config"]).get("recovery")):
                 raise ValueError("Unfinished recovery operation requires reconciliation; owned resources retained")
         started = time.monotonic()
         # Claim cleanup so two recovery processes cannot destroy the same resource.

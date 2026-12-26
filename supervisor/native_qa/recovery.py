@@ -53,15 +53,14 @@ def image_info(image, path):
 
 
 class RecoveryOperation:
-    def __init__(self, manager_root, provider, lease, approved_plan, authorize):
+    def __init__(self, manager_root, provider, lease, approval_sha256, authorize):
         self.root = Path(manager_root).resolve(strict=True)
         self.provider, self.lease = provider, lease
         self.authorize = authorize
         self.config = json.loads(lease["config"])
         self.vm = self.config["vm"]
         self.contract = c.recovery_contract(self.config.get("recovery"))
-        if c.sha(approved_plan) != self.contract["plan_sha256"]:
-            raise ValueError("Recovery contract differs from the reviewed plan")
+        self.approval_sha256 = c.sha(approval_sha256)
         if provider.backend != "qemu" or not self.vm.get("qemu") or lease["platform"] not in ("windows", "linux"):
             raise ValueError("Recovery requires an owned pinned desktop QEMU lease")
         candidate = c.candidate_identity(json.loads(lease["candidate"]))
@@ -70,12 +69,14 @@ class RecoveryOperation:
         c.sha(self.config["artifact"]["sha256"])
         c.sha(self.vm["sha256"])
         self.binding = c.digest([lease["id"], lease["project"], lease["platform"], candidate,
-                                 lease["memory"], lease["expires"], self.config])
+                                 lease["memory"], lease["expires"], self.config, self.approval_sha256])
         self.vm_directory = provider.directory(lease)
         self.target = self.vm_directory / "guest.qcow2"
         self.base = Path(self.vm["disk"]).resolve(strict=True)
         self.media = self.root / "recovery-media" / (self.contract["media_sha256"] + ".iso")
         self.workspace = self.root / "recovery-data" / c.identifier(lease["id"])
+        self.approval = self.root / "recovery-approvals" / (lease["id"] + ".json")
+        self.plan = self.root / "recovery-approvals" / "plans" / (self.contract["plan_sha256"] + ".json")
         self.repository = self.workspace / "repository.qcow2"
         self.journal = self.workspace / "operation.json"
         self.state_path = self.vm_directory / "vm.json"
@@ -97,6 +98,29 @@ class RecoveryOperation:
         if sha(self.media) != self.contract["media_sha256"]:
             raise ValueError("Recovery medium checksum differs")
 
+    def verify_approval(self):
+        # The trusted caller stages the actual previously approved plan and
+        # its operation-specific approval under fixed coordinator-owned paths.
+        plain_file(self.plan)
+        if sha(self.plan) != self.contract["plan_sha256"]:
+            raise ValueError("Reviewed recovery plan bytes differ")
+        plan = json.loads(self.plan.read_text(encoding="utf-8-sig"))
+        if not isinstance(plan, dict) or not {"brief", "requirements", "tasks", "checks"} <= set(plan):
+            raise ValueError("Recovery approval requires the actual approved project plan")
+        plain_file(self.approval)
+        if sha(self.approval) != self.approval_sha256:
+            raise ValueError("Reviewed recovery operation approval checksum differs")
+        expected = {"version": 1, "lease": self.lease["id"], "project": self.lease["project"],
+                    "platform": self.lease["platform"], "candidate": json.loads(self.lease["candidate"]),
+                    "artifact_sha256": self.config["artifact"]["sha256"], "template_sha256": self.vm["sha256"],
+                    "expires": self.lease["expires"], "contract": self.contract,
+                    "plan": str(self.plan), "machine_sha256": c.digest(self.state()["machine"]),
+                    "target": {"path": str(self.target), "identity": identity(self.target)},
+                    "media": {"path": str(self.media), "sha256": self.contract["media_sha256"]},
+                    "repository": {"path": str(self.repository), "virtual_bytes": self.contract["repository_bytes"]}}
+        if json.loads(self.approval.read_text(encoding="utf-8-sig")) != expected:
+            raise ValueError("Reviewed recovery approval differs from the exact lease and resources")
+
     def record(self, current, phase, detail=None):
         current["phase"] = phase
         current["history"].append({"phase": phase, "time": time.time(), "observation": detail})
@@ -107,6 +131,8 @@ class RecoveryOperation:
         plain_file(self.journal)
         current = json.loads(self.journal.read_text(encoding="utf-8"))
         if (current.get("binding") != self.binding or current.get("contract") != self.contract
+                or current.get("approval_sha256") != self.approval_sha256 or current.get("product_verified") is not False
+                or current.get("lease") != self.lease["id"]
                 or current.get("target") != identity(self.target) or current.get("base") != immutable_identity(self.base)
                 or current.get("machine") != self.state()["machine"]):
             raise ValueError("Recovery operation identity changed")
@@ -128,15 +154,19 @@ class RecoveryOperation:
         status = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-status")
         if status.get("running") is not True or qemu.exited(state.get("pid")):
             raise ValueError("Initial recovery lease must be observed running")
+        qemu.verify_host_slot(state["pid"])
         if shutil.disk_usage(self.workspace).free < self.contract["repository_bytes"]:
             raise ValueError("Insufficient host space for approved recovery repository")
         current = {"version": 1, "binding": self.binding, "contract": self.contract,
                    "lease": self.lease["id"], "candidate": json.loads(self.lease["candidate"]),
                    "target": identity(self.target), "base": immutable_identity(self.base),
+                   "approval_sha256": self.approval_sha256,
                    "machine": state["machine"], "launch": launch_identity(state), "history": [],
                    "product_verified": False}
         self.record(current, "preparing", status)
         _, image = qemu.tools(self.vm["qemu"])
+        self.verify_approval()
+        self.verify_media()
         self.authorize()
         subprocess.run([str(image), "create", "-f", "qcow2", str(self.repository), str(self.contract["repository_bytes"])],
                        capture_output=True, check=True, timeout=60,
@@ -152,19 +182,17 @@ class RecoveryOperation:
             raise ValueError("Recovery repository must be the approved standalone image")
         return info
 
-    def check_offline_capacity(self):
+    def check_offline_capacity(self, mode):
         _, image = qemu.tools(self.vm["qemu"])
         target = image_info(image, self.target)
         repo = self.check_repository(image)
-        # A thin target and repository can both grow to their full logical
-        # sizes. Charge potential growth to the relevant host volume.
-        required = {}
-        for path, info in ((self.target, target), (self.repository, repo)):
-            volume = path.stat().st_dev
-            growth = max(0, info["virtual-size"] - info["actual-size"]) + max(8 * 1024**2, info["virtual-size"] // 128)
-            free, charged = required.get(volume, (shutil.disk_usage(path.parent).free, 0))
-            required[volume] = (free, charged + growth)
-        if any(free < charged for free, charged in required.values()):
+        if target.get("format") != "qcow2":
+            raise ValueError("Recovery target is not the retained QCOW2 overlay")
+        # Recovery exposes only the repository as writable. Normal boot
+        # detaches it and exposes the original target as writable instead.
+        path, info = (self.repository, repo) if mode == "recovery" else (self.target, target)
+        growth = max(0, info["virtual-size"] - info["actual-size"]) + max(8 * 1024**2, info["virtual-size"] // 128)
+        if shutil.disk_usage(path.parent).free < growth:
             raise ValueError("Insufficient host space for approved recovery attachments")
 
     def boot_description(self, mode):
@@ -177,17 +205,25 @@ class RecoveryOperation:
     def boot(self, current, mode):
         state = self.state()
         qemu.confirm_stopped(state)
-        self.check_offline_capacity()
+        qemu.verify_host_slot()
+        self.check_offline_capacity(mode)
         description = self.boot_description(mode)
         self.record(current, mode + "_booting", description)
+        def authorize_launch():
+            self.verify_approval()
+            self.verify_media()
+            if current["repository"] != identity(self.repository):
+                raise ValueError("Recovery repository identity changed before launch")
+            self.authorize()
         qemu.launch(self.vm_directory, state, self.vm, self.lease["memory"], self.state_path,
-                    self.lease["platform"], retained=True, recovery=description, authorize=self.authorize)
+                    self.lease["platform"], retained=True, recovery=description, authorize=authorize_launch)
         return current
 
     def observe_running(self, current, mode):
         state = self.state()
         if state.get("recovery") != self.boot_description(mode) or qemu.exited(state.get("pid")):
             raise ValueError("Recovery boot identity or running process is unverified")
+        qemu.verify_host_slot(state["pid"])
         blocks = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-block")
         found = {str(Path(item["inserted"]["file"]).resolve()): item["inserted"].get("ro") for item in blocks
                  if item.get("inserted", {}).get("file")}
@@ -229,8 +265,13 @@ class RecoveryOperation:
             qemu.confirm_stopped(state)
             return self.record(current, after, {"process_exit_verified": True})
         if operation == "finish":
-            if current["launch"] != launch_identity(self.state()):
+            state = self.state()
+            if current["launch"] != launch_identity(state):
                 raise ValueError("Recorded recovery launch identity changed")
+            qemu.verify_host_slot(state["pid"])
+            status = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-status")
+            if status.get("running") is not True:
+                raise ValueError("Resumed guest power state is unverified")
             reconnected = self.provider.ready(self.lease)
             if reconnected.get("passed") is not True:
                 raise ValueError("Authenticated original guest readiness is unavailable")

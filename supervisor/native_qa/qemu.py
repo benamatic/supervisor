@@ -44,6 +44,32 @@ def port():
         return sock.getsockname()[1]
 
 
+def host_pids():
+    """Observe QEMU system process IDs without inspecting command lines."""
+    if os.name == "nt":
+        result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                 "Get-CimInstance Win32_Process -Filter \"Name LIKE 'qemu-system%'\" -ErrorAction Stop | ForEach-Object { $_.ProcessId }"],
+                                capture_output=True, check=True, timeout=15, text=True,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        return {int(line) for line in result.stdout.split()}
+    result = set()
+    for process in Path("/proc").iterdir():
+        if process.name.isdigit():
+            try:
+                name = (process / "comm").read_text().strip()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            if name.startswith("qemu-system"):
+                result.add(int(process.name))
+    return result
+
+
+def verify_host_slot(expected_pid=None):
+    expected = set() if expected_pid is None else {expected_pid}
+    if host_pids() != expected:
+        raise ValueError("Host QEMU process inventory differs from the approved exclusive recovery slot")
+
+
 def qmp(port_number, name, disk=None, quit=False, *, query=None, arguments=None):
     with socket.create_connection(("127.0.0.1", port_number), timeout=10) as sock:
         with sock.makefile("rwb", buffering=0) as stream:
@@ -184,6 +210,7 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         argv += ["-L", str(share)]
     if recovery is not None:
         authorize()
+        verify_host_slot()
     with (directory / "qemu.log").open("ab" if retained else "wb") as log:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 creationflags=flags, start_new_session=os.name != "nt")

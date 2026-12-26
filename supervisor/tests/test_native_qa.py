@@ -137,9 +137,11 @@ class NativeTests(unittest.TestCase):
             root = self.root / "reviewed-recovery"
             manager = Manager(root, {"windows": provider}, max_active=1)
             lease = manager.acquire("test", "windows", CANDIDATE, config)
-            with self.assertRaisesRegex(ValueError, "reviewed plan"):
-                manager.begin_recovery(lease, "b" * 64)
-            with (patch.object(RecoveryOperation, "verify_media"), patch.object(RecoveryOperation, "state"),
+            with patch.object(RecoveryOperation, "verify_approval", side_effect=ValueError("approval checksum differs")):
+                with self.assertRaisesRegex(ValueError, "approval checksum"):
+                    manager.begin_recovery(lease, "b" * 64)
+            with (patch.object(RecoveryOperation, "verify_approval"), patch.object(RecoveryOperation, "verify_media"),
+                  patch.object(RecoveryOperation, "state"),
                   patch.object(RecoveryOperation, "prepare", return_value={"phase": "prepared"})):
                 manager.begin_recovery(lease, SHA)
             manager.unlock(lease)
