@@ -42,3 +42,16 @@ class ScopedCaseTests(unittest.TestCase):
             worker.update(pytest_cases=observation.pytest_report(report),
                           pytest_report_sha256=hashlib.sha256(report.read_bytes()).hexdigest())
             self.assertIsNone(observation.selected_pytest_case(request, worker, "1 passed, 1 skipped"))
+
+
+class TrustedPytestProbeIdentity(unittest.TestCase):
+    def test_probe_changes_configuration_identity(self):
+        from unittest.mock import patch
+        import project_runner
+        def measured_hash(path):
+            return "probe-a" if path.name == "pytest_case_probe.py" else "unchanged"
+        with patch.object(project_runner, "sha", side_effect=measured_hash):
+            before = project_runner.check_configuration({})
+        with patch.object(project_runner, "sha", side_effect=lambda p: "probe-b" if p.name == "pytest_case_probe.py" else "unchanged"):
+            after = project_runner.check_configuration({})
+        self.assertNotEqual(before, after)
