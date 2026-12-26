@@ -573,20 +573,6 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
     if not set(platforms) <= ids or any(p not in ("linux", "windows", "web", "android", "ios")
                                        for values in platforms.values() for p in values):
         raise ValueError("Invalid live acceptance requirement")
-    # Guest contracts identify one platform per requirement. Expand multi-platform
-    # obligations below into independently tracked requirements.
-    multi = {rid: sorted(values, key=lambda p: (p not in ("linux", "windows"), p))
-             for rid, values in platforms.items() if len(values) > 1}
-    live = {rid: next(iter(values)) for rid, values in platforms.items() if len(values) == 1
-            and values <= {"linux", "windows"}}
-    for rid, values in platforms.items():
-        if rid not in live and rid not in multi:
-            blocked.setdefault(rid, "Approved independent acceptance checks required on " + ", ".join(sorted(values)))
-    prerequisites = {rid: {"kind": "external", "reason": reason} for rid, reason in blocked.items()}
-    for rid, platform in live.items():
-        if rid not in blocked and platform not in evidence.get("native_job_platforms", evidence.get("native_build_platforms", [])):
-            blocked.setdefault(rid, "A smoke-checked " + platform + " provider and approved build recipe are required")
-            prerequisites[rid] = {"kind": "provider", "platform": platform, "reason": blocked[rid]}
     plan = {"brief": state["objective"], "design": "Implement the milestone using the existing project architecture.",
             "roadmap": evidence["excerpts"].get("client-spec") or
                        "\n".join(r["id"] + ": " + r["text"] for r in requirements),
@@ -598,43 +584,43 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
                            "reason": r["text"], "refs": r["refs"], "disposition": "missing"}
                 for r in requirements}, "finish": state["objective"], "assumptions": result["assumptions"],
                 "blockers": [], "conflicts": []}}
-    if platforms:
-        plan["live_requirements"] = {rid: sorted(values) for rid, values in platforms.items()}
-    for origin, values in multi.items():
-        definition = next(r for r in plan["requirements"] if r["id"] == origin)
-        plan["live_requirements"][origin] = [values[0]]
-        for index, platform in enumerate(values):
-            rid = origin if index == 0 else origin + ":platform:" + platform
-            if index:
-                if rid in ids:
-                    raise ValueError("Platform requirement ID collision: " + rid)
-                plan["requirements"].append({"id": rid, "text": "Verify on " + platform + ": " + definition["text"],
-                                             "version": "1", "platform_origin": origin})
-                plan["adoption"]["requirements"][rid] = dict(plan["adoption"]["requirements"][origin])
-                # An explicit origin-level prerequisite applies to the entire
-                # requirement, including when a derived platform is ready.
-                if origin in explicit_external:
-                    prerequisite = prerequisites[origin]
-                    explicit_external.add(rid)
-                    blocked[rid] = prerequisite["reason"]
-                    prerequisites[rid] = dict(prerequisite)
-                    plan["checks"][rid] = {"blocked": blocked[rid]}
-                for task in tasks:
-                    if origin in task["requirement_ids"]:
-                        task["requirement_ids"].append(rid)
-                        task["criteria"].append("Verify on " + platform + ": " + definition["text"])
-            plan["live_requirements"][rid] = [platform]
-            if platform in ("linux", "windows"):
-                live[rid] = platform
-                if rid not in blocked and platform not in evidence.get("native_job_platforms", evidence.get("native_build_platforms", [])):
-                    blocked[rid] = "A smoke-checked " + platform + " provider and approved build recipe are required"
-                    prerequisites[rid] = {"kind": "provider", "platform": platform, "reason": blocked[rid]}
-                    plan["checks"][rid] = {"blocked": blocked[rid]}
-            else:
-                blocked.setdefault(rid, "Approved independent acceptance required on " + platform)
-                plan["checks"][rid] = {"blocked": blocked[rid]}
+    # Expand platform identities before evaluating readiness. A single policy
+    # applies to both the original requirement and each derived obligation.
+    obligations = {}
+    definitions = {row["id"]: row for row in plan["requirements"]}
+    for origin, platforms_for_origin in platforms.items():
+        values = sorted(platforms_for_origin, key=lambda p: (p not in ("linux", "windows"), p))
+        obligations[origin] = values[0]
+        definition = definitions[origin]
+        for platform in values[1:]:
+            rid = origin + ":platform:" + platform
+            if rid in ids:
+                raise ValueError("Platform requirement ID collision: " + rid)
+            text = "Verify on " + platform + ": " + definition["text"]
+            plan["requirements"].append({"id": rid, "text": text, "version": "1", "platform_origin": origin})
+            plan["adoption"]["requirements"][rid] = dict(plan["adoption"]["requirements"][origin])
+            obligations[rid] = platform
+            if origin in explicit_external:
+                explicit_external.add(rid)
+                blocked[rid] = blocked[origin]
+            for task in tasks:
+                if origin in task["requirement_ids"]:
+                    task["requirement_ids"].append(rid)
+                    task["criteria"].append(text)
+    if obligations:
+        plan["live_requirements"] = {rid: [platform] for rid, platform in obligations.items()}
+    live = {rid: platform for rid, platform in obligations.items() if platform in ("linux", "windows")}
+    ready_platforms = evidence.get("native_job_platforms", evidence.get("native_build_platforms", []))
+    prerequisites = {rid: {"kind": "external", "reason": reason} for rid, reason in blocked.items()}
+    for rid, platform in obligations.items():
+        if rid not in blocked:
+            if rid not in live:
+                blocked[rid] = "Approved independent acceptance checks required on " + platform
                 prerequisites[rid] = {"kind": "external", "reason": blocked[rid]}
-            plan["checks"].setdefault(rid, {"deferred": True})
+            elif platform not in ready_platforms:
+                blocked[rid] = "A smoke-checked " + platform + " provider and approved build recipe are required"
+                prerequisites[rid] = {"kind": "provider", "platform": platform, "reason": blocked[rid]}
+        plan["checks"][rid] = {"blocked": blocked[rid]} if rid in blocked else {"deferred": True}
     if prerequisites:
         plan["acceptance_prerequisites"] = prerequisites
     if state.get("editable_scope"):
