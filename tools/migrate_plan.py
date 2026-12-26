@@ -171,8 +171,29 @@ def migrate(profile, workspace, fingerprint, allow_assertion_revision=False, spl
             from native_qa.integration import policy as native_config, check_capability
             incoming = agency.load_json(Path(native_policy).resolve(strict=True))
             reviewed_cfg = dict(cfg, approved_plan=changes["approved_plan"])
-            bound = native_binding.candidate(agency, reviewed_cfg, dict(cfg, native_qa=incoming))
-            changes["native_qa"] = bound["native_qa"]
+            if (cfg.get("native_qa") or {}).get("checks") != incoming.get("checks"):
+                # A reviewed revision may replace pending native jobs. Previously
+                # delivered native obligations retain their exact approved proof contract.
+                old_native = cfg.get("native_qa") or {}
+                pending_platforms = set(incoming.get("guest_acceptance", {}).values())
+                if (not pending_platforms or incoming.get("desktop_scope") != incoming_plan.get("desktop_scope")
+                        or incoming.get("checks", []) != incoming_plan.get("native_checks", [])
+                        or any(incoming_plan.get("guest_acceptance", {}).get(r) != p
+                               for r, p in incoming.get("guest_acceptance", {}).items())):
+                    raise ValueError("Native policy differs from the reviewed revised plan")
+                for rid, status in ledger.get("lifecycle", {}).items():
+                    if status != "delivered" or rid not in old_native.get("guest_acceptance", {}):
+                        continue
+                    platform = old_native["guest_acceptance"][rid]
+                    if (incoming.get("guest_acceptance", {}).get(rid) != platform
+                            or incoming.get("builds", {}).get(platform) != old_native.get("builds", {}).get(platform)
+                            or [c for c in incoming.get("checks", []) if rid in c["requirements"]] !=
+                               [c for c in old_native.get("checks", []) if rid in c["requirements"]]):
+                        raise ValueError("Delivered native proof requires separate reviewed revalidation: " + rid)
+                changes["native_qa"] = incoming
+            else:
+                bound = native_binding.candidate(agency, reviewed_cfg, dict(cfg, native_qa=incoming))
+                changes["native_qa"] = bound["native_qa"]
             checked = native_config(dict(reviewed_cfg, native_qa=changes["native_qa"]))
             for platform in set(checked.get("guest_acceptance", {}).values()):
                 check_capability(checked, {"platform": platform})

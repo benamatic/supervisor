@@ -1,5 +1,5 @@
 {
-  "version": "8e73533e41bb81b7cd908db19f3d09946701b75c6127ad23711a6516eba0efab",
+  "version": "161de8b0960cdc1b061d1ae61191cc9718935239c7a46b37b4a36b77af87a4a3",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -210,7 +210,7 @@
     "tools/deploy_demo.py": "334c52d9caf5bd256f9f23b11f0271937e33826ec21297f90fb7ba2a7251c094",
     "tools/install_apple_node.py": "2a27901d049733fe8ef99e91dcf474d1daa5ea939eca116ebd9803147f00aeb8",
     "tools/install_supervisor.py": "f6aadc78287a1692e1c3449cefd2730ef1c32ac830faab4ebf47e3b081bf462f",
-    "tools/migrate_plan.py": "99ee5780bb51ab44757ef1f14d483dafff079f3bea4f3ccc87d24df3b4cda00a",
+    "tools/migrate_plan.py": "cada2640199930f489b85060fdc526869dc001b3adff2201665a40be9e0abbb2",
     "tools/native_companion.py": "49c504c8922244836eeefea3bf7fdc1184ad6930c08fb501de0be22b890c2483",
     "tools/native_node.py": "29aac1bcc6b49721ed77f599fb0cd25b888ae0ce1ed5d4de8bd0be498335dae8",
     "tools/native_setup.py": "b9b2f3924c8f47a18152b2cd9d7009172a9241693d37227d9bce6f58998a8da0",
