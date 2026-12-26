@@ -1266,6 +1266,8 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                     raise
                 raise a.Rejected("Independent QA reviewer unavailable: " + str(exc),
                                  kind="infrastructure", block=exc.block) from exc
+            except TimeoutError:
+                raise
             except (a.AgencyError, ValueError, OSError) as exc:
                 raise a.Rejected("Independent QA review protocol unavailable: " + str(exc),
                                  kind="infrastructure", block=isinstance(exc, TimeoutError)) from exc
@@ -1849,7 +1851,7 @@ def verify_native(a, cfg, state, root, cycle_dir, stage, target, required, check
                                         attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
                                                  "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
                         raise a.Rejected("Required guest observations did not pass", kind="infrastructure")
-        native_rows = run_review(cfg, root, a.identity(target), stop=should_stop, final=True,
+        native_rows = run_review(cfg, root, a.identity(target), stop=should_stop, final=True, guest_rows=guest_rows,
                                  source=stage, files=target["files"], definitions=required)
         if not release_ready(cfg, root, a.identity(target), native_rows, required):
             raise a.Rejected("Required native verification did not pass", kind="infrastructure")
@@ -1945,6 +1947,29 @@ def observe_with_candidate_reuse(a, cfg, state, root, cycle, base, target, task,
     return {"path": str(path), "sha256": a.sha_file(path), "results": []}, ordered
 
 
+def retained_check_group(a, previous, name, reference, candidate, configuration):
+    """Admit the same complete, released check evidence at either reuse boundary."""
+    import codex_access
+    path = previous / "evidence" / (name + ".json")
+    try:
+        if str(path) != reference.get("path") or a.sha_file(path) != reference.get("sha256"):
+            return None
+        codex_access.project_check_evidence(path, previous)
+        plan = a.load_json(previous / "evidence/project-qa-plan.json")
+        rows = a.load_json(path)["results"]
+        if (plan.get("configuration_sha256") != configuration or plan.get("candidate") != candidate
+                or ("results" in reference and rows != reference["results"])):
+            return None
+        for row in rows:
+            if row.get("exit_code") or row.get("worker_error") or row.get("collection_error"):
+                return None
+            if row.get("worker_record") and a.load_json(Path(row["worker_record"])).get("worker_released") is not True:
+                return None
+        return {"path": str(path), "sha256": reference["sha256"], "results": rows}, plan
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task,
                    should_stop, required, ledger, ids, verify_existing, replay, plan_config):
     isolated = cfg["mode"] == "project"
@@ -1978,75 +2003,43 @@ def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task
                 check["reasons"] = ["dependent task" if r == "assigned requirement" else r for r in check["reasons"]]
     reusable = {}
     if isolated and verify_existing and not replay and not cfg.get("check_artifacts"):
-        import codex_access
         for previous, decision, _ in compatible_candidate_origins(a, cfg, root, state, a.identity(target), task):
             for name in groups:
                 if name in reusable:
                     continue
                 ref = (decision.get("validation") or {}).get(name) or {}
-                path = previous / "evidence" / (name + ".json")
-                try:
-                    if str(path) != ref.get("path") or a.sha_file(path) != ref.get("sha256"):
-                        continue
-                    codex_access.project_check_evidence(path, previous)
-                    plan = a.load_json(previous / "evidence/project-qa-plan.json")
-                    document = a.load_json(path)
-                    if name == "protected_commands":
-                        import project_runner
-                        if (project_runner.selected_checks(cfg, plan.get("protected_requirement_ids"))
-                                != project_runner.selected_checks(cfg, required)):
-                            continue
-                    if impact and name == "protected_commands":
-                        selected = {c["index"] for c in impact["checks"] if c["selected"]}
-                        measured = {r.get("check_index", i) for i, r in enumerate(document["results"])}
-                        if not selected <= measured:
-                            continue
-                    if (plan.get("configuration_sha256") != plan_config or plan.get("candidate") != a.identity(target)
-                            or any(r.get("exit_code") or r.get("worker_error") or r.get("collection_error")
-                                   or (r.get("worker_record") and a.load_json(Path(r["worker_record"])).get("worker_released") is not True)
-                                   for r in document["results"])):
-                        continue
-                    reusable[name] = {"path": str(path), "sha256": ref["sha256"], "results": document["results"]}
-                except (OSError, ValueError, KeyError, TypeError):
+                accepted = retained_check_group(a, previous, name, ref, a.identity(target), plan_config)
+                if not accepted:
                     continue
+                group, plan = accepted
+                if name == "protected_commands" and (
+                        project_runner.selected_checks(cfg, plan.get("protected_requirement_ids"))
+                        != project_runner.selected_checks(cfg, required)):
+                    continue
+                if impact and name == "protected_commands":
+                    selected = {c["index"] for c in impact["checks"] if c["selected"]}
+                    measured = {r.get("check_index", i) for i, r in enumerate(group["results"])}
+                    if not selected <= measured:
+                        continue
+                reusable[name] = group
     if (isolated and not impact and not replay and not cfg.get("check_artifacts")
             and (cycle_dir / "staged-reuse.json").is_file()):
         previous = root / "runs" / a.load_json(cycle_dir / "staged-reuse.json")["previous_cycle"]
         checkpoint_path = previous / "qa-checkpoint.json"
         if checkpoint_path.is_file():
             rejection = next((r for r in reversed(state["rejections"]) if r["cycle_id"] == previous.name), {})
-            saved = a.load_json(checkpoint_path)
-            if (rejection.get("qa_checkpoint_sha256") != a.sha_file(checkpoint_path)):
-                saved = {}
+            saved = a.load_json(checkpoint_path) if rejection.get("qa_checkpoint_sha256") == a.sha_file(checkpoint_path) else {}
             if (saved.get("candidate") == a.identity(target) and saved.get("baseline") == a.identity(base)
                     and (saved.get("gate") == gate_identity(cfg)
                          or saved.get("local_gate") == gate_identity(cfg, include_native=False))
                     and saved.get("task") == a.task_signature(task)
                     and saved.get("configuration") == plan_config):
                 import isolated_worker
-                import codex_access
                 if not isolated_worker.pending(previous):
-                    for name, group in saved["checks"].items():
-                        try:
-                            summary = Path(group["path"])
-                            if (summary != previous / "evidence" / (name + ".json")
-                                    or a.sha_file(summary) != group["sha256"]):
-                                continue
-                            codex_access.project_check_evidence(summary, previous)
-                            prior_plan = a.load_json(previous / "evidence/project-qa-plan.json")
-                            if (prior_plan.get("configuration_sha256") != plan_config
-                                    or prior_plan.get("candidate") != a.identity(target)):
-                                continue
-                            rows = a.load_json(summary)["results"]
-                            if rows != group["results"] or any(
-                                    r.get("exit_code") or r.get("worker_error") or r.get("collection_error")
-                                    or (r.get("worker_record") and
-                                        a.load_json(Path(r["worker_record"])).get("worker_released") is not True)
-                                    for r in rows):
-                                continue
-                            reusable[name] = group
-                        except (OSError, ValueError, KeyError, TypeError):
-                            continue
+                    for name, ref in saved["checks"].items():
+                        accepted = retained_check_group(a, previous, name, ref, a.identity(target), plan_config)
+                        if accepted:
+                            reusable[name] = accepted[0]
     ordinary_reuse = {}
     if impact and not impact.get("fallback") and not replay and not reusable:
         import check_execution

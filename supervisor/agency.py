@@ -2249,10 +2249,9 @@ def sprint_metrics(cfg, root, active, cycle_dir):
     promotion = cycle_dir / "promotion-metrics.json"
     if promotion.is_file():
         metrics["promotion_seconds"] = load_json(promotion)["seconds"]
-    check_rows = [row for path in (cycle_dir / "evidence").glob("*_commands.json")
-                  for row in load_json(path).get("results", [])]
-    metrics["check_seconds"] = sum(row.get("seconds", 0) for row in check_rows)
-    metrics["host_batch_seconds"] = sum(row.get("host_batch_seconds", 0) for row in check_rows)
+    import check_measurements
+    metrics.update(check_measurements.summarize(
+        load_json(path) for path in (cycle_dir / "evidence").glob("*_commands.json")))
 
     for key in ("input_tokens", "cached_input_tokens", "output_tokens"):
         values = [row[key] for row in usage if key in row]
