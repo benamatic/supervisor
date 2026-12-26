@@ -1,5 +1,5 @@
 {
-  "version": "2139da476c9f66fadf8e0b6c4ae671b1ea2a3c1cbd363596d3bbc23af69864f8",
+  "version": "5bfa07ef5d25db3aafc5aa6b17fdab801829955dca3898c3cc8f951a201aad8f",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -58,7 +58,7 @@
     "requirements-docs.txt": "a97e1e4c59b20cb8464276f9b97466f0a1aeeb1cdad373c5284fa224b47215eb",
     "supervisor/__init__.py": "2c0b5606f0348378abcfe6c7c196035ec6f697a321724f0c46cd7f14729294c8",
     "supervisor/adapter.py": "fdb093d214d4478c669d64569b2497297bd7914f0197fdebb5a3859329c1750b",
-    "supervisor/agency.py": "2b8a862531478db3e0d648eca76e74a9f3715bbee5562bd65fdedd318dee1d79",
+    "supervisor/agency.py": "e3467299b6d107879a6d6924cb532e24b7c4498c70ece27e12310693eee82f85",
     "supervisor/agent_settings.py": "437682848e9b1ea192a8223bcacb9c74b39cbffbb68bd314741c48f3abb4cdd4",
     "supervisor/approved_plan.py": "57048a0b4293ae8e8cd8605008fd4c63bb9ac05a037f27ee35b03d2066fbbb70",
     "supervisor/baseline_observation.py": "7a1d044495193a840d48fa5ac5b306c9052c5cca40eea2c2293db648ae179199",

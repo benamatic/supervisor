@@ -756,7 +756,7 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 if not failure_count(state, task) and any(
                         decision.get("outcome") == "accepted" and decision.get("task_id") == task["id"]
                         and decision.get("task_signature") == task_signature(task)
-                        and decision.get("checkpoint") == identity(current) for decision in state["decisions"]):
+                        for decision in state["decisions"]):
                     task["_agency_verify_existing"] = True
             elif task.get("lineage") or task.get("origin"):
                 task["_agency_budget_key"] = gov.digest([task_signature(task), identity(current), gate])
