@@ -278,6 +278,15 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
     summary = evidence / "local-verification.json"
     configuration = project_runner.check_configuration(cfg)
     retained = retained_summary(a, state, root, cycle, "local-verification.json", "local_verification_sha256")
+    if not retained:
+        from execution_reuse import accepted_origin
+        origin = accepted_origin(a, cfg, root, state, candidate, task)
+        if origin:
+            prior, decision, _ = origin
+            ref = (decision.get("validation") or {}).get("local_verification") or {}
+            path = prior / "evidence/local-verification.json"
+            if str(path) == ref.get("path") and a.sha_file(path) == ref.get("sha256"):
+                retained = path, a.load_json(path)
     if len(requests) > 50 or len({r.get("requirement_id") for r in requests}) != len(requests):
         raise ValueError("Local observation budget exceeded or duplicate requirement")
     for number, request in enumerate(requests):
@@ -302,7 +311,7 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
                             "observation": request, "check_artifacts": __import__("check_artifacts").declarations(cfg)})
         plan_sha = a.sha_file(plan)
         # One total allowance includes preparation, execution and worker teardown.
-        budget = a.check_budget(cfg, state, 1800)
+        budget = a.check_budget(cfg, state, __import__("governance").operation_seconds(cfg, "test"))
         cleanup_reserve = min(60, budget * 0.25)
         command = [sys.executable, "-I", "-B", str(Path(project_runner.__file__)), "--config", cfg["_config_path"],
                    "--observation", stem, "--timeout", str(budget - cleanup_reserve)]

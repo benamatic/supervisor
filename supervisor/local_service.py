@@ -364,6 +364,11 @@ def worker(source, jid):
             write(folder / "state.json", r)
             code = child.wait()
         r.update(state="completed" if code == 0 else "failed", exit_code=code)
+        if data.get("readiness_only"):
+            stage = read(workspace / "agency/onboarding-stages.json", {}).get("stages", {}).get("readiness", {})
+            r["readiness"] = {"status": stage.get("status", "unknown"),
+                              "identity": stage.get("identity"), "blockers": stage.get("blockers", []),
+                              "recorded_at": stage.get("recorded_at")}
     except Exception as exc:
         r.update(state="failed", error=type(exc).__name__, exit_code=1)
     r["finished"] = time.time()

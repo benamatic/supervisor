@@ -460,7 +460,11 @@ async function kpiView(generation){
   button(form,"Clear filters",()=>{kpiFilters={};dirty=false;return refresh();});
   filters.append(form,node("p",(k.scope||"Recorded observations")+" · "+(k.sample_count??0)+" attempts in window."));
   const stageMetrics=statusData.stages||{};
-  table("Onboarding measurements",stageMetrics.measurements||[],[["Stage",r=>r.stage],["Recorded transitions",r=>r.recorded_transitions],["Checkpoint interval (s)",r=>r.elapsed_checkpoint_seconds==null?"Unknown":r.elapsed_checkpoint_seconds.toFixed(2)]],inspectRow);
+  const seconds=v=>v==null?"Unknown":v.toFixed(2);
+  table("Onboarding measurements",stageMetrics.measurements||[],[["Stage",r=>r.stage],["Transitions",r=>r.recorded_transitions],["Wall (s)",r=>seconds(r.elapsed_checkpoint_seconds)],["Active (s)",r=>seconds(r.active_operation_seconds)],["Wait (s)",r=>seconds(r.wait_seconds)],["Unknown (s)",r=>seconds(r.unknown_seconds)]],inspectRow);
+  const observed=stageMetrics.operator_measurements||{};
+  const count=v=>v==null?"Unknown":String(v);
+  stats([["Operator actions",count(observed.operator_actions),observed.cohort||"Unknown"],["Evidence reused",count(observed.evidence_reused),"Accepted receipts"],["Evidence fresh",count(observed.evidence_fresh),"Accepted receipts"],["Resource reuse",count(observed.resource_reuse),"Verified receipts"]]);
   table("Recorded planning calls",(stageMetrics.planning_calls||[]).map((r,i)=>({id:i+1,...r})),[colId,["Outcome",r=>r.outcome],["Seconds",r=>r.seconds],["Model",r=>r.model||"Unknown"]],inspectRow);
   const metrics=k.metrics||[];
   const primary=["requirement_coverage","throughput","first_pass","retry_rate","cycle_median","command_pass"];

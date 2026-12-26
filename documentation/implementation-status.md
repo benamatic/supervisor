@@ -1,5 +1,10 @@
 # Implementation status
 
+## v0.3.10 development checkpoint
+
+Task-scoped prerequisite dispositions, reviewed remaining-task splits, bounded operation budgets, explicit orchestration phases and exact-candidate local evidence reuse are implemented. Native lease timing is derived from durable receipts. Focused tests cover these paths. Full mixed native rebind, live VM-oriented delivery and final release acceptance require current candidate-bound evidence. See the private acceptance ledger for actual gate dispositions.
+
+
 Supervisor provides governed adoption, scoped engineering, independent QA and release checks. The supported workflow requires a compatible Python runtime, Git and an authorized Codex installation. Native acceptance additionally requires a provisioned provider and candidate-specific evidence.
 
 ## Verification boundaries

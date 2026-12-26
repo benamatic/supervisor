@@ -1,3 +1,13 @@
+# Supervisor v0.3.10 development checkpoint
+
+- Route engineering, deterministic checks, native verification, independent review and promotion through explicit phases.
+- Record task-scoped prerequisite dispositions and validate reviewed operation budgets.
+- Support reviewed remaining-task splits with unchanged requirement coverage.
+- Retain compatible local evidence across reviewed native-only bindings and expose native lease timing.
+- Add conservative ordinary command selection contracts and exact-candidate receipt reuse.
+
+Live mixed-project acceptance and final release gates remain open until independently verified. Codex is the verified engine scope. Other live engines remain deferred to v0.4.0.
+
 # Supervisor v0.3.9 development checkpoint
 
 The three-stage onboarding milestone remains under verification.

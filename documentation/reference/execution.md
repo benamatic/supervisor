@@ -240,3 +240,7 @@ A typed approved guest job may be selected by the host when the current
 enrolled observation supports it. Other selections use a compact structured
 Codex request. Host validation and independently measured actions remain
 required before acceptance.
+
+## v0.3.10 execution phases
+
+The routed coordinator stages engineering, executes checks, verifies native behavior, obtains independent criterion judgment and promotes only after the acceptance journal is bound. Reviewed operation_budgets may set test and cleanup deadlines within governance ceilings. Native build and guest contracts retain their own approved timeouts. The overall task deadline and worker ownership checks still apply. Exact-candidate compatible local proof can be reused after a reviewed native-only binding.

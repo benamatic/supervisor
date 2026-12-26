@@ -174,3 +174,7 @@ Guest acceptance requires explicit approved application metadata or a matching i
 On Windows-hosted QEMU desktops, candidate readiness uses an independent host QMP/OCR observation and records the visible screen after restricted launch. The readiness receipt is diagnostic only. Independent product acceptance still requires a candidate-bound visual job or an appropriately isolated background observer. The unavailable in-guest cross-identity interactive broker remains explicitly unavailable.
 
 A real service pause drained a live release-owned coordinator lease. The coordinator and its recorded QEMU process exited, the lease closed and shared capacity was released. The unrelated pre-existing QEMU process remained alive. Normal resume continued the same approved profile.
+
+## Software emulation
+
+The QEMU provider supports an explicitly selected TCG accelerator. Its use establishes software-emulated behavior only. Backend, image, host and guest identities still require verified resource binding.

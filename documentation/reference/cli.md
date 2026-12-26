@@ -269,3 +269,7 @@ Independent candidate-bound measurement and final review are still required.
 
 Readiness-only continuation returns a blocked outcome when the measured local
 baseline is incomplete. Inspect the stage status and evidence before retrying.
+
+## Readiness and continuation
+
+Standalone readiness-only commands return an unsuccessful exit when readiness is blocked. Reviewed remaining-task splits preserve the approved requirement set through the plan migration workflow.

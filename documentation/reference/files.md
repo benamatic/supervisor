@@ -242,3 +242,9 @@ Public source paths by component. Generated state and credentials belong in oper
   stage transition history and task-bound frozen reference excerpts.
 
 - [Focused release corrections](../../supervisor/tests/test_release_corrections.py) verifies plan resolution, readiness classification and selection boundaries.
+
+## v0.3.10 evidence helpers
+
+- supervisor/check_execution.py validates exact-candidate ordinary command reuse and records original receipt ancestry.
+- supervisor/execution_reuse.py locates reviewed native-only binding ancestry for compatible local proof.
+- supervisor/prerequisites.py supplies the typed task prerequisite disposition used by dispatch.

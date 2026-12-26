@@ -653,7 +653,9 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             task.pop("_agency_verified", None)
             task.pop("_agency_revalidate", None)
             import prerequisites
-            task["_agency_prerequisite_ready"] = prerequisites.readiness(cfg, task["id"], task.get("required_capabilities", []))
+            disposition = prerequisites.disposition(cfg, task["id"], task.get("required_capabilities", []))
+            task["_agency_prerequisite_ready"] = disposition.ready
+            task["_agency_prerequisite"] = disposition.record()
             ids = task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
             if all(ledger["lifecycle"].get(rid) == "delivered" for rid in ids):
                 task["_agency_verified"] = True
@@ -736,7 +738,8 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             if task.get("prerequisite") and not task.get("_agency_prerequisite_ready"):
                 bindings = (cfg.get("task_prerequisites") or {}).get(task["id"], [])
                 kind = "resource" if bindings and all(b["kind"] == "resource" for b in bindings) else "operator"
-                p.setdefault("blockers", []).append({"id": task["id"], "reason": task["prerequisite"], "kind": kind})
+                p.setdefault("blockers", []).append({"id": task["id"], "reason": task["prerequisite"], "kind": kind,
+                    "disposition": task["_agency_prerequisite"]})
             missing = set(task.get("dependencies", [])) - accepted
             if missing:
                 p.setdefault("blockers", []).append({"id": task["id"], "kind": "dependency", "reason": "Unmet dependencies: " + ", ".join(sorted(missing))})
@@ -1004,6 +1007,11 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         from onboarding_stages import task_references
         context = task_references(cfg, envelope.get("task") or {})
         if context:
+            unavailable = [r["id"] for r in context["references"]
+                           if r.get("required") and r["status"] in ("conflict", "unavailable", "unavailable_excerpt")]
+            if unavailable:
+                raise Rejected("Required reference unavailable or changed: " + ", ".join(unavailable),
+                               kind="infrastructure")
             envelope["approved_reference_context"] = context
         envelope["approved_execution"] = {
             key: cfg.get(key, []) for key in ("test_commands", "validation_commands", "command_working_directories")}
@@ -1112,7 +1120,17 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             "input": {k: report.get("input", {}).get(k) for k in ("available", "methods")},
             "launch": report.get("launch"), "unavailable": report.get("unavailable")}
             for platform, report in reports.items()}
+        from native_qa.integration import visual_selection_option
+        options = {}
+        for rid, platform in (cfg.get("native_qa") or {}).get("guest_acceptance", {}).items():
+            if rid not in definitions or platform not in reports:
+                continue
+            report = reports[platform]
+            job = visual_selection_option(definitions[rid], report, envelope["identity"])
+            if job:
+                options[rid] = {"requirement_id": rid, "check_id": "guest:" + platform, "job": job}
         body = json.dumps({"binding": binding, "context_sha256": prior["context_sha256"],
+                           "selection_options": options,
                            "definitions": {rid: definition for rid, definition in definitions.items()
                                if rid in (cfg.get("native_qa") or {}).get("guest_acceptance", {})},
                            "live_environment_reports": compact_reports,
@@ -1128,6 +1146,14 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         schema["properties"] = {name: schema["properties"][name] for name in fields}
         schema["required"] = list(fields)
         schema["properties"]["status"]["enum"] = ["pass", "blocked"]
+        if visual_selection and options and len(options) == len(json.loads(body)["required_platforms"]):
+            ids = sorted(options)
+            fields = {"requirement_id": {"type": "string", "enum": ids},
+                      "check_id": {"type": "string", "enum": sorted({v["check_id"] for v in options.values()})},
+                      "option": {"type": "string", "enum": ids},
+                      "reason": {"type": "string"}}
+            schema["properties"]["guest_requests"] = {"type": "array", "items": {
+                "type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}}
     if schema_name == "engineer" and (envelope.get("task") or {}).get("requirement_ids"):
         ids = envelope["task"]["requirement_ids"]
         schema["properties"]["requirement_dispositions"] = {
@@ -1359,6 +1385,18 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             raise Rejected("Engine event protocol failure: " + str(exc), kind="infrastructure") from exc
         value = load_json(output)
         validate_schema(value, load_json(schema_path))
+        if guest_selection and visual_selection and options and all(
+                "option" in request for request in value.get("guest_requests", [])):
+            # Preserve the actual terminal response before writing the host
+            # expansion used by the normal evidence and recovery paths.
+            raw_output = output.with_suffix(".model-result.json")
+            shutil.copyfile(output, raw_output)
+            for request in value["guest_requests"]:
+                option = options[request.pop("option")]
+                if any(request[k] != option[k] for k in ("requirement_id", "check_id")):
+                    raise OutputSchemaError("Guest option differs from its assigned requirement")
+                request["job"] = option["job"]
+            write_json(output, value)
         if value.pop("binding") != binding:
             raise AgencyError("Role result is bound to a different task or candidate")
         return value
@@ -1410,7 +1448,8 @@ def check_budget(cfg, state, ceiling):
     remaining = gov.LIMITS["task_seconds"] - (time.time() - active.get("started_epoch", time.time()))
     used = gov.phase_count(Path(cfg["state_dir"]), active.get("cycle_id"), active.get("proposal_attempt"))
     reserved = max(0, active.get("planned_model_calls", 0) - used) if active.get("cycle_id") else 0
-    limit = min(ceiling, cfg.get("check_timeout_seconds") or ceiling, remaining - reserved * phase_reserve(cfg, active))
+    configured = (cfg.get("operation_budgets") or {}).get("test", cfg.get("check_timeout_seconds") or ceiling)
+    limit = min(ceiling, configured, remaining - reserved * phase_reserve(cfg, active))
     if limit <= 0:
         raise TimeoutError("Task deadline exhausted")
     return limit
@@ -1427,14 +1466,14 @@ def release_leases(cfg, state, root, cycle_dir, env):
     active = state.get("active") or {}
     leases = active.get("leases", [])
     ok = True
-    deadline = time.monotonic() + gov.LIMITS["cleanup_seconds"]
+    deadline = time.monotonic() + gov.operation_seconds(cfg, "cleanup")
     for i, lease in enumerate(list(leases)):
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("Guest cleanup budget exhausted")
             result = command({}, lease["shutdown"], Path(active["stage"]), cycle_dir / "evidence",
-                             f"shutdown-{i}", env, lambda: False, timeout=min(120, remaining))
+                             f"shutdown-{i}", env, lambda: False, timeout=min(gov.operation_seconds(cfg, "cleanup"), remaining))
             append_json(cycle_dir / "evidence" / "lease-events.jsonl",
                         {"lease": lease["id"], "event": "shutdown", "at": now(), "result": result})
             if result["exit_code"]:
@@ -1531,7 +1570,7 @@ def run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, shoul
             continue
         if should_stop():
             raise Interrupted("Control requested")
-        timeout = check_budget(cfg, state, 1800)
+        timeout = check_budget(cfg, state, gov.operation_seconds(cfg, "test"))
         if isolated:
             stem = f"{key}-{i}"
             if key == "protected_commands":
@@ -1763,7 +1802,7 @@ def change_manifest(cfg, cycle_dir, base, target, stage, task):
     return rows
 
 
-def record_engineer_handoff(cycle_dir, task, result, base, target):
+def record_engineer_handoff(cycle_dir, task, result, base, target, cfg=None):
     """Host-owned candidate facts and model claims are recorded separately."""
     changes = cycle_dir / "changes.json"
     dispositions = result.get("requirement_dispositions")
@@ -1774,6 +1813,13 @@ def record_engineer_handoff(cycle_dir, task, result, base, target):
         if (len(dispositions) != len(ids) or {row["id"] for row in dispositions} != ids
                 or any(not set(row["files"]) <= changed for row in dispositions)):
             raise Rejected("Engineer dispositions differ from assigned requirements or actual changes", block=True)
+        if cfg:
+            from onboarding_stages import task_references
+            context = task_references(cfg, task) or {}
+            allowed = {r["id"]: set(r["requirements"]) for r in context.get("references", [])}
+            if any(any(rid not in allowed or row["id"] not in allowed[rid] for rid in row["references"])
+                   for row in dispositions):
+                raise Rejected("Engineer cited a reference outside its assigned requirement", block=True)
     write_json(cycle_dir / "engineer-handoff.json", {
         "version": 2 if dispositions is not None else 1,
         "requirement_dispositions": dispositions, "observed_changed_files": actual, "task_id": task["id"], "requirement_ids": task.get("requirement_ids", []),
@@ -1870,7 +1916,7 @@ def previous_failed_qa(root, state, task_id, base):
 
 
 def task_signature(task):
-    identity_fields = {"_agency_verified", "_agency_revalidate", "_agency_verify_existing", "_agency_history", "_agency_budget_key", "_agency_stage_only", "_agency_prerequisite_ready", "candidate_id", "candidate_source_sha256", "candidate_manifest_sha256"}
+    identity_fields = {"_agency_verified", "_agency_revalidate", "_agency_verify_existing", "_agency_history", "_agency_budget_key", "_agency_stage_only", "_agency_prerequisite_ready", "_agency_prerequisite", "candidate_id", "candidate_source_sha256", "candidate_manifest_sha256"}
     stable = {k: v for k, v in task.items() if k not in identity_fields}
     return hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 

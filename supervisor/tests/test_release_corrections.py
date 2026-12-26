@@ -74,11 +74,13 @@ class ReleaseCorrections(unittest.TestCase):
         from native_qa.integration import validate_guest_selection
         report = {"candidate": "C", "environment_ready": True, "observer_isolation": "host_qmp",
                   "inspection": {"screen": "Playing Cancel"}}
-        request = {"job": {"visual_actions": [
-            {"operation": "assert", "operator": "contains", "expected": "Playing"},
+        request = {"job": {"files": [], "argv": [], "mode": "interactive", "timeout": 45,
+            "observation": {"stream": "stdout", "operator": "contains", "expected": "Cancelled"},
+            "visual_actions": [
+            {"operation": "assert", "selector": "screen", "operator": "contains", "expected": "Cancel"},
             {"operation": "click", "selector": "Cancel"},
-            {"operation": "assert", "operator": "contains", "expected": "Cancelled"}]}}
-        validate_guest_selection(request, report, {"text": "Cancel displays Cancelled"}, "C")
+            {"operation": "assert", "selector": "screen", "operator": "contains", "expected": "Cancelled"}]}}
+        validate_guest_selection(request, report, {"text": "The demo displays Cancelled after clicking Cancel."}, "C")
         with self.assertRaises(ValueError):
             validate_guest_selection(request, report, {"text": "Cancel displays Done"}, "C")
         with self.assertRaises(ValueError):

@@ -145,3 +145,7 @@ A measured baseline product failure can remain eligible for repair. Incomplete
 collection and unclassified command failures block the affected local readiness
 probe. A configuration identity that cannot be established is reported as
 unknown. Resume after reviewing the relevant resource and evidence.
+
+## Remaining-task splits
+
+The reviewed migrate_plan --split-remaining operation validates unchanged milestone requirements, scope, prerequisites and dependency rewiring. Accepted tasks cannot be split. Review the proposed revision through the existing approval path.

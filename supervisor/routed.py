@@ -992,39 +992,15 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         a.write_json(frozen_baseline, record)
         prior["baseline_observation"] = {"path": str(frozen_baseline), "sha256": a.sha_file(frozen_baseline)}
     failures = a.failure_count(state, task)
-    if not verify_existing and (failures >= 2 or task.get("investigate")):
-        investigation = {"attempts": task.get("_agency_history", [])}
-        research = a.invoke(cfg, state, root, cycle_dir, "research",
-                            envelope("research", initial_identity, investigation), stage, should_stop)
-        review = a.invoke(cfg, state, root, cycle_dir, "review",
-                          envelope("review", initial_identity, investigation), stage, should_stop)
-        a.check_unchanged(stage_cfg, initial_identity)
-        a.record_research(research, stage, task, packet["references"], cycle_dir)
-        findings = review["findings"]
-        finding_ids = a.unique_ids(findings, "id")
-        synthesis = a.invoke(cfg, state, root, cycle_dir, "synthesize",
-                             envelope("synthesize", initial_identity, {"research": research, "findings": findings}),
-                             stage, should_stop)
-        if synthesis["task_id"] != task["id"] or set(synthesis["finding_ids"]) != set(finding_ids):
-            raise a.Rejected("Investigation synthesis differs from assigned findings", block=True)
-        if synthesis["action"] == "defer":
-            raise a.Rejected("Investigation deferred: " + synthesis["rationale"], block=True)
-        a.check_unchanged(stage_cfg, initial_identity)
-        prior.update(research=str(cycle_dir / "research-sources.json"),
-                     investigation=str(cycle_dir / "synthesize.result.json"))
-    if result is None and verify_existing:
-        result = {"changes": [], "tests": ["Supervisor-owned deterministic verification and independent QA"],
-                  "hypothesis": "Read-only verification of the current checkpoint", "discoveries": []}
-    if result is None:
-        result = a.invoke(cfg, state, root, cycle_dir, queue,
-                          envelope(queue, initial_identity, prior), stage, should_stop)
+    result = engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
+                                verify_existing, failures, initial_identity, prior, envelope, queue, result, packet)
     target = a.snapshot(stage_cfg)
     if verify_existing and a.identity(target) != a.identity(initial_identity):
         raise a.Rejected("Verification-only assignment changed the candidate", block=True)
     lineage = task.get("lineage")
-    rows = a.change_manifest(cfg, cycle_dir, base, target, stage,
+    a.change_manifest(cfg, cycle_dir, base, target, stage,
                              dict(task, scope=lineage["parent_scope"] if lineage else task["scope"]))
-    a.record_engineer_handoff(cycle_dir, task, result, base, target)
+    a.record_engineer_handoff(cycle_dir, task, result, base, target, cfg)
     # Check this engineer's changes against its own scope as well as the parent's.
     initial = initial_identity
     if any(not a.scoped(n, task["scope"]) for n in a.snapshot_changes(initial, target)):
@@ -1043,411 +1019,33 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     gov.transition(root, bound, "executing", "validating", "Candidate ready", candidate=a.identity(target))
     state["active"]["phase"] = "trusted_checks"
     a.write_json(root / "state.json", state)
-    isolated = cfg["mode"] == "project"
-    checks = {}
-    groups = ["validation_commands", "test_commands"]
-    if isolated:
-        import project_runner
-        groups.append("protected_commands")
-    impact = None
-    if isolated and (cfg.get("change_qa") or {}).get("mode") == "targeted":
-        import change_qa
-        import qa_oversight
-        outstanding = {r for r, status in ledger["lifecycle"].items()
-                       if status in ("planned", "open", "regressed")}
-        force = None
-        if (task.get("milestone") or task["id"] in qa_oversight.policy(cfg)["milestone_tasks"]
-                or verify_existing or outstanding <= set(ids)
-                or qa_oversight.policy(cfg)["mode"] == "synchronous"
-                or task.get("origin") or task.get("lineage") or task.get("qa_finding_id")
-                or qa_oversight.high_risk(cfg, a.snapshot_changes(base, target))):
-            force = "milestone, independent review or completion gate"
-        approved_checks = project_runner.selected_checks(cfg, required)
-        dependents = change_qa.task_dependents(cfg, task, required) - set(ids)
-        impact = change_qa.prepare(a, cfg, root, state, required, approved_checks, base, target, set(ids) | dependents,
-                                   gate_identity(cfg), force)
-        for rid in dependents:
-            impact["reasons"][rid] = ["dependent task"] + [
-                reason for reason in impact["reasons"].get(rid, []) if reason != "assigned requirement"]
-        for check in impact["checks"]:
-            if (set(check["requirements"]) & dependents and not set(check["requirements"]) & set(ids)):
-                check["reasons"] = ["dependent task" if r == "assigned requirement" else r for r in check["reasons"]]
-    reusable = {}
-    if (isolated and not impact and not replay and not cfg.get("check_artifacts")
-            and (cycle_dir / "staged-reuse.json").is_file()):
-        previous = root / "runs" / a.load_json(cycle_dir / "staged-reuse.json")["previous_cycle"]
-        checkpoint_path = previous / "qa-checkpoint.json"
-        if checkpoint_path.is_file():
-            rejection = next((r for r in reversed(state["rejections"]) if r["cycle_id"] == previous.name), {})
-            saved = a.load_json(checkpoint_path)
-            if (rejection.get("qa_checkpoint_sha256") != a.sha_file(checkpoint_path)):
-                saved = {}
-            if (saved.get("candidate") == a.identity(target) and saved.get("baseline") == a.identity(base)
-                    and (saved.get("gate") == gate_identity(cfg)
-                         or saved.get("local_gate") == gate_identity(cfg, include_native=False))
-                    and saved.get("task") == a.task_signature(task)
-                    and saved.get("configuration") == plan_config):
-                import isolated_worker
-                import codex_access
-                if not isolated_worker.pending(previous):
-                    for name, group in saved["checks"].items():
-                        try:
-                            summary = Path(group["path"])
-                            if (summary != previous / "evidence" / (name + ".json")
-                                    or a.sha_file(summary) != group["sha256"]):
-                                continue
-                            codex_access.project_check_evidence(summary, previous)
-                            prior_plan = a.load_json(previous / "evidence/project-qa-plan.json")
-                            if (prior_plan.get("configuration_sha256") != plan_config
-                                    or prior_plan.get("candidate") != a.identity(target)):
-                                continue
-                            rows = a.load_json(summary)["results"]
-                            if rows != group["results"] or any(
-                                    r.get("exit_code") or r.get("worker_error") or r.get("collection_error")
-                                    or (r.get("worker_record") and
-                                        a.load_json(Path(r["worker_record"])).get("worker_released") is not True)
-                                    for r in rows):
-                                continue
-                            reusable[name] = group
-                        except (OSError, ValueError, KeyError, TypeError):
-                            continue
-    stopped_group = None
-    replay_ok = True
-    for group in groups:
-        if stopped_group:
-            summary = cycle_dir / "evidence" / (group + ".json")
-            a.write_json(summary, {"source_id": target["source_id"], "tree_id": target["tree_id"],
-                                   "task_id": task["id"], "results": [], "status": "unexecuted",
-                                   "reason": "Earlier deterministic check failed"})
-            checks[group] = {"results": [], "path": str(summary), "sha256": a.sha_file(summary), "status": "unexecuted"}
-            continue
-        commands = rules = None
-        indices = ({c["index"] for c in impact["checks"] if c["selected"]}
-                   if impact and group == "protected_commands" and not all(c["selected"] for c in impact["checks"])
-                   else None)
-        if group == "protected_commands":
-            pairs = project_runner.protected_commands(cfg, required)
-            commands, rules = [p[0] for p in pairs], [p[1] for p in pairs]
-            if replay:
-                import change_qa
-                compiled = change_qa.probe_rules(cfg, replay["proposals"],
-                    set(required) | {p["requirement_id"] for p in replay["proposals"]})
-                offset = len(commands)
-                commands += [commands[0] for _ in compiled]
-                rules += [{"runner": "blackbox-unittest", "minimum": 1, "expected_tests": [p["identity"]],
-                           "pattern": None} for p in compiled]
-                indices = set(range(offset)) | {offset + replay["index"]}
-        results, _ = a.run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, should_stop,
-                                  group, isolated=isolated, commands=commands, count_rules=rules, protected_ids=required,
-                                  only_indices=set() if group in reusable else indices,
-                                  replay_probes=replay["proposals"] if replay else None,
-                                  continue_on_failure=bool(cfg.get("observe_unittest_baseline") and group == "test_commands"))
-        summary = cycle_dir / "evidence" / (group + ".json")
-        if group in reusable:
-            original = reusable[group]
-            document = a.load_json(Path(original["path"]))
-            document["reused_from"] = {"path": original["path"], "sha256": original["sha256"]}
-            a.write_json(summary, document)
-            results = document["results"]
-        checks[group] = {"results": results, "path": str(summary), "sha256": a.sha_file(summary)}
-        if group == "protected_commands" and replay:
-            import codex_access
-            codex_access.project_check_evidence(summary, cycle_dir)
-            row = next((r for r in results if r.get("check_index") == offset + replay["index"]), {})
-            worker = a.load_json(Path(row["worker_record"])) if row.get("worker_record") else {}
-            expected_calls = 2 if cfg["change_qa"]["probe_commands"][
-                replay["proposals"][replay["index"]]["command_id"]].get("negative_control_argv") else 1
-            replay_ok = (row.get("exit_code") == 0 and not row.get("worker_error") and not row.get("collection_error")
-                and bool(row.get("worker_record")) and a.sha_file(Path(row["worker_record"])) == row.get("worker_record_sha256")
-                and worker.get("candidate") == a.identity(target) and worker.get("worker_released") is True
-                and worker.get("exit_code") == 0 and not worker.get("collection_error")
-                and not worker.get("failed_test_identities")
-                and worker.get("expected_tests") == [replay["identity"]]
-                and worker.get("executed_test_identities") == [replay["identity"]]
-                and worker.get("calls_by_test", {}).get(replay["identity"]) == expected_calls)
-        if any(r.get("exit_code") or r.get("worker_error") or r.get("collection_error") for r in results):
-            if not (group == "test_commands" and cfg.get("observe_unittest_baseline")):
-                stopped_group = group
-    if impact:
-        change_qa.finish(a, impact, approved_checks, checks["protected_commands"]["path"], root, cfg)
-    valid = replay_ok and bool(checks["test_commands"]["results"])
-    baseline_rows = None
-    if isolated:
-        protected_required = bool(project_runner.selected_checks(cfg, required))
-        valid = valid and (not protected_required or bool(checks["protected_commands"]["results"]) or bool(
-            impact and impact["checks"] and all(c["status"] == "carried_forward" for c in impact["checks"])))
-    if isolated and cfg.get("observe_unittest_baseline"):
-        import baseline_observation
-        outstanding = {rid for rid, status in ledger["lifecycle"].items()
-                       if status in ("planned", "open", "regressed")}
-        baseline_rows = baseline_observation.evaluate(a, cfg, root, base, target, checks["test_commands"]["results"],
-                                                       complete=outstanding <= set(ids))
-        # Baseline policy replaces only the unittest exit-code decision.
-        # Replay and all other mandatory checks remain independent conditions.
-        baseline_ok = baseline_rows is not None and not any(
-            r.get("worker_error") or r.get("collection_error") for r in checks["test_commands"]["results"])
-        valid = valid and baseline_ok
-    valid = valid and len(checks["validation_commands"]["results"]) == len(cfg.get("validation_commands", []))
-    if isolated and not impact:
-        expected = len(project_runner.selected_checks(cfg, required))
-        indices = {r.get("check_index", i) for i, r in enumerate(checks["protected_commands"]["results"])}
-        valid = valid and set(range(expected)) <= indices
-    for group, data in checks.items():
-        if group == "test_commands" and isolated and cfg.get("observe_unittest_baseline"):
-            continue
-        valid = valid and data.get("status") != "unexecuted" and all(
-            r.get("exit_code") == 0 and not r.get("worker_error") and not r.get("collection_error")
-            for r in data["results"])
-    if impact and impact["checks"]:
-        covered = {r for c in impact["checks"] if c["status"] in ("executed", "carried_forward")
-                   for r in c["requirements"]}
-        native_ids = {rid for check in (cfg.get("native_qa") or {}).get("checks", [])
-                      for rid in check["requirements"]}
-        native_ids.update((cfg.get("native_qa") or {}).get("guest_acceptance", {}))
-        deferred_ids = set()
-        if cfg.get("approved_plan"):
-            plan = json.loads(Path(cfg["approved_plan"]["path"]).read_text(encoding="utf-8-sig"))
-            if plan.get("adoption", {}).get("version") == 3:
-                deferred_ids = {rid for rid, check in plan["checks"].items() if check == {"deferred": True}}
-        valid = (valid and set(required) <= covered | native_ids | deferred_ids and
-                 all(c["status"] in ("executed", "carried_forward") for c in impact["checks"]))
-    if valid and cfg.get("native_qa"):
-        from native_qa.integration import (run_review, release_ready, diagnostic_catalog,
-                                           diagnose, verify_guest_acceptance, manager, guest_application_executable)
-        native_policy = cfg["native_qa"]
-        guest_required = {rid: platform for rid, platform in native_policy.get("guest_acceptance", {}).items()
-                          if rid in required}
-        guest_rows = []
-        if guest_required:
-            retained_rows = reuse_verified_guest(a, cfg, root, cycle_dir, a.identity(target), required, state)
-            if retained_rows is not None:
-                guest_rows = retained_rows
-                a.write_json(cycle_dir / "evidence/guest-acceptance-attempt.json", guest_rows)
-            else:
-                require_guest_registration(a, root, cycle_dir, native_policy, guest_required, target, stage, should_stop)
-                with verified_guest_environment(a, cfg, root, a.identity(target), guest_required, stage,
-                                        target["files"], should_stop) as (environment_reports, prepared_leases):
-                    environment_ready_at = time.time()
-                    context_path = cycle_dir / "evidence/guest-selection-context.json"
-                    guest_guide = (Path(__file__).resolve().parent / "templates" / "guest-qa.md").read_text(encoding="utf-8")
-                    provider_guides = {platform: (Path(__file__).resolve().parent / "templates" /
-                                      (platform + "-guest-qa.md")).read_text(encoding="utf-8")
-                                       for platform in environment_reports
-                                       if (Path(__file__).resolve().parent / "templates" /
-                                           (platform + "-guest-qa.md")).is_file()}
-                    a.write_json(context_path, {"definitions": required, "guest_acceptance": guest_required,
-                                               "native_catalog": diagnostic_catalog(native_policy, required, root),
-                                               "guest_qa_guide": guest_guide,
-                                               "provider_guides": provider_guides,
-                                               "live_environment_reports": environment_reports,
-                                               "environment_verified_at": environment_ready_at,
-                                               "guest_applications": {platform: guest_application_executable(native_policy, platform)
-                                                   for platform in guest_required.values()},
-                                               "candidate": a.identity(target)})
-                    retry_path = cycle_dir / "guest-retry.json"
-                    if retry_path.is_file():
-                        retry = a.load_json(retry_path)
-                        previous = root / "runs" / retry["previous_cycle"]
-                        if retry["candidate"] != a.identity(target) or previous.parent != root / "runs":
-                            raise a.Rejected("Guest retry candidate differs", kind="infrastructure")
-                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
-                        attempts = a.load_json(attempt_path) if attempt_path.is_file() else []
-                        context = a.load_json(context_path)
-                        from native_qa.integration import manager
-                        store = manager(root, native_policy, readonly=True)
-                        context["previous_guest_attempts"] = []
-                        for row in attempts:
-                            detail = store.describe(row["evidence"]) if row.get("evidence") else {}
-                            receipt = a.load_json(Path(detail["artifact"])) if detail.get("artifact") else {}
-                            context["previous_guest_attempts"].append({"request": row["request"],
-                                "observation": detail, "results": receipt.get("results"),
-                                "classification": row.get("classification")})
-                        a.write_json(context_path, context)
-                    context_hash = a.sha_file(context_path)
-                    selection = None
-                    if retry_path.is_file():
-                        previous = root / "runs" / a.load_json(retry_path)["previous_cycle"]
-                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
-                        binding_path = previous / "evidence/guest-selection-binding.json"
-                        selection_path = previous / "oversight_qa.guest_selection.result.json"
-                        previous_context = previous / "evidence/guest-selection-context.json"
-                        if all(p.is_file() for p in (attempt_path, binding_path, selection_path, previous_context)):
-                            old_binding = a.load_json(binding_path)
-                            old_selection = a.load_json(selection_path)
-                            old_rows = a.load_json(attempt_path)
-                            if (old_binding.get("candidate") == a.identity(target)
-                                    and old_binding.get("context_sha256") == a.sha_file(previous_context)
-                                    and all(row.get("status") == "passed" for row in old_rows)
-                                    and old_selection.get("binding", {}).get("tree_id") == target["tree_id"]
-                                    and old_selection.get("guest_requests") == [row["request"] for row in old_rows]):
-                                selection = old_selection
-                                a.write_json(cycle_dir / "evidence/guest-selection-reuse.json",
-                                             {"candidate": a.identity(target), "path": str(selection_path),
-                                              "sha256": a.sha_file(selection_path)})
-                    from native_qa.integration import diagnostic_plan
-                    selection_file = cycle_dir / "oversight_qa.guest_selection.result.json"
-                    reviewed = next((row for row in reversed(state.get("historical_task_blocks", []))
-                                     if row.get("recovery") == "guest-selection-timeout"
-                                     and row.get("reviewed_observations")
-                                     and {r["requirement_id"]: r["check_id"] for r in row["reviewed_observations"]["requests"]}
-                                         == {rid: "guest:" + platform for rid, platform in guest_required.items()}
-                                     and row.get("tree_id") == target["tree_id"]
-                                     and row.get("approved_plan_sha256") == (cfg.get("approved_plan") or {}).get("sha256")), {})
-                    if selection is None and reviewed.get("reviewed_observations"):
-                        review = reviewed["reviewed_observations"]
-                        requests = review["requests"]
-                        if gov.digest(requests) != review["requests_sha256"]:
-                            raise a.Rejected("Reviewed observation contract changed", kind="infrastructure")
-                        for request in requests:
-                            platform = guest_required[request["requirement_id"]]
-                            report = environment_reports[platform]
-                            screen = report.get("inspection", {}).get("screen", "")
-                            first = next((action for action in request["job"]["visual_actions"]
-                                          if action["operation"] == "click"), None)
-                            if (report.get("observer_isolation") != "host_qmp" or not first
-                                    or first["selector"].casefold() not in screen.casefold()):
-                                raise a.Rejected("Reviewed visual locator is absent from the fresh environment observation",
-                                                 kind="infrastructure")
-                        selection = {"origin": "reviewed_operator", "guest_requests": requests,
-                                     "candidate": a.identity(target), "context_sha256": context_hash,
-                                     "reviewed_rejection_sha256": reviewed["reviewed_rejection_sha256"],
-                                     "reviewed_observations_sha256": review["sha256"]}
-                        selection_file = cycle_dir / "evidence/reviewed-guest-selection.json"
-                        a.write_json(selection_file, selection)
-                    if selection is None:
-                        from native_qa.integration import select_declared_guest
-                        declared = select_declared_guest(native_policy, guest_required, environment_reports, a.identity(target), required)
-                        if declared:
-                            selection = {"origin": "host_declared", "guest_requests": declared,
-                                         "candidate": a.identity(target), "context_sha256": context_hash}
-                            selection_file = cycle_dir / "evidence/host-declared-guest-selection.json"
-                            a.write_json(selection_file, selection)
-                    selection_prior = {"citation_index": str(context_path), "context_sha256": context_hash,
-                                       "guest_selection": True}
-                    selection_label = "oversight_qa.guest_selection"
-                    for selection_attempt in range(2):
-                        try:
-                            if selection is None:
-                                selection = a.invoke(cfg, state, root, cycle_dir, "oversight_qa",
-                                    {"phase": "oversight_qa", "cycle_id": cycle_dir.name, "stage_root": str(stage),
-                                     "identity": a.identity(target), "task": {"id": task["id"]},
-                                     "prior": selection_prior,
-                                     "project": {"objective": cfg.get("objective", ""), "references": []}},
-                                    stage, should_stop, invocation_label=selection_label)
-                            if selection.get("origin") not in ("host_declared", "reviewed_operator") and selection.get("status") != "pass":
-                                raise ValueError("Guest selector did not establish a valid observation")
-                            requests = selection["guest_requests"]
-                            if (len(requests) != len(guest_required) or
-                                    {r["requirement_id"]: r["check_id"] for r in requests} !=
-                                    {rid: "guest:" + platform for rid, platform in guest_required.items()}):
-                                raise ValueError("Missing required guest request")
-                            for request in requests:
-                                diagnostic_plan(native_policy, request, required)
-                                from native_qa.integration import validate_guest_selection
-                                platform = guest_required[request["requirement_id"]]
-                                validate_guest_selection(request, environment_reports[platform],
-                                                         required[request["requirement_id"]], a.identity(target))
-                            break
-                        except (a.OutputSchemaError, ValueError) as exc:
-                            if selection_attempt:
-                                raise a.Rejected("Independent QA did not select the required guest observations: " +
-                                                 str(exc), kind="infrastructure") from exc
-                            original = cycle_dir / "oversight_qa.guest_selection.result.json"
-                            if original.is_file():
-                                saved = cycle_dir / "oversight_qa.guest_selection.invalid.json"
-                                shutil.copyfile(original, saved)
-                                selection_prior["previous_qa"] = str(saved)
-                            selection_prior["guest_selection_correction"] = str(exc)
-                            selection_label = "oversight_qa.guest_selection.corrected"
-                            selection = None
-                    if selection_label.endswith(".corrected"):
-                        shutil.copyfile(cycle_dir / (selection_label + ".result.json"),
-                                        cycle_dir / "oversight_qa.guest_selection.result.json")
-                    # The supervisor owns the context digest. Model transcription of a
-                    # hexadecimal digest is unreliable and provides no integrity check.
-                    if a.sha_file(context_path) != context_hash:
-                        raise a.Rejected("Guest selection context changed", kind="infrastructure")
-                    a.write_json(cycle_dir / "evidence/guest-selection-binding.json",
-                                 {"context_sha256": context_hash, "candidate": a.identity(target)})
-                    a.write_json(cycle_dir / "evidence/guest-selection-order.json",
-                                 {"environment_reports": {platform: {"evidence": report["evidence"],
-                                   "observed_at": report["observed_at"], "lease": report["lease"]}
-                                   for platform, report in environment_reports.items()},
-                                  "selection_path": str(selection_file),
-                                  "selection_recorded_at" : time.time(), "candidate": a.identity(target)})
-                    prior_rows = []
-                    if retry_path.is_file():
-                        previous = root / "runs" / a.load_json(retry_path)["previous_cycle"]
-                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
-                        prior_rows = a.load_json(attempt_path) if attempt_path.is_file() else []
-                    if (prior_rows and [r["request"] for r in prior_rows] == requests
-                            and verify_guest_acceptance(cfg, root, a.identity(target), prior_rows, required)):
-                        guest_rows = [dict(row, reused=True) for row in prior_rows]
-                    else:
-                        guest_rows = diagnose(cfg, root, a.identity(target), requests, required, stage,
-                                              target["files"], should_stop, purpose="verification",
-                                              prepared_leases=prepared_leases, retain_on_miss=True)
-                    retained = [row for row in guest_rows if row.get("retained_lease")]
-                    if retained:
-                        # The first observer must leave the app and its session alive and
-                        # include the fresh live state in its RECOVERABLE_MISS output.
-                        recovery_path = cycle_dir / "evidence/guest-recovery-context.json"
-                        a.write_json(recovery_path, {"candidate": a.identity(target),
-                            "guest_qa_guide": guest_guide, "provider_guides": provider_guides,
-                            "live_environment_reports": environment_reports,
-                            "definitions": required, "initial_requests": requests,
-                            "failed_observations": retained, "observed_at": time.time()})
-                        recovery_hash = a.sha_file(recovery_path)
-                        recovery = a.invoke(cfg, state, root, cycle_dir, "oversight_qa",
-                            {"phase": "oversight_qa", "cycle_id": cycle_dir.name, "stage_root": str(stage),
-                             "identity": a.identity(target), "task": {"id": task["id"]},
-                             "prior": {"citation_index": str(recovery_path), "context_sha256": recovery_hash,
-                                       "guest_recovery": True},
-                             "project": {"objective": cfg.get("objective", ""), "references": []}},
-                            stage, should_stop, invocation_label="oversight_qa.guest_recovery")
-                        if a.sha_file(recovery_path) != recovery_hash:
-                            raise a.Rejected("Guest recovery context changed", kind="infrastructure")
-                        replacements = recovery["guest_requests"]
-                        expected = {row["request"]["requirement_id"]: row["request"]["check_id"] for row in retained}
-                        if (len(replacements) != len(expected) or
-                                {r["requirement_id"]: r["check_id"] for r in replacements} != expected):
-                            raise a.Rejected("QA did not select the required recovery", kind="infrastructure")
-                        recovered = diagnose(cfg, root, a.identity(target), replacements, required, stage,
-                            target["files"], should_stop, purpose="verification", prepared_leases=prepared_leases)
-                        a.write_json(cycle_dir / "evidence/guest-recovery-result.json", {
-                            "initial": retained, "replacement": recovered, "context_sha256": recovery_hash,
-                            "selection_path": str(cycle_dir / "oversight_qa.guest_recovery.result.json"),
-                            "recorded_at": time.time()})
-                        guest_rows = [row for row in guest_rows if not row.get("retained_lease")] + recovered
-                    a.write_json(cycle_dir / "evidence/guest-acceptance-attempt.json", guest_rows)
-                    if not verify_guest_acceptance(cfg, root, a.identity(target), guest_rows, required):
-                        store = manager(root, native_policy, readonly=True)
-                        for row in guest_rows:
-                            if row.get("status") == "failed" and row.get("evidence"):
-                                detail = store.describe(row["evidence"])
-                                receipt = a.load_json(Path(detail["artifact"]))
-                                output = receipt["results"][0].get("receipt", {})
-                                if output.get("exit_code") == 0 and "BEHAVIOR_MISMATCH" in output.get("stdout", ""):
-                                    raise a.Rejected("Guest observer measured an application mismatch: " + row["evidence"],
-                                        attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
-                                                 "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
-                        raise a.Rejected("Required guest observations did not pass", kind="infrastructure")
-        native_rows = run_review(cfg, root, a.identity(target), stop=should_stop, final=True,
-                                 source=stage, files=target["files"], definitions=required)
-        if not release_ready(cfg, root, a.identity(target), native_rows, required):
-            raise a.Rejected("Required native verification did not pass", kind="infrastructure")
-        native_path = cycle_dir / "evidence/native-verification.json"
-        session_records = {}
-        if guest_required:
-            for name in ("guest-selection-context.json", "guest-selection-order.json", "reviewed-guest-selection.json",
-                         "guest-recovery-context.json", "guest-recovery-result.json"):
-                path = cycle_dir / "evidence" / name
-                if path.is_file():
-                    session_records[name] = {"path": str(path), "sha256": a.sha_file(path)}
-        a.write_json(native_path, {"candidate": a.identity(target), "rows": native_rows, "guest_acceptance": guest_rows,
-                                   "guest_session_records": session_records,
-                                   "plans": (cfg["native_qa"]["checks"])})
-        checks["native_verification"] = {"results": [], "path": str(native_path), "sha256": a.sha_file(native_path)}
+    isolated, checks, impact, valid, baseline_rows = execute_checks(
+        a, cfg, state, root, cycle_dir, stage_cfg, target, base, task, should_stop,
+        required, ledger, ids, verify_existing, replay, plan_config)
+    guest_rows = verify_native(a, cfg, state, root, cycle_dir, stage, target, required, checks, valid, should_stop, result, task)
+    passed, qa_path, qa_hash, impact_ref, qa_required, verification_hash = review_candidate(
+        a, cfg, state, root, cycle_dir, stage, stage_cfg, target, base, task, should_stop,
+        required, ledger, ids, verify_existing, replay, plan_config, isolated, checks, impact,
+        valid, guest_rows, deferred, bound, prior, requirement_packet, envelope, result,
+        origin, lineage, queue, index, index_hash)
+    return promote_verified(a, cfg, state, root, cycle_dir, base, target, stage, stage_cfg, task,
+                            should_stop, tasks_hash, specification, lineage, passed, qa_path, qa_hash,
+                            guest_rows, checks, impact_ref, qa_required, verification_hash, ledger, ids,
+                            baseline_rows, bound, verify_existing, initial_identity)
+
+
+
+
+
+
+def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, base, task, should_stop,
+                     required, ledger, ids, verify_existing, replay, plan_config, isolated, checks, impact,
+                     valid, guest_rows, deferred, bound, prior, requirement_packet, envelope, result,
+                     origin, lineage, queue, index, index_hash):
+    import qa_oversight
+    import project_runner
+    binding = cfg.get("approved_plan") or {}
+    approved_checks = project_runner.selected_checks(cfg, required) if impact else []
     # Every repair runs the ordinary acceptance floor. The original failing
     # behavior must also be present and pass, even under a baseline exception.
     repair_checks = (origin or lineage or {}).get("failed_check", [])
@@ -1476,10 +1074,10 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         identity = native_contracts.digest(["diagnostic", test_identity(p, check), actions])
         if identity != diagnostic_replay["identity"]:
             raise a.Rejected("Native diagnostic contract changed", kind="infrastructure")
-        evidence, binding = run_diagnostic(cfg, root, a.identity(target), request, allowed, stage, target["files"],
+        evidence, diagnostic_binding = run_diagnostic(cfg, root, a.identity(target), request, allowed, stage, target["files"],
                                            should_stop, purpose="repair")
         m = Manager(root / "native-qa", {}, readonly=True)
-        if not m.verify(evidence, **binding):
+        if not m.verify(evidence, **diagnostic_binding):
             raise a.Rejected("Original native diagnostic did not pass", kind="infrastructure")
         path = cycle_dir / "evidence/native-diagnostic-replay.json"
         a.write_json(path, {"candidate": a.identity(target), "identity": identity, "evidence": evidence})
@@ -1518,7 +1116,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     prior = {**prior, **requirement_packet, "checks": {name: {"path": group["path"], "sha256": group["sha256"]}
                                                    for name, group in checks.items()}, "evidence_sha256": evidence_hash,
              "changes": str(cycle_dir / "changes.json"), "diff": str(cycle_dir / "changes.patch")}
-    if isolated and valid and not impact and not replay:
+    if isolated and valid and not replay:
         a.write_json(cycle_dir / "qa-checkpoint.json", {
             "candidate": a.identity(target), "baseline": a.identity(base), "gate": gate_identity(cfg),
             "task": a.task_signature(task), "configuration": plan_config,
@@ -1659,135 +1257,10 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                 raise a.Rejected("Independent QA review protocol unavailable: " + str(exc),
                                  kind="infrastructure", block=isinstance(exc, TimeoutError)) from exc
 
-        review_ids = list(required) if valid else [rid for rid in dict.fromkeys(
-            [*failed_requirements, *ids, *required]) if rid in required][:50]
-        batches = [review_ids[i:i + 50] for i in range(0, len(review_ids), 50)]
-        assessments = []
-        batch_hashes = {}
-        assessment_hashes = {}
-        retained_requests = {}
-        saved_requests = {}
-        if isolated and deferred and valid:
-            import local_observation
-            retained_selection = local_observation.retained_summary(a, state, root, cycle_dir,
-                "local-request-selection.json", "local_request_selection_sha256")
-            if retained_selection:
-                document = retained_selection[1]
-                if (document.get("candidate") == a.identity(target) and document.get("configuration") == plan_config
-                        and document.get("requirements") == gov.digest(required)):
-                    for request in document["requests"]:
-                        try:
-                            local_observation.validate(request, required)
-                            local_observation.validate_entrypoint(request, target["files"])
-                        except (ValueError, KeyError, TypeError):
-                            continue
-                        retained_requests[request["requirement_id"]] = request
-        saved_requests.update(retained_requests)
-        for number, batch in enumerate(batches):
-            batch_requirements = {rid: required[rid] for rid in batch}
-            batch_index = index if valid and len(batches) == 1 else cycle_dir / "evidence" / f"requirements-batch-{number}.json"
-            if batch_index != index:
-                a.write_json(batch_index, batch_requirements)
-            batch_hashes[batch_index] = a.sha_file(batch_index)
-            batch_prior = dict(prior, diagnostic_only=not valid,
-                               check_status={name: (data.get("status") or
-                                   ("failed" if any(r.get("exit_code") or r.get("worker_error") for r in data["results"]) else "passed"))
-                                   for name, data in checks.items()}, requirements_index=str(batch_index),
-                               requirements_sha256=batch_hashes[batch_index], requirement_count=len(batch))
-            if isolated and deferred:
-                import project_runner
-                batch_prior["pinned_python"] = str(project_runner.executable(
-                    Path(cfg["execution_worker"]["root"]), "python.exe"))
-            needs = {rid for rid in batch if not any(p["kind"] != "project"
-                     for p in criterion_proofs.get(rid, []))} if isolated and deferred and valid else set()
-            if "native_verification" in checks:
-                native = a.load_json(Path(checks["native_verification"]["path"]))
-                batch_prior["native_observation_count"] = len(native["rows"]) + len(native.get("guest_acceptance", []))
-                if not batch_prior["native_observation_count"]:
-                    batch_prior["check_status"]["native_verification"] = "not_applicable"
-            existing = {rid: request for rid, request in retained_requests.items() if rid in needs}
-            wanted = needs - existing.keys()
-            batch_prior["retained_local_requests"] = list(existing.values())
-            batch_prior["required_local_observations"] = sorted(wanted)
-            if isolated and deferred and wanted:
-                import local_observation
-                batch_prior["candidate_pytest_inventory"] = local_observation.pytest_inventory(stage, target["files"])
-                batch_prior["pytest_inventory_note"] = "Source-derived hints only; selected cases must execute and pass in structured reports."
-
-            batch_prior["criterion_proofs"] = {rid: criterion_proofs.get(rid, []) for rid in batch}
-            if cfg["mode"] == "fixture":
-                batch_prior["requirements"] = batch_requirements
-            label = None if len(batches) == 1 else f"routed_qa.batch{number}"
-            assessment = invoke_review(batch_prior, label)
-            if (assessment["evidence_sha256"] != evidence_hash or len(assessment["criteria"]) != len(batch)
-                    or {c["id"] for c in assessment["criteria"]} != set(batch)):
-                raise a.Rejected("Independent QA evidence or coverage differs", kind="infrastructure")
-            if isolated and deferred and valid:
-                import local_observation
-                failed_review = {c["id"] for c in assessment["criteria"] if c["status"] == "fail"}
-                needs -= failed_review
-                wanted -= failed_review
-                existing = {rid: request for rid, request in existing.items() if rid not in failed_review}
-                for rid in failed_review:
-                    saved_requests.pop(rid, None)
-                if failed_review:
-                    a.write_json(cycle_dir / "evidence" / f"local-request-dispositions-{number}.json",
-                                 {"review_failed": sorted(failed_review),
-                                  "requests_not_executed": [r for r in assessment.get("local_requests", [])
-                                                            if r.get("requirement_id") in failed_review]})
-                def selected_requests(response, wanted):
-                    valid_requests, invalid = {}, {}
-                    for request in response.get("local_requests", []):
-                        rid = request.get("requirement_id", "?")
-                        if rid in failed_review:
-                            continue
-                        try:
-                            request = local_observation.pin_python(request, cfg)
-                            local_observation.validate(request, wanted)
-                            local_observation.validate_entrypoint(request, target["files"])
-                            if rid in valid_requests or rid in invalid:
-                                raise ValueError("Duplicate local observation")
-                            valid_requests[rid] = request
-                        except (ValueError, KeyError, TypeError) as exc:
-                            valid_requests.pop(rid, None)
-                            invalid[rid] = str(exc)
-                    return valid_requests, invalid
-
-                selected, invalid = selected_requests(assessment, wanted)
-                selected.update(existing)
-                missing = needs - selected.keys() - invalid.keys()
-                selection_path = cycle_dir / "evidence/local-request-selection.json"
-                def retain_selection():
-                    saved_requests.update(selected)
-                    a.write_json(selection_path, {"candidate": a.identity(target), "configuration": plan_config,
-                                                  "requirements": gov.digest(required),
-                                                  "requests": list(saved_requests.values())})
-                retain_selection()
-                if invalid or missing:
-                    diagnostics = cycle_dir / "evidence" / f"local-request-diagnostics-{number}.json"
-                    a.write_json(diagnostics, {"invalid": invalid, "omitted": sorted(missing)})
-                    wanted = needs - selected.keys()
-                    correction = dict(batch_prior, retained_local_requests=list(selected.values()), required_local_observations=sorted(wanted),
-                                      missing_local_observations=sorted(missing), invalid_local_observations=invalid)
-                    correction_label = f"routed_qa.observations{number}"
-                    corrected = invoke_review(correction, correction_label)
-                    if (corrected["evidence_sha256"] != evidence_hash or len(corrected["criteria"]) != len(batch)
-                            or {c["id"] for c in corrected["criteria"]} != set(batch)):
-                        raise a.Rejected("Independent QA correction evidence or coverage differs", kind="infrastructure")
-                    replacement, errors = selected_requests(corrected, wanted)
-                    selected.update(replacement)
-                    retain_selection()
-                    missing = needs - selected.keys() - errors.keys()
-                    if errors or missing:
-                        a.write_json(diagnostics, {"initial_invalid": invalid, "invalid": errors,
-                                                  "omitted": sorted(missing)})
-                        raise a.Rejected("Independent QA observation selection: invalid=" + repr(errors)
-                                         + ", omitted=" + repr(sorted(missing)), kind="infrastructure")
-                assessment["local_requests"] = list(selected.values())
-            assessments.append(assessment)
-            for output in cycle_dir.glob("routed_qa*.result.json"):
-                if output.is_file() and output.stat().st_size:
-                    assessment_hashes[output] = a.sha_file(output)
+        assessments, batch_hashes, assessment_hashes = assess_criteria(
+            a, cfg, state, root, cycle_dir, target, required, ids, valid, failed_requirements,
+            isolated, deferred, plan_config, index, prior, checks, invoke_review,
+            verify_existing, task, criterion_proofs, stage, evidence_hash)
     else:
         assessments, batch_hashes, assessment_hashes = [], {}, {}
     local_requests = [request for assessment in assessments for request in assessment.get("local_requests", [])]
@@ -1979,6 +1452,650 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         raise a.Rejected("Independent QA or required checks failed",
                          attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
                                   "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+    return passed, qa_path, qa_hash, impact_ref, qa_required, verification_hash
+
+
+
+def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid, failed_requirements,
+                    isolated, deferred, plan_config, index, prior, checks, invoke_review,
+                    verify_existing, task, criterion_proofs, stage, evidence_hash):
+    """Collect bounded independent judgments and retain valid observation requests."""
+    review_ids = list(required) if valid else [rid for rid in dict.fromkeys(
+        [*failed_requirements, *ids, *required]) if rid in required][:50]
+    batches = [review_ids[i:i + 50] for i in range(0, len(review_ids), 50)]
+    assessments = []
+    batch_hashes = {}
+    assessment_hashes = {}
+    retained_requests = {}
+    saved_requests = {}
+    if isolated and deferred and valid:
+        import local_observation
+        retained_selection = local_observation.retained_summary(a, state, root, cycle_dir,
+            "local-request-selection.json", "local_request_selection_sha256")
+        if retained_selection:
+            document = retained_selection[1]
+            if (document.get("candidate") == a.identity(target) and document.get("configuration") == plan_config
+                    and document.get("requirements") == gov.digest(required)):
+                for request in document["requests"]:
+                    try:
+                        local_observation.validate(request, required)
+                        local_observation.validate_entrypoint(request, target["files"])
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                    retained_requests[request["requirement_id"]] = request
+    if isolated and deferred and valid and verify_existing:
+        from execution_reuse import accepted_origin
+        origin = accepted_origin(a, cfg, root, state, a.identity(target), task)
+        if origin:
+            previous, decision, _ = origin
+            reference = (decision.get("validation") or {}).get("local_verification")
+            if reference:
+                try:
+                    measured = local_observation.verify(a, reference, previous, a.identity(target), required, plan_config)
+                except (OSError, ValueError, KeyError, TypeError):
+                    measured = {}
+                retained_requests.update({rid: row["request"] for rid, row in measured.items()})
+    saved_requests.update(retained_requests)
+    for number, batch in enumerate(batches):
+        batch_requirements = {rid: required[rid] for rid in batch}
+        batch_index = index if valid and len(batches) == 1 else cycle_dir / "evidence" / f"requirements-batch-{number}.json"
+        if batch_index != index:
+            a.write_json(batch_index, batch_requirements)
+        batch_hashes[batch_index] = a.sha_file(batch_index)
+        batch_prior = dict(prior, diagnostic_only=not valid,
+                           check_status={name: (data.get("status") or
+                               ("failed" if any(r.get("exit_code") or r.get("worker_error") for r in data["results"]) else "passed"))
+                               for name, data in checks.items()}, requirements_index=str(batch_index),
+                           requirements_sha256=batch_hashes[batch_index], requirement_count=len(batch))
+        if isolated and deferred:
+            import project_runner
+            batch_prior["pinned_python"] = str(project_runner.executable(
+                Path(cfg["execution_worker"]["root"]), "python.exe"))
+        needs = {rid for rid in batch if not any(p["kind"] != "project"
+                 for p in criterion_proofs.get(rid, []))} if isolated and deferred and valid else set()
+        if "native_verification" in checks:
+            native = a.load_json(Path(checks["native_verification"]["path"]))
+            batch_prior["native_observation_count"] = len(native["rows"]) + len(native.get("guest_acceptance", []))
+            if not batch_prior["native_observation_count"]:
+                batch_prior["check_status"]["native_verification"] = "not_applicable"
+        existing = {rid: request for rid, request in retained_requests.items() if rid in needs}
+        wanted = needs - existing.keys()
+        batch_prior["retained_local_requests"] = list(existing.values())
+        batch_prior["required_local_observations"] = sorted(wanted)
+        if isolated and deferred and wanted:
+            import local_observation
+            batch_prior["candidate_pytest_inventory"] = local_observation.pytest_inventory(stage, target["files"])
+            batch_prior["pytest_inventory_note"] = "Source-derived hints only; selected cases must execute and pass in structured reports."
+
+        batch_prior["criterion_proofs"] = {rid: criterion_proofs.get(rid, []) for rid in batch}
+        if cfg["mode"] == "fixture":
+            batch_prior["requirements"] = batch_requirements
+        label = None if len(batches) == 1 else f"routed_qa.batch{number}"
+        assessment = invoke_review(batch_prior, label)
+        if (assessment["evidence_sha256"] != evidence_hash or len(assessment["criteria"]) != len(batch)
+                or {c["id"] for c in assessment["criteria"]} != set(batch)):
+            raise a.Rejected("Independent QA evidence or coverage differs", kind="infrastructure")
+        if isolated and deferred and valid:
+            import local_observation
+            failed_review = {c["id"] for c in assessment["criteria"] if c["status"] == "fail"}
+            needs -= failed_review
+            wanted -= failed_review
+            existing = {rid: request for rid, request in existing.items() if rid not in failed_review}
+            for rid in failed_review:
+                saved_requests.pop(rid, None)
+            if failed_review:
+                a.write_json(cycle_dir / "evidence" / f"local-request-dispositions-{number}.json",
+                             {"review_failed": sorted(failed_review),
+                              "requests_not_executed": [r for r in assessment.get("local_requests", [])
+                                                        if r.get("requirement_id") in failed_review]})
+            def selected_requests(response, wanted):
+                valid_requests, invalid = {}, {}
+                for request in response.get("local_requests", []):
+                    rid = request.get("requirement_id", "?")
+                    if rid in failed_review:
+                        continue
+                    try:
+                        request = local_observation.pin_python(request, cfg)
+                        local_observation.validate(request, wanted)
+                        local_observation.validate_entrypoint(request, target["files"])
+                        if rid in valid_requests or rid in invalid:
+                            raise ValueError("Duplicate local observation")
+                        valid_requests[rid] = request
+                    except (ValueError, KeyError, TypeError) as exc:
+                        valid_requests.pop(rid, None)
+                        invalid[rid] = str(exc)
+                return valid_requests, invalid
+
+            selected, invalid = selected_requests(assessment, wanted)
+            selected.update(existing)
+            missing = needs - selected.keys() - invalid.keys()
+            selection_path = cycle_dir / "evidence/local-request-selection.json"
+            def retain_selection():
+                saved_requests.update(selected)
+                a.write_json(selection_path, {"candidate": a.identity(target), "configuration": plan_config,
+                                              "requirements": gov.digest(required),
+                                              "requests": list(saved_requests.values())})
+            retain_selection()
+            if invalid or missing:
+                diagnostics = cycle_dir / "evidence" / f"local-request-diagnostics-{number}.json"
+                a.write_json(diagnostics, {"invalid": invalid, "omitted": sorted(missing)})
+                wanted = needs - selected.keys()
+                correction = dict(batch_prior, retained_local_requests=list(selected.values()), required_local_observations=sorted(wanted),
+                                  missing_local_observations=sorted(missing), invalid_local_observations=invalid)
+                correction_label = f"routed_qa.observations{number}"
+                corrected = invoke_review(correction, correction_label)
+                if (corrected["evidence_sha256"] != evidence_hash or len(corrected["criteria"]) != len(batch)
+                        or {c["id"] for c in corrected["criteria"]} != set(batch)):
+                    raise a.Rejected("Independent QA correction evidence or coverage differs", kind="infrastructure")
+                replacement, errors = selected_requests(corrected, wanted)
+                selected.update(replacement)
+                retain_selection()
+                missing = needs - selected.keys() - errors.keys()
+                if errors or missing:
+                    a.write_json(diagnostics, {"initial_invalid": invalid, "invalid": errors,
+                                              "omitted": sorted(missing)})
+                    raise a.Rejected("Independent QA observation selection: invalid=" + repr(errors)
+                                     + ", omitted=" + repr(sorted(missing)), kind="infrastructure")
+            assessment["local_requests"] = list(selected.values())
+        assessments.append(assessment)
+        for output in cycle_dir.glob("routed_qa*.result.json"):
+            if output.is_file() and output.stat().st_size:
+                assessment_hashes[output] = a.sha_file(output)
+    return assessments, batch_hashes, assessment_hashes
+
+
+def verify_native(a, cfg, state, root, cycle_dir, stage, target, required, checks, valid, should_stop, result, task):
+    guest_rows = []
+    if valid and cfg.get("native_qa"):
+        from native_qa.integration import (run_review, release_ready, diagnostic_catalog,
+                                           diagnose, verify_guest_acceptance, manager, guest_application_executable)
+        native_policy = cfg["native_qa"]
+        guest_required = {rid: platform for rid, platform in native_policy.get("guest_acceptance", {}).items()
+                          if rid in required}
+        guest_rows = []
+        if guest_required:
+            retained_rows = reuse_verified_guest(a, cfg, root, cycle_dir, a.identity(target), required, state)
+            if retained_rows is not None:
+                guest_rows = retained_rows
+                a.write_json(cycle_dir / "evidence/guest-acceptance-attempt.json", guest_rows)
+            else:
+                require_guest_registration(a, root, cycle_dir, native_policy, guest_required, target, stage, should_stop)
+                with verified_guest_environment(a, cfg, root, a.identity(target), guest_required, stage,
+                                        target["files"], should_stop) as (environment_reports, prepared_leases):
+                    environment_ready_at = time.time()
+                    context_path = cycle_dir / "evidence/guest-selection-context.json"
+                    guest_guide = (Path(__file__).resolve().parent / "templates" / "guest-qa.md").read_text(encoding="utf-8")
+                    provider_guides = {platform: (Path(__file__).resolve().parent / "templates" /
+                                      (platform + "-guest-qa.md")).read_text(encoding="utf-8")
+                                       for platform in environment_reports
+                                       if (Path(__file__).resolve().parent / "templates" /
+                                           (platform + "-guest-qa.md")).is_file()}
+                    a.write_json(context_path, {"definitions": required, "guest_acceptance": guest_required,
+                                               "native_catalog": diagnostic_catalog(native_policy, required, root),
+                                               "guest_qa_guide": guest_guide,
+                                               "provider_guides": provider_guides,
+                                               "live_environment_reports": environment_reports,
+                                               "environment_verified_at": environment_ready_at,
+                                               "guest_applications": {platform: guest_application_executable(native_policy, platform)
+                                                   for platform in guest_required.values()},
+                                               "candidate": a.identity(target)})
+                    retry_path = cycle_dir / "guest-retry.json"
+                    if retry_path.is_file():
+                        retry = a.load_json(retry_path)
+                        previous = root / "runs" / retry["previous_cycle"]
+                        if retry["candidate"] != a.identity(target) or previous.parent != root / "runs":
+                            raise a.Rejected("Guest retry candidate differs", kind="infrastructure")
+                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
+                        attempts = a.load_json(attempt_path) if attempt_path.is_file() else []
+                        context = a.load_json(context_path)
+                        from native_qa.integration import manager
+                        store = manager(root, native_policy, readonly=True)
+                        context["previous_guest_attempts"] = []
+                        for row in attempts:
+                            detail = store.describe(row["evidence"]) if row.get("evidence") else {}
+                            receipt = a.load_json(Path(detail["artifact"])) if detail.get("artifact") else {}
+                            context["previous_guest_attempts"].append({"request": row["request"],
+                                "observation": detail, "results": receipt.get("results"),
+                                "classification": row.get("classification")})
+                        a.write_json(context_path, context)
+                    context_hash = a.sha_file(context_path)
+                    selection = None
+                    if retry_path.is_file():
+                        previous = root / "runs" / a.load_json(retry_path)["previous_cycle"]
+                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
+                        binding_path = previous / "evidence/guest-selection-binding.json"
+                        selection_path = previous / "oversight_qa.guest_selection.result.json"
+                        previous_context = previous / "evidence/guest-selection-context.json"
+                        if all(p.is_file() for p in (attempt_path, binding_path, selection_path, previous_context)):
+                            old_binding = a.load_json(binding_path)
+                            old_selection = a.load_json(selection_path)
+                            old_rows = a.load_json(attempt_path)
+                            if (old_binding.get("candidate") == a.identity(target)
+                                    and old_binding.get("context_sha256") == a.sha_file(previous_context)
+                                    and all(row.get("status") == "passed" for row in old_rows)
+                                    and old_selection.get("binding", {}).get("tree_id") == target["tree_id"]
+                                    and old_selection.get("guest_requests") == [row["request"] for row in old_rows]):
+                                selection = old_selection
+                                a.write_json(cycle_dir / "evidence/guest-selection-reuse.json",
+                                             {"candidate": a.identity(target), "path": str(selection_path),
+                                              "sha256": a.sha_file(selection_path)})
+                    from native_qa.integration import diagnostic_plan
+                    selection_file = cycle_dir / "oversight_qa.guest_selection.result.json"
+                    reviewed = next((row for row in reversed(state.get("historical_task_blocks", []))
+                                     if row.get("recovery") == "guest-selection-timeout"
+                                     and row.get("reviewed_observations")
+                                     and {r["requirement_id"]: r["check_id"] for r in row["reviewed_observations"]["requests"]}
+                                         == {rid: "guest:" + platform for rid, platform in guest_required.items()}
+                                     and row.get("tree_id") == target["tree_id"]
+                                     and row.get("approved_plan_sha256") == (cfg.get("approved_plan") or {}).get("sha256")), {})
+                    if selection is None and reviewed.get("reviewed_observations"):
+                        review = reviewed["reviewed_observations"]
+                        requests = review["requests"]
+                        if gov.digest(requests) != review["requests_sha256"]:
+                            raise a.Rejected("Reviewed observation contract changed", kind="infrastructure")
+                        for request in requests:
+                            platform = guest_required[request["requirement_id"]]
+                            report = environment_reports[platform]
+                            screen = report.get("inspection", {}).get("screen", "")
+                            first = next((action for action in request["job"]["visual_actions"]
+                                          if action["operation"] == "click"), None)
+                            if (report.get("observer_isolation") != "host_qmp" or not first
+                                    or first["selector"].casefold() not in screen.casefold()):
+                                raise a.Rejected("Reviewed visual locator is absent from the fresh environment observation",
+                                                 kind="infrastructure")
+                        selection = {"origin": "reviewed_operator", "guest_requests": requests,
+                                     "candidate": a.identity(target), "context_sha256": context_hash,
+                                     "reviewed_rejection_sha256": reviewed["reviewed_rejection_sha256"],
+                                     "reviewed_observations_sha256": review["sha256"]}
+                        selection_file = cycle_dir / "evidence/reviewed-guest-selection.json"
+                        a.write_json(selection_file, selection)
+                    if selection is None:
+                        from native_qa.integration import select_declared_guest
+                        declared = select_declared_guest(native_policy, guest_required, environment_reports, a.identity(target), required)
+                        if declared:
+                            selection = {"origin": "host_declared", "guest_requests": declared,
+                                         "candidate": a.identity(target), "context_sha256": context_hash}
+                            selection_file = cycle_dir / "evidence/host-declared-guest-selection.json"
+                            a.write_json(selection_file, selection)
+                    selection_prior = {"citation_index": str(context_path), "context_sha256": context_hash,
+                                       "guest_selection": True}
+                    selection_label = "oversight_qa.guest_selection"
+                    for selection_attempt in range(2):
+                        try:
+                            if selection is None:
+                                selection = a.invoke(cfg, state, root, cycle_dir, "oversight_qa",
+                                    {"phase": "oversight_qa", "cycle_id": cycle_dir.name, "stage_root": str(stage),
+                                     "identity": a.identity(target), "task": {"id": task["id"]},
+                                     "prior": selection_prior,
+                                     "project": {"objective": cfg.get("objective", ""), "references": []}},
+                                    stage, should_stop, invocation_label=selection_label)
+                            if selection.get("origin") not in ("host_declared", "reviewed_operator") and selection.get("status") != "pass":
+                                raise ValueError("Guest selector did not establish a valid observation")
+                            requests = selection["guest_requests"]
+                            if (len(requests) != len(guest_required) or
+                                    {r["requirement_id"]: r["check_id"] for r in requests} !=
+                                    {rid: "guest:" + platform for rid, platform in guest_required.items()}):
+                                raise ValueError("Missing required guest request")
+                            for request in requests:
+                                diagnostic_plan(native_policy, request, required)
+                                from native_qa.integration import validate_guest_selection, approved_guest_job
+                                platform = guest_required[request["requirement_id"]]
+                                validate_guest_selection(request, environment_reports[platform],
+                                                         required[request["requirement_id"]], a.identity(target),
+                                                         approved_guest_job(native_policy, request["requirement_id"], platform))
+                            break
+                        except (a.OutputSchemaError, ValueError) as exc:
+                            if selection_attempt:
+                                raise a.Rejected("Independent QA did not select the required guest observations: " +
+                                                 str(exc), kind="infrastructure") from exc
+                            original = cycle_dir / "oversight_qa.guest_selection.result.json"
+                            if original.is_file():
+                                saved = cycle_dir / "oversight_qa.guest_selection.invalid.json"
+                                shutil.copyfile(original, saved)
+                                selection_prior["previous_qa"] = str(saved)
+                            selection_prior["guest_selection_correction"] = str(exc)
+                            selection_label = "oversight_qa.guest_selection.corrected"
+                            selection = None
+                    if selection_label.endswith(".corrected"):
+                        shutil.copyfile(cycle_dir / (selection_label + ".result.json"),
+                                        cycle_dir / "oversight_qa.guest_selection.result.json")
+                    # The supervisor owns the context digest. Model transcription of a
+                    # hexadecimal digest is unreliable and provides no integrity check.
+                    if a.sha_file(context_path) != context_hash:
+                        raise a.Rejected("Guest selection context changed", kind="infrastructure")
+                    a.write_json(cycle_dir / "evidence/guest-selection-binding.json",
+                                 {"context_sha256": context_hash, "candidate": a.identity(target)})
+                    a.write_json(cycle_dir / "evidence/guest-selection-order.json",
+                                 {"environment_reports": {platform: {"evidence": report["evidence"],
+                                   "observed_at": report["observed_at"], "lease": report["lease"]}
+                                   for platform, report in environment_reports.items()},
+                                  "selection_path": str(selection_file),
+                                  "selection_recorded_at" : time.time(), "candidate": a.identity(target)})
+                    prior_rows = []
+                    if retry_path.is_file():
+                        previous = root / "runs" / a.load_json(retry_path)["previous_cycle"]
+                        attempt_path = previous / "evidence/guest-acceptance-attempt.json"
+                        prior_rows = a.load_json(attempt_path) if attempt_path.is_file() else []
+                    if (prior_rows and [r["request"] for r in prior_rows] == requests
+                            and verify_guest_acceptance(cfg, root, a.identity(target), prior_rows, required)):
+                        guest_rows = [dict(row, reused=True) for row in prior_rows]
+                    else:
+                        guest_rows = diagnose(cfg, root, a.identity(target), requests, required, stage,
+                                              target["files"], should_stop, purpose="verification",
+                                              prepared_leases=prepared_leases, retain_on_miss=True)
+                    retained = [row for row in guest_rows if row.get("retained_lease")]
+                    if retained:
+                        # The first observer must leave the app and its session alive and
+                        # include the fresh live state in its RECOVERABLE_MISS output.
+                        recovery_path = cycle_dir / "evidence/guest-recovery-context.json"
+                        a.write_json(recovery_path, {"candidate": a.identity(target),
+                            "guest_qa_guide": guest_guide, "provider_guides": provider_guides,
+                            "live_environment_reports": environment_reports,
+                            "definitions": required, "initial_requests": requests,
+                            "failed_observations": retained, "observed_at": time.time()})
+                        recovery_hash = a.sha_file(recovery_path)
+                        recovery = a.invoke(cfg, state, root, cycle_dir, "oversight_qa",
+                            {"phase": "oversight_qa", "cycle_id": cycle_dir.name, "stage_root": str(stage),
+                             "identity": a.identity(target), "task": {"id": task["id"]},
+                             "prior": {"citation_index": str(recovery_path), "context_sha256": recovery_hash,
+                                       "guest_recovery": True},
+                             "project": {"objective": cfg.get("objective", ""), "references": []}},
+                            stage, should_stop, invocation_label="oversight_qa.guest_recovery")
+                        if a.sha_file(recovery_path) != recovery_hash:
+                            raise a.Rejected("Guest recovery context changed", kind="infrastructure")
+                        replacements = recovery["guest_requests"]
+                        expected = {row["request"]["requirement_id"]: row["request"]["check_id"] for row in retained}
+                        if (len(replacements) != len(expected) or
+                                {r["requirement_id"]: r["check_id"] for r in replacements} != expected):
+                            raise a.Rejected("QA did not select the required recovery", kind="infrastructure")
+                        recovered = diagnose(cfg, root, a.identity(target), replacements, required, stage,
+                            target["files"], should_stop, purpose="verification", prepared_leases=prepared_leases)
+                        a.write_json(cycle_dir / "evidence/guest-recovery-result.json", {
+                            "initial": retained, "replacement": recovered, "context_sha256": recovery_hash,
+                            "selection_path": str(cycle_dir / "oversight_qa.guest_recovery.result.json"),
+                            "recorded_at": time.time()})
+                        guest_rows = [row for row in guest_rows if not row.get("retained_lease")] + recovered
+                    a.write_json(cycle_dir / "evidence/guest-acceptance-attempt.json", guest_rows)
+                    if not verify_guest_acceptance(cfg, root, a.identity(target), guest_rows, required):
+                        store = manager(root, native_policy, readonly=True)
+                        for row in guest_rows:
+                            if row.get("status") == "failed" and row.get("evidence"):
+                                detail = store.describe(row["evidence"])
+                                receipt = a.load_json(Path(detail["artifact"]))
+                                output = receipt["results"][0].get("receipt", {})
+                                if output.get("exit_code") == 0 and "BEHAVIOR_MISMATCH" in output.get("stdout", ""):
+                                    raise a.Rejected("Guest observer measured an application mismatch: " + row["evidence"],
+                                        attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
+                                                 "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+                        raise a.Rejected("Required guest observations did not pass", kind="infrastructure")
+        native_rows = run_review(cfg, root, a.identity(target), stop=should_stop, final=True,
+                                 source=stage, files=target["files"], definitions=required)
+        if not release_ready(cfg, root, a.identity(target), native_rows, required):
+            raise a.Rejected("Required native verification did not pass", kind="infrastructure")
+        native_path = cycle_dir / "evidence/native-verification.json"
+        session_records = {}
+        if guest_required:
+            for name in ("guest-selection-context.json", "guest-selection-order.json", "reviewed-guest-selection.json",
+                         "guest-recovery-context.json", "guest-recovery-result.json"):
+                path = cycle_dir / "evidence" / name
+                if path.is_file():
+                    session_records[name] = {"path": str(path), "sha256": a.sha_file(path)}
+        a.write_json(native_path, {"candidate": a.identity(target), "rows": native_rows, "guest_acceptance": guest_rows,
+                                   "guest_session_records": session_records,
+                                   "plans": (cfg["native_qa"]["checks"])})
+        checks["native_verification"] = {"results": [], "path": str(native_path), "sha256": a.sha_file(native_path)}
+    return guest_rows
+
+
+def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
+                       verify_existing, failures, initial_identity, prior, envelope, queue, result, packet):
+    if not verify_existing and (failures >= 2 or task.get("investigate")):
+        investigation = {"attempts": task.get("_agency_history", [])}
+        research = a.invoke(cfg, state, root, cycle_dir, "research",
+                            envelope("research", initial_identity, investigation), stage, should_stop)
+        review = a.invoke(cfg, state, root, cycle_dir, "review",
+                          envelope("review", initial_identity, investigation), stage, should_stop)
+        a.check_unchanged(stage_cfg, initial_identity)
+        a.record_research(research, stage, task, packet["references"], cycle_dir)
+        findings = review["findings"]
+        finding_ids = a.unique_ids(findings, "id")
+        synthesis = a.invoke(cfg, state, root, cycle_dir, "synthesize",
+                             envelope("synthesize", initial_identity, {"research": research, "findings": findings}),
+                             stage, should_stop)
+        if synthesis["task_id"] != task["id"] or set(synthesis["finding_ids"]) != set(finding_ids):
+            raise a.Rejected("Investigation synthesis differs from assigned findings", block=True)
+        if synthesis["action"] == "defer":
+            raise a.Rejected("Investigation deferred: " + synthesis["rationale"], block=True)
+        a.check_unchanged(stage_cfg, initial_identity)
+        prior.update(research=str(cycle_dir / "research-sources.json"),
+                     investigation=str(cycle_dir / "synthesize.result.json"))
+    if result is None and verify_existing:
+        result = {"changes": [], "tests": ["Supervisor-owned deterministic verification and independent QA"],
+                  "hypothesis": "Read-only verification of the current checkpoint", "discoveries": []}
+    if result is None:
+        result = a.invoke(cfg, state, root, cycle_dir, queue,
+                          envelope(queue, initial_identity, prior), stage, should_stop)
+    return result
+
+
+def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task,
+                   should_stop, required, ledger, ids, verify_existing, replay, plan_config):
+    isolated = cfg["mode"] == "project"
+    checks = {}
+    groups = ["validation_commands", "test_commands"]
+    if isolated:
+        import project_runner
+        groups.append("protected_commands")
+    impact = None
+    if isolated and (cfg.get("change_qa") or {}).get("mode") == "targeted":
+        import change_qa
+        import qa_oversight
+        outstanding = {r for r, status in ledger["lifecycle"].items()
+                       if status in ("planned", "open", "regressed")}
+        force = None
+        if (task.get("milestone") or task["id"] in qa_oversight.policy(cfg)["milestone_tasks"]
+                or verify_existing or outstanding <= set(ids)
+                or qa_oversight.policy(cfg)["mode"] == "synchronous"
+                or task.get("origin") or task.get("lineage") or task.get("qa_finding_id")
+                or qa_oversight.high_risk(cfg, a.snapshot_changes(base, target))):
+            force = "milestone, independent review or completion gate"
+        approved_checks = project_runner.selected_checks(cfg, required)
+        dependents = change_qa.task_dependents(cfg, task, required) - set(ids)
+        impact = change_qa.prepare(a, cfg, root, state, required, approved_checks, base, target, set(ids) | dependents,
+                                   gate_identity(cfg), force)
+        for rid in dependents:
+            impact["reasons"][rid] = ["dependent task"] + [
+                reason for reason in impact["reasons"].get(rid, []) if reason != "assigned requirement"]
+        for check in impact["checks"]:
+            if (set(check["requirements"]) & dependents and not set(check["requirements"]) & set(ids)):
+                check["reasons"] = ["dependent task" if r == "assigned requirement" else r for r in check["reasons"]]
+    reusable = {}
+    if isolated and verify_existing and not replay and not cfg.get("check_artifacts"):
+        from execution_reuse import accepted_origin
+        import codex_access
+        origin = accepted_origin(a, cfg, root, state, a.identity(target), task)
+        if origin:
+            previous, decision, _ = origin
+            for name in groups:
+                ref = (decision.get("validation") or {}).get(name) or {}
+                path = previous / "evidence" / (name + ".json")
+                try:
+                    if str(path) != ref.get("path") or a.sha_file(path) != ref.get("sha256"):
+                        continue
+                    codex_access.project_check_evidence(path, previous)
+                    plan = a.load_json(previous / "evidence/project-qa-plan.json")
+                    document = a.load_json(path)
+                    if impact and name == "protected_commands":
+                        selected = {c["index"] for c in impact["checks"] if c["selected"]}
+                        measured = {r.get("check_index", i) for i, r in enumerate(document["results"])}
+                        if not selected <= measured:
+                            continue
+                    if (plan.get("configuration_sha256") != plan_config or plan.get("candidate") != a.identity(target)
+                            or any(r.get("exit_code") or r.get("worker_error") or r.get("collection_error")
+                                   or (r.get("worker_record") and a.load_json(Path(r["worker_record"])).get("worker_released") is not True)
+                                   for r in document["results"])):
+                        continue
+                    reusable[name] = {"path": str(path), "sha256": ref["sha256"], "results": document["results"]}
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+    if (isolated and not impact and not replay and not cfg.get("check_artifacts")
+            and (cycle_dir / "staged-reuse.json").is_file()):
+        previous = root / "runs" / a.load_json(cycle_dir / "staged-reuse.json")["previous_cycle"]
+        checkpoint_path = previous / "qa-checkpoint.json"
+        if checkpoint_path.is_file():
+            rejection = next((r for r in reversed(state["rejections"]) if r["cycle_id"] == previous.name), {})
+            saved = a.load_json(checkpoint_path)
+            if (rejection.get("qa_checkpoint_sha256") != a.sha_file(checkpoint_path)):
+                saved = {}
+            if (saved.get("candidate") == a.identity(target) and saved.get("baseline") == a.identity(base)
+                    and (saved.get("gate") == gate_identity(cfg)
+                         or saved.get("local_gate") == gate_identity(cfg, include_native=False))
+                    and saved.get("task") == a.task_signature(task)
+                    and saved.get("configuration") == plan_config):
+                import isolated_worker
+                import codex_access
+                if not isolated_worker.pending(previous):
+                    for name, group in saved["checks"].items():
+                        try:
+                            summary = Path(group["path"])
+                            if (summary != previous / "evidence" / (name + ".json")
+                                    or a.sha_file(summary) != group["sha256"]):
+                                continue
+                            codex_access.project_check_evidence(summary, previous)
+                            prior_plan = a.load_json(previous / "evidence/project-qa-plan.json")
+                            if (prior_plan.get("configuration_sha256") != plan_config
+                                    or prior_plan.get("candidate") != a.identity(target)):
+                                continue
+                            rows = a.load_json(summary)["results"]
+                            if rows != group["results"] or any(
+                                    r.get("exit_code") or r.get("worker_error") or r.get("collection_error")
+                                    or (r.get("worker_record") and
+                                        a.load_json(Path(r["worker_record"])).get("worker_released") is not True)
+                                    for r in rows):
+                                continue
+                            reusable[name] = group
+                        except (OSError, ValueError, KeyError, TypeError):
+                            continue
+    ordinary_reuse = {}
+    if impact and not replay and not reusable:
+        import check_execution
+        import change_qa
+        selection = change_qa.ordinary_selection(cfg, required, base["files"], target["files"])
+        ordinary_reuse = {key: value for key, value in
+                          check_execution.reusable_commands(a, cfg, root, state, required, target).items()
+                          if not selection.get(f"{key[0]}-{key[1]}", {"run": True})["run"]}
+    stopped_group = None
+    replay_ok = True
+    for group in groups:
+        if stopped_group:
+            summary = cycle_dir / "evidence" / (group + ".json")
+            a.write_json(summary, {"source_id": target["source_id"], "tree_id": target["tree_id"],
+                                   "task_id": task["id"], "results": [], "status": "unexecuted",
+                                   "reason": "Earlier deterministic check failed"})
+            checks[group] = {"results": [], "path": str(summary), "sha256": a.sha_file(summary), "status": "unexecuted"}
+            continue
+        commands = rules = None
+        indices = ({c["index"] for c in impact["checks"] if c["selected"]}
+                   if impact and group == "protected_commands" and not all(c["selected"] for c in impact["checks"])
+                   else None)
+        if group == "protected_commands":
+            pairs = project_runner.protected_commands(cfg, required)
+            commands, rules = [p[0] for p in pairs], [p[1] for p in pairs]
+            if replay:
+                import change_qa
+                compiled = change_qa.probe_rules(cfg, replay["proposals"],
+                    set(required) | {p["requirement_id"] for p in replay["proposals"]})
+                offset = len(commands)
+                commands += [commands[0] for _ in compiled]
+                rules += [{"runner": "blackbox-unittest", "minimum": 1, "expected_tests": [p["identity"]],
+                           "pattern": None} for p in compiled]
+                indices = set(range(offset)) | {offset + replay["index"]}
+        if group in ("validation_commands", "test_commands") and ordinary_reuse:
+            indices = set(range(len(cfg.get(group, [])))) - {i for g, i in ordinary_reuse if g == group}
+        results, _ = a.run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, should_stop,
+                                  group, isolated=isolated, commands=commands, count_rules=rules, protected_ids=required,
+                                  only_indices=set() if group in reusable else indices,
+                                  replay_probes=replay["proposals"] if replay else None,
+                                  continue_on_failure=bool(cfg.get("observe_unittest_baseline") and group == "test_commands"))
+        summary = cycle_dir / "evidence" / (group + ".json")
+        if ordinary_reuse and group in ("validation_commands", "test_commands"):
+            import check_execution
+            results = check_execution.merge_rows(a, summary, ordinary_reuse, group)
+        if group in reusable:
+            original = reusable[group]
+            document = a.load_json(Path(original["path"]))
+            document["reused_from"] = {"path": original["path"], "sha256": original["sha256"]}
+            a.write_json(summary, document)
+            results = document["results"]
+        checks[group] = {"results": results, "path": str(summary), "sha256": a.sha_file(summary)}
+        if group == "protected_commands" and replay:
+            import codex_access
+            codex_access.project_check_evidence(summary, cycle_dir)
+            row = next((r for r in results if r.get("check_index") == offset + replay["index"]), {})
+            worker = a.load_json(Path(row["worker_record"])) if row.get("worker_record") else {}
+            expected_calls = 2 if cfg["change_qa"]["probe_commands"][
+                replay["proposals"][replay["index"]]["command_id"]].get("negative_control_argv") else 1
+            replay_ok = (row.get("exit_code") == 0 and not row.get("worker_error") and not row.get("collection_error")
+                and bool(row.get("worker_record")) and a.sha_file(Path(row["worker_record"])) == row.get("worker_record_sha256")
+                and worker.get("candidate") == a.identity(target) and worker.get("worker_released") is True
+                and worker.get("exit_code") == 0 and not worker.get("collection_error")
+                and not worker.get("failed_test_identities")
+                and worker.get("expected_tests") == [replay["identity"]]
+                and worker.get("executed_test_identities") == [replay["identity"]]
+                and worker.get("calls_by_test", {}).get(replay["identity"]) == expected_calls)
+        if any(r.get("exit_code") or r.get("worker_error") or r.get("collection_error") for r in results):
+            if not (group == "test_commands" and cfg.get("observe_unittest_baseline")):
+                stopped_group = group
+    if impact:
+        change_qa.finish(a, impact, approved_checks, checks["protected_commands"]["path"], root, cfg)
+    valid = replay_ok and bool(checks["test_commands"]["results"])
+    baseline_rows = None
+    if isolated:
+        protected_required = bool(project_runner.selected_checks(cfg, required))
+        valid = valid and (not protected_required or bool(checks["protected_commands"]["results"]) or bool(
+            impact and impact["checks"] and all(c["status"] == "carried_forward" for c in impact["checks"])))
+    if isolated and cfg.get("observe_unittest_baseline"):
+        import baseline_observation
+        outstanding = {rid for rid, status in ledger["lifecycle"].items()
+                       if status in ("planned", "open", "regressed")}
+        baseline_rows = baseline_observation.evaluate(a, cfg, root, base, target, checks["test_commands"]["results"],
+                                                       complete=outstanding <= set(ids))
+        # Baseline policy replaces only the unittest exit-code decision.
+        # Replay and all other mandatory checks remain independent conditions.
+        baseline_ok = baseline_rows is not None and not any(
+            r.get("worker_error") or r.get("collection_error") for r in checks["test_commands"]["results"])
+        valid = valid and baseline_ok
+    valid = valid and len(checks["validation_commands"]["results"]) == len(cfg.get("validation_commands", []))
+    if isolated and not impact:
+        expected = len(project_runner.selected_checks(cfg, required))
+        indices = {r.get("check_index", i) for i, r in enumerate(checks["protected_commands"]["results"])}
+        valid = valid and set(range(expected)) <= indices
+    for group, data in checks.items():
+        if group == "test_commands" and isolated and cfg.get("observe_unittest_baseline"):
+            continue
+        valid = valid and data.get("status") != "unexecuted" and all(
+            r.get("exit_code") == 0 and not r.get("worker_error") and not r.get("collection_error")
+            for r in data["results"])
+    if impact and impact["checks"]:
+        covered = {r for c in impact["checks"] if c["status"] in ("executed", "carried_forward")
+                   for r in c["requirements"]}
+        native_ids = {rid for check in (cfg.get("native_qa") or {}).get("checks", [])
+                      for rid in check["requirements"]}
+        native_ids.update((cfg.get("native_qa") or {}).get("guest_acceptance", {}))
+        deferred_ids = set()
+        if cfg.get("approved_plan"):
+            plan = json.loads(Path(cfg["approved_plan"]["path"]).read_text(encoding="utf-8-sig"))
+            if plan.get("adoption", {}).get("version") == 3:
+                deferred_ids = {rid for rid, check in plan["checks"].items() if check == {"deferred": True}}
+        valid = (valid and set(required) <= covered | native_ids | deferred_ids and
+                 all(c["status"] in ("executed", "carried_forward") for c in impact["checks"]))
+    return isolated, checks, impact, valid, baseline_rows
+
+
+def promote_verified(a, cfg, state, root, cycle_dir, base, target, stage, stage_cfg, task,
+                     should_stop, tasks_hash, specification, lineage, passed, qa_path, qa_hash,
+                     guest_rows, checks, impact_ref, qa_required, verification_hash, ledger, ids,
+                     baseline_rows, bound, verify_existing, initial_identity):
     if tasks_hash and a.sha_file(Path(cfg["tasks_file"])) != tasks_hash:
         raise a.Rejected("Task contracts changed during verification", block=True)
     if specification and a.sha_file(Path(cfg["requirements_file"])) != specification:
@@ -2010,12 +2127,16 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         except (ValueError, OSError, KeyError) as exc:
             raise a.Rejected(str(exc), kind="infrastructure") from exc
     validation = dict(checks)
+    if cfg["mode"] == "project" and not (task.get("origin") or {}).get("diagnostic_replay"):
+        checkpoint_path = cycle_dir / "qa-checkpoint.json"
+        if checkpoint_path.is_file():
+            validation["qa_checkpoint"] = {"path": str(checkpoint_path), "sha256": a.sha_file(checkpoint_path)}
     if impact_ref:
         validation["change_qa"] = impact_ref
     validation["independent_qa" if qa_required else "engineering_verification"] = {
         "path": str(qa_path), "sha256": qa_hash, "evidence_sha256": verification_hash}
     gate = gate_identity(cfg)
-    if isolated:
+    if cfg["mode"] == "project":
         import copy
         predicted = copy.deepcopy(ledger)
         record_verification(root, predicted, a.identity(target), verification_hash, True, ids, gate, persist=False)
@@ -2033,6 +2154,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         a.write_json(cycle_dir / "acceptance-intent.json", intent)
     checkpoint = a.promote(cfg, state, root, cycle_dir, base, target, stage, promotion_task, None, should_stop)
     if baseline_rows is not None:
+        import baseline_observation
         baseline_observation.advance(root, checkpoint, baseline_rows, target["files"])
     record_verification(root, ledger, checkpoint, verification_hash, True, ids, gate)
     state["queue"]["requirements"] = lifecycle_summary(ledger)

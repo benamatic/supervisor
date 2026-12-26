@@ -721,7 +721,8 @@ def main():
             p.error("Readiness requires a prepared profile or saved onboarding continuation")
         import adoption
         adoption.record_prepared(work / "agency", profile)
-        adoption.verify_readiness(work / "agency", profile)
+        if not adoption.verify_readiness(work / "agency", profile):
+            raise ValueError("Readiness is blocked; inspect the recorded capability disposition")
         return
     if args.prepare_only and (args.plan_only or not (args.mode or args.continue_onboarding)):
         p.error("--prepare-only requires onboarding and cannot be combined with --plan-only")

@@ -241,3 +241,7 @@ For assigned requirement IDs, the engineering response can record implemented,
 already satisfied, partial, blocked or unknown dispositions, claimed files,
 verification requests, reference IDs and rationale. The host records actual
 changed files separately. Claims do not replace independent verification.
+
+## Operation budgets
+
+Optional operation_budgets entries select bounded test and cleanup allowances. Build and guest operations retain their existing native recipe limits. Configuration identity includes the approved values. Legacy profiles retain the existing defaults.

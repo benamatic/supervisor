@@ -108,3 +108,7 @@ and release gates retain their original authority.
 Stage measurements distinguish recorded running intervals from the wall
 interval between checkpoints. Unmeasured waits remain unknown. Review the
 current capability disposition before continuing a blocked readiness operation.
+
+## Native resource measurements
+
+Native acquisition timing uses durable lease identities. Historical leases without timestamps remain unknown and repeated status reads do not create activity.

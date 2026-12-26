@@ -30,7 +30,8 @@ def reusable_commands(a, cfg, root, state, required, target):
         plan_path = cycle / "evidence/project-qa-plan.json"
         try:
             plan = a.load_json(plan_path)
-            if plan.get("configuration_sha256") != configuration or plan.get("candidate") != decision.get("checkpoint"):
+            if (plan.get("configuration_sha256") != configuration or plan.get("candidate") != decision.get("checkpoint")
+                    or plan.get("candidate") != a.identity(target)):
                 continue
             old_files = plan["files"]
             if change_qa.select(cfg, required, (cfg.get("protected_suite") or {}).get("checks", []),
@@ -86,7 +87,8 @@ def merge_rows(a, summary, reusable, group):
         if name == group and index not in rows:
             rows[index] = dict(item["row"], reused_from=item["origin"])
     document["results"] = [rows[i] for i in sorted(rows)]
-    document["executed_count"] = len(rows)
+    document["executed_count"] = len(document["results"]) - sum("reused_from" in r for r in document["results"])
+    document["reused_count"] = sum("reused_from" in r for r in document["results"])
     document["unexecuted_count"] = document["requested_count"] - len(rows)
     a.write_json(summary, document)
     return document["results"]

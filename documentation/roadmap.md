@@ -41,3 +41,7 @@ v0.4.0 follow-up under SUP-10 through SUP-14.
 
 Retain SUP-04, SUP-05, SUP-06 and SUP-08 in progress until current integrated
 native, evidence reuse, handoff and operator acceptance are demonstrated.
+
+## v0.3.10
+
+Complex-project progress, bounded recovery, selective QA and VM-oriented live acceptance are in development. Release remains subject to the candidate-bound acceptance ledger. Alternate live engines remain in v0.4.0.
