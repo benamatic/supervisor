@@ -25,8 +25,8 @@ def summarize(documents):
                     batches[batch] = row["host_batch_seconds"]
                 else:
                     unknown += 1
-    # A receipt observed both freshly and through a retained summary is charged once.
-    retained = {key: value for key, value in retained.items() if key not in fresh}
+    # Retained provenance is reported separately even when its original execution
+    # is also in the selected window. It never contributes to fresh effort.
     seconds = lambda values: sum(v for v in values if type(v) in (int, float))
     return {"check_seconds": seconds(fresh.values()), "host_batch_seconds": seconds(batches.values()),
             "retained_check_seconds": seconds(retained.values()), "fresh_check_receipts": len(fresh),

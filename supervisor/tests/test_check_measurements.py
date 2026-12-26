@@ -12,7 +12,7 @@ class CheckMeasurements(unittest.TestCase):
             {"reused_from": {"sha256": "old"}, "results": [fresh]},
         ])
         self.assertEqual(result, {"check_seconds": 3, "host_batch_seconds": 5,
-            "retained_check_seconds": 8, "fresh_check_receipts": 1, "retained_check_receipts": 1,
+            "retained_check_seconds": 11, "fresh_check_receipts": 1, "retained_check_receipts": 2,
             "fresh_host_batches": 1, "unknown_check_measurements": 1})
 
     def test_same_batch_stem_in_different_cycles_is_distinct(self):
