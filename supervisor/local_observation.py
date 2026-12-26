@@ -343,48 +343,86 @@ def selected_pytest_case(request, worker, actual):
         return None
 
 
-def measured_command(a, cfg, cycle, candidate, request):
-    """Find an independently executed identical command with a structured passing result."""
+def bound_fields(record, expected):
+    """Compare the complete set of required receipt fields in one projection."""
+    return {key: record.get(key) for key in expected} == expected
+
+
+def worker_binding(worker, candidate, command, plan_hash):
+    return worker.get("worker_released") is True and bound_fields(worker, {
+        "candidate": candidate, "command": command, "plan_sha256": plan_hash})
+
+
+def clean_execution(worker):
+    return not (worker.get("collection_error") or worker.get("integrity_error"))
+
+
+def worker_output(a, worker, evidence):
+    log = Path(worker["log"]).resolve()
+    if log.parent != evidence or log.stat().st_size > 1024 * 1024 or a.sha_file(log) != worker.get("log_sha256"):
+        raise ValueError("Independent local observation log differs or exceeds limit")
+    return log, log.read_text(encoding="utf-8", errors="replace").strip()
+
+
+def measured_candidates(a, cfg, cycle, candidate, configuration):
+    """Verify possible structured pytest origins once for this observation batch."""
     import codex_access
-    import project_runner
     from project_commands import working_directories
-    if pytest_args(request["argv"]) is None:
-        return None
+    candidates = []
+    directories = working_directories(cfg)
     for group in ("test_commands", "validation_commands"):
+        commands = cfg.get(group, [])
+        if not any(pytest_args(command) is not None for command in commands):
+            continue
         summary = cycle / "evidence" / (group + ".json")
         if not summary.is_file():
             continue
         codex_access.project_check_evidence(summary, cycle)
         plan_path = summary.parent / "project-qa-plan.json"
         plan = a.load_json(plan_path)
-        if (plan.get("candidate") != candidate or plan.get("configuration_sha256") != project_runner.check_configuration(cfg)):
+        plan_hash = a.sha_file(plan_path)
+        if plan.get("candidate") != candidate or plan.get("configuration_sha256") != configuration:
             continue
+        summary_hash = a.sha_file(summary)
         for row in a.load_json(summary)["results"]:
             index = row.get("check_index")
             if (type(index) is not int or row.get("reused_from")
-                    or working_directories(cfg)[group][index] != request["cwd"]
+                    or not 0 <= index < len(commands) or pytest_args(commands[index]) is None
+                    or row.get("project_command") != commands[index]
                     or row.get("exit_code") != 0 or row.get("worker_error") or row.get("collection_error")):
                 continue
             worker_path = Path(row["worker_record"])
             if a.sha_file(worker_path) != row.get("worker_record_sha256"):
                 continue
             worker = a.load_json(worker_path)
-            if (worker.get("candidate") != candidate or worker.get("worker_released") is not True
-                    or worker.get("command") != row.get("project_command")
-                    or worker.get("command_working_directory") != request["cwd"]
-                    or worker.get("collection_error") or worker.get("integrity_error") or not worker.get("pytest_cases")
-                    or worker.get("plan_sha256") != a.sha_file(plan_path)):
+            if (not worker_binding(worker, candidate, row["project_command"], plan_hash)
+                    or worker.get("command_working_directory") != directories[group][index]
+                    or not clean_execution(worker) or not worker.get("pytest_cases")):
                 continue
-            log = Path(worker["log"])
-            if log.stat().st_size > 1024 * 1024:
+            try:
+                _, actual = worker_output(a, worker, summary.parent)
+            except (OSError, ValueError, KeyError):
                 continue
-            actual = log.read_text(encoding="utf-8", errors="replace").strip()
-            same = row.get("project_command") == request["argv"] and measurement_matches(
-                actual, request, worker["exit_code"], worker)
-            case = selected_pytest_case(request, worker, actual) if worker.get("exit_code") == 0 else None
-            if same or case:
-                return {"summary": str(summary), "sha256": a.sha_file(summary), "index": index,
-                        "worker_record": row["worker_record"], **({"case": case} if case and not same else {})}
+            reference = {"summary": str(summary), "sha256": summary_hash, "index": index,
+                         "worker_record": str(worker_path)}
+            candidates.append((worker, actual, reference))
+    return candidates
+
+
+def measured_command(a, cfg, cycle, candidate, request, *, candidates=None):
+    """Find an independently executed identical command with a structured passing result."""
+    if pytest_args(request["argv"]) is None or request.get("fresh_execution"):
+        return None
+    if candidates is None:
+        import project_runner
+        candidates = measured_candidates(a, cfg, cycle, candidate, project_runner.check_configuration(cfg))
+    for worker, actual, reference in candidates:
+        if worker.get("command_working_directory") != request["cwd"]:
+            continue
+        same = worker["command"] == request["argv"] and measurement_matches(actual, request, worker["exit_code"], worker)
+        case = selected_pytest_case(request, worker, actual) if worker.get("exit_code") == 0 else None
+        if same or case:
+            return dict(reference, **({"case": case} if case and not same else {}))
     return None
 
 
@@ -409,10 +447,13 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
     if len(requests) > 50 or len({r.get("requirement_id") for r in requests}) != len(requests):
         raise ValueError("Local observation budget exceeded or duplicate requirement")
     shared = {}
+    candidates = None
     for number, request in enumerate(requests):
         validate(request, allowed)
         validate_entrypoint(request, target["files"])
-        measured = None if request.get("fresh_execution") else measured_command(a, cfg, cycle, candidate, request)
+        if candidates is None and pytest_args(request["argv"]) is not None and not request.get("fresh_execution"):
+            candidates = measured_candidates(a, cfg, cycle, candidate, configuration)
+        measured = measured_command(a, cfg, cycle, candidate, request, candidates=candidates)
         if measured:
             worker_path = Path(measured["worker_record"])
             worker = a.load_json(worker_path)
@@ -456,7 +497,7 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
             rows.append(row)
             a.write_json(summary, {"candidate": candidate, "rows": rows})
             continue
-        a.write_json(plan, {"candidate": candidate, "task_id": task["id"], "configuration_sha256": project_runner.check_configuration(cfg),
+        a.write_json(plan, {"candidate": candidate, "task_id": task["id"], "configuration_sha256": configuration,
                             "files": target["files"], "commands": {stem: request["argv"]},
                             "observation": request, "check_artifacts": __import__("check_artifacts").declarations(cfg)})
         plan_sha = a.sha_file(plan)
@@ -472,16 +513,10 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
         if execution["exit_code"] or not path.is_file() or pending(cycle) or a.sha_file(plan) != plan_sha:
             raise RuntimeError("Independent local observation worker failed")
         worker = a.load_json(path)
-        log = Path(worker["log"])
-        if (worker.get("candidate") != candidate or worker.get("command") != request["argv"]
-                or worker.get("plan_sha256") != plan_sha or worker.get("worker_released") is not True 
-                or log.parent != evidence or a.sha_file(log) != worker.get("log_sha256")):
+        if not worker_binding(worker, candidate, request["argv"], plan_sha):
             raise ValueError("Independent local observation worker binding differs")
-        if log.stat().st_size > 1024 * 1024:
-            raise ValueError("Independent local observation output exceeds limit")
-        actual = log.read_text(encoding="utf-8", errors="replace").strip()
-        verdict = (not worker.get("collection_error") and not worker.get("integrity_error")
-                   and measurement_matches(actual, request, worker["exit_code"], worker))
+        log, actual = worker_output(a, worker, evidence)
+        verdict = clean_execution(worker) and measurement_matches(actual, request, worker["exit_code"], worker)
         status = "passed" if verdict else "collection_unavailable" if worker.get("collection_error") else "assertion_mismatch"
         if (not verdict and pytest_args(request["argv"]) is not None and worker.get("exit_code") == 0
                 and not worker.get("collection_error")):
@@ -544,47 +579,39 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
         matches_row = [r for r in a.load_json(summary)["results"] if r.get("check_index") == ref["index"]]
         if (len(matches_row) != 1 or matches_row[0].get("reused_from") or plan.get("candidate") != candidate
                 or (configuration is not None and plan.get("configuration_sha256") != configuration)
-                or observation.get("candidate") != candidate or observation.get("observation") != request
-                or observation.get("configuration_sha256") != plan.get("configuration_sha256")
-                or observation.get("files") != plan.get("files") or observation.get("measured_command") != ref):
+                or not bound_fields(observation, {"candidate": candidate, "observation": request,
+                    "configuration_sha256": plan.get("configuration_sha256"), "files": plan.get("files"),
+                    "measured_command": ref})):
             raise ValueError("Measured command binding changed")
         result = matches_row[0]
-        if a.sha_file(Path(result["worker_record"])) != result.get("worker_record_sha256"):
+        if (result.get("worker_record") != row["worker_record"] or result.get("worker_record_sha256") != row.get("worker_record_sha256")
+                or a.sha_file(Path(result["worker_record"])) != row.get("worker_record_sha256")):
             raise ValueError("Measured command worker changed")
         worker = a.load_json(Path(result["worker_record"]))
-        log = Path(worker["log"])
-        actual = log.read_text(encoding="utf-8", errors="replace").strip() if log.stat().st_size <= 1024 * 1024 else ""
+        log, actual = worker_output(a, worker, summary.parent)
         case = ref.get("case")
         assertion_ok = (selected_pytest_case(request, worker, actual) == case if case else
-                        result.get("project_command") == request["argv"] and worker.get("command") == request["argv"]
+                        result.get("project_command") == request["argv"]
                         and measurement_matches(actual, request, worker["exit_code"], worker))
-        if (worker.get("command") != result.get("project_command")
-                or result.get("worker_record") != row["worker_record"]
-                or a.sha_file(Path(row["worker_record"])) != row.get("worker_record_sha256")
-                or row.get("log") != str(log) or a.sha_file(log) != row.get("log_sha256")
+        if (not worker_binding(worker, candidate, result.get("project_command"), a.sha_file(plan_path))
+                or row.get("log") != str(log)
                 or row.get("log_sha256") != worker.get("log_sha256")
                 or worker.get("command_working_directory") != request["cwd"]
-                or worker.get("candidate") != candidate or worker.get("worker_released") is not True
-                or worker.get("exit_code") != 0 or worker.get("collection_error") or worker.get("integrity_error")
-                or log.stat().st_size > 1024 * 1024 or not assertion_ok):
+                or worker.get("exit_code") != 0 or not clean_execution(worker) or not assertion_ok):
             raise ValueError("Measured command assertion changed")
         return
     path = cycle / "evidence/local-verification.json"
     plan, worker_path, log = (Path(row[k]).resolve() for k in ("plan", "worker_record", "log"))
     if any(p.parent != path.parent for p in (plan, worker_path, log)) or any(
-            a.sha_file(p) != row[k] for p, k in ((plan, "plan_sha256"), (worker_path, "worker_record_sha256"), (log, "log_sha256"))):
+            a.sha_file(p) != row[k] for p, k in ((plan, "plan_sha256"), (worker_path, "worker_record_sha256"))):
         raise ValueError("Independent local observation changed")
     worker = a.load_json(worker_path)
     plan_data = a.load_json(plan)
     validate_entrypoint(request, plan_data["files"])
-    if log.stat().st_size > 1024 * 1024:
-        raise ValueError("Independent local observation output exceeds limit")
-    actual = log.read_text(encoding="utf-8", errors="replace").strip()
-    if (worker.get("candidate") != candidate or worker.get("worker_released") is not True or worker.get("collection_error")
-            or worker.get("integrity_error")
-            or worker.get("plan_sha256") != row["plan_sha256"] or worker.get("command") != request["argv"]
-            or worker.get("log_sha256") != row["log_sha256"] or Path(worker["log"]).resolve() != log
-            or plan_data.get("observation") != request or plan_data.get("candidate") != candidate
+    observed_log, actual = worker_output(a, worker, path.parent)
+    if (not worker_binding(worker, candidate, request["argv"], row["plan_sha256"]) or not clean_execution(worker)
+            or worker.get("log_sha256") != row["log_sha256"] or observed_log != log
+            or not bound_fields(plan_data, {"observation": request, "candidate": candidate})
             or (configuration is not None and plan_data.get("configuration_sha256") != configuration)
             or any(row.get(k) != worker.get(k) for k in ("pytest_report", "pytest_report_sha256"))
             or not measurement_matches(actual, request, worker.get("exit_code"), worker)):
@@ -611,11 +638,10 @@ def verify_shared_observation(a, row, cycle, candidate, allowed, configuration):
     if (key is None or measurement_key(prior_request) != key or prior_request["requirement_id"] != ref["requirement_id"]
             or prior_request["requirement_id"] == request["requirement_id"]
             or any(k in original for k in ("shared_observation", "measured_command"))
-            or original.get("check_artifacts") or observation.get("shared_observation") != ref
-            or observation.get("observation") != request or observation.get("candidate") != candidate
-            or observation.get("configuration_sha256") != original.get("configuration_sha256")
-            or observation.get("task_id") != original.get("task_id") or observation["files"] != original["files"]
-            or observation.get("commands") != {destination_stem[1]: request["argv"]}
+            or original.get("check_artifacts") or not bound_fields(observation, {
+                "shared_observation": ref, "observation": request, "candidate": candidate,
+                "configuration_sha256": original.get("configuration_sha256"), "task_id": original.get("task_id"),
+                "files": original["files"], "commands": {destination_stem[1]: request["argv"]}})
             or original.get("commands") != {source_stem[1]: prior_request["argv"]}
             or Path(row["worker_record"]) != evidence / (source_stem[1] + ".worker.json")
             or Path(row["log"]) != evidence / (source_stem[1] + ".worker.log")):
