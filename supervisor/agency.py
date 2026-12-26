@@ -1007,8 +1007,12 @@ def archive_python_syntax(path):
             raw = archive.read(info)
             row = {"member": info.filename, "sha256": hashlib.sha256(raw).hexdigest()}
             try:
-                ast.parse(raw, filename=info.filename)
+                tree = ast.parse(raw, filename=info.filename)
                 row["status"] = "parsed"
+                row["try_blocks"] = [
+                    {"line": node.lineno, "column": node.col_offset,
+                     "handlers": [{"line": h.lineno, "column": h.col_offset} for h in node.handlers]}
+                    for node in ast.walk(tree) if isinstance(node, (ast.Try, ast.TryStar))]
             except (SyntaxError, ValueError, RecursionError) as exc:
                 row.update(status="invalid", error=str(exc))
             results.append(row)
@@ -1135,7 +1139,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             envelope["verified_proof_excerpts"] = excerpts
             envelope["verified_proof_instructions"] = ("Review the actual host-verified proof excerpts and their indexed aliases. "
                 "Archive python_syntax results are host measurements from ast.parse on the exact hashed member bytes. "
-                "Use those results when assessing syntax and inspect the source and execution receipts for behavior. "
+                "Try block and handler columns are zero-based AST offsets, with matching columns indicating "
+                "the correct nesting. Use the measured parse result for syntax and inspect behavior separately. "
                 "Read the original file only when needed for incomplete evidence. Report a reference unavailable only after "
                 "an actual failed read or an explicit unavailable_or_changed disposition.")
     template_name = "guest_selection" if guest_selection else phase
