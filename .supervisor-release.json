@@ -1,11 +1,11 @@
 {
-  "version": "f7912e2be4005a7a64138c0f63bcfe1e267488d11ea87ec2cfbb9ac78b25e0be",
+  "version": "cf4fd5c308387cfc673844c3d5665e6f38ce36b402816672ef8d45df3b4da12e",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
     "NOTICE.md": "747214cc8f46b458925123bd01b8198bc4a28c48a42a1d670b411a12e6df8404",
     "README.md": "178a793ccf48422cee9101194548be681f83db2622e9232d5bddb7e5a98867c7",
-    "RELEASE-NOTES.md": "79e57b2e8d5d197627aa94eb9718a52225dfa0617c0ba2c25bf4780edddb83a2",
+    "RELEASE-NOTES.md": "047fbd6035bd4560c0eaffce79812d079e0b95296f0b2417c3c8fe9367340138",
     "docs/native-qa.md": "297643d952f9a3961d5f4632b5a03723590a1eb8fba2ffaf35d29359f7f6d401",
     "docs/project-onboarding.md": "9587432c2164d063d1ac1d847fa08f0a33322468fe128175eb9ec5fd03897f2d",
     "documentation/README.md": "bfbb9e6e5d27b7dbc78a8fe29e9f1d72f3f11122bc6c1fc5910eba5c379730dc",
@@ -58,7 +58,7 @@
     "requirements-docs.txt": "a97e1e4c59b20cb8464276f9b97466f0a1aeeb1cdad373c5284fa224b47215eb",
     "supervisor/__init__.py": "2c0b5606f0348378abcfe6c7c196035ec6f697a321724f0c46cd7f14729294c8",
     "supervisor/adapter.py": "fdb093d214d4478c669d64569b2497297bd7914f0197fdebb5a3859329c1750b",
-    "supervisor/agency.py": "03d1a076e0ee1df22fe8378b2918e9975014ab1a4d525eb4256e25880210527e",
+    "supervisor/agency.py": "48a8a40c265fbf23f31dba2b22a37ecd27c169c5fb35a4f9eab44ae6ebec4060",
     "supervisor/agent_settings.py": "437682848e9b1ea192a8223bcacb9c74b39cbffbb68bd314741c48f3abb4cdd4",
     "supervisor/approved_plan.py": "57048a0b4293ae8e8cd8605008fd4c63bb9ac05a037f27ee35b03d2066fbbb70",
     "supervisor/baseline_observation.py": "7a1d044495193a840d48fa5ac5b306c9052c5cca40eea2c2293db648ae179199",

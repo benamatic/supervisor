@@ -2450,6 +2450,13 @@ def final_verification_task(cfg, root, state, current, packet):
             recovery = True
     last = next((d for d in reversed(state["decisions"]) if d.get("outcome") == "accepted"
                  and d.get("checkpoint") == identity(current)), {})
+    review_binding = None
+    if cfg.get("mode") == "project":
+        import qa_oversight
+        if qa_oversight.policy(cfg)["mode"] == "synchronous":
+            ledger = load_json(root / "requirements.json")
+            review_binding = qa_oversight.completion_binding(cfg, ledger, identity(current))
+            recovery = recovery or last.get("validation", {}).get("completion_binding") != review_binding
     ref = last.get("validation", {}).get("change_qa")
     if ref and (cfg.get("change_qa") or {}).get("mode") == "targeted":
         try:
@@ -2460,7 +2467,10 @@ def final_verification_task(cfg, root, state, current, packet):
             recovery = True
     if not recovery:
         return None
-    tid = "SUPERVISOR-FINAL-" + gov.digest([identity(current), routed.gate_identity(cfg)])[:12]
+    recovery_inputs = [identity(current), routed.gate_identity(cfg)]
+    if review_binding is not None:
+        recovery_inputs.append(review_binding)
+    tid = "SUPERVISOR-FINAL-" + gov.digest(recovery_inputs)[:12]
     if (tid in state.get("task_blocks", {}) or any(d.get("task_id") == tid and d.get("outcome") == "accepted"
                                                   for d in state["decisions"])):
         return None

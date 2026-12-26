@@ -48,7 +48,7 @@ Local acceptance and platform limits are recorded in implementation status. Code
 
 ### Release compatibility
 
-The release also keeps explicitly compiled legacy plans migratable while verifying any bound intake references, bounds optional independent-review excerpts for older profiles, and aligns the deterministic engineering test double with current requirement dispositions.
+The release also keeps explicitly compiled legacy plans migratable while verifying any bound intake references, bounds optional independent-review excerpts for older profiles, and aligns the deterministic engineering test double with current requirement dispositions. Synchronous QA revalidates the delivered candidate when the final reviewer identity changes.
 
 ### Local acceptance limits
 
