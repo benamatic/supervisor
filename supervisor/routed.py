@@ -1525,6 +1525,11 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
             "local_gate": gate_identity(cfg, include_native=False),
             "checks": {name: group for name, group in checks.items() if name in CHECK_GROUPS}})
     allowed = {group["path"]: group["sha256"] for group in checks.values()}
+    # The host-generated candidate diff is useful context for a criterion,
+    # but never substitutes for its independently measured proof.
+    for key in ("changes", "diff"):
+        path = Path(prior[key])
+        allowed[str(path)] = a.sha_file(path)
     if impact_ref:
         prior["change_qa"] = impact_ref["path"]
     proof_paths = {checks["protected_commands" if isolated else "test_commands"]["path"]}
