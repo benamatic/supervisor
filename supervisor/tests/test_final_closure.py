@@ -14,6 +14,15 @@ from native_qa.integration import validate_guest_selection, select_declared_gues
 
 
 class FinalClosure(unittest.TestCase):
+    def test_final_native_coverage_uses_approved_definitions(self):
+        import qa_coverage
+        definitions = {"R": {"text": "The demo displays Cancelled after clicking Cancel."}}
+        index = {"requirements": {"R": {"definition": "hash", "proofs": {}}}}
+        with patch("native_qa.integration.verify_guest_acceptance", return_value=False) as verify:
+            with self.assertRaisesRegex(ValueError, "Missing current QA-selected"):
+                qa_coverage.add_guest_acceptance({}, Path("."), "candidate", index, [], definitions)
+            verify.assert_called_once_with({}, Path("."), "candidate", [], definitions)
+
     def test_reviewed_reuse_requires_same_local_contract(self):
         import execution_reuse
         import governance as gov

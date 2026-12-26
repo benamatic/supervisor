@@ -6,7 +6,7 @@ from functools import lru_cache
 
 import governance as gov
 
-VERSION = 8
+VERSION = 9
 BATCH_SIZE = 50
 
 
@@ -95,9 +95,9 @@ def add_native(cfg, root, checkpoint, index, rows):
     return index
 
 
-def add_guest_acceptance(cfg, root, checkpoint, index, rows):
+def add_guest_acceptance(cfg, root, checkpoint, index, rows, definitions):
     from native_qa.integration import verify_guest_acceptance, manager
-    if not verify_guest_acceptance(cfg, root, checkpoint, rows, index["requirements"]):
+    if not verify_guest_acceptance(cfg, root, checkpoint, rows, definitions):
         raise ValueError("Missing current QA-selected guest acceptance")
     store = manager(root, cfg["native_qa"], readonly=True)
     for row in rows:
@@ -488,7 +488,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         # Native receipts are included in the verification digest below.
         add_native(cfg, root, checkpoint, result, data["rows"])
         if (cfg.get("native_qa") or {}).get("guest_acceptance"):
-            add_guest_acceptance(cfg, root, checkpoint, result, data.get("guest_acceptance", []))
+            add_guest_acceptance(cfg, root, checkpoint, result, data.get("guest_acceptance", []), definitions)
             from native_qa.integration import environment, policy, diagnostic_plan
             native = policy(cfg)
             session_files = set()

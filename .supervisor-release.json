@@ -1,5 +1,5 @@
 {
-  "version": "a3fa5cd655c1a2a4401549aa4b17dec488948794b09be5197a6a2057421f085d",
+  "version": "d4fa2061ab0fd21d7f595aacb602579017033d5b38b5c17cd1237d1c80f6a513",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -157,7 +157,7 @@
     "supervisor/project_scratch.py": "c6568d70ef05987e20fda6257422d32801306512e166a55e91184ad5e9c24212",
     "supervisor/protected_assertions.py": "9d171f45ef4498547ca5addb511e93fd3245674ae47043f411b83c999183c555",
     "supervisor/protected_blackbox.py": "5cf3d7dcd6cc3e33bf57a3c1734570600d6c213e1ea68be5904c84fefde54f45",
-    "supervisor/qa_coverage.py": "3f60aea5cdb193d81b33c2c64feda06ea6b624b4a69aed4362121a12a1e18ca4",
+    "supervisor/qa_coverage.py": "143a76e7b8196fa467ca8784ff7524557a4379717bfb9d6ad468f1c3d50ffa05",
     "supervisor/qa_oversight.py": "5a63e3d67098c780da421150ff42a0f953e4e3c4037aad94f804f25dbcc2ea9a",
     "supervisor/queue_measurements.py": "bfc93543678369702204204d811fc0e3594bcd7d0ede301d6c7712269696e1f2",
     "supervisor/retention.py": "0e4024d92bbc9e3c5095237832368bb48f7f759c9818b2370375d0e795895927",
