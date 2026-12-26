@@ -2,6 +2,9 @@
 import json
 from pathlib import Path, PurePosixPath
 
+from governance import string_list
+from project_scope import native_resource_bindings, resolve_paths
+
 
 GROUPS = ("test_commands", "validation_commands")
 
@@ -12,23 +15,20 @@ def load(path):
     native = data.get("native_qa") or {}
 
     def resolve_fields(row, keys):
-        for key in keys:
-            if row.get(key):
-                row[key] = str((path.parent / row[key]).resolve())
+        resolve_paths(path.parent, row, keys, optional=True)
 
     resolve_fields(native, ("install_root", "attestations"))
-    for node in native.get("nodes", {}).values():
-        resolve_fields(node, ("ca", "cert", "key"))
+    vms, endpoints = native_resource_bindings(native)
+    endpoints.extend(vm.get("guest", {}) for vm in vms)
+    for endpoint in endpoints:
+        resolve_fields(endpoint, ("ca", "cert", "key"))
     for recipe in native.get("builds", {}).values():
-        resolve_fields((recipe.get("remote") or {}).get("endpoint", {}), ("ca", "cert", "key"))
-        deployment = recipe.get("deployment", {})
-        resolve_fields(deployment.get("runtime", {}), ("python", "browser"))
-        for vm in ((recipe.get("guest_build") or {}).get("vm") or {}, (deployment.get("config") or {}).get("vm") or {}):
-            resolve_fields(vm, ("disk",))
-            resolve_fields(vm.get("guest", {}), ("ca", "cert", "key"))
-            resolve_fields(vm.get("qemu", {}), ("root",))
-            for entry in vm.get("backing_chain", []):
-                resolve_fields(entry, ("path",))
+        resolve_fields((recipe.get("deployment") or {}).get("runtime", {}), ("python", "browser"))
+    for vm in vms:
+        resolve_fields(vm, ("disk",))
+        resolve_fields(vm.get("qemu", {}), ("root",))
+        for entry in vm.get("backing_chain", []):
+            resolve_fields(entry, ("path",))
     resolve_fields((data.get("change_qa") or {}).get("dependency_manifest") or {}, ("path",))
     resolve_fields(data.get("python_dependencies") or {}, ("lock", "wheelhouse"))
     resolve_fields(data.get("npm_dependencies") or {}, ("cache", "cache_manifest", "node", "npm_cli"))
@@ -41,7 +41,7 @@ def load(path):
     for item in qa.get("read_roots", []):
         resolve_fields(item, ("path", "manifest"))
     if "toolchain_roots" in data:
-        if not isinstance(data["toolchain_roots"], list) or any(not isinstance(p, str) for p in data["toolchain_roots"]):
+        if not string_list(data["toolchain_roots"]):
             raise ValueError("toolchain_roots must list explicitly selected runtime directories")
         data["toolchain_roots"] = [str((path.parent / p).resolve()) for p in data["toolchain_roots"]]
     return data

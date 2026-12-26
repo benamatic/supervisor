@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import sqlite3
 from contextlib import contextmanager
 import time
@@ -189,6 +189,11 @@ def append(root, event, *, allow_existing=True):
         return row
 
 
+def string_list(value):
+    """The shared list-of-strings shape used by task and executable contracts."""
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
 def contract(task, baseline, run_id, attempt_id, policy=POLICY, limits=None, resources=None):
     requested = limits or {}
     if set(requested) - set(LIMITS):
@@ -200,23 +205,16 @@ def contract(task, baseline, run_id, attempt_id, policy=POLICY, limits=None, res
             raise ValueError("Invalid budget " + key)
         budget[key] = value
     scope = task.get("scope")
-    if not isinstance(scope, list) or not scope or len(scope) != len(set(scope)):
+    if not string_list(scope) or not scope or len(scope) != len(set(scope)):
         raise ValueError("Invalid contract scope")
-    for name in scope:
-        if not isinstance(name, str):
-            raise ValueError("Invalid contract scope")
-        if name == ".":
-            continue
-        path = PurePosixPath(name.rstrip("/"))
-        if (not path.parts or path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name
-                or name.rstrip("/") != path.as_posix()):
-            raise ValueError("Unsafe contract scope")
+    from project_scope import canonical_scope
+    canonical_scope(scope)
     resources = resources or ["stage", "independent_validation"]
-    if (not isinstance(resources, list) or len(set(resources)) != len(resources)
+    if (not string_list(resources) or len(set(resources)) != len(resources)
             or set(resources) - {"stage", "independent_validation", "read_only_references"}):
         raise ValueError("Invalid contract resources")
     acceptance = task.get("criteria", [])
-    if not isinstance(acceptance, list) or not acceptance or any(not isinstance(c, str) or not c for c in acceptance):
+    if not string_list(acceptance) or not acceptance or not all(acceptance):
         raise ValueError("Invalid acceptance criteria")
     acceptance_id = task.get("test_id") or task["id"]
     queue = task.get("queue", "integration")

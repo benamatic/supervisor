@@ -74,26 +74,20 @@ def root_for(config):
             raise ValueError("Scratch root must be a dedicated non-system directory")
         if _owner_sid(root) != _user_sid():
             raise ValueError("Scratch root must be owned by the current operator")
-    bounds = [config.get(k) for k in ("source_root", "state_dir", "ownership_lock_root")]
-    bounds += (config.get("execution_worker") or {}).get("root"),
-    bounds += [x.get("root") for x in (config.get("execution_worker") or {}).get("toolchains", [])]
-    bounds += [x.get("path") for x in (config.get("project_qa") or {}).get("read_roots", [])]
-    bounds += [x.get("path") for x in (config.get("project_qa") or {}).get("system_tools", [])]
+    worker, qa, suite = (config.get(key) or {} for key in ("execution_worker", "project_qa", "protected_suite"))
+    bounds = [config.get(k) for k in ("source_root", "state_dir", "ownership_lock_root", "_config_path",
+                                      "engine_settings_root", "tasks_file", "requirements_file")]
+    bounds.extend((worker.get("root"), suite.get("root")))
+    for records, key in ((worker.get("toolchains", []), "root"), (qa.get("read_roots", []), "path"),
+                         (qa.get("system_tools", []), "path"), (config.get("locked_dependencies", []), "cache")):
+        bounds.extend(item.get(key) for item in records)
     bounds += config.get("codex_read_roots", []) + config.get("reference_roots", [])
-    bounds += [config.get("_config_path"), config.get("engine_settings_root")]
     bounds += [Path.home() / name for name in (".codex", ".ssh", ".aws", ".azure")]
-    native = config.get("native_qa") or {}
-    endpoints = list((native.get("nodes") or {}).values())
-    for recipe in (native.get("builds") or {}).values():
-        endpoints.append((recipe.get("remote") or {}).get("endpoint") or {})
-        for vm in ((recipe.get("guest_build") or {}).get("vm") or {},
-                   (recipe.get("deployment") or {}).get("config", {}).get("vm") or {}):
-            endpoints.append(vm.get("guest") or {})
+    from project_scope import native_resource_bindings
+    vms, endpoints = native_resource_bindings(config.get("native_qa") or {})
+    endpoints.extend(vm.get("guest") or {} for vm in vms)
     for endpoint in endpoints:
         bounds.extend(Path(endpoint[key]).parent for key in ("ca", "cert", "key") if endpoint.get(key))
-    suite = config.get("protected_suite") or {}
-    bounds += [suite.get("root"), config.get("tasks_file"), config.get("requirements_file")]
-    bounds += [x.get("cache") for x in config.get("locked_dependencies", [])]
     for item in bounds:
         if item:
             p = Path(item).resolve()
@@ -145,18 +139,21 @@ def owned(journal, config, evidence):
     return path, record
 
 
+def has_transfers(path):
+    """Preserve artifacts consumed by later independent evidence review."""
+    return any(p.is_file() for folder in ("artifact-input", "artifact-output")
+               if (path / folder).is_dir() for p in (path / folder).rglob("*"))
+
+
 def dispose(journal, config, evidence):
     path, record = owned(journal, config, evidence)
     if record["state"] == "removed":
         return 0
     size = 0
     if path.exists():
-        verify_plain_tree(path)
-        # Artifact transfers remain available for evidence review.
-        if any(p.is_file() for folder in ("artifact-input", "artifact-output")
-               if (path / folder).is_dir() for p in (path / folder).rglob("*")):
+        _, size = verify_plain_tree(path)
+        if has_transfers(path):
             return 0
-        size = sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
         gov.atomic(journal, dict(record, state="deleting"))
         shutil.rmtree(path)
     gov.atomic(journal, dict(record, state="removed", bytes=size))

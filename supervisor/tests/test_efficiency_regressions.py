@@ -269,6 +269,33 @@ class RegressionTests(unittest.TestCase):
             self.assertTrue(scratch.exists())
             self.assertFalse((cycle / "stage").exists())
 
+    def test_retention_quota_includes_disposable_local_scratch_and_keeps_retry_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            older = root / "runs" / "cycle-000001-abcd1234"
+            newest = root / "runs" / "cycle-000002-abcd1234"
+            retry = root / "runs" / "cycle-000003-abcd1234"
+            ancestor = root / "runs" / "cycle-000004-abcd1234"
+            for cycle in (older, newest, retry, ancestor):
+                (cycle / "stage").mkdir(parents=True)
+                (cycle / "result.json").write_text('{"outcome":"rejected"}')
+            scratch = older / "evidence" / "project-worker-test_commands-0"
+            scratch.mkdir(parents=True)
+            (scratch / "temporary.bin").write_bytes(b"x" * 128)
+            transfers = newest / "evidence" / "project-worker-test_commands-1" / "artifact-output"
+            transfers.mkdir(parents=True)
+            (transfers / "proof").write_bytes(b"p" * 128)
+            (retry / "guest-retry.json").write_text(json.dumps({"previous_cycle": ancestor.name}))
+            state = {"rejections": [{"cycle_id": retry.name, "classification": "infrastructure",
+                                     "reason": "Isolated check infrastructure failed; inspect check evidence",
+                                     "staged_candidate_sha256": "recorded"}]}
+            retention.prune(root, state, keep=4, max_bytes=32)
+            self.assertFalse(scratch.exists())
+            self.assertTrue((newest / "stage").exists())
+            self.assertTrue((transfers / "proof").exists())
+            self.assertTrue((retry / "stage").exists())
+            self.assertTrue((ancestor / "stage").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

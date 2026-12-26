@@ -11,6 +11,73 @@ CYCLE = re.compile(r"cycle-\d{6,}-[a-f0-9]{8}\Z")
 SCRATCH = re.compile(r"project-worker-[a-z0-9_-]+\Z")
 
 
+def retain_rejection(rejection):
+    # Retention is conservative; only staged_candidate validates eligibility to
+    # restore engineering. Also retain a pre-execution check failure's stage
+    # so a reviewed pinned-resource recovery can establish its provenance.
+    from staged_candidate import qa_recoverable
+    reason = rejection.get("reason", "")
+    return (rejection.get("classification") == "staged" or qa_recoverable(reason)
+            or (reason == "Isolated check infrastructure failed; inspect check evidence"
+                and rejection.get("staged_candidate_sha256"))
+            or reason in ("Required guest observations did not pass", "Required native verification did not pass")
+            or reason.startswith(("Live guest readiness probe failed:", "Guest provider registration unavailable:",
+                                  "Acceptance prerequisites remain:")))
+
+
+def referenced_cycles(cycles, state):
+    referenced = {t["lineage"]["parent_cycle"] for t in state.get("routed_tasks", {}).values() if t.get("lineage")}
+    links = {}
+    for cycle in cycles.values():
+        for name in ("guest-retry.json", "staged-reuse.json"):
+            path = cycle / name
+            if not path.is_file():
+                continue
+            try:
+                previous = json.loads(path.read_text(encoding="utf-8"))["previous_cycle"]
+                if CYCLE.fullmatch(previous):
+                    links.setdefault(cycle.name, []).append(previous)
+                    if name == "staged-reuse.json":
+                        referenced.add(previous)
+            except (OSError, ValueError, KeyError, TypeError):
+                referenced.add(cycle.name)
+    referenced.update(r["cycle_id"] for r in state.get("rejections", [])
+                      if retain_rejection(r) and CYCLE.fullmatch(r.get("cycle_id", "")))
+    checkpoint = state.get("checkpoint")
+    latest = max((d["cycle_id"] for d in state.get("decisions", []) if checkpoint and d.get("outcome") == "accepted"
+                  and d.get("checkpoint") == checkpoint and d.get("cycle_id")), default=None)
+    if latest:
+        referenced.add(latest)
+    # Follow complete recorded ancestry once, including mixed staged and guest
+    # retry chains. A referenced candidate is never part of the deletion quota.
+    pending = list(referenced)
+    while pending:
+        for previous in links.get(pending.pop(), []):
+            if previous not in referenced:
+                referenced.add(previous)
+                pending.append(previous)
+    return referenced
+
+
+def disposable_paths(cycle):
+    evidence = cycle / "evidence"
+    paths = [cycle / "stage"]
+    if evidence.is_dir() and evidence.resolve() == evidence:
+        paths.extend(path for path in evidence.iterdir() if SCRATCH.fullmatch(path.name))
+    return paths
+
+
+def disposable_measure(target, *, scratch):
+    from project_scratch import has_transfers
+    if not target.is_dir() or target.is_symlink() or target.resolve() != target:
+        return None
+    try:
+        measured = verify_plain_tree(target)
+        return None if scratch and has_transfers(target) else measured
+    except (OSError, ValueError):
+        return None
+
+
 def prune(root, state, keep=2, max_bytes=2 * 1024**3, config=None):
     if type(keep) is not int or keep < 0:
         raise ValueError("disposable_stage_retention must be a nonnegative integer")
@@ -19,58 +86,20 @@ def prune(root, state, keep=2, max_bytes=2 * 1024**3, config=None):
     if state.get("active") or state.get("engineering_claims") or state.get("reconciliation_required"):
         return []
     root = Path(root).resolve(strict=True)
-    if not (root / "runs").exists():
+    runs = root / "runs"
+    if not runs.exists():
         return []
-    runs = (root / "runs").resolve(strict=True)
-    if runs != root / "runs":
+    if runs.resolve(strict=True) != runs:
         raise ValueError("Invalid runs directory")
-    referenced = {t["lineage"]["parent_cycle"] for t in state.get("routed_tasks", {}).values()
-                  if t.get("lineage")}
-    # A rejected candidate can still be the only copy of an accepted engineering
-    # proposal waiting for guest infrastructure. Retain its complete retry chain.
-    for rejection in state.get("rejections", []):
-        reason = rejection.get("reason", "")
-        if (rejection.get("classification") == "staged" or
-                reason in ("Required guest observations did not pass", "Required native verification did not pass")
-                or reason.startswith(("Independent QA observation selection:", "Independent local observation",
-                                      "Independent QA evidence insufficient:", "Independent QA sufficiency review differs",
-                                      "Missing mapped native evidence:", "QA review interrupted",
-                                      "Independent QA reviewer unavailable:", "Independent QA review protocol unavailable:",
-                                      "Live guest readiness probe failed:", "Guest provider registration unavailable:",
-                                      "Acceptance prerequisites remain:"))):
-            cycle_id = rejection.get("cycle_id", "")
-            while CYCLE.fullmatch(cycle_id) and cycle_id not in referenced:
-                referenced.add(cycle_id)
-                retry = runs / cycle_id / "guest-retry.json"
-                if not retry.is_file():
-                    break
-                try:
-                    cycle_id = json.loads(retry.read_text(encoding="utf-8"))["previous_cycle"]
-                except (OSError, ValueError, KeyError, TypeError):
-                    # Preserve the known retry candidate if its lineage needs review.
-                    break
-    checkpoint = state.get("checkpoint")
-    current_cycles = [d["cycle_id"] for d in state.get("decisions", [])
-                      if checkpoint and d.get("outcome") == "accepted"
-                      and d.get("checkpoint") == checkpoint and d.get("cycle_id")]
-    if current_cycles:
-        referenced.add(max(current_cycles))
-    for cycle in runs.iterdir():
-        reuse = cycle / "staged-reuse.json"
-        if not CYCLE.fullmatch(cycle.name) or not reuse.is_file():
-            continue
-        try:
-            previous = json.loads(reuse.read_text(encoding="utf-8"))["previous_cycle"]
-            if CYCLE.fullmatch(previous):
-                referenced.add(previous)
-        except (OSError, ValueError, KeyError, TypeError):
-            referenced.add(cycle.name)
+    cycles = {p.name: p for p in runs.iterdir() if CYCLE.fullmatch(p.name) and p.is_dir()
+              and not p.is_symlink() and p.resolve() == p}
+    referenced = referenced_cycles(cycles, state)
     # Keep all proposal and reproduction cycles, including historical evidence.
+    from isolated_worker import pending
+    import project_scratch
     candidates = []
-    for cycle in runs.iterdir():
-        if (not CYCLE.fullmatch(cycle.name) or cycle.name in referenced or cycle.is_symlink()
-                or cycle.resolve().parent != runs or (cycle / "proposal.json").exists()
-                or (cycle / "reproduction.json").exists()):
+    for name, cycle in cycles.items():
+        if name in referenced or (cycle / "proposal.json").exists() or (cycle / "reproduction.json").exists():
             continue
         try:
             result = json.loads((cycle / "result.json").read_text(encoding="utf-8"))
@@ -80,82 +109,54 @@ def prune(root, state, keep=2, max_bytes=2 * 1024**3, config=None):
                     continue
             elif result.get("outcome") != "rejected" or journal.exists():
                 continue
-            from isolated_worker import pending
-            if pending(cycle):
-                continue
-            candidates.append(cycle)
+            if not pending(cycle):
+                candidates.append(cycle)
         except (OSError, ValueError, TypeError):
             continue
-    removed = []
-    def disposable_size(cycle):
-        stage = cycle / "stage"
-        if not stage.is_dir() or stage.is_symlink():
-            return 0
-        try:
-            verify_plain_tree(stage)
-            return sum(p.stat().st_size for p in stage.rglob("*") if p.is_file())
-        except (OSError, ValueError):
-            return 0
 
-    ordered = sorted(candidates, reverse=True)
     def external_journals(cycle):
         return sorted((cycle / "evidence" / "scratch-ownership").glob("*.json")) if config else []
 
-    def external_size(cycle):
-        import project_scratch
-        total = 0
+    def disposable_size(cycle):
+        total = sum(measure[1] for target in disposable_paths(cycle)
+                    if (measure := disposable_measure(target, scratch=target.name != "stage")))
         for journal in external_journals(cycle):
             try:
                 path, record = project_scratch.owned(journal, config, cycle / "evidence")
-                if record["state"] != "removed" and path.exists():
-                    verify_plain_tree(path)
-                    total += sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+                if record["state"] != "removed":
+                    measure = disposable_measure(path, scratch=True)
+                    total += measure[1] if measure else 0
             except (OSError, ValueError, KeyError):
                 continue
         return total
 
-    sizes = {cycle: disposable_size(cycle) + external_size(cycle) for cycle in ordered}
-    total = sum(sizes.values())
+    ordered = sorted(candidates, reverse=True)
+    sizes = {cycle: disposable_size(cycle) for cycle in ordered}
+    total = sum(sizes[c] for c in ordered[:keep])
     remove = set(ordered[keep:])
-    total -= sum(sizes[c] for c in remove)
     for cycle in reversed(ordered[:keep]):
         if total <= max_bytes:
             break
         remove.add(cycle)
         total -= sizes[cycle]
+    removed = []
     for cycle in sorted(remove):
         evidence = cycle / "evidence"
-        if config:
-            import project_scratch
-            for journal in external_journals(cycle):
-                try:
-                    project_scratch.dispose(journal, config, evidence)
-                except (OSError, ValueError, KeyError):
-                    # Unknown ownership remains protected for operator reconciliation.
-                    continue
-        targets = [cycle / "stage"]
-        if evidence.is_dir() and evidence.resolve() == evidence:
-            for scratch in evidence.iterdir():
-                if SCRATCH.fullmatch(scratch.name) and scratch.is_dir():
-                    # Artifact transfers can be required for later evidence review.
-                    if any(p.is_file() for folder in ("artifact-input", "artifact-output")
-                           if (scratch / folder).is_dir() for p in (scratch / folder).rglob("*")):
-                        continue
-                    targets.append(scratch)
-        for target in targets:
-            if not target.exists() or target.is_symlink() or target.resolve() != target:
+        for journal in external_journals(cycle):
+            try:
+                project_scratch.dispose(journal, config, evidence)
+            except (OSError, ValueError, KeyError):
+                # Unknown ownership remains protected for operator reconciliation.
+                continue
+        for target in disposable_paths(cycle):
+            measured = disposable_measure(target, scratch=target.name != "stage")
+            if measured is None:
                 continue
             if target.parent not in (cycle, evidence) or cycle.resolve().parent != runs:
                 raise ValueError("Disposable workspace escaped its owned directory")
-            try:
-                verify_plain_tree(target)
-            except (OSError, ValueError):
-                continue
-            files = [p for p in target.rglob("*") if p.is_file()]
-            size = sum(p.stat().st_size for p in files)
+            files, size = measured
             audit = cycle / ("retention-" + target.name + ".json")
-            record = {"version": 1, "path": str(target.relative_to(cycle)),
-                      "files": len(files), "bytes": size}
+            record = {"version": 1, "path": str(target.relative_to(cycle)), "files": files, "bytes": size}
             gov.atomic(audit, dict(record, status="deleting", at=gov.utc()))
             try:
                 shutil.rmtree(target)

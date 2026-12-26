@@ -18,7 +18,7 @@ import project_scratch
 import check_artifacts
 import protected_blackbox
 import approved_plan
-from inventory import sha, verify_inventory as _verify_inventory, verify_plain_tree, relative_file
+from inventory import sha, verify_inventory as _verify_inventory, verify_plain_tree, relative_file, matches_file
 
 # This cache exists only inside a bounded trusted host batch. Every pinned
 # inventory is fully reverified at the end, including when a check fails.
@@ -46,6 +46,16 @@ def runtime(config):
     return root
 
 
+def verified_read_roots(config, *, include_suite=True, verifier=None):
+    """The suite and extra pinned resources granted read-only to QA workers."""
+    specs = [(item, "path") for item in (config.get("project_qa") or {}).get("read_roots", [])]
+    suite = config.get("protected_suite")
+    if include_suite and suite:
+        specs.insert(0, (suite, "root"))
+    verify = verifier or verify_inventory
+    return [verify(item[key], item["manifest"], item["sha256"]) for item, key in specs]
+
+
 def executable(root, name, additional=(), system=()):
     path = Path(name)
     for tool in system:
@@ -69,7 +79,7 @@ def system_tools(config):
         if not path.is_absolute() or path.resolve() != path:
             raise ValueError("System tool must have a canonical absolute path: " + str(path))
         args = item.get("probe_args", ["--version"])
-        if not isinstance(args, list) or any(not isinstance(arg, str) or "\0" in arg for arg in args):
+        if not gov.string_list(args) or any("\0" in arg for arg in args):
             raise ValueError("Invalid system tool probe arguments: " + str(path))
         name = path.name.casefold()
         if name in names or not path.is_file() or sha(path) != item["sha256"]:
@@ -169,8 +179,7 @@ def validate(config):
         if type(check.get("minimum")) is not int or check["minimum"] < 1:
             raise ValueError("Protected checks require a positive minimum test count")
         ids = check.get("requirement_ids")
-        if ids is not None and (not isinstance(ids, list) or not ids or any(not isinstance(rid, str) for rid in ids)
-                                or len(ids) != len(set(ids))):
+        if ids is not None and (not gov.string_list(ids) or not ids or len(ids) != len(set(ids))):
             raise ValueError("Protected check requirement_ids must be unique IDs")
         runner = check.get("runner", "blackbox-unittest")
         if runner != "blackbox-unittest":
@@ -178,8 +187,7 @@ def validate(config):
         expected = check.get("expected_tests")
         if not expected:
             raise ValueError("Protected checks require explicit expected_tests; use tools/prepare.py migrate-profile")
-        if (not isinstance(expected, list) or not all(isinstance(test, str) for test in expected) or
-                len(expected) < check["minimum"] or len(set(expected)) != len(expected)):
+        if (not gov.string_list(expected) or len(expected) < check["minimum"] or len(set(expected)) != len(expected)):
             raise ValueError("Protected identities must be unique and meet the minimum")
         for identity in expected:
             filename, classname, method = identity.split("::")
@@ -265,16 +273,14 @@ def generated_outputs(config):
         for entry in entries:
             if not isinstance(entry, dict) or type(entry.get("max_bytes")) is not int or not 0 <= entry["max_bytes"] <= 1024 * 1024:
                 raise ValueError("Invalid generated output byte limit")
-            if set(entry) == {"path", "max_bytes"}:
-                name = entry["path"]
-                if (name == "." or canonical_scope([name]) != [name] or name.endswith("/")):
-                    raise ValueError("Invalid generated output path")
-                identity = ("path", name)
-            elif set(entry) == {"directory", "filename_pattern", "max_bytes", "max_files"}:
-                directory = entry["directory"]
+            fields = set(entry)
+            if fields == {"path", "max_bytes"}:
+                path = entry["path"]
+                identity = ("path", path)
+            elif fields == {"directory", "filename_pattern", "max_bytes", "max_files"}:
+                path = entry["directory"]
                 pattern = entry["filename_pattern"]
-                if (directory == "." or canonical_scope([directory]) != [directory] or directory.endswith("/")
-                        or not isinstance(pattern, str) or not 1 <= len(pattern) <= 128 or "/" in pattern
+                if (not isinstance(pattern, str) or not 1 <= len(pattern) <= 128 or "/" in pattern
                         or type(entry["max_files"]) is not int or not 1 <= entry["max_files"] <= 16):
                     raise ValueError("Invalid generated output pattern boundary")
                 try:
@@ -283,9 +289,11 @@ def generated_outputs(config):
                     raise ValueError("Invalid generated output pattern") from exc
                 if expression.fullmatch("") or pattern in (".+", "^.+$", r"\w+", r"^\w+$"):
                     raise ValueError("Generated output pattern must select a specific filename family")
-                identity = ("pattern", directory, pattern)
+                identity = ("pattern", path, pattern)
             else:
                 raise ValueError("Invalid generated output declaration")
+            if path == "." or canonical_scope([path]) != [path] or path.endswith("/"):
+                raise ValueError("Invalid generated output path")
             if identity in names:
                 raise ValueError("Duplicate generated output declaration")
             names.add(identity)
@@ -326,12 +334,6 @@ def collect_generated(config, stem, work, files, evidence):
     return records
 
 
-def matches_inventory_file(path, expected):
-    if expected is None:
-        return not path.exists()
-    return path.is_file() and sha(path) == expected
-
-
 def check_files(stage, work, files, *, check_source=True):
     verify_plain_tree(work)
     actual = {p.relative_to(work).as_posix() for p in work.rglob("*") if p.is_file()}
@@ -341,8 +343,8 @@ def check_files(stage, work, files, *, check_source=True):
                          repr(sorted(actual ^ expected_names)))
     for name, expected in files.items():
         source, copy = relative_file(stage, name), relative_file(work, name)
-        if not matches_inventory_file(copy, expected) or (
-                (check_source or expected is None) and not matches_inventory_file(source, expected)):
+        if not matches_file(copy, expected) or (
+                (check_source or expected is None) and not matches_file(source, expected)):
             reason = "Unexpected file in QA copy: " if expected is None else "QA source changed: "
             raise ValueError(reason + name)
 
@@ -380,7 +382,7 @@ def verify_stage(stage, files):
     verify_plain_tree(stage)
     for name, expected in files.items():
         path = relative_file(stage, name)
-        if not matches_inventory_file(path, expected):
+        if not matches_file(path, expected):
             raise ValueError("Pinned candidate stage changed: " + name)
 
 
@@ -425,11 +427,11 @@ def _run(config, stem, timeout, *, observation=False):
     argv = plan["commands"][stem]
     root = runtime(config)
     tools = [Path(item["root"]).resolve(strict=True) for item in config["execution_worker"].get("toolchains", [])]
-    program = executable(root, argv[0], tools, system_tools(config))
+    system = system_tools(config)
+    program = executable(root, argv[0], tools, system)
     if _batch_inventories is None:
         verify_plain_tree(stage)
     scratch = project_scratch.allocate(config, evidence, stem)
-    external = bool((config.get("project_qa") or {}).get("scratch_root"))
     boundary = dict(boundary_dir=evidence / "worker-boundaries", directory_metadata=[scratch.parent])
     work = scratch / "project"
     rule = plan.get("count_rules", {}).get(stem)
@@ -474,15 +476,9 @@ def _run(config, stem, timeout, *, observation=False):
             raise ValueError("Candidate already contains node_modules")
         shutil.copytree(overlay / "node_modules", project / "node_modules")
     suite = config.get("protected_suite")
-    if suite:
-        suite_root = verify_inventory(suite["root"], suite["manifest"], suite["sha256"])
-        readonly.append(suite_root)
-        paths.append(suite_root)
-    for item in (config.get("project_qa") or {}).get("read_roots", []):
-        path = Path(item["path"]).resolve(strict=True)
-        verify_inventory(path, item["manifest"], item["sha256"])
-        readonly.append(path)
-        paths.append(path)
+    extra_roots = verified_read_roots(config)
+    readonly.extend(extra_roots)
+    paths.extend(extra_roots)
     rows = check_artifacts.declarations(config)
     if plan.get("check_artifacts", []) != rows:
         raise ValueError("Artifact declarations differ from the frozen plan")
@@ -495,7 +491,6 @@ def _run(config, stem, timeout, *, observation=False):
                PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
     log = evidence / (stem + ".worker.log")
     relative_cwd = None  # Protected host assertions have no candidate command directory.
-    rule = plan.get("count_rules", {}).get(stem)
     actual = [str(program), *argv[1:]]
     calls = []
     worker_metrics = {}
@@ -510,8 +505,7 @@ def _run(config, stem, timeout, *, observation=False):
     if rule and rule["runner"] == "blackbox-unittest":
         deadline = time.monotonic() + timeout
         def execute(command, test_identity):
-            if (not isinstance(command, list) or not command or any(not isinstance(arg, str) for arg in command)
-                    or len(calls) >= 100):
+            if (not gov.string_list(command) or not command or len(calls) >= 100):
                 raise ValueError("Invalid or excessive protected candidate calls")
             remaining = deadline - time.monotonic()
             if remaining <= 0:

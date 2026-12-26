@@ -130,7 +130,7 @@ Project promotion writes an acceptance intent before the journaled source update
 
 On Windows, Git index executable modes are preserved and checked separately. Changes to these modes require an operator checkpoint. POSIX executable modes remain part of tree identity. Independent stage copies use filesystem copy-on-write where supported, with ordinary copies as fallback.
 
-Project cleanup defaults to two disposable stages and a 2 GiB quota for eligible stages. Active work, retained proposals, retry chains and evidence artifacts remain protected. Protected data can exceed the quota.
+Project cleanup defaults to two disposable stages and a 2 GiB quota for eligible workspaces, including disposable local and external scratch. Active work, retained proposals, recorded retry chains and evidence artifact transfers remain protected. Protected data can exceed the quota. A single owned-tree walk verifies links and counts logical bytes before measuring or removing disposable files.
 
 Retained stages record a separate engineering binding. An additive approved
 native resource binding can preserve the engineering stage when the local
@@ -151,7 +151,9 @@ The ownership journal lives under the cycle's `evidence/scratch-ownership`,
 and boundary records under `evidence/worker-boundaries`. Only the dedicated
 parent receives a non-inheriting directory grant. Runtime and inventoried
 read roots receive temporary read/execute grants. Reconciliation checks the
-recorded identity and process state before revoking grants. Unknown ownership
+recorded identity and process state before revoking grants. The pinned suite
+and read-root inventory checks use the same verified resource mapping as the
+worker; reconciliation performs a fresh inventory verification at that boundary. Unknown ownership
 remains protected. Retention accounts for owned external children and keeps
 artifact transfers required by evidence.
 

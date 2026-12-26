@@ -326,13 +326,8 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
     external_root = ((config or {}).get("project_qa") or {}).get("scratch_root")
     external = bool(external_root and scratch.parent == Path(external_root).resolve()
                     and re.fullmatch(r"project-worker-[a-z0-9_-]+-[a-f0-9]{32}", scratch.name))
-    if external:
-        import project_scratch
-        token = scratch.name.rsplit("-", 1)[1]
-        owned_path, _ = project_scratch.owned(cycle / "evidence" / "scratch-ownership" / (token + ".json"),
-                                               config, cycle / "evidence")
-        if owned_path != scratch:
-            raise ValueError("External scratch ownership differs")
+    # The owning project plan check below validates the external allocation
+    # journal for the same scratch path before any ACL operation.
     project_scratch = project_scratch or external
     if (scratch not in (cycle / "evidence" / "worker", cycle / "evidence" / "project-worker")
             and not project_scratch) or scratch not in grants or len(set(grants)) != len(grants):
@@ -343,14 +338,10 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
     if project_scratch:
         import project_runner
         from inventory import verify_inventory
-        _, plan = project_plan_for_scratch(scratch, cycle, config)
+        project_plan_for_scratch(scratch, cycle, config)
         approved.add(project_runner.runtime(config))
         approved.update(Path(t["root"]).resolve() for t in config["execution_worker"].get("toolchains", []))
-        suite = config.get("protected_suite")
-        if suite:
-            approved.add(verify_inventory(suite["root"], suite["manifest"], suite["sha256"]))
-        for item in (config.get("project_qa") or {}).get("read_roots", []):
-            approved.add(verify_inventory(item["path"], item["manifest"], item["sha256"]))
+        approved.update(project_runner.verified_read_roots(config, verifier=verify_inventory))
         if set(grants) != approved | {scratch}:
             raise ValueError("Recorded project grants differ from the approved configuration")
     for grant in grants:

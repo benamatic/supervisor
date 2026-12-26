@@ -66,6 +66,13 @@ def sha(path: Path) -> str:
     return h.hexdigest()
 
 
+def matches_file(path, expected):
+    """Compare a regular file or an expected absence to its inventory digest."""
+    if expected is None:
+        return not path.exists()
+    return path.is_file() and sha(path) == expected
+
+
 def read(path: Path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
@@ -75,9 +82,10 @@ def write(path: Path, data) -> None:
 
 
 def verify_plain_tree(root):
-    """Reject links before a trusted process copies files or changes inherited ACLs."""
+    """Reject links before trusted use; return the observed file count and logical bytes."""
     todo = [Path(root)]
     hardlinks = {}
+    files = size = 0
     while todo:
         path = todo.pop()
         info = path.lstat()
@@ -86,16 +94,20 @@ def verify_plain_tree(root):
         if stat.S_ISDIR(info.st_mode):
             with os.scandir(path) as entries:
                 todo.extend(Path(entry.path) for entry in entries)
-        elif stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
-            key = (info.st_dev, info.st_ino)
-            count, total = hardlinks.get(key, (0, info.st_nlink))
-            if not info.st_ino or total != info.st_nlink:
-                raise ValueError("Tree contains an unverifiable hard link")
-            hardlinks[key] = (count + 1, total)
-        elif not stat.S_ISREG(info.st_mode):
-            raise ValueError("Tree contains a special file")
+        else:
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Tree contains a special file")
+            files += 1
+            size += info.st_size
+            if info.st_nlink > 1:
+                key = (info.st_dev, info.st_ino)
+                count, total = hardlinks.get(key, (0, info.st_nlink))
+                if not info.st_ino or total != info.st_nlink:
+                    raise ValueError("Tree contains an unverifiable hard link")
+                hardlinks[key] = (count + 1, total)
     if any(count != total for count, total in hardlinks.values()):
         raise ValueError("Tree contains a hard link outside its boundary")
+    return files, size
 
 
 def verify_inventory(root, manifest, expected_sha256):

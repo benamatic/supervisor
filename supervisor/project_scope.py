@@ -77,3 +77,23 @@ def within(child, parent):
         elif not matches(entry, parent):
             return False
     return True
+
+
+def resolve_paths(base, mapping, keys, *, optional=False):
+    """Normalize configured resource paths at the owning document's directory."""
+    for key in keys:
+        if not optional or mapping.get(key):
+            mapping[key] = str((base / mapping[key]).resolve())
+
+
+def native_resource_bindings(native):
+    """Enumerate configured VM objects and coordinator endpoint objects."""
+    vms = []
+    endpoints = list((native.get("nodes") or {}).values())
+    for recipe in (native.get("builds") or {}).values():
+        remote = (recipe.get("remote") or {}).get("endpoint")
+        if remote:
+            endpoints.append(remote)
+        vms.extend(vm for vm in ((recipe.get("guest_build") or {}).get("vm"),
+                                  ((recipe.get("deployment") or {}).get("config") or {}).get("vm")) if vm)
+    return vms, endpoints

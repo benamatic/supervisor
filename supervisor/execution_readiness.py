@@ -29,8 +29,7 @@ def observe(cfg, *, force=False):
         toolchains = [Path(t["root"]) for t in cfg["execution_worker"].get("toolchains", [])]
         commands = {argv[0] for group in ("validation_commands", "test_commands") for argv in cfg.get(group, [])}
         programs = {name: project_runner.executable(runtime, name, toolchains, tools) for name in sorted(commands)}
-        for item in qa.get("read_roots", []):
-            verify_inventory(item["path"], item["manifest"], item["sha256"])
+        read_roots = project_runner.verified_read_roots(cfg, include_suite=False, verifier=verify_inventory)
         for item in cfg.get("locked_dependencies", []):
             verify_inventory(item["cache"], item["cache_manifest"], item["cache_sha256"])
         if cfg.get("npm_dependencies"):
@@ -47,7 +46,7 @@ def observe(cfg, *, force=False):
               for p, item in zip(tools, qa.get("system_tools", []))]
     overrides = qa.get("command_probes", {})
     if (not isinstance(overrides, dict) or set(overrides) - commands
-            or any(not isinstance(args, list) or any(not isinstance(arg, str) or "\0" in arg for arg in args)
+            or any(not gov.string_list(args) or any("\0" in arg for arg in args)
                    for args in overrides.values())):
         return Observation("Execution resource prerequisite: invalid command_probes", None)
     seen = {str(p).casefold() for p in tools}
@@ -80,8 +79,7 @@ def observe(cfg, *, force=False):
     scratch = project_scratch.allocate(cfg, evidence, "readiness")
     work = scratch / "project"
     work.mkdir()
-    readonly = [runtime, *[Path(t["root"]) for t in cfg["execution_worker"].get("toolchains", [])],
-                *[Path(t["path"]) for t in qa.get("read_roots", [])]]
+    readonly = [runtime, *toolchains, *read_roots]
     readonly = list(dict.fromkeys(readonly))
     # Probe exact executables, including subprocess launches, without project code.
 

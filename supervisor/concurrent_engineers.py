@@ -42,8 +42,8 @@ def select(state, tasks):
     # A retry may have a retained candidate or proof checkpoint. Only the serial
     # path validates and restores that evidence before considering fresh engineering.
     retry_ids = {r.get("task_id") for r in state.get("rejections", [])}
-    eligible = [t for t in tasks if t["id"] not in retry_ids and not t.get("_agency_stage_only") and not t.get("verification_only") and not t.get("lineage") and not t.get("origin")
-                and not t.get("investigate") and not t.get("_agency_revalidate")
+    serial_flags = ("_agency_stage_only", "verification_only", "lineage", "origin", "investigate", "_agency_revalidate")
+    eligible = [t for t in tasks if t["id"] not in retry_ids and not any(t.get(key) for key in serial_flags)
                 and sum(row["outcome"] == "failed" for row in state["attempts"].get(t["id"], [])) < 2]
     if not tasks or len(eligible) < 2 or eligible[0]["id"] != tasks[0]["id"]:
         return []
@@ -134,7 +134,8 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
         ledger, ids = routed.requirements(cfg, root, task, current=a.identity(base), persist=False)
         required = routed.applicable(ledger, ids)
         budget = routed.qa_budget(len(required), proposal=True, review=qa_oversight.reserve_review(cfg, task))
-        bound = gov.contract(dict(task, requirement_ids=ids, task_revision=a.task_signature(task)), a.identity(base), run_id, cycle.name,
+        signature = a.task_signature(task)
+        bound = gov.contract(dict(task, requirement_ids=ids, task_revision=signature), a.identity(base), run_id, cycle.name,
                              policy=policy["version"], limits={"phase_seconds": policy["settings"]["phase_seconds"],
                                                               "repair_attempts": policy["settings"]["repair_limit"]})
         active = {"cycle_id": cycle.name, "directory": str(cycle), "stage": str(stage),
@@ -143,7 +144,7 @@ def prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop
                   "run_id": run_id, "policy": policy, "tool_version": tool_version,
                   "task_id": task["id"], "contract": bound,
                   "planned_model_calls": budget["reserved_calls"]}
-        claim = {"active": active, "task_signature": a.task_signature(task), "state": "assigned"}
+        claim = {"active": active, "task_signature": signature, "state": "assigned"}
         claims[task["id"]] = claim
         a.write_json(root / "state.json", state)
         a.write_json(cycle / "task-contract.json", bound)
