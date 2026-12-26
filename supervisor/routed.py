@@ -1123,6 +1123,8 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
             "local_gate": gate_identity(cfg, include_native=False),
             "checks": {name: group for name, group in checks.items() if name in CHECK_GROUPS}})
     allowed = {group["path"]: group["sha256"] for group in checks.values()}
+    # The frozen requirement index is valid context, never behavioral proof.
+    allowed[str(index)] = index_hash
     # The host-generated candidate diff is useful context for a criterion,
     # but never substitutes for its independently measured proof.
     for key in ("changes", "diff"):
