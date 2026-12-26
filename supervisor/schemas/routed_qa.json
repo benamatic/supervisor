@@ -21,9 +21,10 @@
           "exit_code": {"type": "integer"},
           "operator": {"type": "string", "enum": ["equal", "contains"]},
           "expected": {"type": "string"},
-          "rationale": {"type": "string"}
+          "rationale": {"type": "string"},
+          "fresh_execution": {"type": "boolean", "description": "True if this criterion requires a separate fresh execution even when an identical test observation exists."}
         },
-        "required": ["requirement_id", "argv", "cwd", "exit_code", "operator", "expected", "rationale"],
+        "required": ["requirement_id", "argv", "cwd", "exit_code", "operator", "expected", "rationale", "fresh_execution"],
         "additionalProperties": false
       }
     },

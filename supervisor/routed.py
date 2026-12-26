@@ -1316,6 +1316,9 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 allowed[row["pytest_report"]] = row["pytest_report_sha256"]
             if row.get("reused_from"):
                 allowed[row["reused_from"]["path"]] = row["reused_from"]["sha256"]
+            if row.get("shared_observation"):
+                shared = row["shared_observation"]
+                allowed[shared["plan"]] = shared["sha256"]
             case = (row.get("measured_command") or {}).get("case")
             if case:
                 # Recheck the same bound evidence before projecting a case to QA.
@@ -2009,7 +2012,7 @@ def observe_with_candidate_reuse(a, cfg, state, root, cycle, base, target, task,
     for path, document in retained:
         for row in document.get("rows", []):
             request = row.get("request")
-            if request not in requests or request["requirement_id"] in reused:
+            if request not in requests or request.get("fresh_execution") or request["requirement_id"] in reused:
                 continue
             try:
                 local_observation.verify_row(a, row, path.parent.parent, candidate, allowed, configuration)

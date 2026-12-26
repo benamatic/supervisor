@@ -333,7 +333,9 @@ def operator_measurements(directory, state_dir=None, service_root=None, cfg=None
                         measure((str(path), row.get("check_index")), row.get("reused_from"))
                 elif path.name == "local-verification.json":
                     for row in doc.get("rows", []):
-                        measure((str(path), row.get("requirement_id")), row.get("reused_from"))
+                        shared = row.get("shared_observation")
+                        origin = row.get("reused_from") or ({"path": shared["plan"], "sha256": shared["sha256"]} if shared else None)
+                        measure((str(path), row.get("requirement_id")), origin)
     return {"cohort": "retained service jobs and accepted decisions",
             "operator_actions": len(actions) if jobs or actions else None, "actions_by_id": actions,
             "jobs": jobs, "evidence_reused": len(reused) if state_dir else None,

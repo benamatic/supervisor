@@ -272,3 +272,11 @@ once per eligible group before comparing individual closed input boundaries.
 The original plan digest must also match each released worker's recorded
 plan identity. Unchanged approved checks retain their original evidence
 references, while changed or unknown input still requires fresh execution.
+
+Independent QA may share one current passing structured pytest measurement
+between requests with the same pinned interpreter, exact arguments, working
+directory and expected exit/output. Every criterion retains a separate request
+and reviewed plan linked to the original measured worker. Separate fresh
+execution requests, changed inputs and artifact-transfer observations remain
+independent. Each criterion still requires independent semantic acceptance
+of every material obligation, even when measurement work is shared.

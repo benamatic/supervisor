@@ -48,6 +48,11 @@ retained_local_requests are supplied separately and will be reused. Pytest obser
 the pinned Python with -B -m pytest -q -p no:cacheprovider and explicit
 candidate-relative .py files or node IDs, including parameterized cases.
 Do not use -k, discovery of entire directories, or arbitrary plugins.
+Set fresh_execution true when a criterion requires a distinct fresh run,
+otherwise false. Identical passing structured test measurements may be shared
+between criterion requests. Independently judge each complete criterion using
+the separately mapped request and original measured evidence. Shared results
+do not supply a separate execution or additional observations.
 When observation_review is true, return no requests. Review the measured
 observations and the initial assessment, and cite exact mapped plans and worker results. Keep partial
 criteria blocked. An empty native group supplies zero native observations.

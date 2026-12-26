@@ -212,7 +212,8 @@ def measurement_matches(actual, request, exit_code, worker=None):
 
 def validate(request, allowed):
     fields = {"requirement_id", "argv", "cwd", "exit_code", "operator", "expected", "rationale"}
-    if (not isinstance(request, dict) or set(request) != fields or request["requirement_id"] not in allowed
+    if (not isinstance(request, dict) or set(request) - {"fresh_execution"} != fields
+            or type(request.get("fresh_execution", False)) is not bool or request["requirement_id"] not in allowed
             or not isinstance(request["argv"], list) or not 2 <= len(request["argv"]) <= 32
             or any(not isinstance(x, str) or not x or len(x) > 8192 or "\0" in x for x in request["argv"])
             or type(request["exit_code"]) is not int or request["operator"] not in ("equal", "contains")
@@ -224,6 +225,14 @@ def validate(request, allowed):
     if Path(request["argv"][0]).name.lower() in ("cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe"):
         raise ValueError("Use a pinned product executable or interpreter without a command shell")
     return request
+
+
+def measurement_key(request):
+    """Only exact pinned pytest measurements are eligible for current-run sharing."""
+    argv = request["argv"]
+    if request.get("fresh_execution") or pytest_args(argv) is None or not Path(argv[0]).is_absolute():
+        return None
+    return tuple(argv), request["cwd"], request["exit_code"], request["operator"], request["expected"]
 
 
 def validate_entrypoint(request, files):
@@ -399,10 +408,11 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
                 retained = path, a.load_json(path)
     if len(requests) > 50 or len({r.get("requirement_id") for r in requests}) != len(requests):
         raise ValueError("Local observation budget exceeded or duplicate requirement")
+    shared = {}
     for number, request in enumerate(requests):
         validate(request, allowed)
         validate_entrypoint(request, target["files"])
-        measured = measured_command(a, cfg, cycle, candidate, request)
+        measured = None if request.get("fresh_execution") else measured_command(a, cfg, cycle, candidate, request)
         if measured:
             worker_path = Path(measured["worker_record"])
             worker = a.load_json(worker_path)
@@ -419,7 +429,7 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
                          **{k: worker[k] for k in ("pytest_report", "pytest_report_sha256") if k in worker}})
             a.write_json(summary, {"candidate": candidate, "rows": rows})
             continue
-        if retained and retained[1].get("candidate") == candidate:
+        if not request.get("fresh_execution") and retained and retained[1].get("candidate") == candidate:
             path, document = retained
             prior_row = next((r for r in document["rows"] if r["request"] == request and r["passed"]), None)
             if prior_row:
@@ -433,6 +443,19 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
                     continue
         stem = "local-observation-" + str(number)
         plan = evidence / (stem + "-plan.json")
+        key = None if cfg.get("check_artifacts") else measurement_key(request)
+        if key in shared:
+            source = shared[key]
+            origin = {"plan": source["plan"], "sha256": source["plan_sha256"], "requirement_id": source["requirement_id"]}
+            a.write_json(plan, {"candidate": candidate, "task_id": task["id"], "configuration_sha256": configuration,
+                                "files": target["files"], "commands": {stem: request["argv"]},
+                                "observation": request, "shared_observation": origin})
+            row = dict(source, requirement_id=request["requirement_id"], request=request,
+                       plan=str(plan), plan_sha256=a.sha_file(plan), shared_observation=origin)
+            verify_row(a, row, cycle, candidate, allowed, configuration)
+            rows.append(row)
+            a.write_json(summary, {"candidate": candidate, "rows": rows})
+            continue
         a.write_json(plan, {"candidate": candidate, "task_id": task["id"], "configuration_sha256": project_runner.check_configuration(cfg),
                             "files": target["files"], "commands": {stem: request["argv"]},
                             "observation": request, "check_artifacts": __import__("check_artifacts").declarations(cfg)})
@@ -457,7 +480,8 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
         if log.stat().st_size > 1024 * 1024:
             raise ValueError("Independent local observation output exceeds limit")
         actual = log.read_text(encoding="utf-8", errors="replace").strip()
-        verdict = not worker.get("collection_error") and measurement_matches(actual, request, worker["exit_code"], worker)
+        verdict = (not worker.get("collection_error") and not worker.get("integrity_error")
+                   and measurement_matches(actual, request, worker["exit_code"], worker))
         status = "passed" if verdict else "collection_unavailable" if worker.get("collection_error") else "assertion_mismatch"
         if (not verdict and pytest_args(request["argv"]) is not None and worker.get("exit_code") == 0
                 and not worker.get("collection_error")):
@@ -470,6 +494,8 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
                      "integrity_error": worker.get("integrity_error"),
                      "command_exit_code": worker.get("command_exit_code", worker["exit_code"]),
                      **{k: worker[k] for k in ("pytest_report", "pytest_report_sha256") if k in worker}})
+        if key is not None and verdict:
+            shared[key] = rows[-1]
         a.write_json(summary, {"candidate": candidate, "rows": rows})
     return {"path": str(summary), "sha256": a.sha_file(summary), "results": []}, rows
 
@@ -478,6 +504,27 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
     request = validate(row["request"], allowed)
     if row["requirement_id"] != request["requirement_id"] or not row["passed"]:
         raise ValueError("Missing passing independent local observation")
+    if request.get("fresh_execution") and any(k in row for k in ("reused_from", "measured_command", "shared_observation")):
+        raise ValueError("Independent criterion requires a separate fresh execution")
+    if "reused_from" in row:
+        ref = row["reused_from"]
+        path = Path(ref["path"]).resolve(strict=True)
+        prior = path.parent.parent
+        if (prior.parent != cycle.parent or prior.name >= cycle.name
+                or path != prior / "evidence/local-verification.json" or a.sha_file(path) != ref["sha256"]):
+            raise ValueError("Invalid retained local observation origin")
+        data = a.load_json(path)
+        if data.get("candidate") != candidate:
+            raise ValueError("Retained observation candidate differs")
+        original = next((r for r in data["rows"] if r["request"] == request), None)
+        if original is None or {k:v for k,v in original.items() if k != "reused_from"} != {
+                k:v for k,v in row.items() if k != "reused_from"}:
+            raise ValueError("Retained observation differs")
+        verify_row(a, original, prior, candidate, allowed, configuration)
+        return
+    if "shared_observation" in row:
+        verify_shared_observation(a, row, cycle, candidate, allowed, configuration)
+        return
     if "measured_command" in row:
         import codex_access
         ref = row["measured_command"]
@@ -522,22 +569,6 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
                 or log.stat().st_size > 1024 * 1024 or not assertion_ok):
             raise ValueError("Measured command assertion changed")
         return
-    if "reused_from" in row:
-        ref = row["reused_from"]
-        path = Path(ref["path"]).resolve(strict=True)
-        prior = path.parent.parent
-        if (prior.parent != cycle.parent or prior.name >= cycle.name
-                or path != prior / "evidence/local-verification.json" or a.sha_file(path) != ref["sha256"]):
-            raise ValueError("Invalid retained local observation origin")
-        data = a.load_json(path)
-        if data.get("candidate") != candidate:
-            raise ValueError("Retained observation candidate differs")
-        original = next((r for r in data["rows"] if r["request"] == request), None)
-        if original is None or {k:v for k,v in original.items() if k != "reused_from"} != {
-                k:v for k,v in row.items() if k != "reused_from"}:
-            raise ValueError("Retained observation differs")
-        verify_row(a, original, prior, candidate, allowed, configuration)
-        return
     path = cycle / "evidence/local-verification.json"
     plan, worker_path, log = (Path(row[k]).resolve() for k in ("plan", "worker_record", "log"))
     if any(p.parent != path.parent for p in (plan, worker_path, log)) or any(
@@ -550,6 +581,7 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
         raise ValueError("Independent local observation output exceeds limit")
     actual = log.read_text(encoding="utf-8", errors="replace").strip()
     if (worker.get("candidate") != candidate or worker.get("worker_released") is not True or worker.get("collection_error")
+            or worker.get("integrity_error")
             or worker.get("plan_sha256") != row["plan_sha256"] or worker.get("command") != request["argv"]
             or worker.get("log_sha256") != row["log_sha256"] or Path(worker["log"]).resolve() != log
             or plan_data.get("observation") != request or plan_data.get("candidate") != candidate
@@ -557,6 +589,46 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
             or any(row.get(k) != worker.get(k) for k in ("pytest_report", "pytest_report_sha256"))
             or not measurement_matches(actual, request, worker.get("exit_code"), worker)):
         raise ValueError("Independent local observation failed its recorded assertion")
+
+
+def verify_shared_observation(a, row, cycle, candidate, allowed, configuration):
+    """Establish a separate criterion binding to one actual measured test run."""
+    evidence = cycle / "evidence"
+    ref = row["shared_observation"]
+    plan = Path(row["plan"]).resolve()
+    source = Path(ref["plan"]).resolve()
+    destination_stem = re.fullmatch(r"(local-observation-(\d+))-plan\.json", plan.name)
+    source_stem = re.fullmatch(r"(local-observation-(\d+))-plan\.json", source.name)
+    if (plan.parent != evidence or source.parent != evidence or not destination_stem or not source_stem
+            or int(source_stem[2]) >= int(destination_stem[2]) or a.sha_file(plan) != row["plan_sha256"]
+            or a.sha_file(source) != ref["sha256"]):
+        raise ValueError("Shared measurement plan changed")
+    observation = a.load_json(plan)
+    original = a.load_json(source)
+    request = row["request"]
+    prior_request = validate(original["observation"], allowed)
+    key = measurement_key(request)
+    if (key is None or measurement_key(prior_request) != key or prior_request["requirement_id"] != ref["requirement_id"]
+            or prior_request["requirement_id"] == request["requirement_id"]
+            or any(k in original for k in ("shared_observation", "measured_command"))
+            or original.get("check_artifacts") or observation.get("shared_observation") != ref
+            or observation.get("observation") != request or observation.get("candidate") != candidate
+            or observation.get("configuration_sha256") != original.get("configuration_sha256")
+            or observation.get("task_id") != original.get("task_id") or observation["files"] != original["files"]
+            or observation.get("commands") != {destination_stem[1]: request["argv"]}
+            or original.get("commands") != {source_stem[1]: prior_request["argv"]}
+            or Path(row["worker_record"]) != evidence / (source_stem[1] + ".worker.json")
+            or Path(row["log"]) != evidence / (source_stem[1] + ".worker.log")):
+        raise ValueError("Shared measurement inputs differ")
+    worker = a.load_json(Path(row["worker_record"]))
+    executed = worker.get("executed_command") or []
+    if (not executed or Path(executed[0]).resolve() != Path(request["argv"][0]).resolve()
+            or worker.get("command_working_directory") != request["cwd"]):
+        raise ValueError("Shared measurement interpreter or directory differs")
+    source_row = {key: value for key, value in row.items() if key != "shared_observation"}
+    source_row.update(request=prior_request, requirement_id=prior_request["requirement_id"],
+                      plan=str(source), plan_sha256=ref["sha256"])
+    verify_row(a, source_row, cycle, candidate, allowed, configuration)
 
 
 def verify(a, ref, cycle, candidate, allowed, configuration=None):

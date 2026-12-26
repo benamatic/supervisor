@@ -741,7 +741,7 @@ class SnapshotReader:
             local = self.evidence_record(root, aid, "local-verification.json", local_ref) if local_ref else {}
             observations = [{"id": identifier(row.get("requirement_id")), "status": row.get("status"),
                              "command_exit_code": row.get("command_exit_code", row.get("exit_code")),
-                             "integrity_error": text(row.get("integrity_error")), "reused": bool(row.get("reused_from"))}
+                             "integrity_error": text(row.get("integrity_error")), "reused": bool(row.get("reused_from") or row.get("shared_observation"))}
                             for row in rows(local.get("rows"))]
             evidence[aid] = {"id": aid, "qa": sprint["qa"], "qa_reason": text(rejection.get("reason")),
                              "local_observations": observations, "qa_binding": "verified" if qa_bound and qa else "unbound",
