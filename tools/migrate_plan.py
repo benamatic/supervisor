@@ -79,7 +79,7 @@ def retain_intake(previous_directory, directory):
                 stream.write(source.read_bytes())
 
 
-def migrate(profile, workspace, fingerprint, allow_assertion_revision=False, split_remaining=None):
+def migrate(profile, workspace, fingerprint, allow_assertion_revision=False, split_remaining=None, native_policy=None):
     profile = Path(profile).resolve(strict=True)
     workspace = Path(workspace).resolve(strict=True)
     compiled = workspace / "agency/compiled"
@@ -164,6 +164,18 @@ def migrate(profile, workspace, fingerprint, allow_assertion_revision=False, spl
                 source_id=current["source_id"], review={"accepted": True, "method": "reviewed migration",
                             "previous_plan_sha256": previous_binding["sha256"]}))
             changes["approved_plan"]["delegation"] = {"path": str(delegation), "sha256": agency.sha_file(delegation)}
+        if native_policy:
+            # Bind only jobs already approved in this exact revised plan. Validate
+            # the plan and resource together before publishing either profile change.
+            from native_qa import binding as native_binding
+            from native_qa.integration import policy as native_config, check_capability
+            incoming = agency.load_json(Path(native_policy).resolve(strict=True))
+            reviewed_cfg = dict(cfg, approved_plan=changes["approved_plan"])
+            bound = native_binding.candidate(agency, reviewed_cfg, dict(cfg, native_qa=incoming))
+            changes["native_qa"] = bound["native_qa"]
+            checked = native_config(dict(reviewed_cfg, native_qa=changes["native_qa"]))
+            for platform in set(checked.get("guest_acceptance", {}).values()):
+                check_capability(checked, {"platform": platform})
         updated = dict(cfg, **changes)
         project_runner.validate(updated)
         if previous_binding and previous_binding.get("path"):
@@ -186,5 +198,8 @@ if __name__ == "__main__":
                         help="Approve assertion source changes with unchanged requirements, tasks and test identities")
     parser.add_argument("--split-remaining", metavar="TASK_ID",
                         help="Validate a reviewed structural split of an unfinished task")
+    parser.add_argument("--native-policy", type=Path,
+                        help="Bind the reviewed native provider policy with the approved plan revision")
     args = parser.parse_args()
-    migrate(args.profile, args.workspace, args.approve, args.allow_assertion_revision, args.split_remaining)
+    migrate(args.profile, args.workspace, args.approve, args.allow_assertion_revision, args.split_remaining,
+            args.native_policy)
