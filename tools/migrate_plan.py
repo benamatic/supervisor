@@ -13,7 +13,48 @@ import approved_plan
 import project_runner
 
 
-def migrate(profile, workspace, fingerprint, allow_assertion_revision=False):
+def validate_remaining_split(previous, incoming, task_id):
+    """Authorize only a structural split of one unfinished task contract."""
+    if {k: v for k, v in previous.items() if k != "tasks"} != {
+            k: v for k, v in incoming.items() if k != "tasks"}:
+        raise ValueError("A remaining split cannot change milestone or checks")
+    old = {t["id"]: t for t in previous["tasks"]}
+    new = {t["id"]: t for t in incoming["tasks"]}
+    if task_id not in old or task_id in new:
+        raise ValueError("Split must replace the original task")
+    parent = old[task_id]
+    children = [t for tid, t in new.items() if tid not in old]
+    if len(children) < 2 or set(old) - set(new) != {task_id}:
+        raise ValueError("Split must introduce at least two tasks")
+    if set().union(*(set(t["requirement_ids"]) for t in children)) != set(parent["requirement_ids"]):
+        raise ValueError("Split must retain exactly the original requirements")
+    for child in children:
+        if child.get("scope") != parent.get("scope"):
+            raise ValueError("Split must preserve authorized scope")
+        if set(child.get("dependencies", [])) - set(parent.get("dependencies", [])) - {
+                t["id"] for t in children}:
+            raise ValueError("Split introduces unrelated dependencies")
+        if not set(parent.get("dependencies", [])) <= set(child.get("dependencies", [])):
+            raise ValueError("Split must retain prerequisites")
+        if child.get("verification_only", False) != parent.get("verification_only", False):
+            raise ValueError("Split cannot change task role")
+    child_ids = {t["id"] for t in children}
+    for tid in set(old) - {task_id}:
+        expected = dict(old[tid])
+        deps = expected.get("dependencies", [])
+        if task_id in deps:
+            expected["dependencies"] = sorted((set(deps) - {task_id}) | child_ids)
+        actual = dict(new[tid])
+        if "dependencies" in actual:
+            actual["dependencies"] = sorted(actual["dependencies"])
+        if "dependencies" in expected:
+            expected["dependencies"] = sorted(expected["dependencies"])
+        if actual != expected:
+            raise ValueError("Split changes unrelated task: " + tid)
+    return children
+
+
+def migrate(profile, workspace, fingerprint, allow_assertion_revision=False, split_remaining=None):
     profile = Path(profile).resolve(strict=True)
     workspace = Path(workspace).resolve(strict=True)
     compiled = workspace / "agency/compiled"
@@ -34,6 +75,13 @@ def migrate(profile, workspace, fingerprint, allow_assertion_revision=False):
             approved_plan.verify(previous_binding["path"], previous_binding["sha256"], previous_binding["compiled"])
             previous_plan = agency.load_json(Path(previous_binding["path"]))
         incoming_plan = agency.load_json(plan)
+        if split_remaining:
+            if not previous_plan:
+                raise ValueError("A split requires an existing approved plan")
+            validate_remaining_split(previous_plan, incoming_plan, split_remaining)
+            accepted = {d["task_id"] for d in state.get("decisions", []) if d.get("outcome") == "accepted"}
+            if split_remaining in accepted:
+                raise ValueError("Cannot split an accepted task")
         if previous_plan:
             originals = {rid for rid, item in previous_plan.get("adoption", {}).get("requirements", {}).items()
                          if item.get("kind") == "confirmed" and "client-acceptance-matrix" in item.get("refs", [])}
@@ -109,5 +157,7 @@ if __name__ == "__main__":
     parser.add_argument("--approve", required=True, help="Reviewed plan SHA256")
     parser.add_argument("--allow-assertion-revision", action="store_true",
                         help="Approve assertion source changes with unchanged requirements, tasks and test identities")
+    parser.add_argument("--split-remaining", metavar="TASK_ID",
+                        help="Validate a reviewed structural split of an unfinished task")
     args = parser.parse_args()
-    migrate(args.profile, args.workspace, args.approve, args.allow_assertion_revision)
+    migrate(args.profile, args.workspace, args.approve, args.allow_assertion_revision, args.split_remaining)
