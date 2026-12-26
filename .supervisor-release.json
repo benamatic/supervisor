@@ -1,5 +1,5 @@
 {
-  "version": "6820db55505d0ec42728cf743df02d5e3aa6075215995d7c3e1f62bc8ea36650",
+  "version": "bca0899931a911b72076624853b194ee4e283005dac418c51c11dc9a0e974e18",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -58,7 +58,7 @@
     "requirements-docs.txt": "a97e1e4c59b20cb8464276f9b97466f0a1aeeb1cdad373c5284fa224b47215eb",
     "supervisor/__init__.py": "2c0b5606f0348378abcfe6c7c196035ec6f697a321724f0c46cd7f14729294c8",
     "supervisor/adapter.py": "fdb093d214d4478c669d64569b2497297bd7914f0197fdebb5a3859329c1750b",
-    "supervisor/agency.py": "1a21929c52de7583c4510fb9e58c52bb70b0b865ac4cfee986cd0fbc1685e798",
+    "supervisor/agency.py": "a24efe6e37175ba4e4beed24c8bdc7e981e9bd6470e7c8be1055d43d661fadd9",
     "supervisor/agent_settings.py": "437682848e9b1ea192a8223bcacb9c74b39cbffbb68bd314741c48f3abb4cdd4",
     "supervisor/approved_plan.py": "57048a0b4293ae8e8cd8605008fd4c63bb9ac05a037f27ee35b03d2066fbbb70",
     "supervisor/baseline_observation.py": "7a1d044495193a840d48fa5ac5b306c9052c5cca40eea2c2293db648ae179199",
@@ -117,7 +117,7 @@
     "supervisor/native_qa/host_ocr.ps1": "1405abc41ffd944a3072e3d8a63def227359d5644242b85c69864485154357c8",
     "supervisor/native_qa/host_visual.py": "70169199afc8e047046534814a04eb73d28b4dcebb5414dd28666f127f014312",
     "supervisor/native_qa/image_activation.py": "08fad2279a9184a69f11a4a49a327cac05a11052ec47d865d54788443f3c69ac",
-    "supervisor/native_qa/integration.py": "877d987236bb650d9c7957a858da311a0c964370ad234c27f8d27bbb31eb3930",
+    "supervisor/native_qa/integration.py": "f29ce7a2be22c14bcce51c00bc3b344d00d4d69be36ec720da6a2798af977941",
     "supervisor/native_qa/legacy_manifest.json": "d65ac3cb9f47dbdc71437aa19b1921f04f674897274e0bbe5226cb847e957934",
     "supervisor/native_qa/linux-base.json": "85ee571cbd6e88eb4de0e4bbac5e184ae146be1fa67ec4b54b3c00008b5b417b",
     "supervisor/native_qa/linux_setup.sh": "f670a4510fecac864a26abbc99a944750c468d0ee2fe4f13f2eeb3d7a131396d",
@@ -160,7 +160,7 @@
     "supervisor/qa_oversight.py": "5a63e3d67098c780da421150ff42a0f953e4e3c4037aad94f804f25dbcc2ea9a",
     "supervisor/queue_measurements.py": "bfc93543678369702204204d811fc0e3594bcd7d0ede301d6c7712269696e1f2",
     "supervisor/retention.py": "0e4024d92bbc9e3c5095237832368bb48f7f759c9818b2370375d0e795895927",
-    "supervisor/routed.py": "c0c80e5feca924742aebdcde6c1592255845a3ac55c7160f994d4dc28a0ad8f4",
+    "supervisor/routed.py": "234102eda40e592dbc99b3e32855b406640b0dc7128c76a82d40c6da8671310d",
     "supervisor/runner.py": "56b094623901c2552a5ba77d57b98874d98cdbe1a058fc5f975afe60b238ecb3",
     "supervisor/schemas/engineer.json": "7d713b3a561c8163968721659195d37623447e27d7b3550ef8e9e426a3ffed80",
     "supervisor/schemas/lifecycle-event.schema.json": "7d9a7c3ead3cfd4e5fa7ca7907e4d3653178ca7c0a8902360288b87e9f585c46",

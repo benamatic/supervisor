@@ -60,6 +60,16 @@ class ReleaseCorrections(unittest.TestCase):
             data["log_sha256"] = Files.sha_file(log)
             self.assertEqual(classify(), "product_defect")
 
+    def test_explicit_criterion_selects_only_observed_control(self):
+        policy = {"builds": {"linux": {}}, "checks": []}
+        report = {"linux": {"candidate": "C", "environment_ready": True, "observer_isolation": "host_qmp",
+                             "inspection": {"screen": "Playing Cancel"}}}
+        definitions = {"R": {"text": '{"description":"The demo displays Cancelled after clicking Cancel."}'}}
+        selected = select_declared_guest(policy, {"R": "linux"}, report, "C", definitions)
+        self.assertEqual(selected[0]["job"]["visual_actions"][-1]["expected"], "Cancelled")
+        report["linux"]["inspection"]["screen"] = "Playing"
+        self.assertIsNone(select_declared_guest(policy, {"R": "linux"}, report, "C", definitions))
+
     def test_visual_selection_rejects_unapproved_result(self):
         from native_qa.integration import validate_guest_selection
         report = {"candidate": "C", "environment_ready": True, "observer_isolation": "host_qmp",

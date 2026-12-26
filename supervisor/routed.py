@@ -1316,7 +1316,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                         a.write_json(selection_file, selection)
                     if selection is None:
                         from native_qa.integration import select_declared_guest
-                        declared = select_declared_guest(native_policy, guest_required, environment_reports, a.identity(target))
+                        declared = select_declared_guest(native_policy, guest_required, environment_reports, a.identity(target), required)
                         if declared:
                             selection = {"origin": "host_declared", "guest_requests": declared,
                                          "candidate": a.identity(target), "context_sha256": context_hash}

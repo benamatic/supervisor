@@ -690,7 +690,7 @@ def validate_guest_selection(request, report, definition, candidate):
         raise ValueError("Initial visual assertion differs from the current screen")
 
 
-def select_declared_guest(p, required, reports, candidate):
+def select_declared_guest(p, required, reports, candidate, definitions=None):
     """Select only an unambiguous, already approved typed guest job."""
     requests = []
     for rid, platform in sorted(required.items()):
@@ -698,10 +698,39 @@ def select_declared_guest(p, required, reports, candidate):
         matches = [check for check in p.get("checks", [])
                    if check.get("platform") == platform and rid in check.get("requirements", [])
                    and check.get("guest_job")]
-        if (len(matches) != 1 or report.get("candidate") != candidate
-                or report.get("environment_ready") is not True):
+        if report.get("candidate") != candidate or report.get("environment_ready") is not True:
             return None
-        job = matches[0]["guest_job"]
+        if len(matches) == 1:
+            job = matches[0]["guest_job"]
+        elif matches:
+            return None
+        else:
+            # Only this explicit criterion form supplies both the action and
+            # result. Other language requires independent model judgment.
+            import re
+            import json
+            definition = (definitions or {}).get(rid, {})
+            text = definition.get("text", "") if isinstance(definition, dict) else str(definition)
+            try:
+                structured = json.loads(text)
+                if isinstance(structured, dict):
+                    text = structured.get("description", "")
+            except (ValueError, TypeError):
+                pass
+            match = re.search(r"\b(?:displays|shows|reads) ([A-Za-z][A-Za-z0-9_-]{0,60}) after (?:clicking|pressing|selecting) ([A-Za-z][A-Za-z0-9_-]{0,60})[.!]?$", text)
+            if not match or report.get("observer_isolation") != "host_qmp":
+                return None
+            expected, control = match.groups()
+            job = {"files": [], "argv": [], "mode": "interactive", "timeout": 45,
+                   "observation": {"stream": "stdout", "operator": "contains", "expected": expected},
+                   "visual_actions": [
+                       {"operation": "assert", "selector": "screen", "operator": "contains", "expected": control},
+                       {"operation": "click", "selector": control},
+                       {"operation": "assert", "selector": "screen", "operator": "contains", "expected": expected}]}
+            try:
+                validate_guest_selection({"job": job}, report, definition, candidate)
+            except ValueError:
+                return None
         if job.get("visual_actions"):
             screen = report.get("inspection", {}).get("screen", "").casefold()
             if report.get("observer_isolation") != "host_qmp" or not screen:

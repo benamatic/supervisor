@@ -1141,6 +1141,12 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                 "required": ["id", "status", "files", "verification", "references", "rationale"],
                 "additionalProperties": False}}
         schema["required"].append("requirement_dispositions")
+        refs = {r["id"] for r in (envelope.get("approved_reference_context") or {}).get("references", [])}
+        ref_schema = schema["properties"]["requirement_dispositions"]["items"]["properties"]["references"]
+        if refs:
+            ref_schema["items"]["enum"] = sorted(refs)
+        else:
+            ref_schema["maxItems"] = 0
     # Bind exact identities in the output schema so the model need not
     # transcribe long hashes. The coordinator still verifies the binding.
     for key, expected in binding.items():
