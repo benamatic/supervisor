@@ -993,6 +993,43 @@ def register_observed(path, root, cycle_id, phase):
     return duplicate
 
 
+def verified_proof_excerpts(definitions, selected):
+    """Allocate bounded proof excerpts fairly across the requested criteria."""
+    selected = sorted(set(selected) & definitions.keys())
+    excerpts = []
+    criterion_limit = min(24000, 240000 // max(1, len(selected)))
+    for rid in selected:
+        entry = definitions[rid]
+        budget = criterion_limit
+        proofs = list(entry["proofs"].items())
+        for position, (key, proof) in enumerate(proofs):
+            files = []
+            proof_budget = min(12000, budget // max(1, len(proofs) - position))
+            kinds = [kind for kind in ("source", "result", "log") if proof.get(kind)]
+            for number, kind in enumerate(kinds):
+                name, expected = proof.get(kind), proof.get(kind + "_sha256")
+                path = Path(name)
+                item = {"kind": kind, "path": name, "sha256": expected}
+                if not expected or not path.is_file() or sha_file(path) != expected:
+                    item["status"] = "unavailable_or_changed"
+                elif proof_budget <= 0:
+                    item["status"] = "budget_exhausted"
+                else:
+                    limit = min(4000, max(1, proof_budget // (len(kinds) - number)))
+                    with path.open("rb") as stream:
+                        raw = stream.read(limit + 1)
+                    item.update(status="excerpt" if len(raw) > limit else "available",
+                                text=raw[:limit].decode("utf-8", errors="replace"))
+                    used = min(limit, len(raw))
+                    proof_budget -= used
+                    budget -= used
+                files.append(item)
+            excerpts.append({"requirement_id": rid, "proof_id": key, "assertion": proof["assertion"],
+                             "aliases": [alias for alias, target in entry.get("proof_aliases", {}).items()
+                                         if target == key], "files": files})
+    return excerpts
+
+
 def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, track_phase=True, invocation_label=None):
     schema_name = ("verify" if phase in ("integrate", "close") else
                    "engineer" if phase in ("integration", "break-fix") else phase)
@@ -1061,32 +1098,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         context = load_json(context_file)
         definitions = context.get("coverage", {}).get("requirements", {})
         selected = set(prior.get("criterion_ids") or definitions)
-        excerpts, budget = [], 12000
-        for rid in sorted(selected & definitions.keys()):
-            entry = definitions[rid]
-            for key, proof in entry["proofs"].items():
-                files = []
-                for kind in ("source", "result", "log"):
-                    name, expected = proof.get(kind), proof.get(kind + "_sha256")
-                    if not name:
-                        continue
-                    path = Path(name)
-                    item = {"kind": kind, "path": name, "sha256": expected}
-                    if not expected or not path.is_file() or sha_file(path) != expected:
-                        item["status"] = "unavailable_or_changed"
-                    elif budget <= 0:
-                        item["status"] = "budget_exhausted"
-                    else:
-                        limit = min(4000, budget)
-                        with path.open("rb") as stream:
-                            raw = stream.read(limit + 1)
-                        item.update(status="excerpt" if len(raw) > limit else "available",
-                                    text=raw[:limit].decode("utf-8", errors="replace"))
-                        budget -= min(limit, len(raw))
-                    files.append(item)
-                excerpts.append({"requirement_id": rid, "proof_id": key, "assertion": proof["assertion"],
-                                 "aliases": [alias for alias, target in entry.get("proof_aliases", {}).items()
-                                             if target == key], "files": files})
+        excerpts = verified_proof_excerpts(definitions, selected)
         if excerpts:
             envelope["verified_proof_excerpts"] = excerpts
             envelope["verified_proof_instructions"] = ("Review the actual host-verified proof excerpts and their indexed aliases. "
