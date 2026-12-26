@@ -965,8 +965,8 @@ def verify_readiness(directory, profile):
                                         contract=contract_id, blockers=[{"category": "resource", "owner": "operator", "reason": str(exc)}])
             raise
         log = report["independent_runner"].get("evidence")
-        if not error and baseline and any(row["category"] == "infrastructure" for row in baseline["rows"]):
-            error = "Restricted baseline worker infrastructure failed; inspect baseline evidence"
+        if not error and (not baseline or baseline.get("status") not in ("passed", "product_defects")):
+            error = "Restricted baseline is incomplete or unavailable; inspect baseline evidence"
         blockers = [{"category": "resource", "owner": "operator", "reason": error}] if error else []
         blockers.extend({"category": "native resource", "owner": "operator", "platform": platform,
                          "reason": role.get("reason", "Native role observation pending")}
@@ -1107,7 +1107,8 @@ def _run(host, work, args):
         if not state.get("delegated"):
             if getattr(args, "readiness_only", False):
                 record_prepared(a, profile)
-                verify_readiness(a, profile)
+                if not verify_readiness(a, profile):
+                    raise ValueError("Readiness is blocked; inspect the recorded capability disposition")
             print("Prepared profile:", profile)
             return
         if args.commands_file and (not state.get("commands") or
@@ -1116,7 +1117,8 @@ def _run(host, work, args):
                 return
         record_prepared(a, profile)
         if getattr(args, "readiness_only", False):
-            verify_readiness(a, profile)
+            if not verify_readiness(a, profile):
+                raise ValueError("Readiness is blocked; inspect the recorded capability disposition")
             return
         if getattr(args, "prepare_only", False):
             import agency
@@ -1478,7 +1480,8 @@ def _run(host, work, args):
     state["stage"] = "prepared"
     save(progress, state)
     if getattr(args, "readiness_only", False):
-        verify_readiness(a, profile)
+        if not verify_readiness(a, profile):
+            raise ValueError("Readiness is blocked; inspect the recorded capability disposition")
         return
     if getattr(args, "prepare_only", False):
         import agency

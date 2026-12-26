@@ -28,3 +28,8 @@ The [status](implementation-status.md) records what has actually been demonstrat
 The v0.3.9 architecture separates scope approval, environment provisioning
 and measured execution readiness into resumable stages. The approved task
 and acceptance graph governs progression and retains pending live obligations.
+
+The three stages retain approved scope while recording current capability
+evidence and the work affected by missing resources. Independent QA remains
+responsible for measured candidate acceptance. Codex is the verified engine
+scope for v0.3.9.

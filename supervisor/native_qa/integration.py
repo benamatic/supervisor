@@ -663,6 +663,59 @@ def diagnostic_catalog(p, allowed, root=None):
                        for x in applicable_checks(p, allowed)]}
 
 
+def validate_guest_selection(request, report, definition, candidate):
+    """Check a visual proposal against the fresh screen and approved criterion."""
+    if report.get("candidate") != candidate or report.get("environment_ready") is not True:
+        raise ValueError("Guest selection lacks a current candidate observation")
+    job = request["job"]
+    if not job.get("visual_actions"):
+        if not job.get("probe"):
+            raise ValueError("Guest selection requires a candidate probe")
+        return
+    if report.get("observer_isolation") != "host_qmp":
+        raise ValueError("Visual selection requires host observation")
+    screen = report.get("inspection", {}).get("screen", "").casefold()
+    text = (definition.get("text", "") if isinstance(definition, dict) else str(definition)).casefold()
+    actions = job["visual_actions"]
+    clicks = [a["selector"].casefold() for a in actions if a["operation"] == "click"]
+    final = actions[-1]
+    expected = final.get("expected", "").casefold()
+    if (not screen or not clicks or any(not click or screen.count(click) != 1 for click in clicks)
+            or final.get("operation") != "assert" or final.get("operator") != "contains"
+            or not expected or expected not in text):
+        raise ValueError("Visual selection lacks a unique observed control or explicit approved result")
+    first = actions[0]
+    if first["operation"] == "assert" and (first.get("operator") != "contains"
+            or first.get("expected", "").casefold() not in screen):
+        raise ValueError("Initial visual assertion differs from the current screen")
+
+
+def select_declared_guest(p, required, reports, candidate):
+    """Select only an unambiguous, already approved typed guest job."""
+    requests = []
+    for rid, platform in sorted(required.items()):
+        report = reports.get(platform, {})
+        matches = [check for check in p.get("checks", [])
+                   if check.get("platform") == platform and rid in check.get("requirements", [])
+                   and check.get("guest_job")]
+        if (len(matches) != 1 or report.get("candidate") != candidate
+                or report.get("environment_ready") is not True):
+            return None
+        job = matches[0]["guest_job"]
+        if job.get("visual_actions"):
+            screen = report.get("inspection", {}).get("screen", "").casefold()
+            if report.get("observer_isolation") != "host_qmp" or not screen:
+                return None
+            clicks = [a["selector"] for a in job["visual_actions"] if a["operation"] == "click"]
+            if any(screen.count(selector.casefold()) != 1 for selector in clicks):
+                return None
+        request = {"requirement_id": rid, "check_id": "guest:" + platform,
+                   "reason": "Approved typed guest observation with current enrolled environment", "job": job}
+        diagnostic_plan(p, request, required)
+        requests.append(request)
+    return requests or None
+
+
 def diagnostic_plan(p, request, allowed):
     """Compile a bounded journey from the reviewed action and observation catalog."""
     if "job" in request and request.get("check_id", "").startswith("guest:"):

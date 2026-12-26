@@ -234,3 +234,10 @@ operator-bound receipts identify the observed configuration and a hashed
 host evidence file in the profile state. The coordinator rejects missing,
 changed or unrelated receipts. The catalogue records these extensible
 capabilities without advertising an unverified provider.
+
+### Engineer dispositions
+
+For assigned requirement IDs, the engineering response can record implemented,
+already satisfied, partial, blocked or unknown dispositions, claimed files,
+verification requests, reference IDs and rationale. The host records actual
+changed files separately. Claims do not replace independent verification.

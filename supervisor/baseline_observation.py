@@ -130,6 +130,38 @@ def next_record(record, checkpoint, rows, files):
 
 
 
+def classify_failure(a, result):
+    """Admit only measured test failures from a released, intact worker."""
+    worker = Path(result["worker_record"])
+    if a.sha_file(worker) != result["worker_record_sha256"]:
+        raise ValueError("Baseline worker observation changed")
+    measured = a.load_json(worker)
+    if measured.get("worker_released") is not True or measured.get("collection_error"):
+        return "collection_unavailable"
+    log = Path(measured["log"])
+    if a.sha_file(log) != measured["log_sha256"]:
+        raise ValueError("Baseline log changed")
+    if result["exit_code"] != 1 or measured.get("command_exit_code", measured.get("exit_code")) != 1:
+        return "command_failed"
+    if measured.get("pytest_report"):
+        report = Path(measured["pytest_report"])
+        if a.sha_file(report) != measured.get("pytest_report_sha256"):
+            raise ValueError("Baseline pytest report changed")
+        cases = measured.get("pytest_cases", [])
+        if any(row.get("outcome") == "error" for row in cases):
+            return "collection_unavailable"
+        if any(row.get("outcome") == "failure" for row in cases):
+            return "product_defect"
+        return "command_failed"
+    try:
+        parsed = observation.parse(log.read_text(encoding="utf-8", errors="replace"), result["exit_code"])
+        if parsed["failed"]:
+            return "product_defect"
+    except ValueError:
+        pass
+    return "command_failed"
+
+
 def readiness(a, cfg, root, stop):
     """Measure the exact approved baseline commands without granting exceptions."""
     import project_runner
@@ -169,12 +201,7 @@ def readiness(a, cfg, root, stop):
             elif result.get("collection_error"):
                 category = "collection_unavailable"
             elif result.get("exit_code"):
-                worker = Path(result["worker_record"])
-                if a.sha_file(worker) != result["worker_record_sha256"]:
-                    raise ValueError("Baseline worker observation changed")
-                measured = a.load_json(worker)
-                failures = (measured.get("unittest_summary") or {}).get("failures", 0)
-                category = "product_defect" if failures or measured.get("failed_test_identities") else "command_failed"
+                category = classify_failure(a, result)
             else:
                 category = "passed"
             rows.append({"command": result.get("project_command"), "category": category,

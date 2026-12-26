@@ -385,3 +385,10 @@ Root-only repair restores the saved inputs and reuses a compatible sealed
 template. Keep the referenced resources in place. Host QMP visual acceptance
 requires Windows OCR and a visible Xorg framebuffer. Other host configurations
 and product-specific acceptance still require their own verification.
+
+### Guest selection
+
+A uniquely bound approved typed guest job can be selected using fresh enrolled
+environment facts. Dynamic selection uses a structured response and the host
+validates requirement coverage and the job. A selection alone never proves
+native behavior. Retain reviewed recovery and failed observation history.

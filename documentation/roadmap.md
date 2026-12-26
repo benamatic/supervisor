@@ -36,3 +36,8 @@ This roadmap is the product-level backlog. Each item has a stable ID and an obse
 The three-stage onboarding milestone is tracked for v0.3.9 under SUP-04,
 SUP-05, SUP-06 and SUP-08. Live additional-engine acceptance remains the
 v0.4.0 follow-up under SUP-10 through SUP-14.
+
+### v0.3.9 completion checkpoint
+
+Retain SUP-04, SUP-05, SUP-06 and SUP-08 in progress until current integrated
+native, evidence reuse, handoff and operator acceptance are demonstrated.

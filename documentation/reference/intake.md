@@ -138,3 +138,10 @@ When an already accepted task needs renewed verification on the same
 candidate, the coordinator first uses the current candidate read-only under
 the unchanged task contract. The protected checks and independent QA still
 execute. An actual behavioral failure can require renewed engineering.
+
+### Readiness disposition
+
+A measured baseline product failure can remain eligible for repair. Incomplete
+collection and unclassified command failures block the affected local readiness
+probe. A configuration identity that cannot be established is reported as
+unknown. Resume after reviewing the relevant resource and evidence.

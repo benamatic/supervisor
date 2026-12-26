@@ -230,7 +230,8 @@ def project(directory):
             current_cfg = agency.config_from(profile_path, validate=False)
             configured_identity = project_runner.check_configuration(current_cfg)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-            pass
+            current_cfg = None
+            configured_identity = None
     result = []
     for name in ("discovery", "provisioning", "readiness"):
         row = dict(stages.get(name, {"status": "pending"}))
@@ -241,6 +242,8 @@ def project(directory):
                                     or profile_changed and not local_compatible
                                     or name == "readiness" and configured_identity and not local_compatible):
             row["status"] = "stale"
+        if name == "readiness" and row.get("status") == "local verified" and configured_identity is None:
+            row.update(status="unknown", reason="Current execution configuration identity could not be established")
         if local_compatible and current_cfg and row.get("native_roles") and row["status"] != "stale":
             from native_qa.integration import guest_role_key
             roles = {}
@@ -311,7 +314,23 @@ def project(directory):
                        and old.get("contract") == identity] + [row]
         timestamps = [datetime.fromisoformat(item["recorded_at"]) for item in transitions if item.get("recorded_at")]
         elapsed = (timestamps[-1] - timestamps[0]).total_seconds() if len(timestamps) > 1 else None
+        active_seconds = 0.0
+        active_start = None
+        completed_intervals = 0
+        for item in transitions:
+            at = datetime.fromisoformat(item["recorded_at"]) if item.get("recorded_at") else None
+            if not at:
+                continue
+            if item.get("status") == "running":
+                active_start = active_start or at
+            elif active_start is not None:
+                active_seconds += max(0, (at - active_start).total_seconds())
+                completed_intervals += 1
+                active_start = None
         measurements.append({"stage": row["id"], "elapsed_checkpoint_seconds": elapsed,
+                             "active_operation_seconds": active_seconds if completed_intervals else None,
+                             "active_interval_open": active_start is not None,
+                             "wait_seconds": None,
                              "recorded_transitions": len(timestamps)})
     return {"version": VERSION, "contract_identity": identity if reviewed else None, "active_plan_sha256": active_plan,
             "stages": result, "capabilities": capabilities, "measurements": measurements, "resource_plan": resources,

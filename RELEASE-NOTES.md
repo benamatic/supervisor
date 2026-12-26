@@ -1,20 +1,18 @@
-# Supervisor v0.3.9 development candidate
+# Supervisor v0.3.9 development checkpoint
 
-The three-stage onboarding architecture is under integrated verification.
+The three-stage onboarding milestone remains under verification.
 
-- Reviewed project contracts retain approved requirements, task dependencies, capability intentions and intake provenance.
-- Separate provisioning and local execution-readiness checkpoints preserve blockers and compatible observations.
-- Task-bound reference excerpts, approved command context and categorized invocation dispositions are recorded by the host.
-- The Onboarding view exposes the stage history and an authorized bounded readiness continuation.
-- Codex remains the verified engine. Live additional engine and provider acceptance belongs to v0.4.0.
+- Local observation budgets include cleanup allowance and record command and teardown timing.
+- Worker reconciliation resolves the owning plan from the scratch allocation.
+- Incomplete baselines and unknown configuration identity no longer establish readiness.
+- Scoped engineering dispositions and bounded pytest source hints support independent review.
+- Native selection supports approved typed jobs and compact structured Codex selection.
 
-This development candidate has open acceptance gates. Consult the implementation status for measured scope.
-
-The development evidence includes an ordinary project, native Windows and Linux
-projects recovered from recorded guest-selection timeout, and live Chromium
-positive and negative controls. Exact task-level selective invalidation and
-autonomous native guest selection remain under review. The candidate remains
-a local development checkpoint pending release acceptance and publication authorization.
+Focused Windows worker, pytest and local receipt reuse checks passed. A standalone
+Codex selector returned a terminal result. Current integrated native acceptance,
+full structured handoff and final release gates remain open. Codex is the
+verified engine scope. Additional live engine and provider acceptance is
+reserved for v0.4.0.
 
 ## Supervisor v0.3.0 local candidate (historical)
 

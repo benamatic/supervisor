@@ -68,6 +68,40 @@ def pytest_selections(request, files=None):
     return selected
 
 
+def pytest_inventory(stage, files, *, limit=80):
+    """Bounded source-derived selection hints, never collected-case evidence."""
+    import hashlib
+    from pathlib import PurePosixPath
+    rows = []
+    for name, digest in sorted(files.items()):
+        path = PurePosixPath(name)
+        if path.suffix != ".py" or not (path.name.startswith("test_") or path.name.endswith("_test.py")):
+            continue
+        if path.is_absolute() or ".." in path.parts:
+            continue
+        source = Path(stage).joinpath(*path.parts)
+        if not source.is_file() or source.stat().st_size > 128 * 1024:
+            continue
+        raw = source.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError("Candidate test inventory changed")
+        try:
+            tree = ast.parse(raw)
+        except (SyntaxError, ValueError):
+            continue
+        nodes = []
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                nodes.append(name + "::" + node.name)
+            elif isinstance(node, ast.ClassDef) and (node.name.startswith("Test") or node.name.endswith("Test")):
+                nodes.extend(name + "::" + node.name + "::" + method.name for method in node.body
+                             if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test_"))
+        rows.append({"file": name, "sha256": digest, "source_nodes": nodes[:30]})
+        if len(rows) >= limit:
+            break
+    return rows
+
+
 def pytest_report(path):
     if path.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("Pytest report exceeds limit")
@@ -267,11 +301,14 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
                             "files": target["files"], "commands": {stem: request["argv"]},
                             "observation": request, "check_artifacts": __import__("check_artifacts").declarations(cfg)})
         plan_sha = a.sha_file(plan)
+        # One total allowance includes preparation, execution and worker teardown.
+        budget = a.check_budget(cfg, state, 1800)
+        cleanup_reserve = min(60, budget * 0.25)
         command = [sys.executable, "-I", "-B", str(Path(project_runner.__file__)), "--config", cfg["_config_path"],
-                   "--observation", stem, "--timeout", str(min(120, a.check_budget(cfg, state, 1800)))]
+                   "--observation", stem, "--timeout", str(budget - cleanup_reserve)]
         execution = a.command(cfg, command, cycle / "stage", evidence, stem,
                               a.base_env(cfg, cycle, cycle / "stage", target, base, task), stop,
-                              timeout=min(150, a.check_budget(cfg, state, 1800)))
+                              timeout=budget)
         path = evidence / (stem + ".worker.json")
         if execution["exit_code"] or not path.is_file() or pending(cycle) or a.sha_file(plan) != plan_sha:
             raise RuntimeError("Independent local observation worker failed")

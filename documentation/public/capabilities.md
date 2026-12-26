@@ -50,3 +50,9 @@ and actual Windows and Linux visual acceptance with current independent final
 review. A dynamic Codex guest-selection invocation still reached its approved
 deadline without terminal output. The explicit reviewed visual workflow
 provides an observed recovery for supported host QMP visual operations.
+
+### Development checkpoint
+
+The v0.3.9 completion work remains under verification. Focused worker and
+selection checks do not establish current integrated native release acceptance.
+Codex remains the verified engine scope.

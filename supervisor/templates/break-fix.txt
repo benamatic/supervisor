@@ -14,3 +14,9 @@ END_PACKET
 Use the host-supplied approved_execution commands and working directories when selecting tests.
 If the previous approved test command collected no tests, add tests compatible with that exact runner.
 Review recent_task_failures and approved_reference_context for assigned requirements.
+
+For each assigned requirement return one requirement_dispositions entry.
+Identify actual changed files, requested verification and approved reference IDs.
+Use already_satisfied for verified no-op work and partial, blocked or unknown
+when the available evidence does not establish the outcome. Claims remain
+subject to independent host verification.

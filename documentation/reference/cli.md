@@ -264,3 +264,8 @@ original timeout. It verifies the visible locator against a fresh live
 environment report before the trusted host executes the observation. A
 reviewed selection produces no inferred model usage or engine result.
 Independent candidate-bound measurement and final review are still required.
+
+### Readiness continuation
+
+Readiness-only continuation returns a blocked outcome when the measured local
+baseline is incomplete. Inspect the stage status and evidence before retrying.

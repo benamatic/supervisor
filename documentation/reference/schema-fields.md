@@ -433,3 +433,9 @@ Structured Codex response schema.
 | `binding.source_id` | string | yes |  |
 | `binding.tree_id` | string | yes |  |
 | `binding.candidate_id` | string | yes |  |
+
+### Scoped engineering output
+
+The task-bound engineer schema includes `requirement_dispositions` with an ID,
+status, files, verification requests, references and rationale. Historical
+handoffs without these fields remain readable as reported claims.

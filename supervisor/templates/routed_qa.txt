@@ -57,3 +57,7 @@ For each criterion cite the mapped protected assertion and result when present.
 Cite every mapped native receipt for that criterion as well. Native receipts
 describe independently executed candidate observations. Inspect their approved
 check definitions and observed results before passing the criterion.
+
+Use candidate_pytest_inventory as a bounded selection aid when supplied.
+Source nodes are hints, and the independent worker verifies actual collection
+and execution. Select tests that establish every part of the assigned criterion.

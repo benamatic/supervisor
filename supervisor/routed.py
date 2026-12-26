@@ -1083,7 +1083,9 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
             if (rejection.get("qa_checkpoint_sha256") != a.sha_file(checkpoint_path)):
                 saved = {}
             if (saved.get("candidate") == a.identity(target) and saved.get("baseline") == a.identity(base)
-                    and saved.get("gate") == gate_identity(cfg) and saved.get("task") == a.task_signature(task)
+                    and (saved.get("gate") == gate_identity(cfg)
+                         or saved.get("local_gate") == gate_identity(cfg, include_native=False))
+                    and saved.get("task") == a.task_signature(task)
                     and saved.get("configuration") == plan_config):
                 import isolated_worker
                 import codex_access
@@ -1312,6 +1314,14 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                                      "reviewed_observations_sha256": review["sha256"]}
                         selection_file = cycle_dir / "evidence/reviewed-guest-selection.json"
                         a.write_json(selection_file, selection)
+                    if selection is None:
+                        from native_qa.integration import select_declared_guest
+                        declared = select_declared_guest(native_policy, guest_required, environment_reports, a.identity(target))
+                        if declared:
+                            selection = {"origin": "host_declared", "guest_requests": declared,
+                                         "candidate": a.identity(target), "context_sha256": context_hash}
+                            selection_file = cycle_dir / "evidence/host-declared-guest-selection.json"
+                            a.write_json(selection_file, selection)
                     selection_prior = {"citation_index": str(context_path), "context_sha256": context_hash,
                                        "guest_selection": True}
                     selection_label = "oversight_qa.guest_selection"
@@ -1324,6 +1334,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                                      "prior": selection_prior,
                                      "project": {"objective": cfg.get("objective", ""), "references": []}},
                                     stage, should_stop, invocation_label=selection_label)
+                            if selection.get("origin") not in ("host_declared", "reviewed_operator") and selection.get("status") != "pass":
+                                raise ValueError("Guest selector did not establish a valid observation")
                             requests = selection["guest_requests"]
                             if (len(requests) != len(guest_required) or
                                     {r["requirement_id"]: r["check_id"] for r in requests} !=
@@ -1331,6 +1343,10 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                                 raise ValueError("Missing required guest request")
                             for request in requests:
                                 diagnostic_plan(native_policy, request, required)
+                                from native_qa.integration import validate_guest_selection
+                                platform = guest_required[request["requirement_id"]]
+                                validate_guest_selection(request, environment_reports[platform],
+                                                         required[request["requirement_id"]], a.identity(target))
                             break
                         except (a.OutputSchemaError, ValueError) as exc:
                             if selection_attempt:
@@ -1506,6 +1522,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         a.write_json(cycle_dir / "qa-checkpoint.json", {
             "candidate": a.identity(target), "baseline": a.identity(base), "gate": gate_identity(cfg),
             "task": a.task_signature(task), "configuration": plan_config,
+            "local_gate": gate_identity(cfg, include_native=False),
             "checks": {name: group for name, group in checks.items() if name in CHECK_GROUPS}})
     allowed = {group["path"]: group["sha256"] for group in checks.values()}
     if impact_ref:
@@ -1687,6 +1704,11 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
             wanted = needs - existing.keys()
             batch_prior["retained_local_requests"] = list(existing.values())
             batch_prior["required_local_observations"] = sorted(wanted)
+            if isolated and deferred and wanted:
+                import local_observation
+                batch_prior["candidate_pytest_inventory"] = local_observation.pytest_inventory(stage, target["files"])
+                batch_prior["pytest_inventory_note"] = "Source-derived hints only; selected cases must execute and pass in structured reports."
+
             batch_prior["criterion_proofs"] = {rid: criterion_proofs.get(rid, []) for rid in batch}
             if cfg["mode"] == "fixture":
                 batch_prior["requirements"] = batch_requirements

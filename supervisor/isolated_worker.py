@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+from contextlib import contextmanager
 import ctypes
 import os
 from pathlib import Path
@@ -264,6 +265,38 @@ def container(readonly, scratch, directory_metadata=(), fixture_root=None, bound
         gov.atomic(record_path, record)
 
 
+def project_plan_for_scratch(scratch, cycle, config):
+    """Resolve the single plan named by the owned scratch allocation."""
+    import project_runner
+    import project_scratch
+    evidence = cycle / "evidence"
+    name = scratch.name.removeprefix("project-worker-")
+    external_root = ((config or {}).get("project_qa") or {}).get("scratch_root")
+    if external_root and scratch.parent == Path(external_root).resolve():
+        token = name.rsplit("-", 1)[-1]
+        owned, _ = project_scratch.owned(evidence / "scratch-ownership" / (token + ".json"), config, evidence)
+        if owned != scratch:
+            raise ValueError("External scratch ownership differs")
+        name = name.removesuffix("-" + token)
+    elif scratch.parent != evidence:
+        raise ValueError("Invalid project scratch location")
+    if not re.fullmatch(r"[a-z0-9_-]+", name):
+        raise ValueError("Invalid project worker stem")
+    name = re.sub(r"-call-[0-9]+$", "", name)
+    if re.fullmatch(r"local-observation-[0-9]+", name):
+        path = evidence / (name + "-plan.json")
+    else:
+        path = evidence / "project-qa-plan.json"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Missing owning worker plan")
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    if name != "readiness" and name not in plan.get("commands", {}):
+        raise ValueError("Worker stem is absent from its owning plan")
+    if plan.get("configuration_sha256") != project_runner.check_configuration(config):
+        raise ValueError("Current configuration differs from the recorded worker plan")
+    return path, plan
+
+
 def reconcile_record(path, state_root, toolchain_root=None, config=None):
     """Remove only a recorded package's grants after explicit operator acknowledgement."""
     if os.name != "nt":
@@ -300,12 +333,12 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
             and not project_scratch) or scratch not in grants or len(set(grants)) != len(grants):
         raise ValueError("Invalid worker scratch")
     approved = set()
-    if project_scratch and config:
+    if project_scratch and not config:
+        raise ValueError("Project worker reconciliation requires its original configuration")
+    if project_scratch:
         import project_runner
         from inventory import verify_inventory
-        plan = json.loads((cycle / "evidence" / "project-qa-plan.json").read_text(encoding="utf-8"))
-        if plan.get("configuration_sha256") != project_runner.check_configuration(config):
-            raise ValueError("Current configuration differs from the recorded worker plan")
+        _, plan = project_plan_for_scratch(scratch, cycle, config)
         approved.add(project_runner.runtime(config))
         approved.update(Path(t["root"]).resolve() for t in config["execution_worker"].get("toolchains", []))
         suite = config.get("protected_suite")
@@ -381,6 +414,23 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
     gov.atomic(path, record)
 
 
+@contextmanager
+def measured_container(readonly, scratch, directory_metadata, fixture_root, boundary_dir, metrics):
+    started = time.monotonic()
+    cleanup_started = None
+    try:
+        with container(readonly, scratch, directory_metadata, fixture_root, boundary_dir) as boundary:
+            if metrics is not None:
+                metrics["setup_seconds"] = metrics.get("setup_seconds", 0) + round(time.monotonic() - started, 3)
+            try:
+                yield boundary
+            finally:
+                cleanup_started = time.monotonic()
+    finally:
+        if metrics is not None and cleanup_started is not None:
+            metrics["cleanup_seconds"] = metrics.get("cleanup_seconds", 0) + round(time.monotonic() - cleanup_started, 3)
+
+
 def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metadata=(), fixture_root=None,
         writable_cwd=False, metrics=None, boundary_dir=None):
     """Launch suspended, attach a non-breakaway job, and wait within a deadline."""
@@ -428,10 +478,11 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
         fn = getattr(k, name)
         fn.argtypes, fn.restype = args, result
 
-    with container(readonly, scratch, directory_metadata, fixture_root, boundary_dir) as (sid, record_path, record), open(os.devnull, "rb") as stdin, Path(log).open("xb") as output:
-        if metrics is not None:
-            metrics["setup_seconds"] = metrics.get("setup_seconds", 0) + round(time.monotonic() - started, 3)
+    with measured_container(readonly, scratch, directory_metadata, fixture_root, boundary_dir, metrics) as (sid, record_path, record), open(os.devnull, "rb") as stdin, Path(log).open("xb") as output:
         command_started = time.monotonic()
+        deadline = started + timeout
+        if command_started >= deadline:
+            raise TimeoutError("Isolated worker setup exhausted its deadline")
         handles = [msvcrt.get_osfhandle(f.fileno()) for f in (stdin, output)]
         for handle in handles:
             os.set_handle_inheritable(handle, True)
@@ -483,7 +534,6 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
             gov.atomic(record_path, record)
             if k.ResumeThread(pi.hThread) == 0xffffffff:
                 raise ctypes.WinError(ctypes.get_last_error())
-            deadline = time.monotonic() + timeout
             while k.WaitForSingleObject(pi.hProcess, 100) == 0x102:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Isolated worker timed out")
@@ -491,6 +541,14 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
             checked(k.GetExitCodeProcess(pi.hProcess, ctypes.byref(code)))
             if metrics is not None:
                 metrics["command_seconds"] = metrics.get("command_seconds", 0) + round(time.monotonic() - command_started, 3)
+            output.flush()
+            # A command receipt survives interrupted teardown. It never grants
+            # acceptance until the worker boundary and full proof are verified.
+            import hashlib
+            record["command_result"] = {"exit_code": code.value, "log": str(log),
+                                        "log_sha256": hashlib.sha256(Path(log).read_bytes()).hexdigest(),
+                                        "seconds": round(time.monotonic() - command_started, 3)}
+            gov.atomic(record_path, record)
             return code.value
         finally:
             if pi.hProcess and not assigned:
@@ -503,6 +561,8 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
                         accounting = Accounting()
                         checked(k.QueryInformationJobObject(job, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None))
                         if accounting.ActiveProcesses == 0:
+                            record["job_drained"] = True
+                            gov.atomic(record_path, record)
                             break
                         if time.monotonic() >= deadline:
                             raise TimeoutError("Worker job did not drain")

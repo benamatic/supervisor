@@ -226,3 +226,17 @@ resource evidence after unrelated profile changes. Task-level final acceptance
 still applies the conservative current approved gate and revalidates the
 regression floor when that gate changes. An unchanged accepted candidate first
 undergoes read-only revalidation instead of unnecessary engineering dispatch.
+
+### Worker teardown and selection
+
+A local observation shares its task budget between preparation, execution and
+cleanup. Command completion is recorded before teardown and cannot establish
+acceptance until worker release and evidence integrity are verified. Recovery
+resolves the owning plan from the recorded scratch stem and validates the
+current configuration. Use the original trusted installation for historical
+configurations whose runner identity differs.
+
+A typed approved guest job may be selected by the host when the current
+enrolled observation supports it. Other selections use a compact structured
+Codex request. Host validation and independently measured actions remain
+required before acceptance.

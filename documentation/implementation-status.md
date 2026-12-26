@@ -63,3 +63,13 @@ and released all owned leases. A separate restricted baseline check recorded
 an actual assertion failure while keeping engineering eligible. The reviewed
 brief workflow preserved the supplied acceptance ID while its runtime was
 missing and prepared following an exact reviewed interpreter binding.
+
+### Release completion work
+
+A focused Windows restricted pytest observation produced a structured report and
+released its worker. A killed-worker recovery check and focused plan-selection,
+baseline-classification and declared-selection checks passed. A standalone
+Codex selector returned a terminal structured response. Current integrated
+Windows/Linux native acceptance, full selective-reuse verification, structured
+engineering/QA handoffs and final installed-service acceptance remain open.
+These observations do not establish release readiness.

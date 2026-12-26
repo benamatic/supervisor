@@ -1044,7 +1044,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             # already measured live context is required in its read-only workspace.
             stage = cycle_dir / ((invocation_label or phase) + "-context")
             stage.mkdir(exist_ok=True)
-            write_json(stage / "context.json", context)
+            # Selection facts are supplied inline below. Keep the workspace empty.
             envelope["stage_root"] = str(stage)
     if phase == "oversight_qa" and not guest_selection and prior.get("citation_index"):
         context_file = Path(prior["citation_index"])
@@ -1089,7 +1089,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
     packet_reference = None
     evidence_hash = (envelope.get("prior") or {}).get("evidence_sha256")
-    if len(body.encode("utf-8")) > int(cfg.get("max_packet_bytes", 16000)):
+    if not guest_selection and len(body.encode("utf-8")) > int(cfg.get("max_packet_bytes", 16000)):
         if not cfg.get("approved_plan") or not bound:
             raise AgencyError(f"{phase} packet exceeds configured bound")
         packet_reference = cycle_dir / "evidence" / ((invocation_label or phase) + "-packet.json")
@@ -1099,12 +1099,48 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                            "sha256": packet_hash,
                            **({"evidence_sha256": evidence_hash} if evidence_hash else {}),
                            "instruction": "Read the complete packet file before acting. It contains the assigned contract, criteria, and evidence references. The sha256 identifies the packet file; use evidence_sha256 for an evidence-bound result when supplied."})
+    if guest_selection:
+        # Selection is a read-only decision over already measured host facts.
+        # Do not send the general review packet or require filesystem exploration.
+        reports = context.get("live_environment_reports", {})
+        definitions = context.get("definitions", {})
+        compact_reports = {platform: {
+            "candidate": report.get("candidate"), "platform": platform,
+            "environment_ready": report.get("environment_ready"),
+            "observer_isolation": report.get("observer_isolation"),
+            "inspection": {k: report.get("inspection", {}).get(k) for k in ("observed", "screen", "tool")},
+            "input": {k: report.get("input", {}).get(k) for k in ("available", "methods")},
+            "launch": report.get("launch"), "unavailable": report.get("unavailable")}
+            for platform, report in reports.items()}
+        body = json.dumps({"binding": binding, "context_sha256": prior["context_sha256"],
+                           "definitions": {rid: definition for rid, definition in definitions.items()
+                               if rid in (cfg.get("native_qa") or {}).get("guest_acceptance", {})},
+                           "live_environment_reports": compact_reports,
+                           "guest_acceptance": context.get("native_catalog", {}).get("guest_platforms", []),
+                           "required_platforms": {rid: platform for rid, platform in
+                               (cfg.get("native_qa") or {}).get("guest_acceptance", {}).items()
+                               if rid in definitions},
+                           "correction": prior.get("guest_selection_correction")}, separators=(",", ":"))
     prompt = template.replace("{packet}", body)
     schema = load_json(BASE / "schemas" / f"{schema_name}.json")
     if guest_selection:
         fields = ("binding", "context_sha256", "status", "guest_requests")
         schema["properties"] = {name: schema["properties"][name] for name in fields}
         schema["required"] = list(fields)
+        schema["properties"]["status"]["enum"] = ["pass", "blocked"]
+    if schema_name == "engineer" and (envelope.get("task") or {}).get("requirement_ids"):
+        ids = envelope["task"]["requirement_ids"]
+        schema["properties"]["requirement_dispositions"] = {
+            "type": "array", "items": {"type": "object", "properties": {
+                "id": {"type": "string", "enum": ids},
+                "status": {"type": "string", "enum": ["implemented", "already_satisfied", "partial", "blocked", "unknown"]},
+                "files": {"type": "array", "items": {"type": "string"}},
+                "verification": {"type": "array", "items": {"type": "string"}},
+                "references": {"type": "array", "items": {"type": "string"}},
+                "rationale": {"type": "string"}},
+                "required": ["id", "status", "files", "verification", "references", "rationale"],
+                "additionalProperties": False}}
+        schema["required"].append("requirement_dispositions")
     # Bind exact identities in the output schema so the model need not
     # transcribe long hashes. The coordinator still verifies the binding.
     for key, expected in binding.items():
@@ -1196,6 +1232,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             references.extend(path for path in catalog["allowed"] if path.endswith(".pytest.xml"))
         writable = phase in ("repair", "integration", "break-fix")
         native_proposal = writable and preset["engine"] != "codex"
+        if guest_selection:
+            references = []
         argv = (["native-proposal"] if native_proposal else
                 engines.build_command(dict(invocation_cfg, _role_scope=(envelope.get("task") or {}).get("scope")), phase, stage, schema_path, output,
                     writable=writable, references=references, cycle_dir=cycle_dir,
@@ -1722,8 +1760,17 @@ def change_manifest(cfg, cycle_dir, base, target, stage, task):
 def record_engineer_handoff(cycle_dir, task, result, base, target):
     """Host-owned candidate facts and model claims are recorded separately."""
     changes = cycle_dir / "changes.json"
+    dispositions = result.get("requirement_dispositions")
+    actual = load_json(changes)["files"]
+    changed = {row["path"] for row in actual}
+    ids = set(task.get("requirement_ids", []))
+    if dispositions is not None:
+        if (len(dispositions) != len(ids) or {row["id"] for row in dispositions} != ids
+                or any(not set(row["files"]) <= changed for row in dispositions)):
+            raise Rejected("Engineer dispositions differ from assigned requirements or actual changes", block=True)
     write_json(cycle_dir / "engineer-handoff.json", {
-        "version": 1, "task_id": task["id"], "requirement_ids": task.get("requirement_ids", []),
+        "version": 2 if dispositions is not None else 1,
+        "requirement_dispositions": dispositions, "observed_changed_files": actual, "task_id": task["id"], "requirement_ids": task.get("requirement_ids", []),
         "baseline": identity(base), "candidate": identity(target),
         "changes": {"path": str(changes), "sha256": sha_file(changes)},
         "reported_changes": result.get("changes", []),

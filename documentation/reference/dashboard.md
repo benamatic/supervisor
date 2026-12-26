@@ -102,3 +102,9 @@ checkpoint and local execution-readiness measurement with their dependencies
 and blockers. The existing operator-authorized submission path supports a
 bounded readiness-only continuation. The profile's normal independent QA
 and release gates retain their original authority.
+
+### Stage timing
+
+Stage measurements distinguish recorded running intervals from the wall
+interval between checkpoints. Unmeasured waits remain unknown. Review the
+current capability disposition before continuing a blocked readiness operation.

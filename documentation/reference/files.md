@@ -240,3 +240,5 @@ Public source paths by component. Generated state and credentials belong in oper
 
 - `supervisor/onboarding_stages.py` — reviewed contract projection,
   stage transition history and task-bound frozen reference excerpts.
+
+- [Focused release corrections](../../supervisor/tests/test_release_corrections.py) verifies plan resolution, readiness classification and selection boundaries.
