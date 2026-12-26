@@ -291,8 +291,12 @@ def measured_command(a, cfg, cycle, candidate, request):
                     or working_directories(cfg)[group][index] != request["cwd"]
                     or row.get("exit_code") != 0 or row.get("worker_error") or row.get("collection_error")):
                 continue
-            worker = a.load_json(Path(row["worker_record"]))
+            worker_path = Path(row["worker_record"])
+            if a.sha_file(worker_path) != row.get("worker_record_sha256"):
+                continue
+            worker = a.load_json(worker_path)
             if (worker.get("candidate") != candidate or worker.get("worker_released") is not True
+                    or worker.get("command") != request["argv"]
                     or worker.get("command_working_directory") != request["cwd"]
                     or worker.get("collection_error") or worker.get("integrity_error") or not worker.get("pytest_cases")
                     or worker.get("plan_sha256") != a.sha_file(plan_path)):
@@ -418,11 +422,15 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
                 or row["plan"] != str(plan_path) or row["plan_sha256"] != a.sha_file(plan_path)):
             raise ValueError("Measured command binding changed")
         result = matches_row[0]
+        if a.sha_file(Path(result["worker_record"])) != result.get("worker_record_sha256"):
+            raise ValueError("Measured command worker changed")
         worker = a.load_json(Path(result["worker_record"]))
         log = Path(worker["log"])
-        if (result.get("project_command") != request["argv"] or result.get("worker_record") != row["worker_record"]
+        if (result.get("project_command") != request["argv"] or worker.get("command") != request["argv"]
+                or result.get("worker_record") != row["worker_record"]
                 or a.sha_file(Path(row["worker_record"])) != row.get("worker_record_sha256")
                 or row.get("log") != str(log) or a.sha_file(log) != row.get("log_sha256")
+                or row.get("log_sha256") != worker.get("log_sha256")
                 or worker.get("command_working_directory") != request["cwd"]
                 or worker.get("candidate") != candidate or worker.get("worker_released") is not True
                 or worker.get("collection_error") or worker.get("integrity_error") or log.stat().st_size > 1024 * 1024

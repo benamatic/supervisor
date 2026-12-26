@@ -91,29 +91,12 @@ def reusable_commands(a, cfg, root, state, required, target):
                     i = row.get("check_index")
                     if type(i) is not int or (group, i) in result:
                         continue
-                    commands = cfg.get(group, [])
-                    rule = groups.get(f"{group}-{i}", {})
-                    if not 0 <= i < len(commands) or not isinstance(rule, dict):
+                    if not isinstance(groups.get(f"{group}-{i}"), dict):
                         continue
-                    ids = rule.get("requirements", [])
-                    if (not ids or any(r not in required for r in ids)
-                            or rule.get("command_sha256") != gov.digest(commands[i])
-                            or row.get("project_command") != commands[i] or row.get("exit_code") != 0
-                            or row.get("worker_error") or row.get("collection_error") or not row.get("worker_record")):
-                        continue
-                    deps, scopes = change_qa.dependency_inputs(ids, rows)
-                    if not deps <= rows.keys() or any(not rows[r].get("complete") or not rows[r].get("paths") for r in deps):
-                        continue
-                    if any(old_files.get(p) != target["files"].get(p) for p in old_files.keys() | target["files"].keys()
-                           if any(change_qa.matches(p, s) for s in scopes)):
-                        continue
-                    worker_path = Path(row["worker_record"])
-                    if a.sha_file(worker_path) != row.get("worker_record_sha256"):
-                        continue
-                    worker = a.load_json(worker_path)
-                    if (worker.get("candidate") != plan["candidate"] or worker.get("worker_released") is not True
-                            or worker.get("exit_code") != 0 or worker.get("collection_error")
-                            or worker.get("command") != commands[i]):
+                    origin = {"path": str(path), "sha256": ref["sha256"]}
+                    retained = dict(row, reused_from=origin)
+                    current_plan = {"files": target["files"], "configuration_sha256": configuration}
+                    if not compatible_row(a, cfg, required, group, retained, current_plan):
                         continue
                     result[group, i] = {"row": row, "origin": {"path": str(path), "sha256": ref["sha256"]}}
         except (OSError, ValueError, KeyError, TypeError):

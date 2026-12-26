@@ -292,22 +292,27 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     rows = document["results"]
     index = {}
     if cfg.get("mode") == "project" and deferred:
-        codex_access.project_check_evidence(summary, cycle)
-        if not rows or any(r.get("exit_code") != 0 or r.get("worker_error") or r.get("collection_error") for r in rows):
-            raise ValueError("Final project tests did not pass")
-        for row in rows:
-            worker_path = Path(row["worker_record"]).resolve()
-            if a.sha_file(worker_path) != row.get("worker_record_sha256"):
-                raise ValueError("Project test evidence changed")
-            worker = verified_receipt(worker_path, row["worker_record_sha256"])
-            if row.get("reused_from"):
-                import check_execution
-                plan = a.load_json(cycle / "evidence/project-qa-plan.json")
-                if plan.get("candidate") != checkpoint or not check_execution.compatible_row(
-                        a, cfg, definitions, "test_commands", row, plan):
-                    raise ValueError("Retained project test boundary changed")
-            elif worker.get("candidate") != checkpoint or worker.get("exit_code") != 0 or worker.get("worker_released") is not True:
-                raise ValueError("Project tests do not match the final candidate")
+        import check_execution
+        plan = a.load_json(cycle / "evidence/project-qa-plan.json")
+        if plan.get("candidate") != checkpoint:
+            raise ValueError("Project check plan changed")
+        for name in ("validation_commands", "test_commands"):
+            path = cycle / "evidence" / (name + ".json")
+            ref = validation[name]
+            if str(path) != ref["path"] or a.sha_file(path) != ref["sha256"]:
+                raise ValueError("Project check summary changed")
+            codex_access.project_check_evidence(path, cycle)
+            results = a.load_json(path)["results"]
+            if (len(results) != len(cfg.get(name, [])) or (name == "test_commands" and not results)
+                    or any(r.get("exit_code") != 0 or r.get("worker_error") or r.get("collection_error") for r in results)):
+                raise ValueError("Final project checks did not pass")
+            for row in results:
+                worker = verified_receipt(Path(row["worker_record"]), row["worker_record_sha256"])
+                if row.get("reused_from"):
+                    if not check_execution.compatible_row(a, cfg, definitions, name, row, plan):
+                        raise ValueError("Retained project check boundary changed")
+                elif worker.get("candidate") != checkpoint or worker.get("exit_code") != 0 or worker.get("worker_released") is not True:
+                    raise ValueError("Project checks do not match the final candidate")
         # Aggregate command success is a prerequisite, never criterion proof.
         # Deferred criteria require protected assertions, native evidence or
         # independently measured local observations below.

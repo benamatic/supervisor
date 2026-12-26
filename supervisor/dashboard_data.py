@@ -193,7 +193,8 @@ def signature(path):
 def resource_values(metrics):
     """Extract numeric resource measurements without exposing paths or logs."""
     values = {}
-    for name in ("seconds", "check_seconds", "host_batch_seconds", "promotion_seconds", "proposal_wait_seconds",
+    for name in ("seconds", "check_seconds", "host_batch_seconds", "retained_check_seconds", "fresh_check_receipts",
+                 "retained_check_receipts", "fresh_host_batches", "unknown_check_measurements", "promotion_seconds", "proposal_wait_seconds",
                  "engineering_seconds", "serial_verification_seconds"):
         value = number(metrics.get(name))
         if value is not None:
