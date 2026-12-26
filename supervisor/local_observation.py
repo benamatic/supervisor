@@ -132,6 +132,28 @@ def pytest_node_id(case):
     return None
 
 
+def pytest_outcomes(phases, cases):
+    """Join trusted pytest phase reports to JUnit identities, including XPASS."""
+    if not isinstance(phases, dict) or len(phases) > 20000:
+        raise ValueError("Invalid pytest phase evidence")
+    result = []
+    for case in cases:
+        node = pytest_node_id(case)
+        reports = phases.get(node, []) if node else []
+        by_phase = {r.get("phase"): r for r in reports if isinstance(r, dict)}
+        if (len(reports) != 3 or set(by_phase) != {"setup", "call", "teardown"}
+                or any(type(r.get("xfail")) is not bool for r in by_phase.values())):
+            outcome = "unknown"
+        elif any(r["xfail"] for r in by_phase.values()):
+            outcome = "xpass" if by_phase["call"].get("outcome") == "passed" else "xfail"
+        elif all(r.get("outcome") == "passed" for r in by_phase.values()) and case["outcome"] == "passed":
+            outcome = "passed"
+        else:
+            outcome = case["outcome"] if case["outcome"] != "passed" else "unknown"
+        result.append({"node_id": node, "outcome": outcome})
+    return result
+
+
 def pytest_passed(request, worker):
     selected = pytest_selections(request)
     cases = worker.get("pytest_cases") or []
@@ -141,6 +163,15 @@ def pytest_passed(request, worker):
             or report.stat().st_size > 8 * 1024 * 1024
             or hashlib.sha256(report.read_bytes()).hexdigest() != worker.get("pytest_report_sha256")
             or pytest_report(report) != cases):
+        return False
+    import json
+    phase_path = Path(worker.get("pytest_cases_report", ""))
+    if (not phase_path.is_file() or phase_path.parent != report.parent
+            or phase_path.stat().st_size > 8 * 1024 * 1024
+            or hashlib.sha256(phase_path.read_bytes()).hexdigest() != worker.get("pytest_cases_report_sha256")):
+        return False
+    outcomes = pytest_outcomes(json.loads(phase_path.read_text(encoding="utf-8")), cases)
+    if outcomes != worker.get("pytest_test_outcomes") or any(r["outcome"] != "passed" for r in outcomes):
         return False
     def covers(selection, case):
         node = pytest_node_id(case)

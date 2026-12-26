@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,14 @@ class ScopedCaseTests(unittest.TestCase):
                           log=str(root / "worker.log"), pytest_report=str(report),
                           pytest_report_sha256=hashlib.sha256(report.read_bytes()).hexdigest(),
                           pytest_cases=observation.pytest_report(report))
+            phases = {node: [{"phase": phase, "outcome": "passed", "xfail": False}
+                             for phase in ("setup", "call", "teardown")]
+                      for node in ("test_a.py::test_add", "test_b.py::test_label")}
+            phase_path = root / "phases.json"
+            phase_path.write_text(json.dumps(phases))
+            worker.update(pytest_cases_report=str(phase_path),
+                          pytest_cases_report_sha256=hashlib.sha256(phase_path.read_bytes()).hexdigest(),
+                          pytest_test_outcomes=observation.pytest_outcomes(phases, worker["pytest_cases"]))
             self.assertEqual(observation.selected_pytest_case(request, worker, "2 passed"), "test_a.py::test_add")
             for update in ({"expected": "2 passed"}, {"operator": "equal"},
                            {"argv": request["argv"][:-2] + ["test_a.py", "-q"]},

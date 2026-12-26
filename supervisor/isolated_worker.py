@@ -71,6 +71,11 @@ def clean_environment(env, scratch, readonly=()):
             if not path.is_relative_to(scratch.resolve()):
                 raise ValueError("Worker cache paths must be inside scratch")
             out[k] = str(path)
+    if "SUPERVISOR_PYTEST_CASES" in env:
+        path = Path(env["SUPERVISOR_PYTEST_CASES"]).resolve()
+        if path != scratch.resolve() / "supervisor-pytest-cases.json":
+            raise ValueError("Pytest case output escaped worker scratch")
+        out["SUPERVISOR_PYTEST_CASES"] = str(path)
     for key, name in (("AGENCY_ARTIFACT_INPUT", "artifact-input"), ("AGENCY_ARTIFACT_OUTPUT", "artifact-output")):
         if key in env:
             path = Path(env[key]).resolve(strict=True)

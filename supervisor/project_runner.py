@@ -622,6 +622,7 @@ def _run(config, stem, timeout, *, observation=False):
         from local_observation import pytest_args, pytest_report, pytest_node_id
         pytest_cases = None
         report = None
+        case_report = None
         pytest_options = pytest_args(argv)
         if pytest_options is not None and not any(
                 arg.split("=", 1)[0] in ("--junitxml", "--junit-xml") for arg in pytest_options):
@@ -629,6 +630,20 @@ def _run(config, stem, timeout, *, observation=False):
             actual.extend(["--junitxml=" + str(report), "-o", "junit_family=xunit1"])
             if not any(arg.startswith("-r") for arg in pytest_options):
                 actual.extend(["-r", "fEX"])
+            # The trusted plugin records phase outcomes even when pytest suppresses
+            # its terminal summary. JUnit alone represents XPASS as a pass.
+            import uuid
+            probe_root = evidence / (stem + ".pytest-probe")
+            probe_root.mkdir(exist_ok=False)
+            module = "_supervisor_pytest_" + uuid.uuid4().hex
+            probe = probe_root / (module + ".py")
+            probe.write_bytes(Path(__file__).with_name("pytest_case_probe.py").read_bytes())
+            probe_hash = sha(probe)
+            readonly.append(probe_root)
+            env["PYTHONPATH"] = str(probe_root) + os.pathsep + env["PYTHONPATH"]
+            case_report = scratch / "supervisor-pytest-cases.json"
+            env["SUPERVISOR_PYTEST_CASES"] = str(case_report)
+            actual.extend(["-p", module])
         if not observation and pytest_options is not None:
             # Candidate checkouts are immutable outside declared outputs.
             # Pytest's default cache is incidental to the approved test command.
@@ -663,11 +678,13 @@ def _run(config, stem, timeout, *, observation=False):
             identities = [identity for identity in reported_ids if identity]
             failed_identities = [identity for identity, row in zip(reported_ids, pytest_cases)
                                  if identity and row["outcome"] in ("failure", "error")]
-            output = log.read_text(encoding="utf-8", errors="replace")
-            xpasses = re.findall(r"(?m)^XPASS (.+?)(?: - .*|)$", output)
-            outcomes = [{"node_id": identity,
-                         "outcome": "xpass" if identity and identity in xpasses else row["outcome"]}
-                        for identity, row in zip(reported_ids, pytest_cases)]
+            from local_observation import pytest_outcomes
+            if not case_report or not case_report.is_file() or sha(probe) != probe_hash:
+                raise ValueError("Pytest phase evidence unavailable")
+            saved_cases = evidence / (stem + ".pytest-cases.json")
+            shutil.copyfile(case_report, saved_cases)
+            outcomes = pytest_outcomes(json.loads(saved_cases.read_text(encoding="utf-8")), pytest_cases)
+            pytest_evidence.update(pytest_cases_report=str(saved_cases), pytest_cases_report_sha256=sha(saved_cases))
             pytest_evidence["pytest_test_outcomes"] = outcomes
         except (OSError, ValueError, __import__("xml.etree.ElementTree", fromlist=["ParseError"]).ParseError):
             collection_error = True

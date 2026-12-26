@@ -214,13 +214,21 @@ def project_check_evidence(summary, cycle_dir):
                     or record.get("candidate", {}).get("tree_id") != document.get("tree_id")):
                 raise ValueError("Project QA worker identity changed")
             if record.get("pytest_report"):
-                from local_observation import pytest_report
+                from local_observation import pytest_report, pytest_outcomes
                 report = Path(record["pytest_report"]).resolve(strict=True)
                 if (report != evidence / (stem + ".pytest.xml")
                         or hashlib.sha256(report.read_bytes()).hexdigest() != record["pytest_report_sha256"]
                         or pytest_report(report) != record["pytest_cases"]):
                     raise ValueError("Project pytest report changed")
                 files.append(report)
+                phase_path = Path(record.get("pytest_cases_report", "")).resolve(strict=True)
+                if (phase_path != evidence / (stem + ".pytest-cases.json")
+                        or phase_path.stat().st_size > 8 * 1024 * 1024
+                        or hashlib.sha256(phase_path.read_bytes()).hexdigest() != record.get("pytest_cases_report_sha256")
+                        or pytest_outcomes(json.loads(phase_path.read_text(encoding="utf-8")), record["pytest_cases"])
+                           != record.get("pytest_test_outcomes")):
+                    raise ValueError("Project pytest phase evidence changed")
+                files.append(phase_path)
             for i, item in enumerate(record.get("generated_outputs", [])):
                 artifact = Path(item["artifact"]).resolve(strict=True)
                 if (artifact != evidence / (stem + ".generated-" + str(i))
