@@ -151,6 +151,21 @@ def project_check_evidence(summary, cycle_dir):
         return [prior, *project_check_evidence(prior, prior_cycle)]
     files = []
     for position, result in enumerate(document["results"]):
+        if "reused_from" in result:
+            ref = result["reused_from"]
+            prior = Path(ref["path"]).resolve(strict=True)
+            prior_cycle = prior.parent.parent
+            if (prior_cycle.parent != evidence.parent.parent or prior_cycle.name >= evidence.parent.name
+                    or prior.name != summary.name or hashlib.sha256(prior.read_bytes()).hexdigest() != ref["sha256"]):
+                raise ValueError("Invalid retained command origin")
+            files.extend(project_check_evidence(prior, prior_cycle))
+            old = json.loads(prior.read_text(encoding="utf-8"))
+            index = result.get("check_index")
+            original = next((r for r in old["results"] if r.get("check_index") == index), None)
+            if original is None or {k: v for k, v in original.items() if k != "reused_from"} != {
+                    k: v for k, v in result.items() if k != "reused_from"}:
+                raise ValueError("Retained command evidence differs")
+            continue
         # Sparse reproductions retain the original command index in the worker name.
         index = result.get("check_index", position)
         if "worker_record" in result:

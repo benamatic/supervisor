@@ -80,8 +80,9 @@ def system_tools(config):
 
 
 def check_configuration(config):
+    gov.operation_seconds(config, "test")  # Validate all approved operation budgets.
     base = gov.digest({"settings": {key: config.get(key) for key in ("execution_worker", "protected_suite",
-                      "project_qa", "npm_dependencies", "locked_dependencies", "validation_commands", "test_commands", "command_working_directories", "toolchain_root", "check_artifacts", "approved_plan", "observe_unittest_baseline")},
+                      "project_qa", "npm_dependencies", "locked_dependencies", "validation_commands", "test_commands", "command_working_directories", "toolchain_root", "check_artifacts", "approved_plan", "observe_unittest_baseline", "operation_budgets")},
                       "unittest_driver": gov.digest(UNITTEST_DRIVER),
                       "trusted_runner": {name: sha(Path(__file__).with_name(name)) for name in
                                          ("project_runner.py", "project_scratch.py", "execution_readiness.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "project_commands.py", "project_scope.py")}})

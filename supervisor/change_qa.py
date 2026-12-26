@@ -25,7 +25,7 @@ def initial_policy(plan):
 
 def policy(cfg):
     p = cfg.get("change_qa", {})
-    if not isinstance(p, dict) or set(p) - {"mode", "requirements", "dependency_manifest", "probe_commands", "max_probes"}:
+    if not isinstance(p, dict) or set(p) - {"mode", "requirements", "dependency_manifest", "probe_commands", "max_probes", "command_groups"}:
         raise ValueError("Invalid change_qa policy")
     mode = p.get("mode", "full")
     if mode not in ("full", "targeted"):
@@ -34,6 +34,40 @@ def policy(cfg):
     if type(limit) is not int or not 0 <= limit <= 5:
         raise ValueError("Invalid change_qa probe limit")
     return p
+
+
+def ordinary_selection(cfg, required, before, after, assigned=(), phase="fast"):
+    """Select reviewed ordinary commands; absent or uncertain mappings run in full.
+
+    command_groups is keyed by the exact group-index command name. Each entry
+    binds the command digest, requirement IDs and a fast/integration/final tier.
+    """
+    if phase not in ("fast", "integration", "final"):
+        raise ValueError("Invalid QA phase")
+    selection = select(cfg, required, (cfg.get("protected_suite") or {}).get("checks", []),
+                       before, after, assigned)
+    mappings = policy(cfg).get("command_groups", {})
+    if not isinstance(mappings, dict):
+        raise ValueError("Invalid ordinary command groups")
+    result = {}
+    for group in ("validation_commands", "test_commands"):
+        for index, argv in enumerate(cfg.get(group, [])):
+            name = f"{group}-{index}"
+            rule = mappings.get(name)
+            valid = (isinstance(rule, dict) and set(rule) == {"command_sha256", "requirements", "tier"}
+                     and rule["command_sha256"] == gov.digest(argv)
+                     and isinstance(rule["requirements"], list) and bool(rule["requirements"])
+                     and all(isinstance(r, str) and r in required for r in rule["requirements"])
+                     and rule["tier"] in ("fast", "integration", "final"))
+            if not valid or selection["fallback"] or phase == "final":
+                result[name] = {"run": True, "reason": "full coverage"}
+            elif rule["tier"] == "final" or (rule["tier"] == "integration" and phase == "fast"):
+                # Deferred checks require the corresponding later phase.
+                result[name] = {"run": False, "reason": "later phase"}
+            else:
+                affected = bool(set(rule["requirements"]) & set(selection["impacted"]))
+                result[name] = {"run": affected, "reason": "affected" if affected else "unaffected"}
+    return result
 
 
 def mappings(cfg):
