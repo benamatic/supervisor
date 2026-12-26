@@ -138,3 +138,9 @@ proof. Approved native obligations remain attributed to their platforms even
 while a provider or other prerequisite is unavailable. These approved matrix
 totals describe the complete current plan, including when selecting a task
 or queue in the historical KPI filters.
+
+Both unified service status and its browser projection resolve the active
+profile's approved revision and configured runtime. After a reviewed migration,
+the command response provides the active plan path and the retained original
+intake plan path. The readiness projection continues to require verified
+runtime and native role evidence.

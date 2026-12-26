@@ -261,3 +261,9 @@ verified content, and decodes worker records from the bytes that were hashed.
 The command plan is read and hashed once for the summary. A subsequent
 validation rereads the original evidence and rejects changed logs, records,
 plans and references. There is no retained validation state across calls.
+
+Ordinary command reuse evaluates the verified original summary and configuration
+once per eligible group before comparing individual closed input boundaries.
+The original plan digest must also match each released worker's recorded
+plan identity. Unchanged approved checks retain their original evidence
+references, while changed or unknown input still requires fresh execution.

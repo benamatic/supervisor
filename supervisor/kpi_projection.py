@@ -1,5 +1,5 @@
 """Versioned manager measurements over retained, identity-bound observations."""
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import datetime, timezone
 from math import ceil
 from pathlib import Path
@@ -24,6 +24,18 @@ def timestamp(value):
         return dt.timestamp() if dt.tzinfo else None
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
+
+
+def matches(row, filters):
+    return all(row.get(key) == value for key, value in filters.items())
+
+
+def inside_window(value, lo, hi):
+    return isinstance(value, (int, float)) and (lo is None or value >= lo) and (hi is None or value < hi)
+
+
+def measurement_coverage(known, total):
+    return "complete" if known == total else "partial"
 
 
 def approved_coverage(contract, matrix, requirements):
@@ -95,23 +107,19 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     if set(scope) - {"task", "queue", "attempt", "outcome"} or any(not isinstance(v, str) or not 1 <= len(v) <= 161 for v in scope.values()):
         raise ValueError("Invalid KPI scope")
     approval = approved_coverage(contract, matrix, requirements)
-    if "task" in scope or "queue" in scope:
-        tasks = [t for t in tasks if ("task" not in scope or t.get("id") == scope["task"])
-                 and ("queue" not in scope or t.get("queue") == scope["queue"])]
+    task_filter = {key: scope[key] for key in ("task", "queue") if key in scope}
+    if task_filter:
+        task_scope = {"id" if key == "task" else key: value for key, value in task_filter.items()}
+        tasks = [t for t in tasks if matches(t, task_scope)]
         ids = {rid for t in tasks for rid in t.get("requirements", [])}
         requirements = [r for r in requirements if r["id"] in ids]
         matrix = [r for r in matrix if r["criterion"] in ids]
-        attempts = [a for a in attempts if ("task" not in scope or a.get("task") == scope["task"])
-                    and ("queue" not in scope or a.get("queue") == scope["queue"])]
+        attempts = [a for a in attempts if matches(a, task_filter)]
     lo, hi = timestamp(since), timestamp(until)
     if (since and lo is None) or (until and hi is None) or (lo is not None and hi is not None and lo >= hi):
         raise ValueError("Invalid UTC time window")
-    def in_window(value):
-        t = timestamp(value)
-        return t is not None and (lo is None or t >= lo) and (hi is None or t < hi)
-    selected = [a for a in attempts if in_window(a.get("finished"))
-                and ("attempt" not in scope or a.get("id") == scope["attempt"])
-                and ("outcome" not in scope or a.get("status") == scope["outcome"])]
+    terminal_filter = {field: scope[key] for key, field in (("attempt", "id"), ("outcome", "status")) if key in scope}
+    selected = [a for a in attempts if matches(a, terminal_filter) and inside_window(timestamp(a.get("finished")), lo, hi)]
     selected_ids = {a["id"] for a in selected}
     metrics = []
     def metric(key, label, family, unit, value, numerator=None, denominator=None, samples=0, records=(), quality="observed"):
@@ -154,11 +162,8 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
         rows = task_status[status]
         metric("tasks_" + status, "Tasks " + status.replace("_", " "), "Flow", "tasks",
                len(rows), len(rows), len(tasks), len(tasks), [t["id"] for t in rows])
-    if matrix:
-        rate("criterion_coverage", "Current criterion coverage", "QA",
-             sum(r["status"] == "verified" for r in matrix), len(matrix), [r["criterion"] for r in matrix])
-    else:
-        rate("criterion_coverage", "Current criterion coverage", "QA", 0, 0)
+    rate("criterion_coverage", "Current criterion coverage", "QA",
+         sum(r["status"] == "verified" for r in matrix), len(matrix), [r["criterion"] for r in matrix])
     platforms = defaultdict(list)
     for row in matrix:
         platforms[row.get("platform") or "unknown"].append(row)
@@ -169,8 +174,6 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     active_index = {r["id"]: (i, r) for i, r in enumerate(active)}
     for task in tasks:
         linked = set(task.get("requirements", []))
-        if not linked:
-            continue
         task_scope = [r for _, r in sorted(active_index[rid] for rid in linked if rid in active_index)]
         if task_scope:
             scopes.append({"task": task["id"], "requirements": [r["id"] for r in task_scope],
@@ -187,7 +190,7 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
              if a.get("assignment_wait_seconds") is not None]
     metric("assignment_wait", "Recorded assignment wait", "Flow", "seconds",
            round(sum(v for v, _ in waits), 1) if waits else None, len(waits), len(selected), len(selected),
-           [aid for _, aid in waits], "partial" if len(waits) < len(selected) else "complete")
+           [aid for _, aid in waits], measurement_coverage(len(waits), len(selected)))
     groups = defaultdict(list)
     for a in attempts:
         if a.get("task") and a.get("revision") and a.get("status") in ("accepted", "failed"):
@@ -195,10 +198,12 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
                 groups[(a["task"], a["revision"])].append(a)
     accepted, first, retried, eligible = [], [], [], []
     durations = []
+    retry_base = 0
     for group in groups.values():
         group.sort(key=lambda a: timestamp(a.get("started")) or 0)
         if not any(a["id"] in selected_ids for a in group):
             continue
+        retry_base += 1
         first_accept = next((a for a in group if a["status"] == "accepted"), None)
         if first_accept and first_accept["id"] in selected_ids:
             accepted.append(first_accept)
@@ -210,9 +215,8 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
             if group[0]["status"] == "accepted":
                 first.append(group[0])
         # Retry rate uses revisions with a behavioral terminal observation in the window.
-        if any(a["id"] in selected_ids for a in group) and len(group) > 1:
+        if len(group) > 1:
             retried.append(group[0])
-    retry_base = sum(any(a["id"] in selected_ids for a in g) for g in groups.values())
     metric("throughput", "Accepted task revisions", "Flow", "revisions", len(accepted),
            len(accepted), None, len(accepted), [a["id"] for a in accepted])
     deliveries = {}
@@ -247,10 +251,10 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
          len(changed & repaired), len(changed), [a["id"] for a in accepted
                                                 if (a.get("task"), a.get("revision")) in repaired],
          "partial")
-    checks = [c for a in selected for c in evidence.get(a["id"], {}).get("checks", []) if c.get("status") in ("pass", "fail")]
+    receipts = [c for a in selected for c in evidence.get(a["id"], {}).get("checks", [])]
+    checks = [c for c in receipts if c.get("status") in ("pass", "fail")]
     rate("command_pass", "Observed command pass rate", "QA", sum(c["status"] == "pass" for c in checks),
          len(checks), [a["id"] for a in selected if a["id"] in evidence], "partial")
-    receipts = [c for a in selected for c in evidence.get(a["id"], {}).get("checks", [])]
     effort = check_effort([{"results": [dict(c, reused_from=c.get("reused_from") or c.get("reused"))
                                         for c in receipts]}])
     observed = any(c.get("worker_record_sha256") or c.get("worker_record") for c in receipts)
@@ -268,25 +272,22 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     known = [c for c in calls if c.get("cost") is not None]
     metric("cost", "Recorded cost", "Resources", "USD", sum(c["cost"] for c in known) if known else None,
            len(known), len(calls), len(calls), [c["attempt"] for c in known],
-           quality="complete" if len(known) == len(calls) else "partial")
+           quality=measurement_coverage(len(known), len(calls)))
     rate("cost_coverage", "Cost coverage", "Resources", len(known), len(calls))
     for field in ("input_tokens", "output_tokens", "cached_input_tokens"):
-        values = [c.get("usage", {}).get(field) for c in calls]
-        observed = [v for v in values if v is not None]
+        observed = [(value, c["attempt"]) for c in calls if (value := c.get("usage", {}).get(field)) is not None]
         metric(field, field.replace("_", " ").title(), "Resources", "tokens",
-               sum(observed) if observed else None, len(observed), len(calls), len(calls),
-               [c["attempt"] for c in calls if c.get("usage", {}).get(field) is not None],
-               quality="complete" if len(observed) == len(calls) else "partial")
+               sum(v for v, _ in observed) if observed else None, len(observed), len(calls), len(calls),
+               [aid for _, aid in observed], quality=measurement_coverage(len(observed), len(calls)))
     cohorts = defaultdict(list)
     for call in calls:
         key = tuple(call.get(k) or "unknown" for k in DIMENSIONS)
         cohorts[key].append(call)
     cohort_rows = []
     for key, rows in sorted(cohorts.items()):
+        known_costs = [r["cost"] for r in rows if r.get("cost") is not None]
         cohort_rows.append(dict(zip(DIMENSIONS, key), calls=len(rows),
-                                known_cost=sum(r.get("cost") is not None for r in rows),
-                                cost_usd=sum(r["cost"] for r in rows if r.get("cost") is not None)
-                                if any(r.get("cost") is not None for r in rows) else None,
+                                known_cost=len(known_costs), cost_usd=sum(known_costs) if known_costs else None,
                                 known_usage={k: sum(r.get("usage", {}).get(k) is not None for r in rows)
                                              for k in ("input_tokens", "output_tokens", "cached_input_tokens")},
                                 records=list(dict.fromkeys(r["attempt"] for r in rows))[:100]))
@@ -296,7 +297,7 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     metric("model_starts", "Recorded model starts", "Resources", "calls",
            sum(a["model_calls"] for a in starts) if starts and not dimensions else None,
            len(starts), len(selected), len(starts), [a["id"] for a in starts],
-           "partial" if len(starts) != len(selected) else "complete")
+           measurement_coverage(len(starts), len(selected)))
     worker = [(timestamp(a.get("started")), timestamp(a.get("finished")), a["id"]) for a in selected]
     intervals = sorted((s, e) for s, e, _ in worker if s is not None and e is not None and e >= s)
     merged = []
@@ -305,12 +306,14 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
             merged.append((start, end))
+    interval_ids = [aid for _, _, aid in worker]
+    quality = measurement_coverage(len(intervals), len(worker))
     metric("operational_wall", "Observed operational wall time", "Resources", "seconds",
            round(sum(e-s for s, e in merged), 1) if intervals else None, samples=len(intervals),
-           records=[a for _, _, a in worker], quality="complete" if len(intervals) == len(worker) else "partial")
+           records=interval_ids, quality=quality)
     metric("worker_effort", "Aggregate attempt effort", "Resources", "seconds",
            round(sum(e-s for s, e in intervals), 1) if intervals else None, samples=len(intervals),
-           records=[a for _, _, a in worker], quality="complete" if len(intervals) == len(worker) else "partial")
+           records=interval_ids, quality=quality)
     causes = defaultdict(list)
     for a in selected:
         for wait in a.get("waits", []):
@@ -321,9 +324,10 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
                samples=len(rows), records=[aid for _, aid in rows])
     waits = state.get("queue_waits") or {}
     intervals = defaultdict(list)
+    task_ids = {t["id"] for t in tasks}
     for row in waits.get("closed", []):
         if ("task" in scope and row.get("task") != scope["task"] or
-            "queue" in scope and row.get("task") not in {t["id"] for t in tasks} or
+            "queue" in scope and row.get("task") not in task_ids or
             "attempt" in scope or "outcome" in scope or dimensions):
             continue
         start, end = timestamp(row.get("started")), timestamp(row.get("ended"))
@@ -341,16 +345,17 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
         day = datetime.fromtimestamp(timestamp(a["finished"]), timezone.utc).date().isoformat()
         if a["status"] in series[day]:
             series[day][a["status"]] += 1
-    review = (state.get("independent_qa") or {}).get("last") or {}
+    oversight = state.get("independent_qa") or {}
+    review = oversight.get("last") or {}
     reviewed_at = timestamp(review.get("at"))
     metric("review_lag", "Time since recorded review", "QA", "seconds",
            round(max(0, now - reviewed_at), 1) if now is not None and reviewed_at is not None else None,
            samples=int(reviewed_at is not None))
-    findings = ((state.get("independent_qa") or {}).get("findings") or {}).values()
+    findings = (oversight.get("findings") or {}).values()
     for severity in ("critical", "high", "medium", "low"):
         opened = [f for f in findings if f.get("severity") == severity and f.get("status") == "verified"]
         metric("findings_" + severity, "Open verified findings · " + severity, "QA", "findings",
-               len(opened) if state.get("independent_qa") else None, samples=len(opened))
+               len(opened) if oversight else None, samples=len(opened))
     return with_scorecard({"version": 1, "window": {"since": since, "until": until, "timezone": "UTC", "end_exclusive": True},
             "scope": "Current requirements and tasks; retained terminal attempt history for time measures",
             "identity": {"checkpoint": state.get("checkpoint"), "plan_sha256": approval["plan_sha256"] if approval else None},
@@ -359,8 +364,7 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
             "dimensions": dimensions, "scope_filters": scope, "task_scopes": scopes,
             "criteria": [{k: r.get(k) for k in ("criterion", "platform", "status", "candidate", "proofs")} for r in matrix],
             "series": [{"date": d, **v} for d, v in sorted(series.items())], "invocations": cohort_rows,
-            "review": {"last": (state.get("independent_qa") or {}).get("last", {}).get("at")
-                       if (state.get("independent_qa") or {}).get("last") else None},
+            "review": {"last": review.get("at")},
             "limitations": ["Command evidence may be limited to recent retained detail",
                             "Queue wait, deployment and billing require recorded transitions or receipts",
                             "Original matrix coverage describes the whole approved plan, regardless of task and queue filters"]})
@@ -377,8 +381,6 @@ def native_operations(root, since=None, until=None):
     if not path.is_file():
         return None
     lo, hi = timestamp(since), timestamp(until)
-    def inside(value):
-        return isinstance(value, (int, float)) and (lo is None or value >= lo) and (hi is None or value < hi)
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
             leases = list(db.execute("SELECT l.id,t.data FROM leases l LEFT JOIN timings t ON t.lease=l.id"))
@@ -391,15 +393,15 @@ def native_operations(root, since=None, until=None):
                 continue
             # Older timing rows have no timestamp. Never assign them to a window.
             acquired_at = timing.get("acquired_at")
-            if not inside(acquired_at):
+            if not inside_window(acquired_at, lo, hi):
                 continue
             if isinstance(timing.get("acquisition_seconds"), (int, float)):
                 acquired.append(identity)
             elif (timing.get("readiness") or {}).get("status") == "failed":
                 failed.append(identity)
-        started = [str(seq) for seq, start, _, _ in attempts if inside(start)]
-        measured = [str(seq) for seq, start, end, evidence in attempts
-                    if inside(start) and isinstance(end, (int, float)) and evidence]
+        selected = [(seq, end, evidence) for seq, start, end, evidence in attempts if inside_window(start, lo, hi)]
+        started = [str(seq) for seq, _, _ in selected]
+        measured = [str(seq) for seq, end, evidence in selected if isinstance(end, (int, float)) and evidence]
         return {"acquired": acquired, "failed_acquisitions": failed,
                 "attempts": started, "completed_observations": measured,
                 "untimed_leases": sum(not raw or '"acquired_at"' not in raw for _, raw in leases)}
@@ -412,12 +414,12 @@ def operations(view, observation, native=None):
     window = view.get("window") or {}
     lo, hi = timestamp(window.get("since")), timestamp(window.get("until"))
     jobs = [j for j in observation.get("jobs", []) if j.get("operation") in ("submit", "approve", "clarify")
-            and isinstance(j.get("created"), (int, float)) and (lo is None or j["created"] >= lo)
-            and (hi is None or j["created"] < hi)]
-    complete = [j for j in jobs if j.get("state") == "completed"]
+            and inside_window(j.get("created"), lo, hi)]
+    by_operation = by_field(jobs, "operation")
+    by_status = by_field(jobs, "state")
+    complete = by_status["completed"]
     duration = [j["finished"] - j["created"] for j in complete
-                if isinstance(j.get("finished"), (int, float)) and isinstance(j.get("created"), (int, float))
-                and j["finished"] >= j["created"]]
+                if isinstance(j.get("finished"), (int, float)) and j["finished"] >= j["created"]]
     def add(key, label, family, unit, value, n, d, records=(), coverage="observed"):
         view["metrics"].append({"id": key, "label": label, "family": family, "unit": unit, "value": value,
                                 "numerator": n, "denominator": d, "samples": d,
@@ -432,11 +434,11 @@ def operations(view, observation, native=None):
         round(sum(duration)/len(duration), 1) if duration else None, len(duration), len(complete),
         [j["id"] for j in complete], "partial")
     for operation in ("submit", "approve", "clarify"):
-        rows = [j for j in jobs if j["operation"] == operation]
+        rows = by_operation[operation]
         add("intake_" + operation, operation.title() + " jobs", "Onboarding", "jobs",
             len(rows), len(rows), len(jobs), [j["id"] for j in rows])
     for status in ("starting", "running", "failed", "interrupted"):
-        rows = [j for j in jobs if j.get("state") == status]
+        rows = by_status[status]
         add("intake_" + status, "Onboarding " + status, "Onboarding", "jobs",
             len(rows), len(rows), len(jobs), [j["id"] for j in rows])
     observed = observation.get("observed")

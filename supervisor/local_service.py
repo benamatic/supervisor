@@ -38,6 +38,26 @@ def project_profile(root):
     return Path(binding["profile"]) if binding.get("profile") else root / "agency/profile/project.json"
 
 
+def profile_context(root):
+    """Resolve the active profile, revision and pinned runtime for both operator views."""
+    from onboarding_stages import profile_directory
+    profile = project_profile(root)
+    config = read(profile, {})
+    intake = root / "agency"
+    if profile.parent.name == "profile" and (profile.parent.parent / "onboarding.json").is_file():
+        intake = profile.parent.parent
+    try:
+        directory = profile_directory(intake, profile, document=config)
+    except (OSError, ValueError, TypeError, KeyError):
+        directory = intake  # Stage status independently marks an invalid active approval.
+    runtime = (config.get("execution_worker") or {}).get("root")
+    if runtime:
+        runtime = str((profile.parent / runtime).resolve())
+    else:
+        runtime = read(directory / "runtime.json", {}).get("root") or read(intake / "runtime.json", {}).get("root")
+    return profile, config, intake, directory, runtime
+
+
 def bind_profile(source, profile):
     from native_qa.locking import try_lock
     root = control(source)
@@ -401,15 +421,14 @@ def start_governance_job(source, operation):
 def status(source):
     root = control(source)
     jobs = root / "local-jobs"
-    profile = project_profile(root)
-    plan = root / "agency/plan.json"
-    state = read(root / "agency/onboarding.json", {})
-    approval = read(root / "agency/compiled/approval.json")
-    config = read(profile, {})
+    profile, config, intake, directory, runtime = profile_context(root)
+    plan = directory / "plan.json"
+    state = read(directory / "onboarding.json", {})
+    approval = read(directory / "compiled/approval.json")
     state_dir = (profile.parent / config["state_dir"]).resolve() if config.get("state_dir") else None
-    runtime = read(root / "agency/runtime.json", {}).get("root")
     from native_selection import selection_path
-    native = read(selection_path(root), {}).get("root")
+    native = (config.get("native_qa") or {}).get("install_root")
+    native = str((profile.parent / native).resolve()) if native else read(selection_path(root), {}).get("root")
     progress = None
     if profile.exists():
         try:
@@ -430,6 +449,7 @@ def status(source):
                 ("Configure a native VM installation", bool(native and (Path(native) / "capabilities.json").is_file()))) if not ok]
     return {"source": str(Path(source).resolve()), "control": str(root), "profile": str(profile) if profile.exists() else None,
             "plan": str(plan) if plan.exists() else None, "onboarding": state,
+            "intake_plan": str(intake / "plan.json") if directory != intake else None,
             "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else None,
             "approval": approval, "approved_plan": config.get("approved_plan"),
             "state_directory": config.get("state_dir"), "progress": progress,

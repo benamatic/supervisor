@@ -2,6 +2,7 @@
 from datetime import datetime
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import governance as gov
@@ -36,15 +37,35 @@ def file_identity(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
-def profile_directory(directory, profile):
+def identity_string(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def receipt_matches(path, expected):
+    return bool(path and identity_string(expected) and file_identity(path) == expected)
+
+
+def verified_document(path, expected):
+    if path and identity_string(expected):
+        try:
+            raw = Path(path).read_bytes()
+            if hashlib.sha256(raw).hexdigest() == expected:
+                document = json.loads(raw.decode("utf-8-sig"))
+                return document if isinstance(document, dict) else None
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def profile_directory(directory, profile, *, document=None):
     """Resolve the selected approved revision from the exact active profile."""
     directory = Path(directory)
     profile = Path(profile).resolve()
-    binding = read(profile).get("approved_plan") or {}
+    binding = (read(profile) if document is None else document).get("approved_plan") or {}
     if binding.get("path"):
         plan = (profile.parent / binding["path"]).resolve()
         expected = binding.get("sha256")
-        if not isinstance(expected, str) or plan.name != "plan.json" or file_identity(plan) != expected:
+        if plan.name != "plan.json" or not receipt_matches(plan, expected):
             raise ValueError("Profile approved plan changed")
         return plan.parent
     return directory
@@ -188,7 +209,7 @@ def operation_checkpoint(directory, operation, status, **observed):
     directory = Path(directory)
     pointer = read(directory / "resource-plan.json")
     identity = pointer.get("identity")
-    if not isinstance(identity, str) or len(identity) != 64 or any(c not in "0123456789abcdef" for c in identity):
+    if not identity_string(identity):
         return
     plan = read(directory / "resource-plans" / (identity + ".json"))
     if gov.digest(plan) != identity or not any(row["id"] == operation for row in plan["operations"]):
@@ -245,8 +266,6 @@ def operator_measurements(directory, state_dir=None, service_root=None, cfg=None
                 kind = "readiness" if data.get("readiness_only") else "preparation"
             elif operation == "submit" and data.get("mode") in ("adopt", "brief", "guided"):
                 kind = "discovery"
-            elif operation == "release-check":
-                kind = None
             else:
                 kind = None
             jobs[child.name] = {"operation": operation, "state": record.get("state"),
@@ -262,6 +281,11 @@ def operator_measurements(directory, state_dir=None, service_root=None, cfg=None
                 actions["control:" + path.stem] = receipt["action"]
     reused, fresh = set(), set()
     resources = {}
+    def measure(key, ref):
+        if not ref:
+            fresh.add(key)
+        elif receipt_matches(ref.get("path"), ref.get("sha256")):
+            reused.add(key)
     if state_dir:
         root = Path(state_dir)
         for path in root.glob("execution-binding-*.json"):
@@ -292,33 +316,24 @@ def operator_measurements(directory, state_dir=None, service_root=None, cfg=None
                     except (OSError, ValueError, KeyError, TypeError):
                         continue
             for group in (decision.get("validation") or {}).values():
-                if not isinstance(group, dict) or not group.get("path") or not group.get("sha256"):
+                if not isinstance(group, dict):
+                    continue
+                doc = verified_document(group.get("path"), group.get("sha256"))
+                if not doc:
                     continue
                 path = Path(group["path"])
-                if file_identity(path) != group["sha256"]:
-                    continue
-                doc = read(path)
-                if path.name in ("validation_commands.json", "test_commands.json", "protected_commands.json") and not doc.get("results"):
+                command_summary = path.name in ("validation_commands.json", "test_commands.json", "protected_commands.json")
+                if command_summary and not doc.get("results"):
                     continue
                 ref = doc.get("reused_from")
-                if ref and file_identity(ref.get("path") or "") == ref.get("sha256"):
-                    reused.add((str(path), group["sha256"]))
-                elif path.name in ("validation_commands.json", "test_commands.json", "protected_commands.json"):
-                    for row in doc.get("results", []):
-                        key = (str(path), row.get("check_index"))
-                        origin = row.get("reused_from")
-                        if origin and file_identity(origin.get("path") or "") == origin.get("sha256"):
-                            reused.add(key)
-                        elif not origin:
-                            fresh.add(key)
-                if path.name == "local-verification.json":
+                if ref:
+                    measure((str(path), group["sha256"]), ref)
+                elif command_summary:
+                    for row in doc["results"]:
+                        measure((str(path), row.get("check_index")), row.get("reused_from"))
+                elif path.name == "local-verification.json":
                     for row in doc.get("rows", []):
-                        ref = row.get("reused_from")
-                        key = (str(path), row.get("requirement_id"))
-                        if ref and file_identity(ref.get("path") or "") == ref.get("sha256"):
-                            reused.add(key)
-                        else:
-                            fresh.add(key)
+                        measure((str(path), row.get("requirement_id")), row.get("reused_from"))
     return {"cohort": "retained service jobs and accepted decisions",
             "operator_actions": len(actions) if jobs or actions else None, "actions_by_id": actions,
             "jobs": jobs, "evidence_reused": len(reused) if state_dir else None,
@@ -335,9 +350,11 @@ def project(directory, *, service_root=None, profile_path=None):
     profile_path = Path(profile_path or original_ledger.get("stages", {}).get("provisioning", {}).get("profile_path")
                         or directory / "profile/project.json").resolve()
     profile = read(profile_path)
+    profile_hash = file_identity(profile_path)
+    profile_binding = profile.get("approved_plan") or {}
     valid_binding = True
     try:
-        directory = profile_directory(directory, profile_path)
+        directory = profile_directory(directory, profile_path, document=profile)
     except (ValueError, OSError, TypeError, KeyError):
         valid_binding = False
     state = read(directory / "onboarding.json")
@@ -345,18 +362,17 @@ def project(directory, *, service_root=None, profile_path=None):
     plan_hash = file_identity(directory / "plan.json")
     identity = pointer.get("identity")
     reviewed = {}
-    if (valid_binding and isinstance(identity, str) and len(identity) == 64 and all(c in "0123456789abcdef" for c in identity)
+    if (valid_binding and identity_string(identity)
             and pointer.get("plan_sha256") == plan_hash):
         candidate = read(directory / "project-contracts" / (identity + ".json"))
         if (candidate.get("plan_sha256") == plan_hash and candidate.get("identity") == identity
                 and gov.digest({k: v for k, v in candidate.items() if k != "identity"}) == identity):
             approval = candidate.get("approval", {})
             receipt = Path(approval.get("receipt_path") or directory / "delegation-approval.json").resolve()
-            bound = (profile.get("approved_plan") or {}).get("delegation")
+            bound = profile_binding.get("delegation")
             if approval.get("kind") == "delegated":
-                matches = approval.get("receipt_sha256") and approval["receipt_sha256"] == file_identity(receipt)
-                record = read(receipt) if matches else {}
-                if (matches
+                record = verified_document(receipt, approval.get("receipt_sha256"))
+                if (record
                         and record.get("mode") == "delegated" and record.get("plan_sha256") == plan_hash
                         and record.get("authority") == candidate.get("objective")
                         and record.get("source") == candidate.get("source")
@@ -366,9 +382,9 @@ def project(directory, *, service_root=None, profile_path=None):
                     reviewed = candidate
             elif not bound and approval.get("receipt_sha256") == file_identity(receipt):
                 reviewed = candidate
-    ledger = read(directory / "onboarding-stages.json")
+    ledger = original_ledger if directory == original else read(directory / "onboarding-stages.json")
     stages = ledger.get("stages", {})
-    active_plan = (profile.get("approved_plan") or {}).get("sha256")
+    active_plan = profile_binding.get("sha256")
     if active_plan and plan_hash != active_plan:
         reviewed = {}
     configured_identity = None
@@ -385,7 +401,6 @@ def project(directory, *, service_root=None, profile_path=None):
     result = []
     for name in ("discovery", "provisioning", "readiness"):
         row = dict(stages.get(name, {"status": "pending"}))
-        profile_hash = file_identity(profile_path)
         profile_changed = row.get("profile_sha256") and row["profile_sha256"] != profile_hash
         local_compatible = name == "readiness" and configured_identity is not None and row.get("identity") == configured_identity
         if row.get("identity") and (not reviewed or row.get("contract") != identity
@@ -406,7 +421,7 @@ def project(directory, *, service_root=None, profile_path=None):
             row["native_roles"] = roles
         if row.get("evidence_sha256"):
             path = row.get("local", {}).get("independent_runner", {}).get("evidence")
-            if not path or file_identity(path) != row["evidence_sha256"]:
+            if not receipt_matches(path, row["evidence_sha256"]):
                 row["status"] = "stale"
         result.append({"id": name, **row})
     planning_progress = read(directory / "planning-progress.json") or read(original / "planning-progress.json")
@@ -442,17 +457,15 @@ def project(directory, *, service_root=None, profile_path=None):
     resource_pointer = read(directory / "resource-plan.json")
     resource_identity = resource_pointer.get("identity")
     resources = {}
-    if (reviewed and resource_pointer.get("contract") == identity and isinstance(resource_identity, str)
-            and len(resource_identity) == 64 and all(c in "0123456789abcdef" for c in resource_identity)):
+    if reviewed and resource_pointer.get("contract") == identity and identity_string(resource_identity):
         candidate = read(directory / "resource-plans" / (resource_identity + ".json"))
         if gov.digest(candidate) == resource_identity:
             operations = []
             for operation in candidate.get("operations", []):
                 observed = read(directory / "resource-operations" / resource_identity / (operation["id"] + ".json"))
                 local_match = observed.get("configuration_sha256") and observed["configuration_sha256"] == configured_identity
-                if ((observed.get("profile_sha256") and observed["profile_sha256"] != file_identity(profile_path) and not local_match)
-                        or (observed.get("evidence_sha256") and (not observed.get("evidence_path")
-                            or file_identity(observed["evidence_path"]) != observed["evidence_sha256"]))):
+                if ((observed.get("profile_sha256") and observed["profile_sha256"] != profile_hash and not local_match)
+                        or (observed.get("evidence_sha256") and not receipt_matches(observed.get("evidence_path"), observed["evidence_sha256"]))):
                     observed = dict(observed, status="stale")
                 operations.append({**operation, "status": observed.get("status", "pending"), "observation": observed})
             resources = {"identity": resource_identity, "origin": candidate.get("origin"), "operations": operations,
@@ -462,30 +475,11 @@ def project(directory, *, service_root=None, profile_path=None):
     for row in result:
         transitions = [old for old in ledger.get("history", []) if old.get("stage") == row["id"]
                        and old.get("contract") == identity] + [row]
-        timestamps = [datetime.fromisoformat(item["recorded_at"]) for item in transitions if item.get("recorded_at")]
-        elapsed = (timestamps[-1] - timestamps[0]).total_seconds() if len(timestamps) > 1 else None
-        active_seconds = 0.0
-        active_start = None
-        completed_intervals = 0
-        waiting_seconds = 0.0
-        wait_intervals = 0
-        wait_start = None
-        for item in transitions:
-            at = datetime.fromisoformat(item["recorded_at"]) if item.get("recorded_at") else None
-            if not at:
-                continue
-            if item.get("status") in ("blocked", "awaiting clarification", "review required"):
-                wait_start = wait_start or at
-            elif wait_start is not None:
-                waiting_seconds += max(0, (at - wait_start).total_seconds())
-                wait_intervals += 1
-                wait_start = None
-            if item.get("status") == "running":
-                active_start = active_start or at
-            elif active_start is not None:
-                active_seconds += max(0, (at - active_start).total_seconds())
-                completed_intervals += 1
-                active_start = None
+        recorded = [(item.get("status"), datetime.fromisoformat(item["recorded_at"]))
+                    for item in transitions if item.get("recorded_at")]
+        elapsed = (recorded[-1][1] - recorded[0][1]).total_seconds() if len(recorded) > 1 else None
+        active_seconds, completed_intervals, active_start = interval_effort(recorded, {"running"})
+        waiting_seconds, wait_intervals, wait_start = interval_effort(recorded, {"blocked", "awaiting clarification", "review required"})
         measurements.append({"stage": row["id"], "elapsed_checkpoint_seconds": elapsed,
                              "active_operation_seconds": active_seconds if completed_intervals else None,
                              "active_interval_open": active_start is not None,
@@ -493,7 +487,7 @@ def project(directory, *, service_root=None, profile_path=None):
                              "wait_interval_open": wait_start is not None,
                              "unknown_seconds": max(0, elapsed - active_seconds - waiting_seconds)
                              if elapsed is not None and active_start is None and wait_start is None else None,
-                             "recorded_transitions": len(timestamps)})
+                             "recorded_transitions": len(recorded)})
     state_dir = None
     if current_cfg:
         state_dir = current_cfg.get("state_dir")
@@ -503,6 +497,21 @@ def project(directory, *, service_root=None, profile_path=None):
             "planning_calls": planning_calls, "clarifications": len(state.get("clarifications", [])),
             "graph": reviewed.get("graph", {}), "history": ledger.get("history", []),
             "previous_plan_stages": original_ledger if directory != original else None}
+
+
+def interval_effort(recorded, statuses):
+    """Use the same transition measurement for active and waiting intervals."""
+    seconds = 0.0
+    count = 0
+    started = None
+    for status, at in recorded:
+        if status in statuses:
+            started = started or at
+        elif started is not None:
+            seconds += max(0, (at - started).total_seconds())
+            count += 1
+            started = None
+    return seconds, count, started
 def task_references(cfg, task):
     """Select only approved requirement references from immutable intake evidence."""
     binding = cfg.get("approved_plan") or {}

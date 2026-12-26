@@ -23,7 +23,8 @@ class FinalClosure(unittest.TestCase):
             revision = root / "revision" / "agency"
             profile = original / "profile" / "project.json"
             delegation = root / "migration" / "delegation-approval.json"
-            state = {"source_id": "base", "source": str(root / "product"), "objective": "Finish", "delegated": True}
+            state = {"source_id": "base", "source": str(root / "product"), "objective": "Finish",
+                     "delegated": True, "stage": "prepared"}
             plan = {"requirements": [{"id": "E"}, {"id": "W"}, {"id": "L"}],
                     "checks": {"E": {"deferred": True}, "W": {"blocked": "native required"},
                                "L": {"blocked": "native required"}},
@@ -45,7 +46,8 @@ class FinalClosure(unittest.TestCase):
             binding = {"path": str(delegation), "sha256": stages.file_identity(delegation)}
             current = stages.contract(revision, plan, new_hash, state, delegation=binding)
             gov.atomic(profile, {"approved_plan": {"path": str(revision / "plan.json"),
-                                                   "sha256": new_hash, "delegation": binding}})
+                                                   "sha256": new_hash, "delegation": binding},
+                                "execution_worker": {"root": str(root / "pinned-runtime")}})
             stages.checkpoint(original, "discovery", old["identity"], "approved", contract=old["identity"])
             stages.checkpoint(revision, "discovery", current["identity"], "approved", contract=current["identity"])
             stages.checkpoint(revision, "provisioning", stages.file_identity(profile), "configured", contract=current["identity"],
@@ -58,6 +60,13 @@ class FinalClosure(unittest.TestCase):
             self.assertEqual(view["capabilities"]["windows.observe"]["status"], "required")
             self.assertIn("linux.build", view["capabilities"])
             self.assertIn("windows-build", {op["id"] for op in resource["operations"]})
+            from service_web import browser_status
+            browser = browser_status(root / "product", original.parent)
+            self.assertNotIn("Select the pinned runtime to continue preparation", browser["prerequisites"])
+            profile_data = stages.read(profile)
+            profile_data.pop("execution_worker")
+            gov.atomic(profile, profile_data)
+            self.assertIn("Select the pinned runtime to continue preparation", browser_status(root / "product", original.parent)["prerequisites"])
             delegation.write_text("{}", encoding="utf-8")
             self.assertIsNone(stages.project(original)["contract_identity"])
 
@@ -106,6 +115,25 @@ class FinalClosure(unittest.TestCase):
             self.assertEqual(first["operator_actions"], 1)
             self.assertEqual(first, stages.operator_measurements(root / "agency", service_root=root))
             self.assertIsNone(first["resource_reuse"])
+
+    def test_operator_measurements_exclude_stale_retained_evidence(self):
+        import onboarding_stages as stages
+        import governance as gov
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / "state"
+            prior = state_dir / "prior.json"
+            summary = state_dir / "local-verification.json"
+            gov.atomic(prior, {"rows": []})
+            origin = {"path": str(prior), "sha256": stages.file_identity(prior)}
+            gov.atomic(summary, {"rows": [{"requirement_id": "A"}, {"requirement_id": "B", "reused_from": origin}]})
+            gov.atomic(state_dir / "state.json", {"decisions": [{"outcome": "accepted", "validation": {
+                "local_verification": {"path": str(summary), "sha256": stages.file_identity(summary)}}}]})
+            measured = stages.operator_measurements(root / "agency", state_dir)
+            self.assertEqual((measured["evidence_fresh"], measured["evidence_reused"]), (1, 1))
+            gov.atomic(prior, {"rows": ["changed"]})
+            measured = stages.operator_measurements(root / "agency", state_dir)
+            self.assertEqual((measured["evidence_fresh"], measured["evidence_reused"]), (1, 0))
 
     def test_standalone_readiness_exit(self):
         with tempfile.TemporaryDirectory() as tmp:

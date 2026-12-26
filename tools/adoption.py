@@ -911,7 +911,7 @@ def record_prepared(directory, profile):
     pointer = onboarding_stages.read(directory / "resource-plan.json")
     prior = {}
     plan_id = pointer.get("identity", "")
-    if isinstance(plan_id, str) and len(plan_id) == 64 and all(c in "0123456789abcdef" for c in plan_id):
+    if onboarding_stages.identity_string(plan_id):
         prior = onboarding_stages.read(directory / "resource-plans" / (plan_id + ".json"))
         if prior and __import__("governance").digest(prior) != plan_id:
             raise ValueError("Resource plan identity changed")
