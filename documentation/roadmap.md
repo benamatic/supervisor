@@ -8,6 +8,8 @@ This roadmap is the product-level backlog. Each item has a stable ID and an obse
 
 A neutral VM-management milestone completed with Codex and Linux QEMU TCG. The corrected native-only rebind continuation reused local evidence without fresh local workers. Other accelerators and live execution engines remain outside this verification scope.
 
+The current closure proof also exercises automatic staged QA continuation, reviewed task splitting and exact pytest case reuse. Windows live dynamic acceptance and further aggregate simplification remain open.
+
 ## Current priorities
 
 | ID | Priority | Product outcome | Status | Complete when |

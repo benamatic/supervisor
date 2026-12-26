@@ -10,6 +10,8 @@ Focused installed ordinary proof covers changed-candidate selection and final fu
 
 Fresh and retained check effort are projected separately, including retained provenance when the original execution falls inside the same reporting window. Exact structured pytest cases can satisfy a scoped observation when the approved assertion and bound worker evidence agree. Final criterion review remains independent. Historical measurements without unique worker identity remain unknown. Aggregate high-complexity function count fell from 94 to 92 against the v0.3.10 starting checkpoint, while total production lines and aggregate complexity increased. Further simplification remains open. Broader platform coverage and alternate live engines remain outside the verified scope.
 
+The current Linux native rebind measured three unique observations for six approved obligations, reused its build and launched no fresh local workers. The scoped scheduler, ordinary, pytest and native proofs passed installed release checks. The ordinary proof required one explicit QA-only retry. Current Windows live dynamic acceptance and aggregate complexity reduction remain open.
+
 Supervisor requires a compatible Python runtime, Git and an authorized Codex installation. Native acceptance additionally requires a provisioned provider and candidate-specific evidence.
 
 ## Verification boundaries
