@@ -45,3 +45,9 @@ This is a local release candidate. See [capability status](documentation/public/
 - Report fresh and retained check effort separately. Legacy receipts without unique worker identity remain unknown.
 
 Local acceptance and platform limits are recorded in implementation status. Codex remains the verified engine; other live engines remain deferred to v0.4.0.
+
+### Local acceptance limits
+
+The focused ordinary and scheduler proofs cover changed-candidate selection, full final checks, bounded staged QA continuation and reviewed task splitting. Automatic continuation currently requires a verified staged candidate and a safely stopped read-only QA operation. Exact structured pytest cases can satisfy compatible scoped observations without another worker. Final review can request one fresh judgment for missing citations to valid bound evidence.
+
+The count of production functions above cyclomatic complexity 30 decreased from 94 to 92 against the starting checkpoint. Total production lines and aggregate complexity increased. Windows live dynamic acceptance and further aggregate simplification remain open. This remains a local development candidate.
