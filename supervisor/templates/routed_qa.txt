@@ -26,6 +26,17 @@ pinned product executable or interpreter and the actual product entry point,
 project-relative cwd, expected exit code, expected output and rationale.
 Choose concrete inputs and outputs that distinguish the requested behavior.
 For Python use the supplied pinned_python path as argv[0].
+When previous_insufficient_observations contains an ID, read the precise
+unproved condition and the prior measured request. Select a different concrete
+candidate observation that exercises and asserts every missing condition.
+Changing only the rationale, expected pass count or pytest ordering does not
+measure new behavior. If existing tests cannot measure a condition, use the
+pinned Python with -B -c, import and call actual candidate code, independently
+construct tiny disposable fixtures, assert expected values and safety behavior,
+and emit a nonempty specific result only after those assertions pass. Use
+actual candidate methods and measured data, never a marker-only command.
+If an actual implementation or safe observation entry point is missing,
+identify the precise criterion, source evidence and actionable blocker.
 The observation log combines stdout and stderr. For an error case, select a
 nonempty diagnostic substring and the expected exit code. Equality trims
 surrounding whitespace. Use a direct candidate CLI invocation for argument

@@ -1488,6 +1488,63 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
 
 
 
+def previous_insufficient_observations(a, state, root, cycle, candidate, required, configuration):
+    """Supply the exact blocked criterion and measured request from a retained candidate."""
+    import ast
+    import local_observation
+    prefix = "Independent QA evidence insufficient: "
+    cursor = cycle
+    reason = ""
+    while (cursor / "staged-reuse.json").is_file():
+        previous = root / "runs" / a.load_json(cursor / "staged-reuse.json")["previous_cycle"]
+        if previous.resolve().parent != (root / "runs").resolve() or previous.name >= cursor.name:
+            return {}
+        rejection = next((r for r in reversed(state.get("rejections", [])) if r["cycle_id"] == previous.name), {})
+        reason = rejection.get("reason", "")
+        if reason.startswith(prefix):
+            break
+        cursor = previous
+    else:
+        return {}
+    retained = local_observation.retained_summary(a, state, root, cursor,
+        "local-verification.json", "local_verification_sha256")
+    if not retained:
+        return {}
+    path, document = retained
+    if document.get("candidate") != candidate or len(reason) > 65536:
+        return {}
+    try:
+        missing = ast.literal_eval(reason[len(prefix):])
+    except (ValueError, SyntaxError, RecursionError):
+        return {}
+    if not isinstance(missing, dict):
+        return {}
+    result = {}
+    for row in document["rows"]:
+        rid = row.get("requirement_id")
+        if rid not in required or not isinstance(missing.get(rid), str):
+            continue
+        try:
+            local_observation.verify_row(a, row, previous, candidate, required, configuration)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        result[rid] = {"reason": missing[rid], "request": row["request"], "cycle_id": previous.name}
+    return result
+
+
+def repeats_insufficient_observation(request, previous):
+    """Reject an identical invocation or the same/subset of insufficient pytest selections."""
+    import local_observation
+    prior = previous["request"]
+    if request["cwd"] != prior["cwd"]:
+        return False
+    if request["argv"] == prior["argv"]:
+        return True
+    before = local_observation.pytest_selections(prior)
+    after = local_observation.pytest_selections(request)
+    return bool(before and after and set(after) <= set(before))
+
+
 def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid, failed_requirements,
                     isolated, deferred, plan_config, index, prior, checks, invoke_review,
                     verify_existing, task, criterion_proofs, stage, evidence_hash):
@@ -1500,8 +1557,10 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
     assessment_hashes = {}
     retained_requests = {}
     saved_requests = {}
+    insufficient = {}
     if isolated and deferred and valid:
         import local_observation
+        insufficient = previous_insufficient_observations(a, state, root, cycle_dir, a.identity(target), required, plan_config)
         retained_selection = local_observation.retained_summary(a, state, root, cycle_dir,
             "local-request-selection.json", "local_request_selection_sha256")
         if retained_selection:
@@ -1509,6 +1568,8 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
             if (document.get("candidate") == a.identity(target) and document.get("configuration") == plan_config
                     and document.get("requirements") == gov.digest(required)):
                 for request in document["requests"]:
+                    if request["requirement_id"] in insufficient:
+                        continue
                     try:
                         local_observation.validate(request, required)
                         local_observation.validate_entrypoint(request, target["files"])
@@ -1530,7 +1591,7 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                 retained_observations.append((path, document))
                 for row in document["rows"]:
                     rid = row["requirement_id"]
-                    if rid in required and rid not in retained_requests:
+                    if rid in required and rid not in retained_requests and rid not in insufficient:
                         local_observation.verify_row(a, row, previous, a.identity(target), required, plan_config)
                         retained_requests[rid] = row["request"]
             except (OSError, ValueError, KeyError, TypeError):
@@ -1562,6 +1623,7 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
         wanted = needs - existing.keys()
         batch_prior["retained_local_requests"] = list(existing.values())
         batch_prior["required_local_observations"] = sorted(wanted)
+        batch_prior["previous_insufficient_observations"] = {rid: item for rid, item in insufficient.items() if rid in wanted}
         if isolated and deferred and wanted:
             import local_observation
             batch_prior["candidate_pytest_inventory"] = local_observation.pytest_inventory(stage, target["files"])
@@ -1598,6 +1660,8 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                         request = local_observation.pin_python(request, cfg)
                         local_observation.validate(request, wanted)
                         local_observation.validate_entrypoint(request, target["files"])
+                        if rid in insufficient and repeats_insufficient_observation(request, insufficient[rid]):
+                            raise ValueError("Previous invocation did not prove this criterion: " + insufficient[rid]["reason"])
                         if rid in valid_requests or rid in invalid:
                             raise ValueError("Duplicate local observation")
                         valid_requests[rid] = request
@@ -1634,8 +1698,10 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                 if errors or missing:
                     a.write_json(diagnostics, {"initial_invalid": invalid, "invalid": errors,
                                               "omitted": sorted(missing)})
+                    repeated = (set(errors) | missing) & insufficient.keys()
                     raise a.Rejected("Independent QA observation selection: invalid=" + repr(errors)
-                                     + ", omitted=" + repr(sorted(missing)), kind="infrastructure")
+                                     + ", omitted=" + repr(sorted(missing)), kind="infrastructure",
+                                     block=bool(repeated))
             assessment["local_requests"] = list(selected.values())
         assessments.append(assessment)
         for output in cycle_dir.glob("routed_qa*.result.json"):
