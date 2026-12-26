@@ -269,6 +269,44 @@ def retained_summary(a, state, root, cycle, name, hash_key):
     return None
 
 
+def measured_command(a, cfg, cycle, candidate, request):
+    """Find an independently executed identical command with a structured passing result."""
+    import codex_access
+    import project_runner
+    from project_commands import working_directories
+    if pytest_args(request["argv"]) is None:
+        return None
+    for group in ("test_commands", "validation_commands"):
+        summary = cycle / "evidence" / (group + ".json")
+        if not summary.is_file():
+            continue
+        codex_access.project_check_evidence(summary, cycle)
+        plan_path = summary.parent / "project-qa-plan.json"
+        plan = a.load_json(plan_path)
+        if (plan.get("candidate") != candidate or plan.get("configuration_sha256") != project_runner.check_configuration(cfg)):
+            continue
+        for row in a.load_json(summary)["results"]:
+            index = row.get("check_index")
+            if (type(index) is not int or row.get("reused_from") or row.get("project_command") != request["argv"]
+                    or working_directories(cfg)[group][index] != request["cwd"]
+                    or row.get("exit_code") != 0 or row.get("worker_error") or row.get("collection_error")):
+                continue
+            worker = a.load_json(Path(row["worker_record"]))
+            if (worker.get("candidate") != candidate or worker.get("worker_released") is not True
+                    or worker.get("command_working_directory") != request["cwd"]
+                    or worker.get("collection_error") or worker.get("integrity_error") or not worker.get("pytest_cases")
+                    or worker.get("plan_sha256") != a.sha_file(plan_path)):
+                continue
+            log = Path(worker["log"])
+            if log.stat().st_size > 1024 * 1024:
+                continue
+            actual = log.read_text(encoding="utf-8", errors="replace").strip()
+            if measurement_matches(actual, request, worker["exit_code"], worker):
+                return {"summary": str(summary), "sha256": a.sha_file(summary), "index": index,
+                        "worker_record": row["worker_record"]}
+    return None
+
+
 def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, stop):
     import project_runner
     from isolated_worker import pending
@@ -292,6 +330,19 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
     for number, request in enumerate(requests):
         validate(request, allowed)
         validate_entrypoint(request, target["files"])
+        measured = measured_command(a, cfg, cycle, candidate, request)
+        if measured:
+            worker_path = Path(measured["worker_record"])
+            worker = a.load_json(worker_path)
+            rows.append({"status": "passed", "requirement_id": request["requirement_id"], "request": request,
+                         "passed": True, "measured_command": measured,
+                         "plan": str(cycle / "evidence/project-qa-plan.json"),
+                         "plan_sha256": a.sha_file(cycle / "evidence/project-qa-plan.json"),
+                         "worker_record": str(worker_path), "worker_record_sha256": a.sha_file(worker_path),
+                         "log": worker["log"], "log_sha256": worker["log_sha256"],
+                         **{k: worker[k] for k in ("pytest_report", "pytest_report_sha256") if k in worker}})
+            a.write_json(summary, {"candidate": candidate, "rows": rows})
+            continue
         if retained and retained[1].get("candidate") == candidate:
             path, document = retained
             prior_row = next((r for r in document["rows"] if r["request"] == request and r["passed"]), None)
@@ -351,6 +402,33 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
     request = validate(row["request"], allowed)
     if row["requirement_id"] != request["requirement_id"] or not row["passed"]:
         raise ValueError("Missing passing independent local observation")
+    if "measured_command" in row:
+        import codex_access
+        ref = row["measured_command"]
+        summary = Path(ref["summary"]).resolve()
+        if (summary.parent != cycle / "evidence" or summary.name not in ("test_commands.json", "validation_commands.json")
+                or a.sha_file(summary) != ref["sha256"]):
+            raise ValueError("Measured command origin changed")
+        codex_access.project_check_evidence(summary, cycle)
+        plan_path = summary.parent / "project-qa-plan.json"
+        plan = a.load_json(plan_path)
+        matches_row = [r for r in a.load_json(summary)["results"] if r.get("check_index") == ref["index"]]
+        if (len(matches_row) != 1 or matches_row[0].get("reused_from") or plan.get("candidate") != candidate
+                or (configuration is not None and plan.get("configuration_sha256") != configuration)
+                or row["plan"] != str(plan_path) or row["plan_sha256"] != a.sha_file(plan_path)):
+            raise ValueError("Measured command binding changed")
+        result = matches_row[0]
+        worker = a.load_json(Path(result["worker_record"]))
+        log = Path(worker["log"])
+        if (result.get("project_command") != request["argv"] or result.get("worker_record") != row["worker_record"]
+                or a.sha_file(Path(row["worker_record"])) != row.get("worker_record_sha256")
+                or row.get("log") != str(log) or a.sha_file(log) != row.get("log_sha256")
+                or worker.get("command_working_directory") != request["cwd"]
+                or worker.get("candidate") != candidate or worker.get("worker_released") is not True
+                or worker.get("collection_error") or worker.get("integrity_error") or log.stat().st_size > 1024 * 1024
+                or not measurement_matches(log.read_text(encoding="utf-8", errors="replace").strip(), request, worker["exit_code"], worker)):
+            raise ValueError("Measured command assertion changed")
+        return
     if "reused_from" in row:
         ref = row["reused_from"]
         path = Path(ref["path"]).resolve(strict=True)

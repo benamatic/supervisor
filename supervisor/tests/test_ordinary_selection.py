@@ -11,6 +11,21 @@ import check_execution
 
 
 class OrdinarySelectionTests(unittest.TestCase):
+    def test_closed_boundary_changes_only_for_dependent_inputs(self):
+        cfg = {"change_qa": {"mode": "targeted", "requirements": {
+            "A": {"complete": True, "paths": ["a.py"]},
+            "B": {"complete": True, "paths": ["b.py"], "depends_on": ["A"]},
+            "C": {"complete": True, "paths": ["c.py"]}}}}
+        required = {r: {} for r in "ABC"}
+        files = {"a.py": "1", "b.py": "1", "c.py": "1"}
+        changed = dict(files, **{"a.py": "2"})
+        boundary = lambda rid, inventory: change_qa.boundary(
+            cfg, {"requirement_ids": [rid]}, required, inventory, "gate")
+        self.assertNotEqual(boundary("B", files), boundary("B", changed))
+        self.assertEqual(boundary("C", files), boundary("C", changed))
+        cfg["change_qa"]["requirements"]["C"]["complete"] = False
+        self.assertIsNone(boundary("C", changed))
+
     def test_merge_preserves_original_command_identity(self):
         class Files:
             @staticmethod

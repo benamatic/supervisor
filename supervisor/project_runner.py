@@ -696,7 +696,7 @@ def _run(config, stem, timeout, *, observation=False):
     artifacts = check_artifacts.finish(inputs, outputs, transfers, rows, stem) if code == 0 else {}
     gov.atomic(evidence / (stem + ".worker.json"), {
         "version": 2, "task_id": plan["task_id"], "candidate": target,
-        "command": argv, "executed_command": actual, "exit_code": code, "log": str(log),
+        "command": argv, "command_working_directory": relative_cwd, "executed_command": actual, "exit_code": code, "log": str(log),
         "log_sha256": sha(log), "worker_released": True, "test_count": count, "expected_tests": rule.get("expected_tests") if rule else None,
         "executed_test_identities": identities, "failed_test_identities": failed_identities,
         "candidate_calls": calls, "calls_by_test": calls_by_test,
