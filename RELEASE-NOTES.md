@@ -46,6 +46,10 @@ See [capability status](documentation/public/capabilities.md) and [implementatio
 
 Local acceptance and platform limits are recorded in implementation status. Codex remains the verified engine; other live engines remain deferred to v0.4.0.
 
+### Release compatibility
+
+The release also keeps explicitly compiled legacy plans migratable while verifying any bound intake references, bounds optional independent-review excerpts for older profiles, and aligns the deterministic engineering test double with current requirement dispositions.
+
 ### Local acceptance limits
 
 The focused ordinary and scheduler proofs cover changed-candidate selection, full final checks, bounded staged QA continuation and reviewed task splitting. Automatic continuation currently requires a verified staged candidate and a safely stopped read-only QA operation. Exact structured pytest cases can satisfy compatible scoped observations without another worker. Final review can request one fresh judgment for missing citations to valid bound evidence.

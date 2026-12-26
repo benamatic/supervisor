@@ -200,7 +200,12 @@ def migrate(profile, workspace, fingerprint, allow_assertion_revision=False, spl
         updated = dict(cfg, **changes)
         project_runner.validate(updated)
         if previous_binding and previous_binding.get("path"):
-            retain_intake(Path(previous_binding["path"]).parent, plan.parent)
+            previous_directory = Path(previous_binding["path"]).parent
+            # Explicitly compiled legacy plans may have no intake contract.
+            # Bound adoption references must still be present and intact.
+            if (previous_plan.get("adoption") or (previous_directory / "onboarding.json").exists()
+                    or (previous_directory / "intake-evidence.json").exists()):
+                retain_intake(previous_directory, plan.parent)
         agency.write_json(revision / "before.json", original)
         agency.write_json(revision / "after.json", dict(original, **changes))
         agency.write_json(profile, dict(original, **changes))

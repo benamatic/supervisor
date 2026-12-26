@@ -1146,9 +1146,17 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
     template_name = "guest_selection" if guest_selection else phase
     template = (BASE / "templates" / f"{template_name}.txt").read_text(encoding="utf-8-sig")
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
+    maximum = int(cfg.get("max_packet_bytes", 16000))
+    if (phase == "oversight_qa" and not guest_selection and not cfg.get("approved_plan")
+            and "verified_proof_excerpts" in envelope and len(body.encode("utf-8")) > maximum):
+        # Explicitly prepared profiles use the existing verified citation
+        # index directly when optional inline excerpts exceed the packet limit.
+        envelope.pop("verified_proof_excerpts")
+        envelope.pop("verified_proof_instructions")
+        body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
     packet_reference = None
     evidence_hash = (envelope.get("prior") or {}).get("evidence_sha256")
-    if not guest_selection and len(body.encode("utf-8")) > int(cfg.get("max_packet_bytes", 16000)):
+    if not guest_selection and len(body.encode("utf-8")) > maximum:
         if not cfg.get("approved_plan") or not bound:
             raise AgencyError(f"{phase} packet exceeds configured bound")
         packet_reference = cycle_dir / "evidence" / ((invocation_label or phase) + "-packet.json")

@@ -79,6 +79,7 @@ def main():
 
     task = packet.get("task") or {}
     reading_fixture = task.get("id", "").startswith("TASK-")
+    engineer_changes = []
     if role == "oversight_qa":
         context = json.loads(Path(packet["prior"]["citation_index"]).read_text(encoding="utf-8"))
         criteria = []
@@ -121,7 +122,11 @@ def main():
     elif role in ("integration", "break-fix") and task["id"] in control.get("fixture_edits", {}):
         edit = control["fixture_edits"][task["id"]]
         source = Path(args.root) / edit["file"]
-        source.write_text(source.read_text(encoding="utf-8").replace(edit["old"], edit["new"]), encoding="utf-8")
+        before = source.read_text(encoding="utf-8")
+        after = before.replace(edit["old"], edit["new"])
+        source.write_text(after, encoding="utf-8")
+        if before != after:
+            engineer_changes.append(edit["file"])
         result = {"changes": [source.name], "tests": ["Run controlled checks"],
                   "hypothesis": "Implement " + task["id"], "discoveries": []}
     elif role in ("integration", "break-fix") and control.get("benchmark_solutions"):
@@ -129,12 +134,14 @@ def main():
         source = Path(args.root) / solution["file"]
         with source.open("a", encoding="utf-8") as stream:
             stream.write("\n" + solution["code"] + "\n")
+        engineer_changes.append(solution["file"])
         result = {"changes": [source.name], "tests": ["Run the reporting pipeline checks"],
                   "hypothesis": "Implement " + task["id"], "discoveries": []}
     elif role in ("integration", "break-fix"):
         source = Path(args.root) / ("reading_list.py" if reading_fixture else
                                     "other.py" if task["id"] == "T-OTHER" else "calc.py")
         text = source.read_text(encoding="utf-8")
+        before = text
         if control.get("repair_fail"):
             text += "\n# unsuccessful " + thread + "\n"
         elif reading_fixture:
@@ -152,6 +159,8 @@ def main():
             text += "\n# linked repair " + thread + "\n"
         if not task.get("verification_only"):
             source.write_text(text, encoding="utf-8")
+            if text != before:
+                engineer_changes.append(source.name)
         result = {"changes": [source.name], "tests": ["arithmetic checks"],
                   "hypothesis": "fix " + thread, "discoveries": []}
     elif role == "routed_qa":
@@ -199,6 +208,14 @@ def main():
                                    for item in manifest["files"]]
     else:
         raise AssertionError("unexpected role " + role)
+
+    if role in ("integration", "break-fix") and task.get("requirement_ids"):
+        result["requirement_dispositions"] = [
+            {"id": rid, "status": "implemented" if engineer_changes else "already_satisfied",
+             "files": engineer_changes, "verification": result["tests"], "references": [],
+             "rationale": "Fixture implementation submitted for independent verification."}
+            for rid in task["requirement_ids"]
+        ]
 
     if control.get("same_hypothesis") and role in ("plan", "repair"):
         result["hypothesis"] = "repeat identical hypothesis"
