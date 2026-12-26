@@ -93,8 +93,12 @@ def review_gate(cfg):
     from pathlib import Path
     template = Path(__file__).parent / "templates/oversight_qa.txt"
     schema = Path(__file__).parent / "schemas/oversight_qa.json"
-    return gov.digest([3, qa_coverage.VERSION, qa_coverage.BATCH_SIZE, routed.gate_identity(cfg), policy(cfg),
-                       template.read_text(encoding="utf-8-sig"), schema.read_text(encoding="utf-8-sig")])
+    import hashlib
+    root = Path(__file__).parent
+    reviewers = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+                 for name in ("agency.py", "qa_coverage.py", "qa_oversight.py")}
+    return gov.digest([4, qa_coverage.VERSION, qa_coverage.BATCH_SIZE, routed.gate_identity(cfg), policy(cfg),
+                       reviewers, template.read_text(encoding="utf-8-sig"), schema.read_text(encoding="utf-8-sig")])
 
 
 def completion_binding(cfg, ledger, checkpoint):
