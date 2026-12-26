@@ -52,6 +52,13 @@ def docker_path():
             os.environ["PATH"] = str(directory) + os.pathsep + os.environ.get("PATH", "")
 
 
+def capability_version(command):
+    try:
+        return {"available": True, "version": run(command, timeout=10)[:300]}
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        return {"available": False, "reason": safe_detail(exc)}
+
+
 def diagnostics(root, qemu_root=None, components=None):
     system = host()
     if components is None or "web" in components:
@@ -95,31 +102,24 @@ def diagnostics(root, qemu_root=None, components=None):
             report["capabilities"]["portable_qemu"] = {"available": True, "root": qemu["root"], "accel": qemu["accel"]}
         except (OSError, ValueError) as exc:
             report["capabilities"]["portable_qemu"] = {"available": False, "reason": str(exc)}
+    requested = {"docker": "web", "compose": "web", "qemu": "linux", "xcode": "ios"}
+    platform_only = {"qemu": "linux", "xcode": "macos"}
     for name, command in {"docker": ["docker", "version", "--format", "{{.Server.Version}}"],
                           "compose": ["docker", "compose", "version", "--short"],
                           "qemu": ["qemu-system-x86_64", "--version"],
                           "xcode": ["xcodebuild", "-version"]}.items():
-        if components is not None and not (name in ("docker", "compose") and "web" in components
-                or name == "xcode" and "ios" in components
-                or name == "qemu" and "linux" in components):
+        if components is not None and requested[name] not in components:
             report["capabilities"][name] = {"available": False, "reason": "Not requested"}
             continue
-        if name == "qemu" and system != "linux" or name == "xcode" and system != "macos":
+        if platform_only.get(name, system) != system:
             continue
-        try:
-            report["capabilities"][name] = {"available": True, "version": run(command, timeout=10)[:300]}
-        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
-            report["capabilities"][name] = {"available": False, "reason": safe_detail(exc)}
+        report["capabilities"][name] = capability_version(command)
     report["capabilities"]["kvm"] = {"available": system == "linux" and os.access("/dev/kvm", os.R_OK | os.W_OK)}
     report["capabilities"]["docker_cli"] = {"available": bool(shutil.which("docker"))}
-    for name, command in {"adb": ["adb", "version"], "emulator": ["emulator", "-version"],
-                          "qemu_img": ["qemu-img", "--version"]}.items():
-        if components is not None and "android" not in components:
-            continue
-        try:
-            report["capabilities"][name] = {"available": True, "version": run(command, timeout=10)[:300]}
-        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
-            report["capabilities"][name] = {"available": False, "reason": safe_detail(exc)}
+    if components is None or "android" in components:
+        for name, command in {"adb": ["adb", "version"], "emulator": ["emulator", "-version"],
+                              "qemu_img": ["qemu-img", "--version"]}.items():
+            report["capabilities"][name] = capability_version(command)
     report["capabilities"]["chromium"] = {"available": bool(shutil.which("chromium") or shutil.which("google-chrome")
         or (system == "windows" and (Path(os.environ.get("ProgramFiles", "C:/Program Files"))
             / "Google/Chrome/Application/chrome.exe").is_file()))}
@@ -770,40 +770,17 @@ def provider_names(component):
     return names
 
 
-def setup_inputs(component, args, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False):
-    """Fingerprint only the provider's effective inputs, using checkout-relative names."""
+def setup_input_data(component, args):
+    """Measure the current effective inputs once per registration selection."""
     from .contracts import digest
     from .build import sha
-    names = provider_names(component)
-    if legacy_linux and component == "linux":
-        names.add("uia.ps1")
-    files = [(name, sha(HERE / name) if (HERE / name).is_file() else None) for name in sorted(names)]
-    if legacy_prepared_visual:
-        # Fresh setup smoke leases do not take the prepared-visual branch.
-        # Preserve the exact previous input identity only for this reviewed
-        # host-only change, with every other provider input still checked.
-        transitions = {
-            "manager.py": ("4a1535329876d8f3ce908f89f2b960c2ee99ed8e0001a656fbc688d6890abf72",
-                           "0852237766c9d052e5c176c46e7c6d3e91eb8e944fa886988e07ec3a517ffc06"),
-            "vm.py": ("d3f838641fa23eb8427c4e2eaf05447ea6da18d84f0bdc407231020e344cc29c",
-                      "1786d04bb43836eb9654d65672c0ff516dd2c3117e6776c83ef1f12b1d0fd336")}
-        observed = dict(files)
-        if component not in ("windows", "linux") or any(observed.get(name) != revision[0]
-                                                            for name, revision in transitions.items()):
-            return None
-        files = [(name, transitions[name][1] if name in transitions else value) for name, value in files]
-    # Setup calls only the guest receipt validator and its exception from the
-    # coordinator integration module. Candidate scheduling changes need not
-    # force another smoke deployment of an unchanged provider.
+    # Only these integration functions affect setup verification. There is
+    # no need to hash the full coordinator file and then discard its digest.
     import inspect
     from .integration import readiness_receipt, GuestReadinessError
     verification = digest([inspect.getsource(GuestReadinessError), inspect.getsource(readiness_receipt)])
-    old_verification = "7a0d3784a727ecde91d7fef4d92cb970b6ba94795e52e73b87bf2b4a1a39de2d"
-    old_coordinator = "7155fd6e8a2a88492f4bfedd249d9df87c21eac9799a5169107c12556616b69f"
-    if legacy_coordinator and verification != old_verification:
-        return None
-    files = [(name, (old_coordinator if legacy_coordinator else verification) if name == "integration.py" else value)
-             for name, value in files]
+    files = [(name, verification if name == "integration.py" else sha(HERE / name) if (HERE / name).is_file() else None)
+             for name in sorted(provider_names(component))]
     if component == "windows":
         files += [("windows_image/" + p.name, sha(p)) for p in sorted((HERE / "windows_image").glob("*")) if p.is_file()]
     if component in ("windows", "linux"):
@@ -825,28 +802,68 @@ def setup_inputs(component, args, *, legacy_linux=False, legacy_coordinator=Fals
     def resource(path, expected):
         # The approved digest identifies a resource across checkout locations.
         return expected if expected else (str(path.resolve()) if path else None)
-    base = resource(args.vm_disk, args.vm_sha256) if component in ("windows", "linux") else None
-    if component == "windows" and args.managed_image:
-        image = args.managed_image / "image.json"
-        base = json.loads(image.read_text(encoding="utf-8"))["sha256"] if image.is_file() else "missing managed image"
     inputs = {"version": 3, "files": files, "manifest": manifest, "enrollment": enrollment,
-        "base": base,
-        "qemu": str(args.qemu_root or os.environ.get("SUPERVISOR_QEMU_ROOT") or "") if component in ("windows", "linux") else None,
-        "switch": [args.vm_switch, args.vm_host_address] if component in ("windows", "linux") else None,
-        "python": resource(args.guest_python_zip, args.guest_python_sha256) if component == "windows" else None,
-        "windows_iso": [args.windows_install_sha256, args.windows_image_index] if component == "windows" else None,
-        "linux_tools": resource(args.guest_linux_tools, args.guest_linux_tools_sha256) if component == "linux" else None,
-        "docker": args.docker_installer_sha256 if component == "web" else None,
-        "apple": [args.ssh_target, args.remote_root, args.node_host, args.node_name, args.node_bind, args.node_port] if component == "ios" else None,
-        "browser": args.browser if component == "static_web" else None,
-        "jdk": str(args.android_jdk or "") if component == "android" else None}
+              "base": None, "qemu": None, "switch": None, "python": None, "windows_iso": None,
+              "linux_tools": None, "docker": None, "apple": None, "browser": None, "jdk": None}
+    if component in ("windows", "linux"):
+        inputs.update(base=resource(args.vm_disk, args.vm_sha256),
+                      qemu=str(args.qemu_root or os.environ.get("SUPERVISOR_QEMU_ROOT") or ""),
+                      switch=[args.vm_switch, args.vm_host_address])
+    if component == "windows":
+        inputs.update(python=resource(args.guest_python_zip, args.guest_python_sha256),
+                      windows_iso=[args.windows_install_sha256, args.windows_image_index])
+        if args.managed_image:
+            image = args.managed_image / "image.json"
+            inputs["base"] = json.loads(image.read_text(encoding="utf-8"))["sha256"] if image.is_file() else "missing managed image"
+    elif component == "linux":
+        inputs["linux_tools"] = resource(args.guest_linux_tools, args.guest_linux_tools_sha256)
+    inputs.update({"web": {"docker": args.docker_installer_sha256},
+                   "ios": {"apple": [args.ssh_target, args.remote_root, args.node_host, args.node_name,
+                                      args.node_bind, args.node_port]},
+                   "static_web": {"browser": args.browser},
+                   "android": {"jdk": str(args.android_jdk or "")}}.get(component, {}))
     if args.probe_config:
         probes = json.loads(args.probe_config.read_text(encoding="utf-8-sig"))
         if not isinstance(probes, dict):
             raise ValueError("Probe configuration must be an object keyed by platform")
         if component in probes:
             inputs["probe"] = probes[component]
-    return digest(inputs)
+    return inputs
+
+
+def legacy_input_data(component, inputs, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False):
+    """Derive only explicitly reviewed historical fingerprints from one observation."""
+    files = inputs["files"]
+    if legacy_linux and component == "linux":
+        from .build import sha
+        size = len(provider_names(component))
+        uia = HERE / "uia.ps1"
+        files = sorted(files[:size] + [("uia.ps1", sha(uia) if uia.is_file() else None)]) + files[size:]
+    observed = dict(files)
+    if legacy_prepared_visual:
+        transitions = {
+            "manager.py": ("4a1535329876d8f3ce908f89f2b960c2ee99ed8e0001a656fbc688d6890abf72",
+                           "0852237766c9d052e5c176c46e7c6d3e91eb8e944fa886988e07ec3a517ffc06"),
+            "vm.py": ("d3f838641fa23eb8427c4e2eaf05447ea6da18d84f0bdc407231020e344cc29c",
+                      "1786d04bb43836eb9654d65672c0ff516dd2c3117e6776c83ef1f12b1d0fd336")}
+        if component not in ("windows", "linux") or any(observed.get(name) != revision[0] for name, revision in transitions.items()):
+            return None
+        observed.update({name: revision[1] for name, revision in transitions.items()})
+    if legacy_coordinator:
+        if observed["integration.py"] != "7a0d3784a727ecde91d7fef4d92cb970b6ba94795e52e73b87bf2b4a1a39de2d":
+            return None
+        observed["integration.py"] = "7155fd6e8a2a88492f4bfedd249d9df87c21eac9799a5169107c12556616b69f"
+    return dict(inputs, files=[(name, observed[name]) for name, _ in files])
+
+
+def setup_inputs(component, args, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False):
+    """Fingerprint only the provider's effective inputs, using checkout-relative names."""
+    from .contracts import digest
+    data = setup_input_data(component, args)
+    if legacy_linux or legacy_coordinator or legacy_prepared_visual:
+        data = legacy_input_data(component, data, legacy_linux=legacy_linux, legacy_coordinator=legacy_coordinator,
+                                 legacy_prepared_visual=legacy_prepared_visual)
+    return digest(data) if data is not None else None
 
 
 REQUEST_PATHS = ("qemu_root", "windows_install_iso", "windows_virtio_iso", "guest_python_zip", "guest_linux_tools",
@@ -898,10 +915,50 @@ def recover_windows_request(root, registration):
         return {}
 
 
+def legacy_receipt_matches(root, component, args, registration, baseline):
+    """Match an absolute historical checkout fingerprint using one resource observation."""
+    from .build import sha
+    from .contracts import digest
+    repo = HERE.parents[1]
+    prefix = "supervisor/native_qa/"
+    ordered = [prefix + "manifest.json"]
+    top_level = [n for n in baseline if n.startswith(prefix) and "/" not in n[len(prefix):]]
+    for pattern in ("*.py", "*.ps1", "*.sh", "Dockerfile*", "requirements*.txt"):
+        ordered += sorted((n for n in top_level if Path(n).match(pattern)), key=str.lower)
+    ordered += sorted((n for n in baseline if n.startswith(prefix + "windows_image/")), key=str.lower)
+    ordered += ["tools/native_companion.py", "tools/native_node.py", "tools/install_apple_node.py"]
+    folder = root / "enrollment" / component
+    tail = [p for pattern in ("endpoint.json", "vm-input.json", "keys/*") for p in sorted(folder.glob(pattern))]
+    resource = {"windows": args.guest_python_zip, "linux": args.guest_linux_tools,
+                "web": args.docker_installer}.get(component)
+    values = (resource, args.probe_config, Path(args.browser) if component == "static_web" and args.browser else None)
+    tail.extend(p.resolve() for p in values if p)
+    base = args.vm_disk if component in ("windows", "linux") else None
+    stamp = (str(base.resolve()), base.stat().st_size, base.stat().st_mtime_ns) if base and base.exists() else None
+    candidates = [repo, *[p for p in repo.parent.iterdir() if p.is_dir() and (p / ".git").exists()]]
+    tail_files = [(str(p), sha(p)) for p in tail]
+    common = {"base": stamp,
+            "qemu": str(args.qemu_root or os.environ.get("SUPERVISOR_QEMU_ROOT") or ""),
+            "switch": args.vm_switch, "address": args.vm_host_address,
+            "base_sha": args.vm_sha256, "python_sha": args.guest_python_sha256,
+            "windows_iso": None,
+            "linux_tools_sha": args.guest_linux_tools_sha256,
+            "docker_installer_sha": None, "apple": None,
+            "browser": args.browser, "jdk": str(args.android_jdk or "")}
+    common.update({"windows": {"windows_iso": [args.windows_install_sha256, args.windows_image_index]},
+                   "web": {"docker_installer_sha": args.docker_installer_sha256},
+                   "ios": {"apple": [args.ssh_target, args.remote_root, args.node_host, args.node_name,
+                                      args.node_bind, args.node_port]}}.get(component, {}))
+    for checkout in candidates:
+        files = [(str(checkout / n), baseline[n]) for n in ordered] + tail_files
+        if digest(dict(common, files=files)) == registration.get("setup_inputs"):
+            return True
+    return False
+
+
 def legacy_provider_inputs(root, component, args, registration):
     """Reconstruct an older provider receipt while checking its scoped inputs."""
     from .build import sha
-    from .contracts import digest
     repo = HERE.parents[1]
     baseline = json.loads((HERE / "windows_legacy_inputs.json").read_text(encoding="utf-8"))
     prefix = "supervisor/native_qa/"
@@ -919,44 +976,12 @@ def legacy_provider_inputs(root, component, args, registration):
             "android": ("android",), "ios": ("android",)}.get(component, ())
     if any(MANIFEST.get(k) != manifest.get(k) for k in keys):
         return False
-    ordered = [prefix + "manifest.json"]
-    for pattern in ("*.py", "*.ps1", "*.sh", "Dockerfile*", "requirements*.txt"):
-        ordered += sorted((n for n in baseline if n.startswith(prefix) and "/" not in n[len(prefix):]
-                           and Path(n).match(pattern)), key=str.lower)
-    ordered += sorted((n for n in baseline if n.startswith(prefix + "windows_image/")), key=str.lower)
-    ordered += ["tools/native_companion.py", "tools/native_node.py", "tools/install_apple_node.py"]
-    folder = root / "enrollment" / component
-    tail = [p for pattern in ("endpoint.json", "vm-input.json", "keys/*") for p in sorted(folder.glob(pattern))]
-    values = (args.guest_python_zip if component == "windows" else None,
-              args.guest_linux_tools if component == "linux" else None,
-              args.docker_installer if component == "web" else None,
-              args.probe_config, Path(args.browser) if component == "static_web" and args.browser else None)
-    tail.extend(p.resolve() for p in values if p)
-    base = args.vm_disk if component in ("windows", "linux") else None
-    stamp = (str(base.resolve()), base.stat().st_size, base.stat().st_mtime_ns) if base and base.exists() else None
-    candidates = [repo, *[p for p in repo.parent.iterdir() if p.is_dir() and (p / ".git").exists()]]
-    for checkout in candidates:
-        files = [(str(checkout / n), baseline[n]) for n in ordered]
-        files += [(str(p), sha(p)) for p in tail]
-        value = digest({"files": files, "base": stamp,
-            "qemu": str(args.qemu_root or os.environ.get("SUPERVISOR_QEMU_ROOT") or ""),
-            "switch": args.vm_switch, "address": args.vm_host_address,
-            "base_sha": args.vm_sha256, "python_sha": args.guest_python_sha256,
-            "windows_iso": [args.windows_install_sha256, args.windows_image_index] if component == "windows" else None,
-            "linux_tools_sha": args.guest_linux_tools_sha256,
-            "docker_installer_sha": args.docker_installer_sha256 if component == "web" else None,
-            "apple": [args.ssh_target, args.remote_root, args.node_host, args.node_name,
-                      args.node_bind, args.node_port] if component == "ios" else None,
-            "browser": args.browser, "jdk": str(args.android_jdk or "")})
-        if value == registration.get("setup_inputs"):
-            return True
-    return False
+    return legacy_receipt_matches(root, component, args, registration, baseline)
 
 
 def legacy_windows_inputs(root, args, registration):
     """Recognize the exact legacy receipt only while its recorded code remains intact."""
     from .build import sha
-    from .contracts import digest
     baseline = json.loads((HERE / "windows_legacy_inputs.json").read_text(encoding="utf-8"))
     repo = HERE.parents[1]
     for name, expected in baseline.items():
@@ -972,57 +997,42 @@ def legacy_windows_inputs(root, args, registration):
         expected = setup_parser().parse_args(["repair", "--root", str(root)])
         restore_request(expected, {"setup_request": recovered})
         return setup_inputs("windows", args) == setup_inputs("windows", expected)
-    # Legacy identities included absolute checkout paths. Only accept a path
-    # whose reconstruction matches the independently stored receipt.
-    candidates = [repo, *[p for p in repo.parent.iterdir() if p.is_dir() and (p / ".git").exists()]]
-    hname = "supervisor/native_qa/"
-    ordered = [hname + "manifest.json"]
-    for pattern in ("*.py", "*.ps1", "*.sh", "Dockerfile*", "requirements*.txt"):
-        ordered += sorted((n for n in baseline if n.startswith(hname) and "/" not in n[len(hname):] and
-                          Path(n).match(pattern)), key=str.lower)
-    ordered += sorted((n for n in baseline if n.startswith(hname + "windows_image/")), key=str.lower)
-    ordered += ["tools/native_companion.py", "tools/native_node.py", "tools/install_apple_node.py"]
-    folder = root / "enrollment/windows"
-    tail = [p for pattern in ("endpoint.json", "vm-input.json", "keys/*") for p in sorted(folder.glob(pattern))]
-    tail.extend(p.resolve() for p in (args.guest_python_zip, args.probe_config) if p)
-    for checkout in candidates:
-        files = [(str(checkout / n), baseline[n]) for n in ordered]
-        files += [(str(p), sha(p)) for p in tail]
-        base = args.vm_disk
-        stamp = (str(base.resolve()), base.stat().st_size, base.stat().st_mtime_ns) if base and base.exists() else None
-        value = digest({"files": files, "base": stamp,
-            "qemu": str(args.qemu_root or os.environ.get("SUPERVISOR_QEMU_ROOT") or ""),
-            "switch": args.vm_switch, "address": args.vm_host_address,
-            "base_sha": args.vm_sha256, "python_sha": args.guest_python_sha256,
-            "windows_iso": [args.windows_install_sha256, args.windows_image_index],
-            "linux_tools_sha": args.guest_linux_tools_sha256,
-            "docker_installer_sha": None, "apple": None, "browser": args.browser,
-            "jdk": str(args.android_jdk or "")})
-        if value == registration.get("setup_inputs"):
-            return True
-    return False
+    return legacy_receipt_matches(root, "windows", args, registration, baseline)
 
 
-def compatible_registration(root, component, registration, args):
+def compatible_registration(root, component, registration, args, *, observed=None):
+    from .contracts import digest
     if not registration:
         return False
-    inputs = setup_inputs(component, args)
-    if reusable(root, component, registration, inputs):
-        return True
-    for legacy_linux in ((False, True) if component == "linux" else (False,)):
-        for legacy_coordinator in (False, True):
-            for legacy_prepared_visual in ((False, True) if component in ("windows", "linux") else (False,)):
-                if not legacy_linux and not legacy_coordinator and not legacy_prepared_visual:
-                    continue
-                previous = setup_inputs(component, args, legacy_linux=legacy_linux, legacy_coordinator=legacy_coordinator,
-                                        legacy_prepared_visual=legacy_prepared_visual)
-                if previous and reusable(root, component, registration, previous):
-                    return True
-    if component == "windows" and legacy_windows_inputs(root, args, registration):
-        return reusable(root, component, registration, registration.get("setup_inputs"))
-    if component != "windows" and legacy_provider_inputs(root, component, args, registration):
-        return reusable(root, component, registration, registration.get("setup_inputs"))
-    return False
+    observed = setup_input_data(component, args) if observed is None else observed
+    expected = registration.get("setup_inputs")
+    browser = registration.get("runtime", {}).get("browser") if component == "static_web" else None
+    if browser and observed["browser"] and Path(observed["browser"]).resolve() != Path(browser).resolve():
+        return False
+    if expected != digest(observed):
+        variants = [observed]
+        if browser:
+            # Older registrations fingerprinted the raw request, including
+            # None for auto-detection. Both spellings are compatible only
+            # for the exact same runtime, revalidated by reusable below.
+            variants += [dict(observed, browser=value) for value in (None, browser)]
+        if component == "linux":
+            variants.append(legacy_input_data(component, observed, legacy_linux=True))
+        for flags in ({"legacy_coordinator": True}, {"legacy_prepared_visual": True}):
+            variants += [variant for data in variants if (variant := legacy_input_data(component, data, **flags)) is not None]
+        if not any(digest(data) == expected for data in variants):
+            legacy = (legacy_windows_inputs(root, args, registration) if component == "windows"
+                      else legacy_provider_inputs(root, component, args, registration))
+            if not legacy and browser:
+                from copy import copy
+                alternate = copy(args)
+                alternate.browser = browser if args.browser is None else None
+                legacy = legacy_provider_inputs(root, component, alternate, registration)
+            if not legacy:
+                return False
+    # All compatibility paths identify the same registered receipt. Validate
+    # it once, rather than repeating the same native/resource checks.
+    return reusable(root, component, registration, expected)
 
 
 def pending_request(root, component):
@@ -1138,26 +1148,22 @@ def reusable(root, component, registration, inputs):
                         timeout=20)
             return image == registration["image"] and web_receipts_reusable(root, component, registration)
         elif component in ("windows", "linux"):
-            from .build import sha
             from . import contracts as c
             from .manager import Manager
             vm = registration["vm"]
             if vm.get("qemu"):
                 from .qemu import tools
                 tools(vm["qemu"])
-            from .vm import verify_backing_chain
+            from .vm import verify_backing_chain, verify_template
             chain = vm.get("backing_chain", [])
-            base = Path(vm["disk"]).resolve(strict=True)
-            if any(Path(e["path"]).resolve() == base and e["sha256"] == vm["sha256"] for e in chain):
-                verify_backing_chain(chain)
-            elif sha(base) != vm["sha256"]:
-                return False
+            verify_template(vm)
             if c.digest(vm) != registration["template"]:
                 return False
             template = root / "desktop" / component / "template.json"
             if template.exists():
-                from .vm import verify_backing_chain
-                verify_backing_chain(json.loads(template.read_text())["backing_chain"])
+                prepared_chain = json.loads(template.read_text())["backing_chain"]
+                if prepared_chain != chain:
+                    verify_backing_chain(prepared_chain)
             store = Manager(root / "smoke", {}, readonly=True)
             actions = registration["actions"]
             config = store.evidence_config(registration["smoke"])
@@ -1248,6 +1254,16 @@ def main(argv=None):
         parser.error("Native QA installation is in use; retry after its current operation")
     with lock:
         return _main(parser, args, root)
+
+
+def retain_registration(root, component, registration, name=None):
+    """Archive the exact previously verified registration before replacement."""
+    from .enrollment import save
+    history = root / "registration-history" / component
+    history.mkdir(parents=True, exist_ok=True)
+    receipt = history / ((name or registration.get("setup_inputs", "legacy")) + ".json")
+    if not receipt.exists():
+        save(receipt, registration)
 
 
 def _main(parser, args, root):
@@ -1401,24 +1417,20 @@ def _main(parser, args, root):
         started = time.monotonic()
         for key in ("components", "errors", "failures"):
             state[key].pop(component, None)
-        inputs = setup_inputs(component, args)
-        if compatible_registration(root, component, registered.get(component), args):
+        from .contracts import digest
+        effective_args = args
+        if component == "static_web":
+            effective_args = copy(args)
+            browser = args.browser or registered.get(component, {}).get("runtime", {}).get("browser")
+            effective_args.browser = str(Path(browser).resolve()) if browser else None
+        observed = setup_input_data(component, effective_args)
+        inputs = digest(observed)
+        if compatible_registration(root, component, registered.get(component), effective_args, observed=observed):
             if registered[component].get("setup_inputs") != inputs:
-                from .enrollment import save
-                history = root / "registration-history" / component
-                history.mkdir(parents=True, exist_ok=True)
-                receipt = history / (registered[component]["setup_inputs"] + ".json")
-                if not receipt.exists():
-                    save(receipt, registered[component])
+                retain_registration(root, component, registered[component])
             if component in ("windows", "linux"):
                 if requested_args.vm_disk and not requested_args.managed_image:
-                    from .enrollment import save
-                    from .contracts import digest
-                    history = root / "registration-history" / component
-                    history.mkdir(parents=True, exist_ok=True)
-                    receipt = history / ("request-" + digest(registered[component]) + ".json")
-                    if not receipt.exists():
-                        save(receipt, registered[component])
+                    retain_registration(root, component, registered[component], "request-" + digest(registered[component]))
                     registered[component]["setup_request"] = setup_request(requested_args)
                 elif component == "windows" and not registered[component].get("setup_request"):
                     registered[component]["setup_request"] = recover_windows_request(root, registered[component])
@@ -1449,12 +1461,7 @@ def _main(parser, args, root):
             continue
         previous_registration = registered.get(component)
         if previous_registration:
-            from .enrollment import save
-            history = root / "registration-history" / component
-            history.mkdir(parents=True, exist_ok=True)
-            receipt = history / (previous_registration.get("setup_inputs", "legacy") + ".json")
-            if not receipt.exists():
-                save(receipt, previous_registration)
+            retain_registration(root, component, previous_registration)
         if component in ("windows", "linux"):
             state["requests"][component] = {"inputs": inputs, "request": setup_request(requested_args)}
         unavailable[component] = "Setup interrupted or verification pending"
@@ -1463,7 +1470,7 @@ def _main(parser, args, root):
         try:
             if component == "static_web":
                 operation = "prepare and verify browser"
-                state["components"][component] = static_browser(root, args.browser)
+                state["components"][component] = static_browser(root, effective_args.browser)
             elif component == "web":
                 if not report["capabilities"]["docker"]["available"]:
                     if not report["capabilities"]["docker_cli"]["available"]:
@@ -1499,7 +1506,8 @@ def _main(parser, args, root):
                     from .enrollment import android_node
                     probes[component] = android_node(root, info, jdk.resolve())
                 if component in ("windows", "linux"):
-                    if component not in probes:
+                    needs_probe = component not in probes
+                    if needs_probe:
                         saved_path = root / "enrollment" / component / "vm-input.json"
                         saved = json.loads(saved_path.read_text(encoding="utf-8")) if saved_path.exists() else {}
                         if saved.get("backend") == "hyperv" and not args.qemu_root:
@@ -1508,32 +1516,33 @@ def _main(parser, args, root):
                         elif not (saved.get("switch") and not saved.get("qemu") and not args.qemu_root):
                             desktop_host(args.enable_host_features, args.qemu_root or saved.get("qemu", {}).get("root"),
                                          args.qemu_accel or saved.get("qemu", {}).get("accel"))
-                    if component == "windows" and args.managed_image:
-                        # A changed role must be prepared from the selected imported image.
-                        saved = json.loads((root / "enrollment/windows/vm-input.json").read_text(encoding="utf-8"))
-                        image = json.loads((args.managed_image / "image.json").read_text(encoding="utf-8"))
-                        args.vm_disk, args.vm_sha256 = Path(image["disk"]), image["sha256"]
-                        if saved.get("qemu"):
-                            args.qemu_root = args.qemu_root or Path(saved["qemu"]["root"])
-                    if component == "windows" and (args.windows_install_iso or args.vm_disk) and not args.guest_python_zip:
-                        from .windows_base import resources, resource, PIN
-                        operation = "acquire pinned Windows resources"
-                        virtio, python = resources(root, args.windows_virtio_iso) if args.windows_install_iso else (None, None)
-                        if python is None:
-                            python = resource(root, "python.zip", PIN["python_url"], PIN["python_sha256"])
-                        args.guest_python_zip, args.guest_python_sha256 = python, PIN["python_sha256"]
-                    if component == "windows" and args.windows_install_iso and component not in probes:
-                        from .windows_base import install_base, resource, PIN
-                        from copy import copy
-                        operation = "install clean Windows base and verify guest management"
-                        virtio = root / "windows-resources" / "virtio-win.iso"
-                        if not virtio.is_file():
-                            virtio = resource(root, "virtio-win.iso", PIN["virtio_url"], PIN["virtio_sha256"], args.windows_virtio_iso)
-                        base = install_base(root, args, virtio)
-                        args = copy(args)
-                        args.vm_disk, args.vm_sha256 = Path(base["disk"]), base["sha256"]
-                    if ((component == "windows" and args.guest_python_zip)
-                            or (component == "linux" and args.guest_linux_tools)) and component not in probes:
+                    if component == "windows":
+                        if args.managed_image:
+                            # A changed role must be prepared from the selected imported image.
+                            saved = json.loads((root / "enrollment/windows/vm-input.json").read_text(encoding="utf-8"))
+                            image = json.loads((args.managed_image / "image.json").read_text(encoding="utf-8"))
+                            args.vm_disk, args.vm_sha256 = Path(image["disk"]), image["sha256"]
+                            if saved.get("qemu"):
+                                args.qemu_root = args.qemu_root or Path(saved["qemu"]["root"])
+                        if (args.windows_install_iso or args.vm_disk) and not args.guest_python_zip:
+                            from .windows_base import resources, resource, PIN
+                            operation = "acquire pinned Windows resources"
+                            virtio, python = resources(root, args.windows_virtio_iso) if args.windows_install_iso else (None, None)
+                            if python is None:
+                                python = resource(root, "python.zip", PIN["python_url"], PIN["python_sha256"])
+                            args.guest_python_zip, args.guest_python_sha256 = python, PIN["python_sha256"]
+                        if args.windows_install_iso and needs_probe:
+                            from .windows_base import install_base, resource, PIN
+                            from copy import copy
+                            operation = "install clean Windows base and verify guest management"
+                            virtio = root / "windows-resources" / "virtio-win.iso"
+                            if not virtio.is_file():
+                                virtio = resource(root, "virtio-win.iso", PIN["virtio_url"], PIN["virtio_sha256"], args.windows_virtio_iso)
+                            base = install_base(root, args, virtio)
+                            args = copy(args)
+                            args.vm_disk, args.vm_sha256 = Path(base["disk"]), base["sha256"]
+                    runtime = args.guest_python_zip if component == "windows" else args.guest_linux_tools
+                    if needs_probe and runtime:
                         operation = "prepare desktop template and enroll roles"
                         from .desktop_prepare import prepare_desktop
                         from copy import copy
@@ -1586,7 +1595,11 @@ def _main(parser, args, root):
             if component in ("windows", "linux"):
                 state["components"][component]["setup_request"] = setup_request(requested_args)
             state["components"][component]["verification_inputs"] = verification_identity(component)
-            state["components"][component]["setup_inputs"] = setup_inputs(component, requested_args)
+            if component == "static_web":
+                effective_args.browser = state["components"][component].get("runtime", {}).get("browser") or effective_args.browser
+            else:
+                effective_args = requested_args
+            state["components"][component]["setup_inputs"] = setup_inputs(component, effective_args)
             state["components"][component]["setup_seconds"] = round(time.monotonic() - started, 3)
             registered[component] = state["components"][component]
             unavailable.pop(component, None)

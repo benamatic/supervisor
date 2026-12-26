@@ -1,5 +1,4 @@
 """Disposable Hyper-V and QEMU/KVM guests with authenticated guest agents."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +8,7 @@ import subprocess
 import time
 
 from . import contracts as c
+from .build import sha
 from .remote import Node
 from .setup import run
 
@@ -21,11 +21,7 @@ def backend_for(vm):
 
 
 def file_hash(path):
-    h = hashlib.sha256()
-    with Path(path).open("rb") as f:
-        while chunk := f.read(1024 * 1024):
-            h.update(chunk)
-    return h.hexdigest()
+    return sha(Path(path))
 
 
 def verify_backing_chain(chain):
@@ -37,6 +33,18 @@ def verify_backing_chain(chain):
         if stamp != (entry.get("size"), entry.get("mtime_ns"), entry.get("file_id")):
             if file_hash(path) != c.sha(entry["sha256"]):
                 raise ValueError("VM backing file checksum differs: " + str(path))
+
+
+def verify_template(vm, *, always_hash=False):
+    """Check the pinned template and every declared backing-chain member."""
+    base = Path(vm["disk"]).resolve(strict=True)
+    digest = c.sha(vm["sha256"])
+    chain = vm.get("backing_chain", [])
+    pinned = any(Path(e["path"]).resolve() == base and e["sha256"] == digest for e in chain)
+    if (always_hash or not pinned) and file_hash(base) != digest:
+        raise ValueError("VM template checksum differs")
+    verify_backing_chain(chain)
+    return base
 
 
 class VM:
@@ -65,12 +73,7 @@ class VM:
     def boot(self, lease):
         cfg = json.loads(lease["config"])
         vm = cfg["vm"]
-        base = Path(vm["disk"]).resolve(strict=True)
-        chain = vm.get("backing_chain", [])
-        pinned_base = any(Path(e["path"]).resolve() == base and e["sha256"] == vm["sha256"] for e in chain)
-        if not pinned_base and file_hash(base) != c.sha(vm["sha256"]):
-            raise ValueError("VM template checksum differs")
-        verify_backing_chain(vm.get("backing_chain", []))
+        base = verify_template(vm)
         directory = self.directory(lease)
         directory.mkdir()
         state = {"name": "sqa-" + lease["id"], "endpoint": vm["guest"]}

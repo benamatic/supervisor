@@ -17,9 +17,14 @@ class ConsoleHistoryTests(unittest.TestCase):
             (root / "capabilities.json").write_text(json.dumps({"registered": {"linux": current}}))
             with console._db(root) as db:
                 db.execute("INSERT INTO versions VALUES (?,?,?)", ("linux", "old", json.dumps(previous)))
+            def select_registration(root, platform):
+                selected = json.loads((root / "capabilities.json").read_text())["registered"][platform]
+                if selected != previous:
+                    raise ValueError("current incompatible")
+                return selected
             with patch.object(console, "_registry", return_value={"linux": current}), \
                  patch("supervisor.native_qa.setup.compatible_registration", return_value=True), \
-                 patch("supervisor.native_qa.setup.select_registration", side_effect=ValueError("current incompatible")):
+                 patch("supervisor.native_qa.setup.select_registration", side_effect=select_registration):
                 result = console._select(root, {"platform": "linux", "version": "old"})
             self.assertEqual(result["version"], "old")
             self.assertEqual(json.loads((root / "capabilities.json").read_text())["registered"]["linux"], previous)

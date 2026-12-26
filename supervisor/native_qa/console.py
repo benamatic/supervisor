@@ -9,7 +9,7 @@ import uuid
 from contextlib import closing, contextmanager
 
 from . import capacity, qemu
-from .vm import verify_backing_chain, file_hash
+from .vm import verify_template, file_hash
 from .locking import try_lock
 
 
@@ -233,6 +233,25 @@ def _ready_registration(root, platform, version=None):
     return reg
 
 
+def _wait_ready(root, identity, platform, state, proc, *, retained=False):
+    from .remote import Node
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError("Owned VM exited during boot; inspect console state")
+        try:
+            Node(state["endpoint"], platform).request("health", {}, timeout=5)
+            with _db(root) as db:
+                db.execute("UPDATE instances SET state='ready',updated=? WHERE id=?", (time.time(), identity))
+            result = {"instance": identity, "state": "ready"}
+            if retained:
+                result["overlay"] = "retained"
+            return result
+        except (OSError, RuntimeError, ValueError):
+            time.sleep(2)
+    raise RuntimeError("Owned VM readiness timed out; reservation retained for explicit stop")
+
+
 def _start(root, payload, request_id):
     platform = payload.get("platform")
     reg = _ready_registration(root, platform, payload.get("version"))
@@ -247,10 +266,7 @@ def _start(root, payload, request_id):
     if previous:
         raise ValueError("Manual instance already exists; inspect its current state")
     vm = reg["vm"]
-    base = Path(vm["disk"]).resolve(strict=True)
-    if file_hash(base) != vm["sha256"]:
-        raise ValueError("Registered template checksum differs")
-    verify_backing_chain(vm.get("backing_chain", []))
+    verify_template(vm, always_hash=True)
     directory = root / "manual" / identity
     capacity.reserve(identity, root, memory, time.time() + 3600)
     with _db(root) as db:
@@ -259,19 +275,7 @@ def _start(root, payload, request_id):
     directory.mkdir(parents=True)
     state = {"name": "sqa-" + identity}
     proc = qemu.launch(directory, state, vm, memory, directory / "vm.json", platform)
-    from .remote import Node
-    deadline = time.monotonic() + 180
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError("Owned VM exited during boot; inspect console state")
-        try:
-            Node(state["endpoint"], platform).request("health", {}, timeout=5)
-            with _db(root) as db:
-                db.execute("UPDATE instances SET state='ready',updated=? WHERE id=?", (time.time(), identity))
-            return {"instance": identity, "state": "ready"}
-        except (OSError, RuntimeError, ValueError):
-            time.sleep(2)
-    raise RuntimeError("Owned VM readiness timed out; reservation retained for explicit stop")
+    return _wait_ready(root, identity, platform, state, proc)
 
 
 def _stop(root, payload, force=False):
@@ -375,9 +379,7 @@ def _restart(root, payload):
             raise ValueError("Restart requires a stopped retained manual instance")
         row = dict(row)
     vm = _ready_registration(root, row["platform"], row["version"])["vm"]
-    if file_hash(vm["disk"]) != vm["sha256"]:
-        raise ValueError("Registered template checksum differs")
-    verify_backing_chain(vm.get("backing_chain", []))
+    verify_template(vm, always_hash=True)
     directory = root / "manual" / identity
     state = json.loads((directory / "vm.json").read_text(encoding="utf-8"))
     if state.get("name") != "sqa-" + identity or Path(state["disk"]).resolve() != (directory / "guest.qcow2").resolve():
@@ -387,19 +389,7 @@ def _restart(root, payload):
         db.execute("UPDATE instances SET state='booting',updated=? WHERE id=?", (time.time(), identity))
     from .qemu_manual import launch_retained
     proc = launch_retained(directory, state, vm, row["memory"], directory / "vm.json", row["platform"])
-    from .remote import Node
-    deadline = time.monotonic() + 180
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError("Retained VM exited during boot")
-        try:
-            Node(state["endpoint"], row["platform"]).request("health", {}, timeout=5)
-            with _db(root) as db:
-                db.execute("UPDATE instances SET state='ready',updated=? WHERE id=?", (time.time(), identity))
-            return {"instance": identity, "state": "ready", "overlay": "retained"}
-        except (OSError, RuntimeError, ValueError):
-            time.sleep(2)
-    raise RuntimeError("Retained VM readiness timed out; reservation retained")
+    return _wait_ready(root, identity, row["platform"], state, proc, retained=True)
 
 
 def _cancel_lease(root, payload):
@@ -411,9 +401,29 @@ def _cancel_lease(root, payload):
     raise ValueError("Agency leases must be drained through their owning coordinator; use its pause/stop control")
 
 
+def _record_version(root, platform, registration):
+    with _db(root) as db:
+        db.execute("INSERT OR REPLACE INTO versions VALUES (?,?,?)",
+                   (platform, registration["template"], json.dumps(registration, sort_keys=True)))
+
+
+def _run_setup(root, platform, job_id, args, failure):
+    import subprocess
+    from .setup import select_registration
+    _identity(job_id)
+    logs = root / "console-logs"
+    logs.mkdir(exist_ok=True)
+    with (logs / (job_id + ".log")).open("wb") as out:
+        result = subprocess.run(args, stdout=out, stderr=subprocess.STDOUT, timeout=1800)
+    if result.returncode:
+        raise RuntimeError(failure)
+    registration = select_registration(root, platform)
+    _record_version(root, platform, registration)
+    return {"platform": platform, "version": registration["template"], "state": "verified"}
+
+
 def _repair(root, payload, job_id):
     """Refresh roles on a new overlay of the registered sealed image."""
-    import subprocess
     import sys
     platform = payload.get("platform")
     if payload.get("source") is not None:
@@ -426,15 +436,11 @@ def _repair(root, payload, job_id):
     vm = reg["vm"]
     # Retain the previously verified registration before the setup command
     # changes the active pointer. Existing leases retain their own VM config.
-    with _db(root) as db:
-        db.execute("INSERT OR REPLACE INTO versions VALUES (?,?,?)",
-                   (platform, reg["template"], json.dumps(reg, sort_keys=True)))
+    _record_version(root, platform, reg)
     request = reg.get("setup_request", {})
     if not vm.get("qemu") or not vm.get("disk") or not vm.get("sha256"):
         raise ValueError("A pinned QEMU image is required")
-    if file_hash(vm["disk"]) != vm["sha256"]:
-        raise ValueError("Registered image checksum differs")
-    verify_backing_chain(vm.get("backing_chain", []))
+    verify_template(vm, always_hash=True)
     args = [sys.executable, "-B", str(Path(__file__).resolve().parents[2] / "tools/native_setup.py"),
             "repair", "--root", str(root), "--components", platform, "--vm-disk", vm["disk"],
             "--vm-sha256", vm["sha256"], "--qemu-root", vm["qemu"]["root"], "--authorize", "--accept-licenses"]
@@ -448,23 +454,10 @@ def _repair(root, payload, job_id):
         if not request.get(name):
             raise ValueError("Registration lacks the pinned role input " + name)
         args.extend(["--" + name.replace("_", "-"), str(request[name])])
-    _identity(job_id)
-    logs = root / "console-logs"
-    logs.mkdir(exist_ok=True)
-    with (logs / (job_id + ".log")).open("wb") as out:
-        completed = subprocess.run(args, stdout=out, stderr=subprocess.STDOUT, timeout=1800)
-    if completed.returncode:
-        raise RuntimeError("Native role repair failed; inspect the operator-owned setup log")
-    from .setup import select_registration
-    new = select_registration(root, platform)
-    with _db(root) as db:
-        db.execute("INSERT OR REPLACE INTO versions VALUES (?,?,?)",
-                   (platform, new["template"], json.dumps(new, sort_keys=True)))
-    return {"platform": platform, "version": new["template"], "state": "verified"}
+    return _run_setup(root, platform, job_id, args, "Native role repair failed; inspect the operator-owned setup log")
 
 
 def _import(root, payload, job_id):
-    import subprocess
     import sys
     recipe = _recipe(root, payload)
     _check_desired(root, recipe)
@@ -486,22 +479,9 @@ def _import(root, payload, job_id):
             str(recipe["provision_timeout"]), "--authorize", "--accept-licenses"]
     current = _registry(root).get("windows")
     if current:
-        with _db(root) as db:
-            db.execute("INSERT OR REPLACE INTO versions VALUES (?,?,?)",
-                       ("windows", current["template"], json.dumps(current, sort_keys=True)))
-    _identity(job_id)
-    logs = root / "console-logs"
-    logs.mkdir(exist_ok=True)
-    with (logs / (job_id + ".log")).open("wb") as out:
-        result = subprocess.run(args, stdout=out, stderr=subprocess.STDOUT, timeout=1800)
-    if result.returncode:
-        raise RuntimeError("Managed import failed; inspect the private setup log. Different enrollment requires a separate installation")
-    from .setup import select_registration
-    reg = select_registration(root, "windows")
-    with _db(root) as db:
-        db.execute("INSERT OR REPLACE INTO versions VALUES (?,?,?)",
-                   ("windows", reg["template"], json.dumps(reg, sort_keys=True)))
-    return {"platform": "windows", "version": reg["template"], "state": "verified"}
+        _record_version(root, "windows", current)
+    return _run_setup(root, "windows", job_id, args,
+                      "Managed import failed; inspect the private setup log. Different enrollment requires a separate installation")
 
 
 def _run(root, action, payload, job_id, expected_revision=None):

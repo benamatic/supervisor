@@ -191,7 +191,7 @@ def check_capability(p, check):
         if registered.get("static_web", {}).get("runtime") != p["builds"][platform]["deployment"]["runtime"]:
             raise ValueError("Local browser runtime is not smoke-checked")
         validate_runtime(p["builds"][platform]["deployment"]["runtime"])
-        return
+        return registered["static_web"]
     if platform not in registered:
         raise ValueError("Native platform is not health-checked: " + platform)
     if platform == "web" and p["builds"][platform]["deployment"]["browser_image"] != registered[platform]["image"]:
@@ -202,6 +202,7 @@ def check_capability(p, check):
         vm = p["builds"][platform]["deployment"]["config"]["vm"]
         if registered[platform].get("template") != c.digest(vm):
             raise ValueError("Desktop template differs from registered smoke-checked template")
+    return registered[platform]
 
 
 def desktop_resource_paths(recipe):
@@ -247,15 +248,15 @@ def guest_application_executable(p, platform):
 
 
 def desktop_recipe_ready(p, platform):
-    check_capability(p, {"platform": platform})
-    if capabilities(p).get(platform, {}).get("verified") is not True:
+    registration = check_capability(p, {"platform": platform})
+    if registration.get("verified") is not True:
         raise ValueError("Desktop provider smoke verification is missing: " + platform)
     recipe = p["builds"][platform]
     if platform in p.get("guest_acceptance", {}).values():
         guest_application_executable(p, platform)
     if recipe.get("deployment", {}).get("kind") != platform:
         raise ValueError("Approved project deployment differs from " + platform)
-    for path in desktop_resource_paths(recipe):
+    for path in dict.fromkeys(desktop_resource_paths(recipe)):
         if not path.is_file():
             raise ValueError("Approved desktop VM, toolchain or enrollment file is missing: " + path.name)
     guest = recipe.get("guest_build")
@@ -265,11 +266,13 @@ def desktop_recipe_ready(p, platform):
         contract = guest.get("contract") or {}
         if not all(contract.get(key) for key in ("command", "output", "toolchain_command", "toolchain")):
             raise ValueError("Approved guest build command, output or pinned toolchain is missing")
+    return registration
 
 
-def guest_role_key(p, platform):
+def guest_role_key(p, platform, registration=None):
     from .setup import restricted_job
-    registration = capabilities(p).get(platform, {})
+    if registration is None:
+        registration = capabilities(p).get(platform, {})
     recipe = p["builds"][platform]
     vm = recipe["deployment"]["config"]["vm"]
     paths = desktop_resource_paths({"deployment": recipe["deployment"]})
@@ -284,11 +287,11 @@ def guest_role_key(p, platform):
                      restricted_job(platform), stamps])
 
 
-def guest_role_record(root, p, platform):
+def guest_role_record(root, p, platform, *, key=None):
     path = Path(root) / "native-qa" / ("guest-role-" + platform + ".json")
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        if record.get("key") == guest_role_key(p, platform):
+        if record.get("key") == (key if key is not None else guest_role_key(p, platform)):
             if record.get("status") == "passed":
                 from .setup import restricted_job
                 location = (Path(p["install_root"]) / "smoke" if record.get("store") == "registration"
@@ -331,16 +334,15 @@ def preflight_guest_roles(cfg, root, stop=lambda: False):
         if stop():
             return
         try:
-            desktop_recipe_ready(p, platform)
-            key = guest_role_key(p, platform)
+            registration = desktop_recipe_ready(p, platform)
+            key = guest_role_key(p, platform, registration)
         except (ValueError, KeyError, TypeError, OSError):
             continue
-        previous_record = guest_role_record(root, p, platform)
+        previous_record = guest_role_record(root, p, platform, key=key)
         if previous_record:
             if (previous_record.get("status") == "passed" or previous_record.get("persistent")
                     or previous_record.get("retry_after", 0) > time.time()):
                 continue
-        registration = capabilities(p)[platform]
         path = Path(root) / "native-qa" / ("guest-role-" + platform + ".json")
         record = {"key": key, "status": "inconclusive"}
         try:
@@ -354,10 +356,11 @@ def preflight_guest_roles(cfg, root, stop=lambda: False):
                     or c.digest(config["vm"]) != registration["template"]):
                 raise ValueError("Registered desktop fixture smoke evidence differs")
             previous = registration.get("guest_job") or {}
-            if previous.get("status") == "passed" and previous.get("job") == c.digest(restricted_job(platform)):
-                test = c.digest(["restricted-job-readiness", platform, restricted_job(platform)])
+            job = restricted_job(platform)
+            if previous.get("status") == "passed" and previous.get("job") == c.digest(job):
+                test = c.digest(["restricted-job-readiness", platform, job])
                 if not store.verify(previous["evidence"], project="setup", platform=platform,
-                        candidate=config["candidate"], config=config, test_id=test, actions=restricted_job(platform)):
+                        candidate=config["candidate"], config=config, test_id=test, actions=job):
                     raise ValueError("Registered restricted guest role evidence differs")
                 record.update(previous)
                 record["store"] = "registration"
@@ -388,6 +391,26 @@ def environment(p, check, candidate, root, source=None, files=None, stop=lambda:
     return Builds(root).resolve(candidate, p["builds"][check["platform"]], source, files, stop)
 
 
+@contextmanager
+def readiness_observation(root, p, platform, candidate, config, job, stop):
+    """Keep the exact diagnostic lease ready for the selected acceptance job."""
+    m = manager(root, p)
+    lease = m.acquire(p["project"], platform, candidate, config, 2048, 3600)
+    try:
+        identity = c.digest(["environment-readiness", candidate, config, job])
+        evidence = m.execute(lease, identity, job, keep=True, stop=stop, purpose="diagnostic")
+        detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
+        yield m, lease, evidence, detail, readiness_receipt(detail, evidence)
+    except BaseException:
+        try:
+            m.close(lease)
+        except Exception:
+            m.recover()
+        raise
+    finally:
+        m.unlock(lease)
+
+
 def prepare_guest_environment(cfg, root, candidate, requirement, platform, source, files, stop=lambda: False):
     """Launch the candidate and report the available observation capabilities.
 
@@ -409,13 +432,7 @@ def prepare_guest_environment(cfg, root, candidate, requirement, platform, sourc
         job = {"files": [], "argv": [], "mode": "interactive", "timeout": 45,
                "observation": observation, "visual_actions": [
                    {"operation": "assert", "selector": "screen", "operator": "not_equal", "expected": ""}]}
-        m = manager(root, p)
-        lease_id = m.acquire(p["project"], platform, candidate, config, 2048, 3600)
-        try:
-            identity = c.digest(["environment-readiness", candidate, config, job])
-            evidence = m.execute(lease_id, identity, job, keep=True, stop=stop, purpose="diagnostic")
-            detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
-            receipt = readiness_receipt(detail, evidence)
+        with readiness_observation(root, p, platform, candidate, config, job, stop) as (m, lease_id, evidence, detail, receipt):
             if receipt.get("observer_isolation") != "host_qmp":
                 raise GuestReadinessError("Host visual readiness receipt lacks independent host observation")
             row = receipt["visual_results"][-1]
@@ -446,14 +463,6 @@ def prepare_guest_environment(cfg, root, candidate, requirement, platform, sourc
                       "observer_isolation": "host_qmp",
                       "unavailable": ["cross-identity in-guest interactive accessibility observer"]}
             return report, lease_id
-        except BaseException:
-            try:
-                m.close(lease_id)
-            except Exception:
-                m.recover()
-            raise
-        finally:
-            m.unlock(lease_id)
     probe = r'''import json,os,signal,subprocess,sys,time
 app=sys.argv[1]
 env=dict(os.environ,GTK_MODULES="gail:atk-bridge",NO_AT_BRIDGE="0")
@@ -565,21 +574,9 @@ finally:
            "argv": argv,
            "mode": "interactive", "timeout": 45,
            "observation": {"stream": "stdout", "operator": "contains", "expected": '"environment_ready": true'}}
-    m = manager(root, p)
-    lease_id = m.acquire(p["project"], platform, candidate, config, 2048, 3600)
-    attempt = None
-    try:
-        identity = c.digest(["environment-readiness", candidate, config, job])
-        attempt = m.begin_attempt(p["project"], platform, candidate, identity, job,
-                                  config=config, purpose="diagnostic")
-        m.bind_attempt(attempt, config)
-        # This probe inspects the installed candidate; its build receipt already
-        # binds the source. Transferring the editable tree adds no observation.
-        evidence = m.execute(lease_id, identity, job, keep=True, stop=stop, attempt=attempt)
-        m.finish_attempt(attempt, evidence)
-        attempt = None
-        detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
-        receipt = readiness_receipt(detail, evidence)
+    # This probe inspects the installed candidate; its build receipt already
+    # binds the source. Transferring the editable tree adds no observation.
+    with readiness_observation(root, p, platform, candidate, config, job, stop) as (_, lease_id, evidence, detail, receipt):
         # AT-SPI may print its registry startup banner to stdout.
         try:
             report = json.loads(receipt["stdout"].splitlines()[-1])
@@ -591,16 +588,6 @@ finally:
         report.update(candidate=candidate, platform=platform, lease=lease_id,
                       evidence=evidence, observed_at=detail["finished"])
         return report, lease_id
-    except BaseException:
-        if attempt is not None:
-            m.finish_attempt(attempt)
-        try:
-            m.close(lease_id)
-        except Exception:
-            m.recover()
-        raise
-    finally:
-        m.unlock(lease_id)
 
 
 @contextmanager
@@ -665,13 +652,14 @@ def diagnostic_catalog(p, allowed, root=None):
         if root:
             return (guest_role_record(root, p, platform) or {}).get("status") == "passed"
         return registered.get(platform, {}).get("guest_job", {}).get("status") == "passed"
+    guest_platforms = [platform for platform in ("windows", "linux") if guest_ready(platform)]
     return {"max_requests": min(2, p.get("max_diagnostics", 2)),
-            "guest_platforms": [platform for platform in ("windows", "linux") if guest_ready(platform)],
+            "guest_platforms": guest_platforms,
             "capabilities": sorted(registered),
             "criteria": {r: entry.get("text", "") for r, entry in allowed.items()} if isinstance(allowed, dict) else {},
             "checks": [{"id": x["id"], "platform": x["platform"], "requirements": x["requirements"],
                         "ready": ready(x["platform"]), "actions": x.get("actions", []),
-                        "guest_job_available": guest_ready(x["platform"]),
+                        "guest_job_available": x["platform"] in guest_platforms,
                         "guest_job": x.get("guest_job"),
                         "diagnostic_actions": x.get("diagnostic_actions", []),
                         "diagnostic_assertions": x.get("diagnostic_assertions", {})}

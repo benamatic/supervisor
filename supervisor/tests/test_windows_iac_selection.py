@@ -97,6 +97,33 @@ class WindowsSelection(unittest.TestCase):
                 self.assertNotEqual(windows_base.recipe_identity("a" * 64, spec), base)
             self.assertEqual(original("windows", args), baseline["windows"])
 
+    def test_static_root_only_repair_retains_explicit_browser(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            browser = root / "explicit-browser.exe"
+            browser.touch()
+            common = ["repair", "--root", str(root / "native"), "--components", "static_web",
+                      "--authorize", "--accept-licenses"]
+            runtime = {"browser": str(browser.resolve())}
+
+            def verify(root, component, registration, inputs):
+                return bool(registration and registration.get("setup_inputs") == inputs)
+
+            with patch.object(setup, "diagnostics", return_value={"host": "windows", "supported": True,
+                                                                  "capabilities": {}}), \
+                 patch.object(setup, "reusable", side_effect=verify), \
+                 patch.object(setup, "verification_identity", return_value="fixture"), \
+                 patch.object(setup, "static_browser", return_value={"verified": True, "runtime": runtime}) as smoke, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(setup.main(common + ["--browser", str(browser)]), 0)
+                self.assertEqual(setup.main(common), 0)
+                self.assertEqual(smoke.call_count, 1)
+                selected = setup.select_registration(root / "native", "static_web")
+                self.assertEqual(selected["runtime"]["browser"], str(browser.resolve()))
+                other = setup.setup_parser().parse_args(common + ["--browser", str(root / "other.exe")])
+                with self.assertRaisesRegex(ValueError, "pending or incompatible"):
+                    setup.select_registration(root / "native", "static_web", other)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,16 @@ authority. A disconnected engine is started when authorized. Android setup insta
 the pinned JDK, SDK, emulator, AVD and Appium, enrolls the local node and checks
 the fixture. It requires host acceleration and sufficient disk space.
 
+For a previously registered standalone browser, root-only repair retains the
+resolved browser executable. Setup verifies the current browser and runtime
+hashes and both independent smoke receipts before reuse. A different explicit
+browser, changed executable or incompatible receipt requires verification.
+Registration compatibility derives historical fingerprints from one measured
+provider input inventory and checks the selected receipt once. The current
+resource inputs are observed again on later requests; role readiness retains
+the same verified registration and receipt within an individual preflight or
+diagnostic catalog read.
+
 For QEMU desktop preparation, the managed installation root holds a reusable
 golden image and its provider registration. Supply a licensed, shut-down,
 authorized qcow2 base, its SHA-256 and the QEMU toolchain once. Windows can

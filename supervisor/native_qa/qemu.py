@@ -8,7 +8,6 @@ import time
 
 from . import contracts as c
 from .build import sha
-import governance as gov
 
 
 def toolchain(root=None, accel=None):
@@ -88,6 +87,7 @@ def guest_channel_open(state):
 
 
 def launch(directory, state, vm, memory, state_path, platform="windows", bootstrap_port=None, *, retained=False):
+    import governance as gov
     spec = vm.get("qemu")
     if not spec:
         raise ValueError("A pinned QEMU toolchain is required in vm.qemu")
