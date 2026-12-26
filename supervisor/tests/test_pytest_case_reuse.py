@@ -10,6 +10,20 @@ import local_observation as observation
 
 
 class ScopedCaseTests(unittest.TestCase):
+    def test_subtest_calls_require_all_phases_to_pass(self):
+        case = {"file": "test_a.py", "class": "test_a.Addition", "name": "test_add", "outcome": "passed"}
+        node = "test_a.py::Addition::test_add"
+        phases = [{"phase": p, "outcome": "passed", "xfail": False}
+                  for p in ("setup", "call", "call", "call", "teardown")]
+        outcome = lambda rows: observation.pytest_outcomes({node: rows}, [case])[0]["outcome"]
+        self.assertEqual(outcome(phases), "passed")
+        for field, value in (("outcome", "failed"), ("outcome", "skipped"), ("xfail", True)):
+            changed = [dict(row) for row in phases]
+            changed[2][field] = value
+            self.assertNotEqual(outcome(changed), "passed")
+        self.assertEqual(outcome(phases + [phases[-1]]), "unknown")
+        self.assertEqual(outcome(phases[1:]), "unknown")
+
     def test_exact_case_and_negative_controls(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -140,13 +140,19 @@ def pytest_outcomes(phases, cases):
     for case in cases:
         node = pytest_node_id(case)
         reports = phases.get(node, []) if node else []
-        by_phase = {r.get("phase"): r for r in reports if isinstance(r, dict)}
-        if (len(reports) != 3 or set(by_phase) != {"setup", "call", "teardown"}
-                or any(type(r.get("xfail")) is not bool for r in by_phase.values())):
+        if not isinstance(reports, list):
+            result.append({"node_id": node, "outcome": "unknown"})
+            continue
+        # Pytest can report several calls for unittest subtests under one node.
+        # Every subreport must pass, and setup/teardown must each occur once.
+        shape = [r.get("phase") for r in reports if isinstance(r, dict)]
+        if (len(shape) != len(reports) or len(shape) < 3 or shape[0] != "setup"
+                or shape[-1] != "teardown" or any(p != "call" for p in shape[1:-1])
+                or any(type(r.get("xfail")) is not bool for r in reports)):
             outcome = "unknown"
-        elif any(r["xfail"] for r in by_phase.values()):
-            outcome = "xpass" if by_phase["call"].get("outcome") == "passed" else "xfail"
-        elif all(r.get("outcome") == "passed" for r in by_phase.values()) and case["outcome"] == "passed":
+        elif any(r["xfail"] for r in reports):
+            outcome = "xpass" if any(r["xfail"] and r.get("outcome") == "passed" for r in reports) else "xfail"
+        elif all(r.get("outcome") == "passed" for r in reports) and case["outcome"] == "passed":
             outcome = "passed"
         else:
             outcome = case["outcome"] if case["outcome"] != "passed" else "unknown"
