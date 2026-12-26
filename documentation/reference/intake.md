@@ -1,5 +1,10 @@
 # Intake and planning internals
 
+Standalone `--readiness-only` exits unsuccessfully for blocked local readiness.
+Its verdict and blockers are retained in the onboarding stage record.
+Readiness-only continuation never dispatches engineering. Native capability
+blockers remain separate from local readiness.
+
 ## Session handoff
 
 The session agent supplies the full objective and available evidence. A concise handoff records source identity, checkpoint, outstanding work, permissions, tooling and unknowns. Use `--spec` for the milestone, `--acceptance-matrix` for structured cases, and repeat `--reference` for targeted documents. Inputs must be nonsecret. The [user guide](../user-guide.md) covers invocation.

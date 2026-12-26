@@ -31,7 +31,7 @@ observed candidates and native inputs.
 
 The unified service has six project views and Settings. A real Codex-operated neutral project passed restricted scoped pytest against project quiet/addopts configuration, both cases of its compound criterion, and final candidate-bound independent review. A reviewed execution binding corrected a missing runtime executable and retained the same approved plan and candidate. Historical QA-only omission recovery was exercised on a neutral historical-format fixture. Alternate engines and providers remain unverified and are outside the approved supported engine scope for this candidate. Separately owned Windows and Linux fixture builds produced exact artifact hashes and candidate-bound independent GUI receipts, with closed leases and released capacity. The refreshed Windows role passed positive and negative visual checks and restricted role probes. The normal service selected a retained compatible version, returned to the new version and rejected an unavailable version while preserving the selected registration. Complex-project acceptance remains subject to current live proof.
 
-### Development status for the three-stage architecture
+### Earlier development status for the three-stage architecture
 
 Versioned discovery contracts, task capability intentions, provisioning
 checkpoints, a bounded local readiness continuation, and stage projections
@@ -64,7 +64,7 @@ an actual assertion failure while keeping engineering eligible. The reviewed
 brief workflow preserved the supplied acceptance ID while its runtime was
 missing and prepared following an exact reviewed interpreter binding.
 
-### Release completion work
+### Earlier release completion work
 
 A focused Windows restricted pytest observation produced a structured report and
 released its worker. A killed-worker recovery check and focused plan-selection,
@@ -73,3 +73,35 @@ Codex selector returned a terminal structured response. Current integrated
 Windows/Linux native acceptance, full selective-reuse verification, structured
 engineering/QA handoffs and final installed-service acceptance remain open.
 These observations do not establish release readiness.
+
+### v0.3.9 closure verification
+
+Standalone readiness reports blocked outcomes through its exit status. The
+native selector validates complete approved transitions and rejects results
+already visible before the action. A neutral Linux journey exercised live
+Codex selection, host observation, cleanup and independent final review.
+An accepted mixed project was rebound to a separately verified Linux
+registration. Its unchanged ordinary and local observation receipts were
+retained, and native evidence and final review were refreshed. The original
+mixed fixture had no protected checks. A separate protected-check cohort
+exercised a real protected worker and its reviewed receipt reuse.
+
+Operator measurements use retained service jobs and verified receipt lineage.
+Timing fields remain unknown when the corresponding receipts are absent.
+Codex remains the verified engine. Live alternate engines and providers
+remain scheduled for v0.4.0. Publication requires owner authorization and
+current hosted verification.
+
+### Final closure development checkpoint
+
+Standalone readiness now reports a blocked result with a failing exit.
+The isolated ordinary service demonstrated blocked and restored readiness,
+followed by a completed Codex review and current release check. Native selection
+requires an exact approved job or a complete explicit transition, with measured
+before-state validation for text-derived jobs. Reviewed native deployment
+binding and compatible local receipt retention are implemented. A live mixed
+rebind and live dynamic native journey remain unverified on this checkpoint.
+
+Operator projections report retained service actions and receipt lineage.
+Unknown historical timing and resource measurements remain unknown. Live
+additional engine and provider acceptance remains outside v0.3.9.

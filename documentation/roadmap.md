@@ -39,5 +39,9 @@ v0.4.0 follow-up under SUP-10 through SUP-14.
 
 ### v0.3.9 completion checkpoint
 
+Live Linux dynamic selection and reviewed mixed-project native rebinding
+have completed independent review. Compatible local receipts were retained.
+The closure ledger records protected-check and installed-candidate coverage.
+
 Retain SUP-04, SUP-05, SUP-06 and SUP-08 in progress until current integrated
 native, evidence reuse, handoff and operator acceptance are demonstrated.

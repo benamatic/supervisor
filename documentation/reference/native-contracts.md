@@ -174,3 +174,11 @@ Guest acceptance requires explicit approved application metadata or a matching i
 On Windows-hosted QEMU desktops, candidate readiness uses an independent host QMP/OCR observation and records the visible screen after restricted launch. The readiness receipt is diagnostic only. Independent product acceptance still requires a candidate-bound visual job or an appropriately isolated background observer. The unavailable in-guest cross-identity interactive broker remains explicitly unavailable.
 
 A real service pause drained a live release-owned coordinator lease. The coordinator and its recorded QEMU process exited, the lease closed and shared capacity was released. The unrelated pre-existing QEMU process remained alive. Normal resume continued the same approved profile.
+# Guest selection validation
+
+Guest selection must match an approved typed job or a complete explicit
+transition criterion. Text-derived visual jobs assert the observed control,
+click it and assert the exact new result. The final verifier checks the
+measured initial state and action receipt. Ambiguous criteria require an
+approved observation contract. Typed jobs can express reviewed stable-state
+and compound checks.

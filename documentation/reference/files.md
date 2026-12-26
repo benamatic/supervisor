@@ -242,3 +242,4 @@ Public source paths by component. Generated state and credentials belong in oper
   stage transition history and task-bound frozen reference excerpts.
 
 - [Focused release corrections](../../supervisor/tests/test_release_corrections.py) verifies plan resolution, readiness classification and selection boundaries.
+- [`supervisor/execution_reuse.py`](../../supervisor/execution_reuse.py) validates reviewed native-only binding ancestry for accepted local evidence.

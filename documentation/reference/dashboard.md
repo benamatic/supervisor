@@ -108,3 +108,10 @@ and release gates retain their original authority.
 Stage measurements distinguish recorded running intervals from the wall
 interval between checkpoints. Unmeasured waits remain unknown. Review the
 current capability disposition before continuing a blocked readiness operation.
+# Onboarding measurements
+
+The KPI view shows recorded checkpoint wall, active and wait intervals.
+Unclassified intervals remain unknown. Operator actions come from retained
+service jobs. Evidence and native build lineage are projected from retained
+accepted decisions and verified receipts. Refreshing the view does not
+create an intervention.

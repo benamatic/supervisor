@@ -199,7 +199,90 @@ def checkpoint(directory, stage, identity, status, **details):
     gov.atomic(path, ledger)
 
 
-def project(directory):
+def operator_measurements(directory, state_dir=None, service_root=None, cfg=None):
+    """Project retained service jobs and accepted evidence without counting reads."""
+    directory = Path(directory)
+    control = Path(service_root) if service_root else directory.parent
+    actions = {}
+    jobs = {}
+    folder = control / "local-jobs"
+    if folder.is_dir():
+        for child in folder.iterdir():
+            if not child.is_dir():
+                continue
+            record = read(child / "state.json")
+            request = read(child / "request.json")
+            if record.get("id") != child.name or not request:
+                continue
+            operation = request.get("operation")
+            data = request.get("data") or {}
+            if operation in ("approve", "clarify"):
+                kind = operation
+            elif operation == "submit" and data.get("continue_onboarding"):
+                kind = "readiness" if data.get("readiness_only") else "preparation"
+            elif operation == "submit" and data.get("mode") in ("adopt", "brief", "guided"):
+                kind = "discovery"
+            elif operation == "release-check":
+                kind = None
+            else:
+                kind = None
+            jobs[child.name] = {"operation": operation, "state": record.get("state"),
+                                "created": record.get("created"), "finished": record.get("finished")}
+            if kind:
+                actions[child.name] = kind
+    reused, fresh = set(), set()
+    resources = {}
+    if state_dir:
+        root = Path(state_dir)
+        ledger = read(root / "state.json")
+        for decision in ledger.get("decisions", []):
+            if decision.get("outcome") != "accepted":
+                continue
+            if cfg and cfg.get("native_qa") and decision.get("checkpoint"):
+                from native_qa import contracts
+                from native_qa.build import Builds
+                builds = Builds(root)
+                for platform, recipe in cfg["native_qa"].get("builds", {}).items():
+                    key = contracts.digest([decision["checkpoint"], recipe])
+                    receipt = builds.root / key / "receipt.json"
+                    if not receipt.is_file() or key in resources:
+                        continue
+                    try:
+                        builds.resolve(decision["checkpoint"], recipe)
+                        data = read(receipt)
+                        resources[key] = {"platform": platform, "receipt_sha256": file_identity(receipt),
+                                          "reused_from": data.get("reused_from")}
+                    except (OSError, ValueError, KeyError, TypeError):
+                        continue
+            for group in (decision.get("validation") or {}).values():
+                if not isinstance(group, dict) or not group.get("path") or not group.get("sha256"):
+                    continue
+                path = Path(group["path"])
+                if file_identity(path) != group["sha256"]:
+                    continue
+                doc = read(path)
+                ref = doc.get("reused_from")
+                if ref and file_identity(ref.get("path") or "") == ref.get("sha256"):
+                    reused.add((str(path), group["sha256"]))
+                elif path.name in ("validation_commands.json", "test_commands.json", "protected_commands.json"):
+                    fresh.add((str(path), group["sha256"]))
+                if path.name == "local-verification.json":
+                    for row in doc.get("rows", []):
+                        ref = row.get("reused_from")
+                        key = (str(path), row.get("requirement_id"))
+                        if ref and file_identity(ref.get("path") or "") == ref.get("sha256"):
+                            reused.add(key)
+                        else:
+                            fresh.add(key)
+    return {"cohort": "retained service jobs and accepted decisions",
+            "operator_actions": len(actions) if jobs else None, "actions_by_id": actions,
+            "jobs": jobs, "evidence_reused": len(reused) if state_dir else None,
+            "evidence_fresh": len(fresh) if state_dir else None,
+            "resource_reuse": sum(bool(r["reused_from"]) for r in resources.values()) if resources else None,
+            "resource_builds": len(resources) if resources else None, "resource_receipts": resources}
+
+
+def project(directory, *, service_root=None):
     """Read-only presentation. Historical profile state is never proof of readiness."""
     directory = Path(directory)
     state = read(directory / "onboarding.json")
@@ -317,10 +400,19 @@ def project(directory):
         active_seconds = 0.0
         active_start = None
         completed_intervals = 0
+        waiting_seconds = 0.0
+        wait_intervals = 0
+        wait_start = None
         for item in transitions:
             at = datetime.fromisoformat(item["recorded_at"]) if item.get("recorded_at") else None
             if not at:
                 continue
+            if item.get("status") in ("blocked", "awaiting clarification", "review required"):
+                wait_start = wait_start or at
+            elif wait_start is not None:
+                waiting_seconds += max(0, (at - wait_start).total_seconds())
+                wait_intervals += 1
+                wait_start = None
             if item.get("status") == "running":
                 active_start = active_start or at
             elif active_start is not None:
@@ -330,10 +422,17 @@ def project(directory):
         measurements.append({"stage": row["id"], "elapsed_checkpoint_seconds": elapsed,
                              "active_operation_seconds": active_seconds if completed_intervals else None,
                              "active_interval_open": active_start is not None,
-                             "wait_seconds": None,
+                             "wait_seconds": waiting_seconds if wait_intervals else None,
+                             "wait_interval_open": wait_start is not None,
+                             "unknown_seconds": max(0, elapsed - active_seconds - waiting_seconds)
+                             if elapsed is not None and active_start is None and wait_start is None else None,
                              "recorded_transitions": len(timestamps)})
+    state_dir = None
+    if current_cfg:
+        state_dir = current_cfg.get("state_dir")
     return {"version": VERSION, "contract_identity": identity if reviewed else None, "active_plan_sha256": active_plan,
             "stages": result, "capabilities": capabilities, "measurements": measurements, "resource_plan": resources,
+            "operator_measurements": operator_measurements(directory, state_dir, service_root, current_cfg),
             "planning_calls": planning_calls, "clarifications": len(state.get("clarifications", [])),
             "graph": reviewed.get("graph", {}), "history": ledger.get("history", [])}
 def task_references(cfg, task):
@@ -348,7 +447,7 @@ def task_references(cfg, task):
     state = read(directory / "onboarding.json")
     evidence_path = directory / "intake-evidence.json"
     if not state.get("intake_evidence_sha256") or not evidence_path.is_file():
-        return None
+        raise ValueError("Approved reference evidence is unavailable")
     if file_identity(evidence_path) != state["intake_evidence_sha256"]:
         raise ValueError("Frozen intake reference evidence changed")
     evidence = read(evidence_path)
@@ -361,7 +460,20 @@ def task_references(cfg, task):
     rows = []
     for ref, ids in sorted(selected.items()):
         value = evidence.get("excerpts", {}).get(ref)
-        row = {"id": ref, "requirements": ids, "provenance": state["intake_evidence_sha256"]}
+        external = next((r for r in state.get("references", []) if r["path"] == ref), None)
+        if ref == "client-handoff":
+            external = state.get("handoff")
+        if ref == "client-spec":
+            external = state.get("spec")
+        row = {"id": ref, "requirements": ids, "provenance": state["intake_evidence_sha256"],
+               "required": bool(external), "source_sha256": external.get("sha256") if external
+               else evidence.get("file_hashes", {}).get(ref)}
+        if external and file_identity(external["path"]) != external.get("sha256"):
+            rows.append(dict(row, status="conflict"))
+            continue
+        if not external and ref not in evidence.get("file_hashes", {}) and value is None:
+            rows.append(dict(row, status="unavailable"))
+            continue
         if value is None:
             row["status"] = "unavailable_excerpt"
         elif budget <= 0:

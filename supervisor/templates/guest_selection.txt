@@ -8,10 +8,15 @@ requirement_id and check_id guest:<platform>. Use only a fresh, ready report
 for that candidate. If the report or criterion is ambiguous, return blocked
 with no requests. Never infer an unobserved control or claim a pass.
 
+When selection_options is present, select the option keyed by the requirement
+ID. Return its requirement_id and check_id and use that ID as option. The host
+expands the approved job. Return blocked when an option cannot establish the
+entire approved criterion.
 For host_qmp use an interactive job with empty files, argv and probe.
-Use visual_actions with a screen assertion for the observed initial state,
-a click on a uniquely visible control, and a final screen assertion matching
-the exact required result. The observation must match the final assertion
+For a complete single transition criterion, use exactly three visual_actions.
+Assert the control text on screen, click that uniquely visible control, then
+assert the exact required result. The result must be absent before the click.
+The observation must match the final assertion
 with stream stdout. Set timeout to 45. Use contains for visible text.
 Use status pass for a valid selection and blocked for insufficient facts.
 The host measures before, action and after. A nonempty screen alone is

@@ -1,6 +1,13 @@
-# Supervisor v0.3.9 development checkpoint
+# Supervisor v0.3.9 local release candidate
 
-The three-stage onboarding milestone remains under verification.
+The three-stage onboarding milestone has local verification for the Codex
+scope. This candidate has not been published.
+
+Standalone readiness now returns failure when local readiness is blocked.
+Native selection checks the complete approved transition and rejects an
+already-visible result. Reviewed native deployment bindings can retain
+compatible local evidence on the same candidate. Operator projections include
+recorded timing, service actions and receipt lineage.
 
 - Local observation budgets include cleanup allowance and record command and teardown timing.
 - Worker reconciliation resolves the owning plan from the scratch allocation.
@@ -8,11 +15,14 @@ The three-stage onboarding milestone remains under verification.
 - Scoped engineering dispositions and bounded pytest source hints support independent review.
 - Native selection supports approved typed jobs and compact structured Codex selection.
 
-Focused Windows worker, pytest and local receipt reuse checks passed. A standalone
-Codex selector returned a terminal result. Current integrated native acceptance,
-full structured handoff and final release gates remain open. Codex is the
-verified engine scope. Additional live engine and provider acceptance is
-reserved for v0.4.0.
+Focused Windows worker, pytest and declared native journeys passed. A live
+Linux Codex selection completed host observation and independent final review.
+A reviewed mixed-project Linux resource rebind refreshed native evidence while
+retaining compatible ordinary and local receipts. A separate mixed cohort
+also reused a measured protected worker receipt. Exact installed-candidate
+verification is recorded in the closure ledger. Publication remains subject
+to owner authorization. Codex is the verified engine scope.
+Additional live engine and provider acceptance is reserved for v0.4.0.
 
 ## Supervisor v0.3.0 local candidate (historical)
 

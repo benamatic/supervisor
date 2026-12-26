@@ -1024,7 +1024,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     lineage = task.get("lineage")
     rows = a.change_manifest(cfg, cycle_dir, base, target, stage,
                              dict(task, scope=lineage["parent_scope"] if lineage else task["scope"]))
-    a.record_engineer_handoff(cycle_dir, task, result, base, target)
+    a.record_engineer_handoff(cycle_dir, task, result, base, target, cfg)
     # Check this engineer's changes against its own scope as well as the parent's.
     initial = initial_identity
     if any(not a.scoped(n, task["scope"]) for n in a.snapshot_changes(initial, target)):
@@ -1073,6 +1073,35 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
             if (set(check["requirements"]) & dependents and not set(check["requirements"]) & set(ids)):
                 check["reasons"] = ["dependent task" if r == "assigned requirement" else r for r in check["reasons"]]
     reusable = {}
+    if isolated and verify_existing and not replay and not cfg.get("check_artifacts"):
+        from execution_reuse import accepted_origin
+        reuse_origin = accepted_origin(a, cfg, root, state, a.identity(target), task)
+        if reuse_origin:
+            previous, decision, binding_path = reuse_origin
+            import codex_access
+            for name in groups:
+                ref = (decision.get("validation") or {}).get(name) or {}
+                path = previous / "evidence" / (name + ".json")
+                try:
+                    if str(path) != ref.get("path") or a.sha_file(path) != ref.get("sha256"):
+                        continue
+                    codex_access.project_check_evidence(path, previous)
+                    plan = a.load_json(previous / "evidence/project-qa-plan.json")
+                    document = a.load_json(path)
+                    if impact and name == "protected_commands":
+                        selected = {c["index"] for c in impact["checks"] if c["selected"]}
+                        measured = {r.get("check_index", i) for i, r in enumerate(document["results"])}
+                        if not selected <= measured:
+                            continue
+                    if (plan.get("configuration_sha256") != plan_config or
+                            plan.get("candidate") != a.identity(target) or
+                            any(r.get("exit_code") or r.get("worker_error") or r.get("collection_error")
+                                or (r.get("worker_record") and a.load_json(Path(r["worker_record"])).get("worker_released") is not True)
+                                for r in document["results"])):
+                        continue
+                    reusable[name] = {"path": str(path), "sha256": ref["sha256"], "results": document["results"]}
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
     if (isolated and not impact and not replay and not cfg.get("check_artifacts")
             and (cycle_dir / "staged-reuse.json").is_file()):
         previous = root / "runs" / a.load_json(cycle_dir / "staged-reuse.json")["previous_cycle"]
@@ -1298,16 +1327,6 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                         requests = review["requests"]
                         if gov.digest(requests) != review["requests_sha256"]:
                             raise a.Rejected("Reviewed observation contract changed", kind="infrastructure")
-                        for request in requests:
-                            platform = guest_required[request["requirement_id"]]
-                            report = environment_reports[platform]
-                            screen = report.get("inspection", {}).get("screen", "")
-                            first = next((action for action in request["job"]["visual_actions"]
-                                          if action["operation"] == "click"), None)
-                            if (report.get("observer_isolation") != "host_qmp" or not first
-                                    or first["selector"].casefold() not in screen.casefold()):
-                                raise a.Rejected("Reviewed visual locator is absent from the fresh environment observation",
-                                                 kind="infrastructure")
                         selection = {"origin": "reviewed_operator", "guest_requests": requests,
                                      "candidate": a.identity(target), "context_sha256": context_hash,
                                      "reviewed_rejection_sha256": reviewed["reviewed_rejection_sha256"],
@@ -1343,10 +1362,11 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                                 raise ValueError("Missing required guest request")
                             for request in requests:
                                 diagnostic_plan(native_policy, request, required)
-                                from native_qa.integration import validate_guest_selection
+                                from native_qa.integration import validate_guest_selection, approved_guest_job
                                 platform = guest_required[request["requirement_id"]]
                                 validate_guest_selection(request, environment_reports[platform],
-                                                         required[request["requirement_id"]], a.identity(target))
+                                                         required[request["requirement_id"]], a.identity(target),
+                                                         approved_guest_job(native_policy, request["requirement_id"], platform))
                             break
                         except (a.OutputSchemaError, ValueError) as exc:
                             if selection_attempt:
@@ -1518,7 +1538,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     prior = {**prior, **requirement_packet, "checks": {name: {"path": group["path"], "sha256": group["sha256"]}
                                                    for name, group in checks.items()}, "evidence_sha256": evidence_hash,
              "changes": str(cycle_dir / "changes.json"), "diff": str(cycle_dir / "changes.patch")}
-    if isolated and valid and not impact and not replay:
+    if isolated and valid and not replay:
         a.write_json(cycle_dir / "qa-checkpoint.json", {
             "candidate": a.identity(target), "baseline": a.identity(base), "gate": gate_identity(cfg),
             "task": a.task_signature(task), "configuration": plan_config,
@@ -1682,6 +1702,20 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                         except (ValueError, KeyError, TypeError):
                             continue
                         retained_requests[request["requirement_id"]] = request
+            if verify_existing:
+                from execution_reuse import accepted_origin
+                reuse_origin = accepted_origin(a, cfg, root, state, a.identity(target), task)
+                if reuse_origin:
+                    previous, decision, _ = reuse_origin
+                    reference = (decision.get("validation") or {}).get("local_verification")
+                    if reference:
+                        try:
+                            measured = local_observation.verify(a, reference, previous, a.identity(target),
+                                                                required, plan_config)
+                        except (OSError, ValueError, KeyError, TypeError):
+                            measured = {}
+                        for rid, row in measured.items():
+                            retained_requests[rid] = row["request"]
         saved_requests.update(retained_requests)
         for number, batch in enumerate(batches):
             batch_requirements = {rid: required[rid] for rid in batch}
@@ -2010,6 +2044,9 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         except (ValueError, OSError, KeyError) as exc:
             raise a.Rejected(str(exc), kind="infrastructure") from exc
     validation = dict(checks)
+    if isolated and valid and not replay:
+        checkpoint_path = cycle_dir / "qa-checkpoint.json"
+        validation["qa_checkpoint"] = {"path": str(checkpoint_path), "sha256": a.sha_file(checkpoint_path)}
     if impact_ref:
         validation["change_qa"] = impact_ref
     validation["independent_qa" if qa_required else "engineering_verification"] = {

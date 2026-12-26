@@ -13,7 +13,38 @@ import project_runner
 import routed
 from inventory import sha
 
-ALLOWED = {"project_qa", "execution_worker", "toolchain_root", "npm_dependencies", "locked_dependencies", "native_metadata"}
+ALLOWED = {"project_qa", "execution_worker", "toolchain_root", "npm_dependencies", "locked_dependencies", "native_metadata", "native_resources"}
+
+
+def bind_native_resources(cfg, updated, selection):
+    """Select a verified deployment registration without changing approved jobs."""
+    from native_qa import contracts as c
+    from native_qa.integration import desktop_recipe_ready
+    from native_qa.manager import Manager
+    from native_qa.setup import select_registration
+    if not isinstance(selection, dict) or set(selection) != {"platform", "install_root", "template_sha256"}:
+        raise ValueError("Supply an exact reviewed desktop registration")
+    platform = selection["platform"]
+    native = updated.get("native_qa") or {}
+    if platform not in ("windows", "linux") or platform not in native.get("builds", {}):
+        raise ValueError("Desktop resource is outside the approved build scope")
+    root = Path(selection["install_root"]).resolve(strict=True)
+    registration = select_registration(root, platform)
+    if registration.get("template") != selection["template_sha256"]:
+        raise ValueError("Registered template differs from the reviewed identity")
+    store = Manager(root / "smoke", {}, readonly=True)
+    observed = store.evidence_config(registration["smoke"])
+    deploy = native["builds"][platform]["deployment"]["config"]
+    if (not observed or any(observed.get(k) != deploy.get(k) for k in ("app", "template"))
+            or not store.verify(registration["smoke"], project=registration["project"], platform=platform,
+                candidate=observed["candidate"], config=observed,
+                test_id=c.digest(["setup-smoke", registration["actions"]]), actions=registration["actions"])):
+        raise ValueError("Replacement registration does not prove the approved deployment")
+    native["install_root"] = str(root)
+    deploy["vm"] = observed["vm"]
+    for name in native["builds"]:
+        if name in ("windows", "linux"):
+            desktop_recipe_ready(native, name)
 
 
 def bind_native_metadata(cfg, updated, specifications):
@@ -75,7 +106,11 @@ def apply(profile, review):
             raise ValueError("Review identity, checkpoint or resource scope differs")
         previous = agency.load_json(profile)
         updated = copy.deepcopy(previous)
-        updated.update({key: value for key, value in resources.items() if key != "native_metadata"})
+        if "native_resources" in resources and set(resources) != {"native_resources"}:
+            raise ValueError("Review native deployment resources separately from local changes")
+        updated.update({key: value for key, value in resources.items() if key not in ("native_metadata", "native_resources")})
+        if "native_resources" in resources:
+            bind_native_resources(cfg, updated, resources["native_resources"])
         if "native_metadata" in resources:
             bind_native_metadata(cfg, updated, resources["native_metadata"])
         temporary = profile.with_name("execution-review-" + gov.digest(request)[:16] + ".json")
@@ -87,6 +122,9 @@ def apply(profile, review):
             if error:
                 raise ValueError(error)
             new_gate = routed.gate_identity(checked)
+            if "native_resources" in resources and (new_gate == request["gate"] or
+                    routed.gate_identity(checked, include_native=False) != routed.gate_identity(cfg, include_native=False)):
+                raise ValueError("Native review must change only the native resource identity")
             record = {"review": request, "previous": previous, "new_gate": new_gate,
                       "new_profile_sha256": sha(temporary), "status": "prepared"}
             history = root / ("execution-binding-" + gov.digest(request) + ".json")

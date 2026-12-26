@@ -107,3 +107,8 @@ with a narrower final-result schema containing the assignment binding,
 context identity, disposition and guest observation requests. The bounded
 live context is included directly when it fits. Actual actions and evidence
 remain the responsibility of the existing trusted provider and runner.
+# v0.3.9 selection boundaries
+
+Codex guest selection uses a bounded structured result. The host validates
+approved job identity or complete explicit transition intent and independently
+checks measured evidence. Alternate live engine acceptance remains v0.4.0.

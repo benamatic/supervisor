@@ -127,6 +127,21 @@ def verify_guest_acceptance(cfg, root, candidate, rows, definitions):
                 not m.verify(row.get("evidence"), project=p["project"], platform=platform,
                              candidate=candidate, config=config, test_id=identity, actions=job)):
             return False
+        if not approved_guest_job(p, rid, platform):
+            intent = visual_intent(definitions[rid], allow_reordered=True)
+            if not intent or not job.get("visual_actions"):
+                return False
+            detail = m.describe(row["evidence"])
+            receipt = json.loads(Path(detail["artifact"]).read_text(encoding="utf-8"))["results"][0]["receipt"]
+            visual = receipt.get("visual_results", [])
+            if len(visual) != len(job["visual_actions"]) or intent[0] in str(visual[0].get("actual", "")):
+                return False
+            try:
+                validate_guest_selection(request, {"candidate": candidate, "environment_ready": True,
+                    "observer_isolation": "host_qmp", "inspection": {"screen": visual[0]["actual"]}},
+                    definitions[rid], candidate)
+            except (ValueError, KeyError, TypeError):
+                return False
     return seen == set(required)
 
 
@@ -663,31 +678,91 @@ def diagnostic_catalog(p, allowed, root=None):
                        for x in applicable_checks(p, allowed)]}
 
 
-def validate_guest_selection(request, report, definition, candidate):
+def visual_intent(definition, *, allow_reordered=False):
+    """Recognize a complete, explicit transition criterion."""
+    import re
+    text = definition.get("text", "") if isinstance(definition, dict) else str(definition)
+    try:
+        import json
+        structured = json.loads(text)
+        if isinstance(structured, dict):
+            text = structured.get("description", "")
+    except (ValueError, TypeError):
+        pass
+    match = re.fullmatch(
+        r"(?:The [A-Za-z][A-Za-z0-9 _-]{0,80} )?(?:displays|shows|reads) "
+        r"([A-Za-z][A-Za-z0-9_-]{0,60}) after (?:clicking|pressing|selecting) "
+        r"([A-Za-z][A-Za-z0-9_-]{0,60})[.!]?", text.strip(), re.IGNORECASE)
+    if match:
+        return match.groups()
+    if allow_reordered:
+        match = re.fullmatch(
+            r"After (?:clicking|pressing|selecting) ([A-Za-z][A-Za-z0-9_-]{0,60}), "
+            r"(?:the [A-Za-z][A-Za-z0-9 _-]{0,80} )?(?:displays|shows|reads) "
+            r"([A-Za-z][A-Za-z0-9_-]{0,60})[.!]?", text.strip(), re.IGNORECASE)
+        if match:
+            control, expected = match.groups()
+            return expected, control
+    return None
+
+
+def validate_guest_selection(request, report, definition, candidate, approved_job=None):
     """Check a visual proposal against the fresh screen and approved criterion."""
     if report.get("candidate") != candidate or report.get("environment_ready") is not True:
         raise ValueError("Guest selection lacks a current candidate observation")
     job = request["job"]
-    if not job.get("visual_actions"):
-        if not job.get("probe"):
-            raise ValueError("Guest selection requires a candidate probe")
+    guest_jobs.validate(job)
+    if approved_job is not None:
+        if job != approved_job or (job.get("visual_actions") and report.get("observer_isolation") != "host_qmp"):
+            raise ValueError("Guest selection differs from the approved job")
         return
+    if not job.get("visual_actions"):
+        raise ValueError("Guest probe requires an approved job")
     if report.get("observer_isolation") != "host_qmp":
         raise ValueError("Visual selection requires host observation")
     screen = report.get("inspection", {}).get("screen", "").casefold()
-    text = (definition.get("text", "") if isinstance(definition, dict) else str(definition)).casefold()
+    intent = visual_intent(definition, allow_reordered=True)
+    if not intent:
+        raise ValueError("Visual selection requires a complete approved observation intent")
+    expected, control = intent
     actions = job["visual_actions"]
-    clicks = [a["selector"].casefold() for a in actions if a["operation"] == "click"]
-    final = actions[-1]
-    expected = final.get("expected", "").casefold()
-    if (not screen or not clicks or any(not click or screen.count(click) != 1 for click in clicks)
-            or final.get("operation") != "assert" or final.get("operator") != "contains"
-            or not expected or expected not in text):
-        raise ValueError("Visual selection lacks a unique observed control or explicit approved result")
-    first = actions[0]
-    if first["operation"] == "assert" and (first.get("operator") != "contains"
-            or first.get("expected", "").casefold() not in screen):
-        raise ValueError("Initial visual assertion differs from the current screen")
+    import re
+    def occurrences(value):
+        return len(re.findall(r"(?<!\w)" + re.escape(value.casefold()) + r"(?!\w)", screen))
+    first = {"operation": "assert", "selector": "screen", "operator": "contains", "expected": control}
+    click = {"operation": "click", "selector": control}
+    final = {"operation": "assert", "selector": "screen", "operator": "contains", "expected": expected}
+    if (actions != [first, click, final] or occurrences(control) != 1
+            or expected.casefold() in screen):
+        raise ValueError("Visual selection must exercise the approved control and a new required result")
+
+
+def approved_guest_job(policy, requirement, platform):
+    matches = [check["guest_job"] for check in policy.get("checks", [])
+               if check.get("platform") == platform and requirement in check.get("requirements", [])
+               and check.get("guest_job")]
+    if len(matches) > 1:
+        raise ValueError("Ambiguous approved guest jobs")
+    return matches[0] if matches else None
+
+
+def visual_selection_option(definition, report, candidate):
+    """Offer a bounded proposal for independent selection from current facts."""
+    intent = visual_intent(definition, allow_reordered=True)
+    if not intent:
+        return None
+    expected, control = intent
+    job = {"files": [], "argv": [], "probe": [], "mode": "interactive", "timeout": 45,
+           "observation": {"stream": "stdout", "operator": "contains", "expected": expected},
+           "visual_actions": [
+               {"operation": "assert", "selector": "screen", "operator": "contains", "expected": control},
+               {"operation": "click", "selector": control},
+               {"operation": "assert", "selector": "screen", "operator": "contains", "expected": expected}]}
+    try:
+        validate_guest_selection({"job": job}, report, definition, candidate)
+    except ValueError:
+        return None
+    return job
 
 
 def select_declared_guest(p, required, reports, candidate, definitions=None):
@@ -717,10 +792,10 @@ def select_declared_guest(p, required, reports, candidate, definitions=None):
                     text = structured.get("description", "")
             except (ValueError, TypeError):
                 pass
-            match = re.search(r"\b(?:displays|shows|reads) ([A-Za-z][A-Za-z0-9_-]{0,60}) after (?:clicking|pressing|selecting) ([A-Za-z][A-Za-z0-9_-]{0,60})[.!]?$", text)
-            if not match or report.get("observer_isolation") != "host_qmp":
+            intent = visual_intent(definition)
+            if not intent or report.get("observer_isolation") != "host_qmp":
                 return None
-            expected, control = match.groups()
+            expected, control = intent
             job = {"files": [], "argv": [], "mode": "interactive", "timeout": 45,
                    "observation": {"stream": "stdout", "operator": "contains", "expected": expected},
                    "visual_actions": [

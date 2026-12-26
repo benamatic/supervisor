@@ -56,3 +56,8 @@ provides an observed recovery for supported host QMP visual operations.
 The v0.3.9 completion work remains under verification. Focused worker and
 selection checks do not establish current integrated native release acceptance.
 Codex remains the verified engine scope.
+## v0.3.9 closure checkpoint
+
+Codex remains the verified engine. Live dynamic native selection and
+reviewed mixed-project resource rebind acceptance are still open. Additional
+live engine and provider verification remains planned for v0.4.0.

@@ -858,7 +858,7 @@ def launch(host, a, state, progress, cycles=None):
         if not verify_readiness(a, profile):
             state["stage"] = "prepared"
             save(progress, state)
-            return
+            raise ValueError("Readiness is blocked; inspect the recorded capability disposition")
     state["stage"] = "launched"
     save(progress, state)
     base = [os.sys.executable, "-B", str(host.ROOT / "supervisor/agency.py"), "--config", str(profile)]
@@ -992,7 +992,9 @@ def verify_readiness(directory, profile):
         for platform, role in native_roles.items():
             onboarding_stages.operation_checkpoint(directory, platform + "-observe", role.get("status", "pending"),
                                                  profile_sha256=profile_sha, role=role)
-        print(encoded({"execution_readiness": report}), flush=True)
+        print(encoded({"execution_readiness": report, "readiness_verdict": {
+            "status": "blocked" if error else "local verified", "blockers": blockers,
+            "contract": contract_id}}), flush=True)
         return error is None
 
 

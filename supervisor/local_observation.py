@@ -278,6 +278,15 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
     summary = evidence / "local-verification.json"
     configuration = project_runner.check_configuration(cfg)
     retained = retained_summary(a, state, root, cycle, "local-verification.json", "local_verification_sha256")
+    if not retained:
+        from execution_reuse import accepted_origin
+        origin = accepted_origin(a, cfg, root, state, candidate, task)
+        if origin:
+            prior, decision, _ = origin
+            ref = (decision.get("validation") or {}).get("local_verification") or {}
+            path = prior / "evidence/local-verification.json"
+            if str(path) == ref.get("path") and a.sha_file(path) == ref.get("sha256"):
+                retained = path, a.load_json(path)
     if len(requests) > 50 or len({r.get("requirement_id") for r in requests}) != len(requests):
         raise ValueError("Local observation budget exceeded or duplicate requirement")
     for number, request in enumerate(requests):

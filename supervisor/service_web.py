@@ -116,7 +116,7 @@ def browser_status(source, root):
     if state.get("stage") in ("approved", "prepared", "intake") and not runtime:
         prerequisites.append("Select the pinned runtime to continue preparation")
     from onboarding_stages import project
-    return {"source": Path(source).name, "stages": clean(project(agency)),
+    return {"source": Path(source).name, "stages": clean(project(agency, service_root=root)),
             "external_profile": profile_path != root / "agency/profile/project.json", "prerequisites": prerequisites, "onboarding": clean({k: state.get(k) for k in
             ("mode", "stage", "objective", "desktop_scope", "planning_accounting")}),
             "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else

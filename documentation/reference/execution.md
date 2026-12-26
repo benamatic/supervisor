@@ -240,3 +240,16 @@ A typed approved guest job may be selected by the host when the current
 enrolled observation supports it. Other selections use a compact structured
 Codex request. Host validation and independently measured actions remain
 required before acceptance.
+# Reviewed native deployment binding
+
+`tools/bind_execution.py` accepts a separately reviewed
+`native_resources` selection containing `platform`, `install_root` and
+`template_sha256`. The registration and smoke receipt must prove the same
+approved application and deployment contract. The review binds the stopped
+profile, plan, checkpoint, previous gate and resource digest.
+
+Compatible local results can be retained on the same candidate when the
+reviewed change affects only native resources. The original accepted
+decision, local gate, command configuration and evidence hashes are checked.
+Native acceptance and the aggregate review remain current obligations.
+Changed local inputs and incomplete historical identity require fresh proof.

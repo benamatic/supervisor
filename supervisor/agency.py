@@ -1004,6 +1004,11 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         from onboarding_stages import task_references
         context = task_references(cfg, envelope.get("task") or {})
         if context:
+            unavailable = [r["id"] for r in context["references"]
+                           if r.get("required") and r["status"] in ("conflict", "unavailable", "unavailable_excerpt")]
+            if unavailable:
+                raise Rejected("Required reference unavailable or changed: " + ", ".join(unavailable),
+                               kind="infrastructure")
             envelope["approved_reference_context"] = context
         envelope["approved_execution"] = {
             key: cfg.get(key, []) for key in ("test_commands", "validation_commands", "command_working_directories")}
@@ -1112,7 +1117,17 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             "input": {k: report.get("input", {}).get(k) for k in ("available", "methods")},
             "launch": report.get("launch"), "unavailable": report.get("unavailable")}
             for platform, report in reports.items()}
+        from native_qa.integration import visual_selection_option
+        options = {}
+        for rid, platform in (cfg.get("native_qa") or {}).get("guest_acceptance", {}).items():
+            if rid not in definitions or platform not in reports:
+                continue
+            report = reports[platform]
+            job = visual_selection_option(definitions[rid], report, envelope["identity"])
+            if job:
+                options[rid] = {"requirement_id": rid, "check_id": "guest:" + platform, "job": job}
         body = json.dumps({"binding": binding, "context_sha256": prior["context_sha256"],
+                           "selection_options": options,
                            "definitions": {rid: definition for rid, definition in definitions.items()
                                if rid in (cfg.get("native_qa") or {}).get("guest_acceptance", {})},
                            "live_environment_reports": compact_reports,
@@ -1128,6 +1143,14 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         schema["properties"] = {name: schema["properties"][name] for name in fields}
         schema["required"] = list(fields)
         schema["properties"]["status"]["enum"] = ["pass", "blocked"]
+        if visual_selection and options and len(options) == len(json.loads(body)["required_platforms"]):
+            ids = sorted(options)
+            fields = {"requirement_id": {"type": "string", "enum": ids},
+                      "check_id": {"type": "string", "enum": sorted({v["check_id"] for v in options.values()})},
+                      "option": {"type": "string", "enum": ids},
+                      "reason": {"type": "string"}}
+            schema["properties"]["guest_requests"] = {"type": "array", "items": {
+                "type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}}
     if schema_name == "engineer" and (envelope.get("task") or {}).get("requirement_ids"):
         ids = envelope["task"]["requirement_ids"]
         schema["properties"]["requirement_dispositions"] = {
@@ -1359,6 +1382,18 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             raise Rejected("Engine event protocol failure: " + str(exc), kind="infrastructure") from exc
         value = load_json(output)
         validate_schema(value, load_json(schema_path))
+        if guest_selection and visual_selection and options and all(
+                "option" in request for request in value.get("guest_requests", [])):
+            # Preserve the actual terminal response before writing the host
+            # expansion used by the normal evidence and recovery paths.
+            raw_output = output.with_suffix(".model-result.json")
+            shutil.copyfile(output, raw_output)
+            for request in value["guest_requests"]:
+                option = options[request.pop("option")]
+                if any(request[k] != option[k] for k in ("requirement_id", "check_id")):
+                    raise OutputSchemaError("Guest option differs from its assigned requirement")
+                request["job"] = option["job"]
+            write_json(output, value)
         if value.pop("binding") != binding:
             raise AgencyError("Role result is bound to a different task or candidate")
         return value
@@ -1763,7 +1798,7 @@ def change_manifest(cfg, cycle_dir, base, target, stage, task):
     return rows
 
 
-def record_engineer_handoff(cycle_dir, task, result, base, target):
+def record_engineer_handoff(cycle_dir, task, result, base, target, cfg=None):
     """Host-owned candidate facts and model claims are recorded separately."""
     changes = cycle_dir / "changes.json"
     dispositions = result.get("requirement_dispositions")
@@ -1774,6 +1809,13 @@ def record_engineer_handoff(cycle_dir, task, result, base, target):
         if (len(dispositions) != len(ids) or {row["id"] for row in dispositions} != ids
                 or any(not set(row["files"]) <= changed for row in dispositions)):
             raise Rejected("Engineer dispositions differ from assigned requirements or actual changes", block=True)
+        if cfg:
+            from onboarding_stages import task_references
+            context = task_references(cfg, task) or {}
+            allowed = {r["id"]: set(r["requirements"]) for r in context.get("references", [])}
+            if any(any(rid not in allowed or row["id"] not in allowed[rid] for rid in row["references"])
+                   for row in dispositions):
+                raise Rejected("Engineer cited a reference outside its assigned requirement", block=True)
     write_json(cycle_dir / "engineer-handoff.json", {
         "version": 2 if dispositions is not None else 1,
         "requirement_dispositions": dispositions, "observed_changed_files": actual, "task_id": task["id"], "requirement_ids": task.get("requirement_ids", []),
