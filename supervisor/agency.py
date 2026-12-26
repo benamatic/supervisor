@@ -653,7 +653,7 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             task.pop("_agency_verified", None)
             task.pop("_agency_revalidate", None)
             import prerequisites
-            task["_agency_prerequisite_ready"] = prerequisites.readiness(cfg, task["id"])
+            task["_agency_prerequisite_ready"] = prerequisites.readiness(cfg, task["id"], task.get("required_capabilities", []))
             ids = task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
             if all(ledger["lifecycle"].get(rid) == "delivered" for rid in ids):
                 task["_agency_verified"] = True
@@ -1046,6 +1046,44 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             stage.mkdir(exist_ok=True)
             write_json(stage / "context.json", context)
             envelope["stage_root"] = str(stage)
+    if phase == "oversight_qa" and not guest_selection and prior.get("citation_index"):
+        context_file = Path(prior["citation_index"])
+        if prior.get("context_sha256") and sha_file(context_file) != prior["context_sha256"]:
+            raise AgencyError("Independent review context changed before invocation")
+        context = load_json(context_file)
+        definitions = context.get("coverage", {}).get("requirements", {})
+        selected = set(prior.get("criterion_ids") or definitions)
+        excerpts, budget = [], 12000
+        for rid in sorted(selected & definitions.keys()):
+            entry = definitions[rid]
+            for key, proof in entry["proofs"].items():
+                files = []
+                for kind in ("source", "result", "log"):
+                    name, expected = proof.get(kind), proof.get(kind + "_sha256")
+                    if not name:
+                        continue
+                    path = Path(name)
+                    item = {"kind": kind, "path": name, "sha256": expected}
+                    if not expected or not path.is_file() or sha_file(path) != expected:
+                        item["status"] = "unavailable_or_changed"
+                    elif budget <= 0:
+                        item["status"] = "budget_exhausted"
+                    else:
+                        limit = min(4000, budget)
+                        with path.open("rb") as stream:
+                            raw = stream.read(limit + 1)
+                        item.update(status="excerpt" if len(raw) > limit else "available",
+                                    text=raw[:limit].decode("utf-8", errors="replace"))
+                        budget -= min(limit, len(raw))
+                    files.append(item)
+                excerpts.append({"requirement_id": rid, "proof_id": key, "assertion": proof["assertion"],
+                                 "aliases": [alias for alias, target in entry.get("proof_aliases", {}).items()
+                                             if target == key], "files": files})
+        if excerpts:
+            envelope["verified_proof_excerpts"] = excerpts
+            envelope["verified_proof_instructions"] = ("Review the actual host-verified proof excerpts and their indexed aliases. "
+                "Read the original file only when needed for incomplete evidence. Report a reference unavailable only after "
+                "an actual failed read or an explicit unavailable_or_changed disposition.")
     template_name = "guest_selection" if guest_selection else phase
     template = (BASE / "templates" / f"{template_name}.txt").read_text(encoding="utf-8-sig")
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))

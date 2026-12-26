@@ -40,3 +40,10 @@ use its existing installation prefix with the new reviewed source extraction.
 Previous installed releases remain available on disk. Open the product folder
 and run `python -B INSTALLATION/supervisor.py serve`. Obtain an operator link
 with `python -B INSTALLATION/supervisor.py operator-link`.
+
+For three-stage onboarding, use `onboard --workspace CONTROL --stage-status`
+to inspect the approved discovery contract and preparation state.
+`--continue-onboarding --prepare-only` prepares the same approved scope.
+`--continue-onboarding --readiness-only` measures the pinned resources and
+baseline checks before dispatch. A directly prepared profile also supports
+`--readiness-only`. Use the normal service or agency entry point to execute.

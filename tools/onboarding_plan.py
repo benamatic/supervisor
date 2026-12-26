@@ -3,6 +3,7 @@ import json
 from pathlib import PurePosixPath
 
 import approved_plan
+from onboarding_stages import EXTERNAL_CAPABILITIES
 
 
 def obj(**fields):
@@ -369,7 +370,8 @@ def cycle_ids(rows):
 
 SPRINTS = array(obj(id=STRING, summary=STRING, requirement_ids=STRINGS,
                     dependencies=STRINGS, scope=STRINGS, engineering_criterion=STRING,
-                    verification_only={"type": "boolean"}))
+                    verification_only={"type": "boolean"},
+                    external_capabilities=array(choice(*sorted(EXTERNAL_CAPABILITIES)))))
 BLOCKERS = array(obj(id=STRING, reason=STRING))
 SPRINT_SCHEMA = obj(
     requirements=array(obj(id=STRING, text=STRING, refs=STRINGS)),
@@ -433,6 +435,9 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
      Record every explicitly requested live acceptance in live_acceptance with its
      requirement ID and platform, including when a provider is currently unavailable.
      Use multiple entries for a requirement that needs multiple platforms.
+    List external_capabilities only when the approved sprint genuinely requires an independently
+    bound container, database, service network or mobile device. Use an empty list for ordinary
+    local or already separately tracked native acceptance. Split unrelated eligible work.
     Set verification_only true only when the client explicitly requests verification of existing behavior
     without implementation, or explicitly accepts a separate verification-only assignment. Separate
     verification-only tasks by their resource obligations. Leave engineering_criterion empty for them.
@@ -544,13 +549,17 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
             raise ValueError("Unsafe sprint scope")
         if not within(scope, state.get("editable_scope", ["."])):
             raise ValueError("Sprint exceeds the allowed editable scope: " + sprint["id"])
+        capabilities = sorted(set(sprint.get("external_capabilities", [])))
+        if not set(capabilities) <= EXTERNAL_CAPABILITIES:
+            raise ValueError("Unknown requested execution capability")
+        prerequisite = engineering_blocks.get(sprint["id"]) or ("Required external capabilities: " + ", ".join(capabilities) if capabilities else None)
         tasks.append({"id": sprint["id"], "summary": sprint["summary"], "scope": scope,
                       "evidence": list(dict.fromkeys(ref for r in requirements if r["id"] in refs for ref in r["refs"])),
                       "criteria": [next(r["text"] for r in requirements if r["id"] == rid) for rid in refs],
                       "requirement_ids": refs, "dependencies": sprint["dependencies"],
                       "queue": "integration", **({"verification_only": True} if sprint.get("verification_only") is True else {}),
-                      **({"prerequisite": engineering_blocks[sprint["id"]]}
-                      if sprint["id"] in engineering_blocks else {})})
+                      **({"required_capabilities": capabilities} if capabilities else {}),
+                      **({"prerequisite": prerequisite} if prerequisite else {})})
     blocked = {r["id"]: r["reason"] for r in result["acceptance_blockers"]}
     if not set(blocked) <= ids or any(not reason.strip() for reason in blocked.values()):
         raise ValueError("Invalid acceptance prerequisite")
@@ -625,6 +634,12 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
         plan["desktop_scope"] = state["desktop_scope"]
     proposed_commands = result.get("project_commands", {})
     if not evidence.get("local_commands_known") and proposed_commands.get("test_commands"):
+        # The coordinator executes a pinned Windows Python installation.
+        # Canonicalize a planner's logical interpreter before scope approval.
+        for group in ("test_commands", "validation_commands"):
+            for argv in proposed_commands.get(group, []):
+                if argv and argv[0] in ("python", "python3"):
+                    argv[0] = "python.exe"
         plan["project_commands"] = proposed_commands
     proposals = result.get("build_proposals", [])
     if proposals:

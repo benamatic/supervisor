@@ -1961,7 +1961,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         raise Interrupted("Control or assignment cancellation requested")
     if task.get("prerequisite"):
         import prerequisites
-        if not prerequisites.readiness(cfg, task["id"]):
+        if not prerequisites.readiness(cfg, task["id"], task.get("required_capabilities", [])):
             raise a.Rejected("Approved task prerequisite is no longer ready", kind="infrastructure")
     gov.admission(expected=a.identity(target), observed=a.identity(a.snapshot(stage_cfg)),
                   scoped=True, reviewed=True, validated=passed, stopped=should_stop())

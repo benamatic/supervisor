@@ -220,3 +220,9 @@ and backing-chain verification. A prepared guest's verified prior launch is
 retained during the visual job; a fresh guest still launches through the
 restricted node. All before/action/after measurements remain candidate- and
 lease-bound.
+
+Stage-specific local configuration and role identities distinguish compatible
+resource evidence after unrelated profile changes. Task-level final acceptance
+still applies the conservative current approved gate and revalidates the
+regression floor when that gate changes. An unchanged accepted candidate first
+undergoes read-only revalidation instead of unnecessary engineering dispatch.

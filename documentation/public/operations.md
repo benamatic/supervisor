@@ -21,3 +21,12 @@ After a service restart, inspect status and the existing job before submitting
 new work. Retain the control workspace and its approval and evidence records.
 
 For a reviewed QA-only block, inspect the saved rejection and worker evidence, then use `python -B supervisor/supervisor/agency.py --config PROFILE qa-recover --task ID --acknowledge` at a reconciled boundary. Normal resume reruns incompatible verification. See the canonical operations guide for reviewed resource binding.
+
+The stage-status command and Onboarding view show the recorded provisioning
+operations, local restricted resource evidence and baseline outcomes.
+Resource changes are reviewed against exact current input identities.
+A final independent review that could not establish a proof may be requested
+again through `qa-request`. A reviewed guest-selection timeout can be recovered
+with the exact rejection hash and a bounded retry or reviewed visual
+observation contract. Actual native observation and candidate-bound final QA
+remain mandatory.

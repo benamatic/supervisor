@@ -228,3 +228,9 @@ the exact current profile, plan, gate, and candidate checkpoint. The host
 checks the enrolled app descriptor against the current verified smoke receipt,
 matching VM, application and template. An existing descriptor cannot be
 replaced through this additive operation.
+
+External capability prerequisites name the exact resource IDs. Their current
+operator-bound receipts identify the observed configuration and a hashed
+host evidence file in the profile state. The coordinator rejects missing,
+changed or unrelated receipts. The catalogue records these extensible
+capabilities without advertising an unverified provider.

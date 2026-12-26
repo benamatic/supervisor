@@ -76,7 +76,12 @@ def render(plan, fingerprint):
     covered = set()
     from project_scope import canonical_scope, within
     permitted = canonical_scope(plan.get("editable_scope", ["."]))
+    from onboarding_stages import EXTERNAL_CAPABILITIES
     for t in tasks:
+        capabilities = t.get("required_capabilities", [])
+        if (not isinstance(capabilities, list) or any(cap not in EXTERNAL_CAPABILITIES for cap in capabilities)
+                or len(set(capabilities)) != len(capabilities) or capabilities and not t.get("prerequisite")):
+            raise ValueError("Invalid external capability prerequisite")
         refs = t["requirement_ids"]
         if not refs or len(set(refs)) != len(refs) or not set(refs) <= definitions.keys():
             raise ValueError("Invalid requirement references")

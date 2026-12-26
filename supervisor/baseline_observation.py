@@ -169,7 +169,12 @@ def readiness(a, cfg, root, stop):
             elif result.get("collection_error"):
                 category = "collection_unavailable"
             elif result.get("exit_code"):
-                category = "product_defect" if (result.get("test_count") or 0) > 0 else "command_failed"
+                worker = Path(result["worker_record"])
+                if a.sha_file(worker) != result["worker_record_sha256"]:
+                    raise ValueError("Baseline worker observation changed")
+                measured = a.load_json(worker)
+                failures = (measured.get("unittest_summary") or {}).get("failures", 0)
+                category = "product_defect" if failures or measured.get("failed_test_identities") else "command_failed"
             else:
                 category = "passed"
             rows.append({"command": result.get("project_command"), "category": category,

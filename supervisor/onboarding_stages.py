@@ -7,6 +7,7 @@ from pathlib import Path
 import governance as gov
 
 VERSION = 1
+EXTERNAL_CAPABILITIES = frozenset({"container.build", "service.database", "service.network", "mobile.device"})
 CATALOGUE = {
     "local.restricted": {"role": "independent-runner", "provider": "windows-appcontainer"},
     "web.observe": {"role": "independent-qa", "provider": "native-web"},
@@ -16,6 +17,10 @@ CATALOGUE = {
     "linux.observe": {"role": "independent-qa", "provider": "managed-linux"},
     "android.observe": {"role": "independent-qa", "provider": "external"},
     "ios.observe": {"role": "independent-qa", "provider": "external"},
+    "container.build": {"role": "restricted-build", "provider": "operator resource"},
+    "service.database": {"role": "project-runtime", "provider": "operator resource"},
+    "service.network": {"role": "project-runtime", "provider": "operator resource"},
+    "mobile.device": {"role": "independent-qa", "provider": "operator resource"},
 }
 
 
@@ -42,7 +47,7 @@ def contract(directory, plan, plan_hash, state, evidence=None):
     requirements = {row["id"]: row for row in plan["requirements"]}
     graph = {}
     for task in plan["tasks"]:
-        capabilities = {"local.restricted"}
+        capabilities = {"local.restricted", *task.get("required_capabilities", [])}
         for rid in task["requirement_ids"]:
             capabilities.update(p + ".observe" for p in requirements[rid].get("native_platforms", []))
             capabilities.update(check["platform"] + ".observe" for check in plan.get("native_checks", [])
@@ -117,8 +122,16 @@ def resource_plan(directory, contract_id, runtime, commands, native_selection, b
         nodes.append({"id": platform + "-observe", "capability": platform + ".observe",
                       "depends_on": [platform + "-build"], "operation": "select independent observation role",
                       "check": "candidate-bound role preflight"})
+    contract = project(directory)
+    for cap, details in contract.get("capabilities", {}).items():
+        if cap in EXTERNAL_CAPABILITIES:
+            nodes.append({"id": cap, "capability": cap, "depends_on": ["profile"],
+                          "operation": "bind externally observed resource", "check": "current verified resource receipt",
+                          "tasks": details["tasks"]})
     record = {"version": VERSION, "origin": "observed_prepared_profile" if prepared_profile else "preparation",
               "inputs": inputs, "operations": nodes,
+              "command_intents": {key: spec.get(key, []) for key in ("test_commands", "validation_commands",
+                                  "command_working_directories", "toolchain_roots", "dependency_prerequisites")},
               "blockers": [{"category": "resource", "owner": "operator", "reason": reason} for reason in blockers]}
     identity = gov.digest(record)
     path = directory / "resource-plans" / (identity + ".json")
@@ -145,6 +158,29 @@ def verify_resource_plan(directory, record):
     if (gov.digest(read(path)) != record["identity"]
             or gov.digest({key: value for key, value in record.items() if key != "identity"}) != record["identity"]):
         raise ValueError("Resource plan identity changed")
+
+
+def operation_checkpoint(directory, operation, status, **observed):
+    """Retain concrete resource operation observations against the selected plan."""
+    directory = Path(directory)
+    pointer = read(directory / "resource-plan.json")
+    identity = pointer.get("identity")
+    if not isinstance(identity, str) or len(identity) != 64 or any(c not in "0123456789abcdef" for c in identity):
+        return
+    plan = read(directory / "resource-plans" / (identity + ".json"))
+    if gov.digest(plan) != identity or not any(row["id"] == operation for row in plan["operations"]):
+        return
+    path = directory / "resource-operations" / identity / (operation + ".json")
+    old = read(path)
+    record = {"plan": identity, "operation": operation, "status": status, **observed}
+    if status == "configured" and old.get("status") in ("verified", "passed") and old.get("profile_sha256") == observed.get("profile_sha256"):
+        return
+    if old and all(old.get(k) == v for k, v in record.items()):
+        return
+    history = old.get("history", [])
+    if old:
+        history.append({k: v for k, v in old.items() if k != "history"})
+    gov.atomic(path, {**record, "recorded_at": gov.utc(), "history": history})
 
 
 def checkpoint(directory, stage, identity, status, **details):
@@ -185,13 +221,36 @@ def project(directory):
     active_plan = (profile.get("approved_plan") or {}).get("sha256")
     if active_plan and plan_hash != active_plan:
         reviewed = {}
+    configured_identity = None
+    current_cfg = None
+    if profile.get("mode") == "project" and stages.get("readiness"):
+        try:
+            import agency
+            import project_runner
+            current_cfg = agency.config_from(profile_path, validate=False)
+            configured_identity = project_runner.check_configuration(current_cfg)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            pass
     result = []
     for name in ("discovery", "provisioning", "readiness"):
         row = dict(stages.get(name, {"status": "pending"}))
         profile_hash = file_identity(profile_path)
+        profile_changed = row.get("profile_sha256") and row["profile_sha256"] != profile_hash
+        local_compatible = name == "readiness" and configured_identity is not None and row.get("identity") == configured_identity
         if row.get("identity") and (not reviewed or row.get("contract") != identity
-                                    or row.get("profile_sha256") and row["profile_sha256"] != profile_hash):
+                                    or profile_changed and not local_compatible
+                                    or name == "readiness" and configured_identity and not local_compatible):
             row["status"] = "stale"
+        if local_compatible and current_cfg and row.get("native_roles") and row["status"] != "stale":
+            from native_qa.integration import guest_role_key
+            roles = {}
+            for platform, record in row["native_roles"].items():
+                try:
+                    matches = record.get("key") == guest_role_key(current_cfg["native_qa"], platform)
+                except (OSError, ValueError, KeyError, TypeError):
+                    matches = False
+                roles[platform] = record if matches else dict(record, status="stale")
+            row["native_roles"] = roles
         if row.get("evidence_sha256"):
             path = row.get("local", {}).get("independent_runner", {}).get("evidence")
             if not path or file_identity(path) != row["evidence_sha256"]:
@@ -234,7 +293,16 @@ def project(directory):
             and len(resource_identity) == 64 and all(c in "0123456789abcdef" for c in resource_identity)):
         candidate = read(directory / "resource-plans" / (resource_identity + ".json"))
         if gov.digest(candidate) == resource_identity:
-            resources = {"identity": resource_identity, "origin": candidate.get("origin"), "operations": candidate.get("operations", []),
+            operations = []
+            for operation in candidate.get("operations", []):
+                observed = read(directory / "resource-operations" / resource_identity / (operation["id"] + ".json"))
+                local_match = observed.get("configuration_sha256") and observed["configuration_sha256"] == configured_identity
+                if ((observed.get("profile_sha256") and observed["profile_sha256"] != file_identity(profile_path) and not local_match)
+                        or (observed.get("evidence_sha256") and (not observed.get("evidence_path")
+                            or file_identity(observed["evidence_path"]) != observed["evidence_sha256"]))):
+                    observed = dict(observed, status="stale")
+                operations.append({**operation, "status": observed.get("status", "pending"), "observation": observed})
+            resources = {"identity": resource_identity, "origin": candidate.get("origin"), "operations": operations,
                          "blockers": candidate.get("blockers", [])}
     planning_calls = planning_progress.get("planning_accounting", [])
     measurements = []

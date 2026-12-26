@@ -711,8 +711,18 @@ def main():
         p.error("Intake documents must be supplied during brief or adoption onboarding")
     if args.plan_only and not (args.mode or args.continue_onboarding):
         p.error("--plan-only applies to brief or adoption onboarding")
-    if args.readiness_only and (not (args.mode or args.continue_onboarding) or args.plan_only or args.prepare_only):
-        p.error("--readiness-only requires onboarding or continuation and excludes plan-only/prepare-only")
+    if args.readiness_only and (args.plan_only or args.prepare_only):
+        p.error("--readiness-only excludes plan-only/prepare-only")
+    if args.readiness_only and not (args.mode or args.continue_onboarding):
+        if any((args.doctor, args.prepare, args.approve, args.discovery_turn is not None)):
+            p.error("Choose one onboarding action")
+        profile = work / "agency/profile/project.json"
+        if not profile.is_file():
+            p.error("Readiness requires a prepared profile or saved onboarding continuation")
+        import adoption
+        adoption.record_prepared(work / "agency", profile)
+        adoption.verify_readiness(work / "agency", profile)
+        return
     if args.prepare_only and (args.plan_only or not (args.mode or args.continue_onboarding)):
         p.error("--prepare-only requires onboarding and cannot be combined with --plan-only")
     if not args.native_static_root and args.commands_file:

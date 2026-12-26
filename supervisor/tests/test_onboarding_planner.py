@@ -114,6 +114,29 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in routed.offered({}, {"decisions": []}, plan["tasks"])], ["S1"])
         self.assertEqual(json.loads(approved_plan.render(plan, "review")["checks.json"]), [])
 
+    def test_external_capability_requires_corresponding_observed_binding(self):
+        import prerequisites
+        import project_runner
+        from unittest.mock import patch
+        from inventory import sha
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            receipt = root / "receipt.json"
+            evidence = root / "resource-observation.json"
+            evidence.write_text("measured", encoding="utf-8")
+            binding = {"id": "service.database", "kind": "resource", "identity": "approved",
+                       "receipt": str(receipt)}
+            cfg = {"state_dir": str(root), "task_prerequisites": {"S": [binding]}}
+            document = {"id": binding["id"], "kind": binding["kind"], "identity": binding["identity"],
+                        "state": "ready", "evidence_path": str(evidence), "evidence_sha256": sha(evidence),
+                        "configuration_sha256": "configured"}
+            receipt.write_text(json.dumps(document), encoding="utf-8")
+            with patch.object(project_runner, "check_configuration", return_value="configured"):
+                self.assertFalse(prerequisites.readiness(cfg, "S", ["container.build"]))
+                self.assertTrue(prerequisites.readiness(cfg, "S", ["service.database"]))
+                evidence.write_text("changed", encoding="utf-8")
+                self.assertFalse(prerequisites.readiness(cfg, "S", ["service.database"]))
+
     def test_explicit_verification_only_retains_original_native_gate(self):
         plan = {"requirements": [{"id": "LIVE", "text": "Existing desktop behavior", "version": "1"}],
                 "checks": {"LIVE": {"deferred": True}}, "guest_acceptance": {"LIVE": "windows"},

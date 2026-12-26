@@ -44,3 +44,9 @@ execution-readiness checkpoints. The current supported engine remains Codex.
 Additional live engine and provider acceptance, including Ollama route
 verification, is reserved for v0.4.0. See implementation status for the
 remaining release gates.
+
+The current local native workflows have demonstrated reviewed timeout recovery
+and actual Windows and Linux visual acceptance with current independent final
+review. A dynamic Codex guest-selection invocation still reached its approved
+deadline without terminal output. The explicit reviewed visual workflow
+provides an observed recovery for supported host QMP visual operations.

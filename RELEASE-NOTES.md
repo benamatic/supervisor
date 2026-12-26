@@ -10,6 +10,12 @@ The three-stage onboarding architecture is under integrated verification.
 
 This development candidate has open acceptance gates. Consult the implementation status for measured scope.
 
+The development evidence includes an ordinary project, native Windows and Linux
+projects recovered from recorded guest-selection timeout, and live Chromium
+positive and negative controls. Exact task-level selective invalidation and
+autonomous native guest selection remain under review. The candidate remains
+a local development checkpoint pending release acceptance and publication authorization.
+
 ## Supervisor v0.3.0 local candidate (historical)
 
 - Unified Windows-hosted local service with Onboarding, Supervisor, Engineering Teams, Independent QA, Infrastructure, KPIs and Settings.

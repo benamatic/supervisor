@@ -43,11 +43,11 @@ def main():
         build_seconds = round(time.monotonic() - build_started, 3)
         first = n.run_review(cfg, root, candidate, final=True, source=source, files=files,
                              definitions={"cancel": {"text": "Cancel stops playback"}})
+        assert len(first) == 1 and first[0]["status"] == "passed", first
+        assert n.release_ready(cfg, root, candidate, first, {"cancel": {}})
         rows = n.run_review(cfg, root, candidate, final=True, source=source, files=files,
                             definitions={"cancel": {"text": "Cancel stops playback"}, "control": {"text": "Negative control"}})
-        assert len(first) == 1 and first[0]["status"] == "passed", first
         assert [r["status"] for r in rows] == ["passed", "failed"], rows
-        assert n.release_ready(cfg, root, candidate, first, {"cancel": {}})
         assert not n.release_ready(cfg, root, candidate, rows, {"cancel": {}, "control": {}})
         report = {"execution": "integrated local Chromium", "candidate": candidate, "build_seconds": build_seconds,
                   "first": first, "review": rows, "release_positive": True, "release_negative": False,

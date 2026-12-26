@@ -37,10 +37,10 @@ Versioned discovery contracts, task capability intentions, provisioning
 checkpoints, a bounded local readiness continuation, and stage projections
 are implemented in the v0.3.9 development branch. The normal existing
 approved-plan and independent candidate acceptance mechanisms remain in use.
-Full native readiness, capability-specific provisioning/reuse, selective
-invalidation and release acceptance require additional evidence before the
-milestone can be declared complete. Alternate live engine verification is
-deferred to v0.4.0.
+Scoped native readiness, resource reuse, baseline and candidate-bound
+verification have now been observed in the workflows below. Autonomous native
+guest selection and exact task-level selective invalidation remain open.
+Alternate live engine verification is deferred to v0.4.0.
 
 The local reading-list cohort retained both exact acceptance definitions,
 approved with its runtime absent, configured an isolated compatible runtime,
@@ -48,3 +48,18 @@ passed restricted readiness and completed a real Codex engineering cycle and
 independent final review. Subsequent baseline measurement and compatible
 receipt reuse passed. Native project acceptance remains separate from this
 ordinary-project result.
+
+### Observed v0.3.9 development workflow
+
+The ordinary Codex project, independently owned Windows desktop project and
+independently owned Linux desktop project each reached current candidate-bound
+final release readiness. The native workflows retained real guest-selection
+timeouts and recovered with explicitly reviewed host visual observation
+requests, followed by real independently measured before/action/after
+results and Codex final review. Native dynamic Codex guest selection remains
+unreliable on the observed installation. The current Chromium workflow
+verified a candidate-bound positive control, rejected the negative control,
+and released all owned leases. A separate restricted baseline check recorded
+an actual assertion failure while keeping engineering eligible. The reviewed
+brief workflow preserved the supplied acceptance ID while its runtime was
+missing and prepared following an exact reviewed interpreter binding.

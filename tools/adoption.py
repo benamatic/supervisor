@@ -906,6 +906,10 @@ def record_prepared(directory, profile):
                  "native_platforms": sorted((cfg.get("native_qa") or {}).get("builds", {}))}
     onboarding_stages.checkpoint(directory, "provisioning", identity, "configured",
                                 contract=contract_id, profile_sha256=identity, profile_path=str(profile.resolve()), resources=resources)
+    for operation in ("runtime", "commands", "dependencies", "profile"):
+        onboarding_stages.operation_checkpoint(directory, operation, "configured", profile_sha256=identity)
+    for platform in resources["native_platforms"]:
+        onboarding_stages.operation_checkpoint(directory, platform + "-build", "configured", profile_sha256=identity)
 
 
 def verify_readiness(directory, profile):
@@ -971,6 +975,14 @@ def verify_readiness(directory, profile):
                                     contract=contract_id, profile_sha256=onboarding_stages.file_identity(profile),
                                     local=report, baseline=baseline, native_roles=native_roles, evidence_sha256=onboarding_stages.file_identity(log) if log else None,
                                     blockers=blockers)
+        profile_sha = onboarding_stages.file_identity(profile)
+        for operation in ("runtime", "commands", "dependencies"):
+            onboarding_stages.operation_checkpoint(directory, operation, "blocked" if error else "verified",
+                                                 profile_sha256=profile_sha, configuration_sha256=identity, evidence_path=log, evidence_sha256=onboarding_stages.file_identity(log) if log else None,
+                                                 reason=error)
+        for platform, role in native_roles.items():
+            onboarding_stages.operation_checkpoint(directory, platform + "-observe", role.get("status", "pending"),
+                                                 profile_sha256=profile_sha, role=role)
         print(encoded({"execution_readiness": report}), flush=True)
         return error is None
 

@@ -885,6 +885,12 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
     if q["active"] or stop() or policy(cfg)["mode"] != "asynchronous":
         return
     request_id = requested(root)
+    # A requested retry of blocked final coverage must enter the actual final
+    # boundary, rather than be consumed by an earlier routine audit tick.
+    if (not complete and q.get("final_review_blocked") and request_id
+            and request_id != q.get("request_seen") and ledger.get("lifecycle")
+            and all(value in ("delivered", "superseded") for value in ledger["lifecycle"].values())):
+        return
     gate = review_gate(cfg) if complete else None
     binding = completion_binding(cfg, ledger, a.identity(current)) if complete else None
     reasons = triggers(cfg, q, a.identity(current), complete=complete, request=request_id, gate=gate)
@@ -906,7 +912,8 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
         context.update(review_gate=gate, completion_binding=binding)
         q.pop("coverage_recovery", None)
     target_key = gov.digest([a.identity(current), reasons, review_gate(cfg), binding,
-                             context.get("coverage") if "final" in reasons else None])
+                             context.get("coverage") if "final" in reasons else None,
+                             *([request_id] if "manual" in reasons and "final" in reasons else [])])
     attempts = q["attempts"].get(target_key, 0)
     if attempts >= policy(cfg)["max_attempts"]:
         return

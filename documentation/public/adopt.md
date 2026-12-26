@@ -21,3 +21,11 @@ Ask the session to inspect `status --json` from the folder where the service
 is running. Give it the full objective and relevant document paths. It can
 submit the request, inspect the returned job and ask you for consequential
 decisions. Review the plan hash before manual approval.
+
+Discovery can be approved before a required toolchain exists. The reviewed
+contract retains the task and acceptance relationships. The resource plan
+records the pinned command and runtime selections and the operations needed to
+prepare them. Status and readiness-only continuation preserve compatible
+completed work. Explicit container, database, network-service and mobile
+capabilities require a matching operator-bound observed resource; unavailable
+resources remain visible on the dependent assignments.

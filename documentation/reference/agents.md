@@ -58,3 +58,8 @@ plan and result citations. Keep incomplete or native-dependent criteria blocked.
 Large QA packets expose both the external packet-file hash and the evidence identity. The output schema pins the expected evidence identity when provided, and the coordinator still verifies exact binding. Derived local criteria retain their distinct independently measured assertions; pending original native requirements retain separate acceptance gates.
 
 Guest-selection action unions are validated against their required fields and operations. An invalid structured response or guest job can receive one bounded correction using the same live candidate report and original requirement, with the rejected response retained. An invalid or absent observation cannot establish product acceptance.
+
+A final review receives host-verified excerpts of its exact indexed proof
+files, with requirement IDs, proof aliases, source hashes and availability
+dispositions. A manual request at a blocked final-review boundary is
+scheduled as a reviewed final attempt under the existing governance budget.
