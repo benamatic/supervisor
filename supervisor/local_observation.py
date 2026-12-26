@@ -269,6 +269,34 @@ def retained_summary(a, state, root, cycle, name, hash_key):
     return None
 
 
+def selected_pytest_case(request, worker, actual):
+    """Admit one explicit case as proof of the scoped pytest success assertion."""
+    command = worker.get("command") or []
+    executed = worker.get("executed_command") or []
+    if (not command or not executed or request["cwd"] != "." or request["exit_code"] != 0
+            or request["operator"] != "contains" or request["expected"] != "1 passed"
+            or not Path(request["argv"][0]).is_absolute()
+            or Path(request["argv"][0]).resolve() != Path(executed[0]).resolve()):
+        return None
+    try:
+        if command[1:command.index("-m")] != request["argv"][1:request["argv"].index("-m")]:
+            return None
+        requested = pytest_selections(request)
+        aggregate = {"argv": command, "cwd": request["cwd"]}
+        selections = pytest_selections(aggregate)
+        if (not requested or len(requested) != 1 or requested[0].count("::") < 1
+                or not selections or not pytest_passed(aggregate, worker)
+                or re.search(r"\b[1-9][0-9]* (?:xpassed|xfailed|skipped|deselected)\b", actual)):
+            return None
+        node = requested[0]
+        cases = [case for case in worker["pytest_cases"] if pytest_node_id(case) == node]
+        if len(cases) != 1 or cases[0]["outcome"] != "passed":
+            return None
+        return node
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
 def measured_command(a, cfg, cycle, candidate, request):
     """Find an independently executed identical command with a structured passing result."""
     import codex_access
@@ -287,7 +315,7 @@ def measured_command(a, cfg, cycle, candidate, request):
             continue
         for row in a.load_json(summary)["results"]:
             index = row.get("check_index")
-            if (type(index) is not int or row.get("reused_from") or row.get("project_command") != request["argv"]
+            if (type(index) is not int or row.get("reused_from")
                     or working_directories(cfg)[group][index] != request["cwd"]
                     or row.get("exit_code") != 0 or row.get("worker_error") or row.get("collection_error")):
                 continue
@@ -296,7 +324,7 @@ def measured_command(a, cfg, cycle, candidate, request):
                 continue
             worker = a.load_json(worker_path)
             if (worker.get("candidate") != candidate or worker.get("worker_released") is not True
-                    or worker.get("command") != request["argv"]
+                    or worker.get("command") != row.get("project_command")
                     or worker.get("command_working_directory") != request["cwd"]
                     or worker.get("collection_error") or worker.get("integrity_error") or not worker.get("pytest_cases")
                     or worker.get("plan_sha256") != a.sha_file(plan_path)):
@@ -305,9 +333,12 @@ def measured_command(a, cfg, cycle, candidate, request):
             if log.stat().st_size > 1024 * 1024:
                 continue
             actual = log.read_text(encoding="utf-8", errors="replace").strip()
-            if measurement_matches(actual, request, worker["exit_code"], worker):
+            same = row.get("project_command") == request["argv"] and measurement_matches(
+                actual, request, worker["exit_code"], worker)
+            case = selected_pytest_case(request, worker, actual) if worker.get("exit_code") == 0 else None
+            if same or case:
                 return {"summary": str(summary), "sha256": a.sha_file(summary), "index": index,
-                        "worker_record": row["worker_record"]}
+                        "worker_record": row["worker_record"], **({"case": case} if case and not same else {})}
     return None
 
 
@@ -338,10 +369,14 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
         if measured:
             worker_path = Path(measured["worker_record"])
             worker = a.load_json(worker_path)
+            plan = evidence / ("local-observation-" + str(number) + "-plan.json")
+            a.write_json(plan, {"candidate": candidate, "task_id": task["id"],
+                                "configuration_sha256": configuration, "files": target["files"],
+                                "commands": {"local-observation-" + str(number): request["argv"]},
+                                "observation": request, "measured_command": measured})
             rows.append({"status": "passed", "requirement_id": request["requirement_id"], "request": request,
                          "passed": True, "measured_command": measured,
-                         "plan": str(cycle / "evidence/project-qa-plan.json"),
-                         "plan_sha256": a.sha_file(cycle / "evidence/project-qa-plan.json"),
+                         "plan": str(plan), "plan_sha256": a.sha_file(plan),
                          "worker_record": str(worker_path), "worker_record_sha256": a.sha_file(worker_path),
                          "log": worker["log"], "log_sha256": worker["log_sha256"],
                          **{k: worker[k] for k in ("pytest_report", "pytest_report_sha256") if k in worker}})
@@ -416,25 +451,38 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
         codex_access.project_check_evidence(summary, cycle)
         plan_path = summary.parent / "project-qa-plan.json"
         plan = a.load_json(plan_path)
+        observation_plan = Path(row["plan"]).resolve()
+        if (observation_plan.parent != summary.parent
+                or not re.fullmatch(r"local-observation-\d+-plan\.json", observation_plan.name)
+                or a.sha_file(observation_plan) != row["plan_sha256"]):
+            raise ValueError("Measured observation plan changed")
+        observation = a.load_json(observation_plan)
         matches_row = [r for r in a.load_json(summary)["results"] if r.get("check_index") == ref["index"]]
         if (len(matches_row) != 1 or matches_row[0].get("reused_from") or plan.get("candidate") != candidate
                 or (configuration is not None and plan.get("configuration_sha256") != configuration)
-                or row["plan"] != str(plan_path) or row["plan_sha256"] != a.sha_file(plan_path)):
+                or observation.get("candidate") != candidate or observation.get("observation") != request
+                or observation.get("configuration_sha256") != plan.get("configuration_sha256")
+                or observation.get("files") != plan.get("files") or observation.get("measured_command") != ref):
             raise ValueError("Measured command binding changed")
         result = matches_row[0]
         if a.sha_file(Path(result["worker_record"])) != result.get("worker_record_sha256"):
             raise ValueError("Measured command worker changed")
         worker = a.load_json(Path(result["worker_record"]))
         log = Path(worker["log"])
-        if (result.get("project_command") != request["argv"] or worker.get("command") != request["argv"]
+        actual = log.read_text(encoding="utf-8", errors="replace").strip() if log.stat().st_size <= 1024 * 1024 else ""
+        case = ref.get("case")
+        assertion_ok = (selected_pytest_case(request, worker, actual) == case if case else
+                        result.get("project_command") == request["argv"] and worker.get("command") == request["argv"]
+                        and measurement_matches(actual, request, worker["exit_code"], worker))
+        if (worker.get("command") != result.get("project_command")
                 or result.get("worker_record") != row["worker_record"]
                 or a.sha_file(Path(row["worker_record"])) != row.get("worker_record_sha256")
                 or row.get("log") != str(log) or a.sha_file(log) != row.get("log_sha256")
                 or row.get("log_sha256") != worker.get("log_sha256")
                 or worker.get("command_working_directory") != request["cwd"]
                 or worker.get("candidate") != candidate or worker.get("worker_released") is not True
-                or worker.get("collection_error") or worker.get("integrity_error") or log.stat().st_size > 1024 * 1024
-                or not measurement_matches(log.read_text(encoding="utf-8", errors="replace").strip(), request, worker["exit_code"], worker)):
+                or worker.get("exit_code") != 0 or worker.get("collection_error") or worker.get("integrity_error")
+                or log.stat().st_size > 1024 * 1024 or not assertion_ok):
             raise ValueError("Measured command assertion changed")
         return
     if "reused_from" in row:
