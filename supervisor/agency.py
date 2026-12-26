@@ -1526,7 +1526,7 @@ def safe_timeout_continuation(cfg, root, state, cycle, base, task):
     if uncertain_effects(active) or pending_worker_records(root) or isolated_worker.pending(cycle):
         return None
     saved = load_json(path)
-    if saved.get("task_signature") != task_signature(task) or saved.get("baseline") != identity(base):
+    if saved.get("task_signature") != task_signature(task) or identity(saved["baseline"]) != identity(base):
         return None
     previous = active.get("continuation") or {}
     deadline = previous.get("deadline", active["started_epoch"] + gov.LIMITS["task_seconds"])
