@@ -352,7 +352,7 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
         if not (grant == scratch or grant in approved or grant in (cycle / "stage", cycle / "evidence" / "build", cycle / "worker-powershell")
                 or grant.is_relative_to(Path(toolchain_root).resolve() if toolchain_root else root / "toolchains")):
             raise ValueError("Worker grant is outside the approved locations")
-    if directory_grants not in ([], [cycle]) and not (external and directory_grants == [scratch.parent]):
+    if directory_grants not in ([], [cycle]) and not (project_scratch and directory_grants == [scratch.parent]):
         raise ValueError("Worker directory grant is outside the approved location")
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]

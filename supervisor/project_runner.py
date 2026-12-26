@@ -426,8 +426,7 @@ def _run(config, stem, timeout, *, observation=False):
         verify_plain_tree(stage)
     scratch = project_scratch.allocate(config, evidence, stem)
     external = bool((config.get("project_qa") or {}).get("scratch_root"))
-    boundary = dict(boundary_dir=evidence / "worker-boundaries",
-                    directory_metadata=[scratch.parent]) if external else {}
+    boundary = dict(boundary_dir=evidence / "worker-boundaries", directory_metadata=[scratch.parent])
     work = scratch / "project"
     rule = plan.get("count_rules", {}).get(stem)
     selection = plan.get("protected_test_selections", {}).get(stem)
@@ -514,8 +513,7 @@ def _run(config, stem, timeout, *, observation=False):
                 raise TimeoutError("Protected assertion deadline exhausted")
             call_stem = stem + "-call-" + str(len(calls))
             call_scratch = project_scratch.allocate(config, evidence, call_stem)
-            call_boundary = dict(boundary_dir=evidence / "worker-boundaries",
-                                 directory_metadata=[call_scratch.parent]) if external else {}
+            call_boundary = dict(boundary_dir=evidence / "worker-boundaries", directory_metadata=[call_scratch.parent])
             call_work = call_scratch / "project"
             prepare_work(stage, call_work, plan["files"])
             call_program = executable(root, command[0], tools, system_tools(config))

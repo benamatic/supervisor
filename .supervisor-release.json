@@ -1,5 +1,5 @@
 {
-  "version": "a1860feb70c88b461b127a684beb67fe4a3e695448facdf4e73172d938ed4ea8",
+  "version": "6820db55505d0ec42728cf743df02d5e3aa6075215995d7c3e1f62bc8ea36650",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -87,7 +87,7 @@
     "supervisor/github_issues.py": "c0aa932a214be1c8cbe7a3d2049314b2b65f90fd135f7f699a0b3dc087502b2f",
     "supervisor/governance.py": "d368f7076c16beb4a1739c33b5a01c82ad04f7176cdc4dd04f71c49a95e7f6cc",
     "supervisor/inventory.py": "9fc9f142216b636b7f782108a0b3b8082af7a8dd696cd47f3f24a3932f3c5bc2",
-    "supervisor/isolated_worker.py": "9a628f613ef09b8d7da30ae716d0adbcd8c479346e8ddb604644ec60a71de9da",
+    "supervisor/isolated_worker.py": "d39fc9cdcda7adf09f51880eb7c8d075fa4e25628e06e530e205e3d3a5ea086a",
     "supervisor/kpi_projection.py": "748328a21ac91247fcc8cb638f2910b31a798867107029a4eed235756c9a75bd",
     "supervisor/legacy_cycle.py": "85f6648e2650d01595d3f11caeff8634632ebdde4dc33e93a809c7371693c854",
     "supervisor/local_observation.py": "ca29d303d7ca2bbdfe865f2006cf137d01868a0a27bc6ba15b652a5202719a38",
@@ -151,7 +151,7 @@
     "supervisor/policy_evolution.py": "890ecda366f116f6d394092fd904787da4c36cf46fe7c70c145975d357142ca3",
     "supervisor/prerequisites.py": "d30b6615e1d26dac45f49b61be5f39e02d645e2ed1acd3b3e9d87741dcfdac69",
     "supervisor/project_commands.py": "db2b2a3a5485a8c4bafad76a67440dbe745b76a729d94ab626a721609104c103",
-    "supervisor/project_runner.py": "10c2431fc8172c06fcbdfa1a80e2a0742f425b8a5b0d56e45e230f088b9923a9",
+    "supervisor/project_runner.py": "d812d6102411833667e634fc07f2e80f598d2767511b2c20d4c0ff384604ebc5",
     "supervisor/project_scope.py": "8d696589063fbadbe7dea99cdb3c7f97e4d6bcdf6c7c2c998c994c5b7194250b",
     "supervisor/project_scratch.py": "c6568d70ef05987e20fda6257422d32801306512e166a55e91184ad5e9c24212",
     "supervisor/protected_assertions.py": "9d171f45ef4498547ca5addb511e93fd3245674ae47043f411b83c999183c555",
