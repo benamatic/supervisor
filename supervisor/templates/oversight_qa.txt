@@ -9,11 +9,20 @@ Inspect the running application using the verified tools. Choose the smallest
 interaction that proves each approved requirement, with a before state, action,
 expected result and independent after-state measurement. Return one
 guest_requests entry per requirement with check_id guest:<platform>.
-Author a bounded interactive job using {python}, {job} and {app}. The installed
-executable name is in guest_applications. Operate real controls; launch alone
-or a CLI bypass cannot prove GUI behavior. Set probe to an argument vector
-that directly invokes the installed candidate using {app}. The observer must
-measure the GUI behavior independently of the candidate's own output.
+When the live report identifies host_qmp observation, use visual_actions with
+empty files, argv and probe and a final screen assertion. Use the observed
+visible control text and measure independent before/action/after behavior.
+Do not request the unavailable in-guest interactive observer. For a supported
+background observation, author a bounded job using {python}, {job} and {app}
+and a separate approved candidate probe. The installed executable name is in
+guest_applications. Operate real controls; launch alone or a CLI bypass cannot
+prove GUI behavior.
+For host visual selection, a click action is {"operation":"click","selector":"VISIBLE_WORD"}.
+A final screen assertion is {"operation":"assert","selector":"screen","operator":"contains","expected":"EXPECTED_TEXT"}.
+The last visual action must be that assertion with the exact observation value.
+Never use empty placeholder click or type actions. When guest_selection_correction
+is present, inspect the rejected response in previous_qa and correct the job
+shape using the same live candidate report and approved requirement.
 If an action fails, capture the error and fresh live state, then choose a new
 supported action from that observation in the same application and lease.
 Do not preload a fallback. Record the miss, new observation, chosen recovery and
@@ -80,9 +89,9 @@ Use a read-only PowerShell command to enumerate and open the exact readable_evid
 paths, the guest receipt and authored job, the build receipt, the promoted cycle's
 test source and execution logs, and the state ledger/promotion records. Read the
 actual files before deciding; do not stop after opening only the oversight context.
-For LOCAL-001, verify the exact promoted candidate and current delivered ledger in
-this review. The coordinator runs the final read-only release-check after this
-review passes, so do not require a pre-review successful release-check record.
+For an approved release-verification criterion, verify the exact promoted
+candidate and current delivered ledger. The coordinator runs the final read-only
+release-check after this review passes.
 Read coverage.validated_release when present. It includes executed release
 observations and the results of preservation checks. Archive metadata matching
 the prior record establishes the recorded metadata only. The archive hash belongs

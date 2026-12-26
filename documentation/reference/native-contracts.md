@@ -164,3 +164,13 @@ An empty native verification group carries no native observations. An approved
 native obligation requires the mapped, verified candidate-bound receipt even
 when local observations of related behavior pass. Derived local engineering
 criteria and their original acceptance IDs retain distinct approved scope.
+
+Current release-owned verification measured both Windows and Linux restricted build roles and independent candidate-bound visual acceptance. Separate build and QA leases were closed and released. A derived Windows registration from an existing sealed base passed positive and negative smoke plus restricted guest readiness. The ordinary service selected both current and historical compatible versions and rejected an unavailable selection while retaining the active compatible registration.
+
+The current Windows scheduled-role failure fixture returned child exit 7 and bounded stderr after preparation of a derived role with matching existing enrollment. Existing registrations and backing files were preserved. A compatible historical selection and reactivation completed through the service control API; an unavailable version failed while retaining the selected registration.
+
+Guest acceptance requires explicit approved application metadata or a matching independently verified enrolled application descriptor. The built-in enrollment fixture can use its named application only when the stored smoke deployment receipt binds the known descriptor. Other missing executable identities report a resource prerequisite before build or guest selection.
+
+On Windows-hosted QEMU desktops, candidate readiness uses an independent host QMP/OCR observation and records the visible screen after restricted launch. The readiness receipt is diagnostic only. Independent product acceptance still requires a candidate-bound visual job or an appropriately isolated background observer. The unavailable in-guest cross-identity interactive broker remains explicitly unavailable.
+
+A real service pause drained a live release-owned coordinator lease. The coordinator and its recorded QEMU process exited, the lease closed and shared capacity was released. The unrelated pre-existing QEMU process remained alive. Normal resume continued the same approved profile.

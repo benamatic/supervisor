@@ -13,7 +13,12 @@ For deferred checks inspect project tests and relevant source. A definition with
 derived_from lists original acceptance obligations providing implementation context.
 Assess the exact local engineering criterion in its text using independently
 executed local behavior checks. The original IDs have their own separate
-acceptance gates. Return blocked when evidence for the assigned criterion is
+acceptance gates. A pending original native obligation is not part of a derived
+local criterion unless the criterion itself requires a native observation. For
+file-preservation assertions inspect the candidate_inventory check reference,
+comparing the named original file in baseline_files and candidate_files. Cite
+that record alongside the measured behavior; a newly created output is not
+the original input. Return blocked when evidence for the assigned criterion is
 missing or ambiguous. For every deferred local criterion without a mapped
 protected or native observation, provide one local_requests entry. Aggregate
 test summaries and passing test counts cannot establish a criterion. Use a
@@ -36,7 +41,7 @@ When observation_review is true, return no requests. Review the measured
 observations and the initial assessment, and cite exact mapped plans and worker results. Keep partial
 criteria blocked. An empty native group supplies zero native observations.
 Return empty local_requests only when all criteria have mapped protected or
-native observations, or when reviewing a diagnostic failure. Return actionable findings
+native observations, when observation_review is true, or when reviewing a diagnostic failure. Return actionable findings
 with reproduction evidence and proposed scope for demonstrated defects. For a
 candidate or canonical finding, cite exact absolute paths from citation_index
 that demonstrate the failure, and distinguish the candidate from the baseline.

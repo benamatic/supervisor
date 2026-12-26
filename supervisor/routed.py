@@ -92,9 +92,9 @@ def gate_snapshot(cfg):
         _gate_snapshot.reset(token)
 
 
-def gate_identity(cfg):
+def gate_identity(cfg, *, include_native=True):
     cached = _gate_snapshot.get()
-    if cached is not None and cached[0] is cfg:
+    if include_native and cached is not None and cached[0] is cfg:
         return cached[1]
     if cfg.get("mode") == "project":
         import project_runner
@@ -102,7 +102,7 @@ def gate_identity(cfg):
             import approved_plan
             approved_plan.verify_profile(cfg)
         base = project_runner.check_configuration(cfg)
-        if cfg.get("native_qa"):
+        if include_native and cfg.get("native_qa"):
             from native_qa.integration import gate_identity
             base = gov.digest([base, gate_identity(cfg["native_qa"])])
         return gov.digest([base, cfg["task_prerequisites"]]) if cfg.get("task_prerequisites") else base
@@ -1209,7 +1209,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                  all(c["status"] in ("executed", "carried_forward") for c in impact["checks"]))
     if valid and cfg.get("native_qa"):
         from native_qa.integration import (run_review, release_ready, diagnostic_catalog,
-                                           diagnose, verify_guest_acceptance, manager)
+                                           diagnose, verify_guest_acceptance, manager, guest_application_executable)
         native_policy = cfg["native_qa"]
         guest_required = {rid: platform for rid, platform in native_policy.get("guest_acceptance", {}).items()
                           if rid in required}
@@ -1237,8 +1237,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                                                "provider_guides": provider_guides,
                                                "live_environment_reports": environment_reports,
                                                "environment_verified_at": environment_ready_at,
-                                               "guest_applications": {platform: native_policy["builds"][platform]
-                                                   ["deployment"]["config"]["node_app"]["executable"]
+                                               "guest_applications": {platform: guest_application_executable(native_policy, platform)
                                                    for platform in guest_required.values()},
                                                "candidate": a.identity(target)})
                     retry_path = cycle_dir / "guest-retry.json"
@@ -1281,25 +1280,48 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                                 a.write_json(cycle_dir / "evidence/guest-selection-reuse.json",
                                              {"candidate": a.identity(target), "path": str(selection_path),
                                               "sha256": a.sha_file(selection_path)})
-                    if selection is None:
-                        selection = a.invoke(cfg, state, root, cycle_dir, "oversight_qa",
-                        {"phase": "oversight_qa", "cycle_id": cycle_dir.name, "stage_root": str(stage),
-                         "identity": a.identity(target), "task": {"id": task["id"]},
-                         "prior": {"citation_index": str(context_path), "context_sha256": context_hash,
-                                   "guest_selection": True},
-                         "project": {"objective": cfg.get("objective", ""), "references": []}},
-                        stage, should_stop, invocation_label="oversight_qa.guest_selection")
+                    from native_qa.integration import diagnostic_plan
+                    selection_prior = {"citation_index": str(context_path), "context_sha256": context_hash,
+                                       "guest_selection": True}
+                    selection_label = "oversight_qa.guest_selection"
+                    for selection_attempt in range(2):
+                        try:
+                            if selection is None:
+                                selection = a.invoke(cfg, state, root, cycle_dir, "oversight_qa",
+                                    {"phase": "oversight_qa", "cycle_id": cycle_dir.name, "stage_root": str(stage),
+                                     "identity": a.identity(target), "task": {"id": task["id"]},
+                                     "prior": selection_prior,
+                                     "project": {"objective": cfg.get("objective", ""), "references": []}},
+                                    stage, should_stop, invocation_label=selection_label)
+                            requests = selection["guest_requests"]
+                            if (len(requests) != len(guest_required) or
+                                    {r["requirement_id"]: r["check_id"] for r in requests} !=
+                                    {rid: "guest:" + platform for rid, platform in guest_required.items()}):
+                                raise ValueError("Missing required guest request")
+                            for request in requests:
+                                diagnostic_plan(native_policy, request, required)
+                            break
+                        except (a.OutputSchemaError, ValueError) as exc:
+                            if selection_attempt:
+                                raise a.Rejected("Independent QA did not select the required guest observations: " +
+                                                 str(exc), kind="infrastructure") from exc
+                            original = cycle_dir / "oversight_qa.guest_selection.result.json"
+                            if original.is_file():
+                                saved = cycle_dir / "oversight_qa.guest_selection.invalid.json"
+                                shutil.copyfile(original, saved)
+                                selection_prior["previous_qa"] = str(saved)
+                            selection_prior["guest_selection_correction"] = str(exc)
+                            selection_label = "oversight_qa.guest_selection.corrected"
+                            selection = None
+                    if selection_label.endswith(".corrected"):
+                        shutil.copyfile(cycle_dir / (selection_label + ".result.json"),
+                                        cycle_dir / "oversight_qa.guest_selection.result.json")
                     # The supervisor owns the context digest. Model transcription of a
                     # hexadecimal digest is unreliable and provides no integrity check.
                     if a.sha_file(context_path) != context_hash:
                         raise a.Rejected("Guest selection context changed", kind="infrastructure")
                     a.write_json(cycle_dir / "evidence/guest-selection-binding.json",
                                  {"context_sha256": context_hash, "candidate": a.identity(target)})
-                    requests = selection["guest_requests"]
-                    if (len(requests) != len(guest_required) or
-                            {r["requirement_id"]: r["check_id"] for r in requests} !=
-                            {rid: "guest:" + platform for rid, platform in guest_required.items()}):
-                        raise a.Rejected("Independent QA did not select the required guest observations", kind="infrastructure")
                     a.write_json(cycle_dir / "evidence/guest-selection-order.json",
                                  {"environment_reports": {platform: {"evidence": report["evidence"],
                                    "observed_at": report["observed_at"], "lease": report["lease"]}
@@ -1429,6 +1451,12 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         path = cycle_dir / "evidence/native-replay.json"
         a.write_json(path, {"candidate": a.identity(target), "check": native_replay, "rows": rows})
         checks["native_replay"] = {"results": [], "path": str(path), "sha256": a.sha_file(path)}
+    if isolated and deferred:
+        inventory_path = cycle_dir / "evidence/candidate-inventory.json"
+        a.write_json(inventory_path, {"baseline": a.identity(base), "candidate": a.identity(target),
+                                      "baseline_files": base["files"], "candidate_files": target["files"]})
+        checks["candidate_inventory"] = {"path": str(inventory_path), "sha256": a.sha_file(inventory_path),
+                                         "results": []}
     impact_ref = None
     if impact:
         impact_path = cycle_dir / "evidence" / "change-qa.json"

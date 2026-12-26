@@ -75,6 +75,17 @@ class ReleaseBoundaries(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "integrity"):
                 qa_coverage.indexed_readable_evidence(root, index, decision)
 
+    def test_engineering_binding_validates_full_native_approval(self):
+        import approved_plan
+        import project_runner
+        cfg = {"mode": "project", "approved_plan": {"path": "reviewed-plan"},
+               "native_qa": {"guest_acceptance": {"R": "windows"}}}
+        with patch.object(approved_plan, "verify_profile") as verify, \
+                patch.object(project_runner, "check_configuration", return_value="local-gate"):
+            binding = staged_candidate.engineering_binding(cfg)
+        verify.assert_called_once_with(cfg)
+        self.assertEqual(binding, {"local_gate": "local-gate", "native": cfg["native_qa"]})
+
     def test_binding_and_conflicting_stage(self):
         old = {"local_gate": "local", "native": None}
         new = {"local_gate": "local", "native": {"project": "p", "checks": [],

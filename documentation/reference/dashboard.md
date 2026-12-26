@@ -90,3 +90,7 @@ workspace integrity reason and whether a result was reused. Collection and
 integrity failures are classified as unavailable checks in the current metric
 projection. A missing or invalid selection and incomplete independent review
 have their own blocker categories.
+
+The current candidate was exercised through neutral and prepared service views, desktop and narrow browser layouts, single-use operator authorization, CSRF and stale revision rejection, durable settings idempotency and restart. Image selection through the ordinary service recorded completed compatible rollback and a failed unavailable selection.
+
+Recorded model-invocation cohorts include interrupted invocations when their lifecycle records exist. Token and cost totals count only reported values; sample and coverage fields retain unknown usage. The model-start metric separately counts recorded starts.

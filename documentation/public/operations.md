@@ -19,3 +19,5 @@ plan with `approve --sha256 HASH`. The lifecycle commands are `pause`,
 
 After a service restart, inspect status and the existing job before submitting
 new work. Retain the control workspace and its approval and evidence records.
+
+For a reviewed QA-only block, inspect the saved rejection and worker evidence, then use `python -B supervisor/supervisor/agency.py --config PROFILE qa-recover --task ID --acknowledge` at a reconciled boundary. Normal resume reruns incompatible verification. See the canonical operations guide for reviewed resource binding.

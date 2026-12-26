@@ -232,3 +232,9 @@ toolchain installations for discovery and manifest pinning.
 ## Reviewed QA recovery
 
 Use `python supervisor/agency.py --config PROFILE qa-recover --task ID --acknowledge` at a reconciled boundary. Inspect the saved rejection, candidate, worker evidence and task identity first. Historical omitted-local-observation failures are eligible; generic infrastructure, scope and behavioral blocks keep their existing recovery paths. The original block and rejection remain in history.
+
+## Unified service and distribution
+
+Run `python -B tools/supervisor.py serve --workspace PROJECT` from a clone or extraction. The common entry point also exposes `status`, `operator-link`, `submit`, `job`, `clarify`, `approve`, `pause`, `resume`, `stop`, `release-check`, `onboard`, `prepare`, `agency` and `install`. Use `tools/install_supervisor.py --prefix INSTALLATION` for a versioned copy. A prepared profile can use `tools/bind_execution.py --profile PROFILE --review REVIEW`; an approved unprepared workspace can use `tools/onboard.py --rebind-native-resources --workspace WORKSPACE --binding-review REVIEW --commands-file COMMANDS --native-qa-root INSTALLATION`.
+
+After inspecting the saved candidate, live readiness report and independent selection rejection, a reviewed `Independent QA did not select the required guest observations` block can use the same QA-only recovery operation. The original block and failed observation history are retained, and the native acceptance itself still requires a fresh passing receipt.

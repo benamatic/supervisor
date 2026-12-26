@@ -18,10 +18,14 @@ From the product root, clone Supervisor into a subdirectory.
 
 ```powershell
 git clone https://github.com/benamatic/supervisor.git supervisor
-python -B supervisor/tools/onboard.py
+python -B supervisor/tools/supervisor.py serve
 ```
 
-Open the product root in Codex. Ask the session agent to complete the project and its full roadmap using Supervisor, with ordinary local planning and execution delegated if desired. The agent reads `supervisor/AGENTS.md`, gathers the actual evidence and invokes adoption. The kickoff can be created before selecting a mode.
+Leave the service running. Open the product root in Codex and ask the session
+agent to complete the project and its full roadmap using Supervisor. The agent
+can inspect readiness with `python -B supervisor/tools/supervisor.py status --json`
+and submit the objective through the [local service](public/commands.md).
+The service starts without authorizing work.
 
 For direct operation from that same product root, supply the actual runtime and documents.
 

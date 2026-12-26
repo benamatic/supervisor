@@ -194,3 +194,7 @@ measurement. Check reuse is currently limited to full ordinary check groups
 without change-QA impact/replay or declared inter-check artifact transfers.
 The receipt ancestry is validated during final coverage and release checks.
 Operator-reviewed reopening uses the existing ownership and task history.
+
+The retained engineering binding derives a local-only gate from the complete approved profile. Native acceptance remains available to approved-plan validation even when its provider hash is excluded from the local engineering identity. This permits local engineering to proceed within a mixed local/native approved milestone while preserving the independent native obligation.
+
+For deferred project QA, the candidate inventory record now binds baseline and staged file hashes to the measured evidence. The independent reviewer may cite it for exact file-preservation assertions alongside the required behavioral worker proof. The final index verifies the inventory path, hash and candidate identities and carries an explicitly cited preservation proof. Historical receipts without this supplemental record retain their original check-evidence identity.

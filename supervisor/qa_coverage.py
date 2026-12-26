@@ -223,7 +223,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     receipt_data = verified_receipt(receipt_path, receipt["sha256"])
     if receipt_data.get("candidate") != checkpoint or receipt_data.get("passed") is not True:
         raise ValueError("Final verification receipt does not match candidate")
-    checks = {name: validation[name] for name in ("validation_commands", "test_commands", "protected_commands", "native_replay", "native_verification", "local_verification")
+    checks = {name: validation[name] for name in ("validation_commands", "test_commands", "protected_commands", "native_replay", "native_verification", "local_verification", "candidate_inventory")
               if name in validation}
     if "native_replay" in checks:
         ref = checks["native_replay"]
@@ -232,6 +232,15 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
                 or a.sha_file(path) != ref["sha256"]
                 or json.loads(path.read_text(encoding="utf-8")).get("candidate") != checkpoint):
             raise ValueError("Native repair replay evidence changed")
+    inventory_path = None
+    if "candidate_inventory" in checks:
+        ref = checks["candidate_inventory"]
+        inventory_path = Path(ref["path"]).resolve()
+        if inventory_path != cycle / "evidence/candidate-inventory.json":
+            raise ValueError("Candidate inventory path differs")
+        inventory = verified_receipt(inventory_path, ref["sha256"])
+        if inventory.get("candidate") != checkpoint or inventory.get("baseline") != a.load_json(cycle / "base.json"):
+            raise ValueError("Candidate inventory identity differs")
     baseline = None
     if cfg.get("observe_unittest_baseline"):
         path = cycle / "evidence/unittest-baseline.json"
@@ -349,6 +358,14 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
                 "result_sha256": row["worker_record_sha256"], "log": row["log"], "log_sha256": row["log_sha256"],
                 "criterion_review": criterion["rationale"],
                 **{k: row[k] for k in ("pytest_report", "pytest_report_sha256") if k in row}})
+    if inventory_path is not None:
+        ref = checks["candidate_inventory"]
+        for criterion in receipt_data.get("criteria", []):
+            rid = criterion.get("id")
+            if rid in index and criterion.get("status") == "pass" and ref["path"] in criterion.get("evidence", []):
+                index[rid].append({"assertion": "candidate-inventory:preservation", "source": ref["path"],
+                                   "source_sha256": ref["sha256"], "result": ref["path"],
+                                   "result_sha256": ref["sha256"]})
     output = {}
     for rid, definition in definitions.items():
         proof = ledger.get("verification", {}).get(rid, {})

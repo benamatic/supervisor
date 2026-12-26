@@ -2,7 +2,7 @@
 
 Supervisor is an intelligent AI development agency. The current execution engine is Codex. A user should be able to install Supervisor through their coding harness, open an existing or new project, speak to the current session agent, and ask it to finish the full roadmap. The session already has context. The agency should gather missing information, plan, implement, independently verify and continue until the approved outcomes are complete or genuinely blocked.
 
-The target is a consistent workflow across Codex, Claude Code, OpenCode, VS Code with GitHub Copilot and Cursor, with each available as an actual agency execution engine. Users choose their preferred harness and model, and may select different engines for different roles. The same governance and independent acceptance requirements apply across engines. See the multi-harness implementation plan for this planned expansion.
+The target is a consistent workflow across Codex, Claude Code, OpenCode, VS Code with GitHub Copilot and Cursor, with each available as an actual agency execution engine. Users choose their preferred harness and model, and may select different engines for different roles. The same governance and independent acceptance requirements apply across engines. See the [native engine reference](reference/engines.md) for this planned expansion.
 
 ## Responsibilities
 

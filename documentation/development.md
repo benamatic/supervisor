@@ -25,3 +25,12 @@ These are alternatives for different changes. Many tests use fake Codex, local s
 ## Change discipline
 
 Read [goals](product-goals.md), [roadmap](roadmap.md) and [status](implementation-status.md) before implementation. Trace the relevant entry point and evidence boundary. Update canonical documentation, the file reference and status when behavior or demonstrated results change. Preserve the user's working tree and historical handoffs. Record live verification separately from code inspection.
+
+## Documentation builds
+
+From the repository root install the docs-only dependency with
+`python -m pip install -r requirements-docs.txt`. Run
+`python -m mkdocs build --strict` for a strict build or
+`python -m mkdocs serve` for local search. The public site includes only
+`documentation/public/`. Technical references, session handoffs and operator
+evidence stay in the repository outside the site.

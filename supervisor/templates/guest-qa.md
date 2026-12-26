@@ -40,3 +40,13 @@ repair path.
 Report any required capability absent from the environment report as a
 blocker. Preserve the report, selection, observer, raw receipt and measured
 result so a reviewer can inspect each record directly.
+
+When `observer_isolation` is `host_qmp`, use the host visual job format: empty
+`files` and `argv`, `mode: interactive`, and bounded `visual_actions` containing
+visible-text clicks, supported typing and screen assertions. The final screen
+assertion must match the observation. The host readiness report contains an
+actual OCR screen after restricted launch. The click operation waits for the
+unique visible word and retains its pre-action screenshot. Use the measured
+initial screen to select the action and independently assert the required
+result. The readiness report alone proves observation readiness only. Do not
+request an in-guest interactive observer when the report says it is unavailable.

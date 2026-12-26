@@ -75,7 +75,7 @@ performed.
 ## Local native evidence, 25 December 2026
 
 A bounded actual Codex structured onboarding request returned `{"ok":true}`
-with fresh session `01a2ade6-bec3-7fd3-8742-265ee7df7ce8` and a terminal
+with a fresh session and a terminal
 completion. The requested model was `gpt-6-luna`. The CLI reported 12,266 input
 and 18 output tokens. It did not report the actual model, provider or cost.
 This is a connection check and does not establish a complete project run.
@@ -90,3 +90,5 @@ OpenCode aliases resolve to the native Google or Azure provider ID. A
 named connection for an additional OpenCode provider requires discovery in
 the installed catalog and an explicit native data-home reference. These
 selectors still require a successful bounded role check before use.
+
+For v0.3.0, the approved supported engine scope is Codex. The alternate native CLI adapters and provider routes remain experimental and unverified.

@@ -41,3 +41,17 @@ Preserve the original approved artifacts. Prepare and review a separate revision
 | Isolation failure | Check Windows AppContainer, job objects, permissions and recorded pending worker boundaries. Reconcile uncertain effects. |
 | QA unavailable | Inspect the specific provider, build recipe, lease and latest receipt. Restore the authorized capability and reverify. |
 | Release denied | Inspect `release-check` reason, current source, ledger, gate identity and final audit coverage. A prior pass may have become stale. |
+
+### QA-only recovery
+
+A deferred observation selection, collection or independent sufficiency failure
+can retain a staged candidate and its verified compatible checks. Inspect the
+cycle's `qa-checkpoint.json`, `staged-candidate.json`, local request diagnostics
+and local verification rows. A subsequent compatible retry links the originating
+cycle through `staged-reuse.json`; passing checks and exact local measurements
+retain original evidence locations and hashes. An operator can reopen a reviewed
+QA-only task block using `qa-recover --task ID --acknowledge` after stopping or
+reconciling active ownership. Resume normally. See the
+[execution reference](reference/execution.md#deferred-local-pytest-evidence).
+
+Historical omitted-local-observation failures are eligible for reviewed QA-only recovery. Keep the original rejection and task history. Inspect the current candidate and saved worker evidence before acknowledging recovery.

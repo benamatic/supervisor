@@ -23,20 +23,18 @@ separate candidate-bound evidence.
 The unified service provides six project views and secondary Settings.
 Infrastructure controls require an existing managed installation. Keep active
 leases bound to their selected image version when changing registrations.
-Codex has observed structured
-and scoped execution proof. The alternate engines and provider routes are unverified. Claude Code needs an installed authenticated CLI, Copilot needs native sign-in, and OpenCode did not complete its bounded inference request. These capabilities require their own authenticated role and model checks. Historical image rollback
+Codex has observed structured and scoped execution proof and a completed neutral candidate-bound independent review. Current Windows and Linux release-owned fixture runs verified restricted builds, candidate-bound visual acceptance, negative controls and released leases. A freshly prepared Windows role passed native smoke checks, and normal local service controls verified compatible historical rollback and rejection of an unavailable version. The alternate engines and provider routes are unverified. Claude Code needs an installed authenticated CLI, Copilot needs native sign-in, and OpenCode did not complete its bounded inference request. These capabilities require their own authenticated role and model checks. Historical image rollback
 requires a retained compatible version.
 
 ## Evidence from the desktop trial
 
-The December 24, 2026 trial used Git base
-`16e2b120d9bf13e35756bfe4b21d032aef397272` with local changes. The trial is historical planning and fixture evidence.
+The December 24, 2026 trial is historical planning and fixture evidence.
 
 | Capability | Evidence | Limit |
 | --- | --- | --- |
-| Windows GUI interaction | Receipt `84592562a4f740dea48583df3001afd2` | Restricted role inconclusive, receipt `4fbee20461d5451bb881357a5dbbfbcb` |
-| Linux GUI and restricted job | Receipts `80df188b563e439c825e4e7c83522ffe` and `1058f35b351c4098b92a451f64684b45` | Fixture readiness only |
+| Windows GUI interaction | Observed GUI behavior | Restricted role inconclusive at that checkpoint |
+| Linux GUI and restricted job | Observed GUI and restricted job | Fixture readiness only |
 | Desktop planning | 20 approved plans, 40 exact definitions | One engineering-ready profile, 19 awaiting prerequisites |
 
-Product-specific builds and acceptance remain pending. Consult
+Every product still requires its own configured resources and candidate-bound acceptance. Consult
 `documentation/implementation-status.md` for current evidence and limits.

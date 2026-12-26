@@ -24,3 +24,19 @@ alone does not establish authenticated role readiness.
 The same listener serves Onboarding, Supervisor, Engineering Teams, Independent QA, Infrastructure and KPIs. Keep the terminal open while using the dashboard or CLI. Stop the foreground service with Ctrl+C.
 
 Continue with [adoption](adopt.md).
+
+## Install a versioned local copy
+
+Extract the reviewed source ZIP, then run the installer from that extraction.
+Git metadata is unnecessary for archive installation.
+
+```powershell
+python -B SOURCE/tools/install_supervisor.py --prefix INSTALLATION
+```
+
+The installer verifies the release file manifest and switches the installation
+pointer only after verification. To update an existing v0.2.0 installation,
+use its existing installation prefix with the new reviewed source extraction.
+Previous installed releases remain available on disk. Open the product folder
+and run `python -B INSTALLATION/supervisor.py serve`. Obtain an operator link
+with `python -B INSTALLATION/supervisor.py operator-link`.

@@ -1,5 +1,29 @@
 # Native QA
 
+## Local infrastructure console
+
+Open Infrastructure in the unified service and select an existing managed
+installation. The console accepts registered Windows and Linux desktop roles.
+Manual QEMU guests use owned overlays and shared capacity reservations.
+Graceful shutdown verifies process exit before releasing capacity. A retained
+overlay can be restarted. An archived overlay remains on disk for inspection.
+Force stop requires the exact instance ID.
+
+Image selection verifies retained registrations before changing the selection
+for future leases. Role repair runs the existing native setup against a pinned
+image. The optional operator-owned `console-sources.json` lists approved
+Windows managed exports by ID, with `platform`, `managed_image`, `qemu_root`,
+`guest_python_zip` and `guest_python_sha256`. Imports require matching
+enrollment. The browser receives source IDs only. Recipe preview and changes
+cover the selected source and bounded provisioning timeout.
+
+Operations run in owned background workers with persistent job records.
+Interrupted work retains capacity until ownership and cleanup are verified.
+The console can request cancellation of a lease recorded in the current
+project's native state. The owning worker observes cancellation and performs
+its normal cleanup. The console never force-stops an agency guest. Use the
+coordinator's pause or stop control to prevent additional assignments.
+
 Native checks exercise an approved application through a platform provider. Supported platform identifiers in the contracts are `web`, `windows`, `linux`, `android` and `ios`. Availability depends on installed, enrolled and authorized infrastructure. A declared platform does not establish a working provider.
 
 ## Setup
@@ -115,7 +139,7 @@ runtime or update the role definition. A failed replacement leaves the previous
 verified registration available for its original inputs. Inspect the failure
 under `setup-evidence` and the Packer attempt's logs before retrying. The saved
 request is in the Windows registration. Keep the referenced resources available
-for a future rebuild. See [implementation status](implementation-status.md)
+for a future rebuild. See [implementation status](implementation-status.md#windows-infrastructure-as-code-2026-12-24)
 for measured cold and warm timings and host limitations.
 
 The generic base requires QEMU Guest Agent on the virtio-serial channel

@@ -205,11 +205,39 @@ def desktop_resource_paths(recipe):
     return paths
 
 
+def guest_application_executable(p, platform):
+    """Resolve the approved executable, including the verified enrolled smoke app."""
+    from .enrollment import validate_app
+    deploy = p["builds"][platform]["deployment"]["config"]
+    if deploy.get("node_app") is not None:
+        return validate_app(platform, deploy["node_app"])["executable"]
+    from .setup import select_registration
+    registration = select_registration(p["install_root"], platform)
+    store = Manager(Path(p["install_root"]) / "smoke", {}, readonly=True)
+    evidence = registration["smoke"]
+    observed = store.evidence_config(evidence)
+    if (observed and p["project"] == registration["project"] and
+            all(deploy.get(k) == observed.get(k) for k in ("app", "template"))):
+        app = observed.get("node_app")
+        # The built-in enrollment fixture predates explicit application metadata.
+        # Accept its known descriptor only if the real deployment receipt binds it.
+        if app is None and p["project"] == "setup" and deploy.get("app") == "fixture":
+            app = ({"extension": "exe", "executable": "fixture.exe", "install_args": ["--install", "{install}"]}
+                   if platform == "windows" else {"extension": "AppImage", "executable": "application"})
+        if app:
+            detail = json.loads(Path(store.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
+            if detail.get("deployment", {}).get("app") == c.digest(validate_app(platform, app)):
+                return app["executable"]
+    raise ValueError("Approved desktop guest acceptance requires executable metadata in deployment.config.node_app")
+
+
 def desktop_recipe_ready(p, platform):
     check_capability(p, {"platform": platform})
     if capabilities(p).get(platform, {}).get("verified") is not True:
         raise ValueError("Desktop provider smoke verification is missing: " + platform)
     recipe = p["builds"][platform]
+    if platform in p.get("guest_acceptance", {}).values():
+        guest_application_executable(p, platform)
     if recipe.get("deployment", {}).get("kind") != platform:
         raise ValueError("Approved project deployment differs from " + platform)
     for path in desktop_resource_paths(recipe):
@@ -356,7 +384,61 @@ def prepare_guest_environment(cfg, root, candidate, requirement, platform, sourc
     p = policy(cfg)
     check = {"id": "ENVIRONMENT-" + c.digest([requirement, candidate])[:12],
              "platform": platform, "requirements": [requirement], "paths": [], "actions": []}
+    executable = guest_application_executable(p, platform)
     config = environment(p, check, candidate, root, source, files, stop)
+    from .vm import backend_for
+    if host() == "windows" and backend_for(config["vm"]) == "qemu":
+        # QMP/OCR observes the candidate from the host without weakening the
+        # guest's cross-identity desktop boundary. This is diagnostic readiness.
+        observation = {"stream": "stdout", "operator": "not_equal", "expected": ""}
+        job = {"files": [], "argv": [], "mode": "interactive", "timeout": 45,
+               "observation": observation, "visual_actions": [
+                   {"operation": "assert", "selector": "screen", "operator": "not_equal", "expected": ""}]}
+        m = manager(root, p)
+        lease_id = m.acquire(p["project"], platform, candidate, config, 2048, 3600)
+        try:
+            identity = c.digest(["environment-readiness", candidate, config, job])
+            evidence = m.execute(lease_id, identity, job, keep=True, stop=stop, purpose="diagnostic")
+            detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
+            receipt = readiness_receipt(detail, evidence)
+            if receipt.get("observer_isolation") != "host_qmp":
+                raise GuestReadinessError("Host visual readiness receipt lacks independent host observation")
+            row = receipt["visual_results"][-1]
+            # Application launch is asynchronous. Retain a fresh observation of
+            # the same owned desktop after the initial diagnostic capture.
+            deadline = time.monotonic() + 8
+            screen = {"actual": receipt["stdout"], "screenshot_sha256": row["screenshot_sha256"],
+                      "screenshot_path": row["screenshot_path"]}
+            while time.monotonic() < deadline:
+                if stop() or m.lease(lease_id)["cancelled"]:
+                    raise RuntimeError("Guest environment observation cancelled")
+                time.sleep(1)
+                screen = m.providers[platform].execute(m.lease(lease_id), {"operation": "state", "selector": "screen"})
+                from .build import sha
+                if (screen.get("passed") is not True or
+                        sha(Path(screen["screenshot_path"])) != screen["screenshot_sha256"]):
+                    raise GuestReadinessError("Host visual readiness screenshot differs")
+                if screen["actual"] != receipt["stdout"]:
+                    break
+            report = {"environment_ready": True, "candidate": candidate, "platform": platform,
+                      "lease": lease_id, "evidence": evidence, "observed_at": time.time(),
+                      "launch": {"observed": "restricted candidate launch passed", "executable": executable},
+                      "inspection": {"tool": "host QMP OCR", "observed": True,
+                                     "screen": screen["actual"], "screenshot_sha256": screen["screenshot_sha256"],
+                                     "screenshot_path": screen["screenshot_path"]},
+                      "input": {"tool": "host QMP visible text input", "available": True,
+                                "observed": False, "methods": ["click", "type"]},
+                      "observer_isolation": "host_qmp",
+                      "unavailable": ["cross-identity in-guest interactive accessibility observer"]}
+            return report, lease_id
+        except BaseException:
+            try:
+                m.close(lease_id)
+            except Exception:
+                m.recover()
+            raise
+        finally:
+            m.unlock(lease_id)
     probe = r'''import json,os,signal,subprocess,sys,time
 app=sys.argv[1]
 env=dict(os.environ,GTK_MODULES="gail:atk-bridge",NO_AT_BRIDGE="0")
@@ -414,7 +496,6 @@ finally:
   except ProcessLookupError: pass
   p.wait(timeout=3)
 '''
-    executable = p["builds"][platform]["deployment"]["config"]["node_app"]["executable"]
     argv = ["dbus-run-session", "--", "{python}", "{job}/probe.py", "{app}/" + executable]
     if platform == "windows":
         probe = r'''import json,os,subprocess,sys
@@ -464,7 +545,6 @@ finally:
   subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True,timeout=10)
   p.wait(timeout=5)
 '''
-        executable = p["builds"][platform]["deployment"]["config"]["node_app"]["executable"]
         argv = ["{python}", "{job}/probe.py", "{app}/" + executable]
     job = {"files": [{"path": "probe.py", "content": probe}],
            "argv": argv,

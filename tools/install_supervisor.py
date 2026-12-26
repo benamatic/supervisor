@@ -35,13 +35,13 @@ def digest(path):
     return h.hexdigest()
 
 
-def inventory(source):
+def inventory(source, *, use_manifest=True):
     installed = source / MANIFEST
-    if installed.is_file():
+    if use_manifest and installed.is_file():
         return json.loads(installed.read_text(encoding="utf-8"))["files"]
     # The distribution layout also works for GitHub source archives. Keep the
     # public documentation list explicit so local handoffs never enter a package.
-    public_docs = {"README.md", "LICENSE", "NOTICE.md", "documentation/README.md",
+    public_docs = {"README.md", "LICENSE", "NOTICE.md", "AGENTS.md", "documentation/README.md",
                    "documentation/product-goals.md", "documentation/roadmap.md",
                    "documentation/implementation-status.md", "documentation/architecture.md",
                    "documentation/development.md", "documentation/getting-started.md",
@@ -53,7 +53,8 @@ def inventory(source):
     public_tools = {"adoption.py", "install_supervisor.py", "supervisor.py", "onboard.py", "onboarding_plan.py",
                     "product_discovery.py", "prepare.py", "native_companion.py", "native_node.py", "native_setup.py",
                     "install_apple_node.py", "deploy_demo.py", "migrate_plan.py", "provision_runtime.py",
-                    "build_linux_seed.py", "preprofile_binding.py", "bind_execution.py"}
+                    "build_linux_seed.py", "preprofile_binding.py", "bind_execution.py",
+                    "native_static_smoke.py", "native_web_smoke.py"}
     for directory in ("supervisor", "documentation/reference", "documentation/public", "examples"):
         base = source / directory
         if base.is_dir():
@@ -76,10 +77,10 @@ def inventory(source):
 
 
 def write_manifest(source):
-    files = inventory(source)
+    files = inventory(source, use_manifest=False)
     encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
     version = hashlib.sha256(encoded).hexdigest()
-    (source / MANIFEST).write_text(json.dumps({"version": version, "files": files}, indent=2) + "\n", encoding="utf-8")
+    (source / MANIFEST).write_text(json.dumps({"version": version, "files": files}, indent=2) + "\n", encoding="utf-8", newline="\n")
     return version
 
 

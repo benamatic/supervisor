@@ -190,7 +190,7 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
                                 known_usage={k: sum(r.get("usage", {}).get(k) is not None for r in rows)
                                              for k in ("input_tokens", "output_tokens", "cached_input_tokens")},
                                 records=list(dict.fromkeys(r["attempt"] for r in rows))[:100]))
-    metric("invocations", "Completed model invocations", "Resources", "calls", len(calls),
+    metric("invocations", "Recorded model invocations", "Resources", "calls", len(calls),
            len(calls), len(calls), len(calls), [c["attempt"] for c in calls])
     starts = [a for a in selected if isinstance(a.get("model_calls"), int)]
     metric("model_starts", "Recorded model starts", "Resources", "calls",

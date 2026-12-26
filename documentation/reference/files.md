@@ -230,3 +230,10 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`examples/onboarding/plan.json`](../../examples/onboarding/plan.json)
 - [`examples/unified-qa/index.html`](../../examples/unified-qa/index.html)
 - [`examples/unified-qa/playback.js`](../../examples/unified-qa/playback.js)
+
+## Versioned installation
+
+- `tools/install_supervisor.py` verifies the content-addressed runtime manifest.
+- `tools/preprofile_binding.py` implements reviewed pre-profile native selection through `tools/onboard.py`.
+- `tools/bind_execution.py` records reviewed pinned runtime and toolchain changes.
+- `documentation/public/` and `mkdocs.yml` provide the curated public guides.

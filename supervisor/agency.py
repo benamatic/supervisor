@@ -45,6 +45,10 @@ class AgencyError(Exception):
     pass
 
 
+class OutputSchemaError(AgencyError):
+    """A native role response did not match its approved output schema."""
+
+
 class Rejected(AgencyError):
     def __init__(self, reason, *, attempt=None, block=False, kind=None):
         super().__init__(reason)
@@ -871,22 +875,30 @@ def bounded_packet(p, maximum, *, approved=False):
 
 
 def validate_schema(value, schema):
+    if "anyOf" in schema:
+        for alternative in schema["anyOf"]:
+            try:
+                validate_schema(value, alternative)
+                return
+            except OutputSchemaError:
+                continue
+        raise OutputSchemaError("Output does not match an approved schema alternative")
     typ = schema["type"]
     if typ == "object":
         if not isinstance(value, dict) or set(value) != set(schema["required"]):
-            raise AgencyError("Output object has missing or unexpected fields")
+            raise OutputSchemaError("Output object has missing or unexpected fields")
         for k, v in value.items():
             validate_schema(v, schema["properties"][k])
     elif typ == "array":
         if not isinstance(value, list) or len(value) > 100:
-            raise AgencyError("Invalid or oversized output array")
+            raise OutputSchemaError("Invalid or oversized output array")
         for v in value:
             validate_schema(v, schema["items"])
     elif typ == "string":
         if not isinstance(value, str) or not value.strip() or len(value) > 8000:
-            raise AgencyError("Invalid output string")
+            raise OutputSchemaError("Invalid output string")
     if "enum" in schema and value not in schema["enum"]:
-        raise AgencyError("Invalid output enum")
+        raise OutputSchemaError("Invalid output enum")
 
 
 def parse_events(path):
@@ -986,6 +998,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
     template = (BASE / "templates" / f"{phase}.txt").read_text(encoding="utf-8-sig")
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
     packet_reference = None
+    evidence_hash = (envelope.get("prior") or {}).get("evidence_sha256")
     if len(body.encode("utf-8")) > int(cfg.get("max_packet_bytes", 16000)):
         if not cfg.get("approved_plan") or not bound:
             raise AgencyError(f"{phase} packet exceeds configured bound")
@@ -994,7 +1007,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         packet_hash = sha_file(packet_reference)
         body = json.dumps({"binding": binding, "packet_file": str(packet_reference),
                            "sha256": packet_hash,
-                           "instruction": "Read the complete packet file before acting. It contains the assigned contract, criteria, and evidence references."})
+                           **({"evidence_sha256": evidence_hash} if evidence_hash else {}),
+                           "instruction": "Read the complete packet file before acting. It contains the assigned contract, criteria, and evidence references. The sha256 identifies the packet file; use evidence_sha256 for an evidence-bound result when supplied."})
     prompt = template.replace("{packet}", body)
     schema = load_json(BASE / "schemas" / f"{schema_name}.json")
     # Bind exact identities in the output schema so the model need not
@@ -1004,6 +1018,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
     context_hash = (envelope.get("prior") or {}).get("context_sha256")
     if context_hash and "context_sha256" in schema["properties"]:
         schema["properties"]["context_sha256"]["enum"] = [context_hash]
+    if evidence_hash and "evidence_sha256" in schema["properties"]:
+        schema["properties"]["evidence_sha256"]["enum"] = [evidence_hash]
     schema_path = cycle_dir / f"{invocation_label or phase}.schema.json"
     write_json(schema_path, schema)
     selection_root = engines.settings_root(cfg)
