@@ -26,7 +26,66 @@ def timestamp(value):
         return None
 
 
-def project(attempts, requirements, tasks, evidence, *, state=None, now=None, since=None, until=None, matrix=(), dimensions=None, scope=None):
+def approved_coverage(contract, matrix, requirements):
+    """Count original supplied matrix IDs once, with every approved platform obligation."""
+    if not contract:
+        return None
+    plan = contract["plan"]
+    definitions = plan.get("requirements", [])
+    provenance = plan.get("adoption", {}).get("requirements", {})
+    originals = {r["id"] for r in definitions if not r.get("platform_origin") and not r.get("derived_from")
+                 and provenance.get(r["id"], {}).get("kind") == "confirmed"
+                 and "client-acceptance-matrix" in provenance.get(r["id"], {}).get("refs", [])}
+    expected = defaultdict(set)
+    verified = {(r["criterion"], r["platform"]) for r in matrix if r["status"] == "verified"}
+    for definition in definitions:
+        rid = definition["id"]
+        origin = definition.get("platform_origin", rid)
+        if origin not in originals:
+            continue
+        platforms = set(plan.get("live_requirements", {}).get(rid, []))
+        platforms.update(definition.get("native_platforms", []))
+        if rid in plan.get("guest_acceptance", {}):
+            platforms.add(plan["guest_acceptance"][rid])
+        expected[origin].update((rid, platform) for platform in (platforms or {"host"}))
+    delivered = {r["id"] for r in requirements if r.get("status") == "delivered"}
+    engineering = {r["id"] for r in definitions if r.get("derived_from")}
+    return {"plan_sha256": contract.get("sha256"),
+            "originals": [{"id": rid, "verified": pairs <= verified,
+                           "obligations": [{"criterion": key, "platform": platform,
+                                            "verified": (key, platform) in verified}
+                                           for key, platform in sorted(pairs)]}
+                          for rid, pairs in sorted(expected.items())],
+            "derived_engineering": {"verified": sorted(engineering & delivered), "total": sorted(engineering)}}
+
+
+def with_scorecard(view):
+    """Group the existing measurement rows without recounting work or inventing data."""
+    categories = (
+        ("code_quality", "Code quality and maintainability", ("findings_critical", "findings_high"),
+         ("static_complexity", "duplication", "coupling", "churn")),
+        ("execution_efficiency", "Execution efficiency", ("operational_wall", "worker_effort", "assignment_wait",
+          "invocations", "input_tokens", "output_tokens", "cached_input_tokens", "native_acquired", "vm_memory"),
+         ("owned_cpu_peak", "owned_memory_peak", "bytes_hashed_or_copied", "scratch_peak")),
+        ("qa_efficiency", "Independent QA efficiency and quality", ("criterion_coverage", "matrix_platform_coverage",
+          "command_pass", "fresh_check_receipts", "retained_check_receipts", "check_seconds", "retained_check_seconds",
+          "host_batch_seconds", "native_completed_observations"),
+         ("eligible_reuse_denominator", "equivalent_repeat_work", "adjudicated_false_rejections")),
+        ("autonomous_reliability", "Autonomous execution reliability", ("matrix_original_coverage", "derived_engineering_coverage",
+          "requirement_coverage", "verified_deliveries", "first_pass", "retry_rate", "interruptions", "linked_rework", "oldest_work"),
+         ("operator_follow_up_time", "eligible_automatic_recovery_rate", "release_ready_milestones")),
+    )
+    metrics = {m["id"]: m for m in view.get("metrics", [])}
+    view["scorecard"] = {"version": 1, "identity": view.get("identity"), "window": view.get("window"),
+                         "dimensions": view.get("dimensions", {}), "scope_filters": view.get("scope_filters", {}),
+                         "categories": [{"id": key, "label": label,
+                                         "metrics": [metrics[mid] for mid in mids if mid in metrics],
+                                         "unavailable": [*missing, *(mid for mid in mids if mid not in metrics)]}
+                                        for key, label, mids, missing in categories]}
+    return view
+
+
+def project(attempts, requirements, tasks, evidence, *, state=None, now=None, since=None, until=None, matrix=(), dimensions=None, scope=None, contract=None):
     """Time filters apply to terminal observations. Current scope remains current."""
     state = state or {}
     dimensions = dimensions or {}
@@ -35,6 +94,7 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     scope = scope or {}
     if set(scope) - {"task", "queue", "attempt", "outcome"} or any(not isinstance(v, str) or not 1 <= len(v) <= 161 for v in scope.values()):
         raise ValueError("Invalid KPI scope")
+    approval = approved_coverage(contract, matrix, requirements)
     if "task" in scope or "queue" in scope:
         tasks = [t for t in tasks if ("task" not in scope or t.get("id") == scope["task"])
                  and ("queue" not in scope or t.get("queue") == scope["queue"])]
@@ -69,6 +129,16 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     delivered = [r for r in active if r.get("status") == "delivered"]
     rate("requirement_coverage", "Verified requirements", "Scope", len(delivered), len(active),
          [r["id"] for r in delivered])
+    if approval is not None:
+        originals = approval["originals"]
+        obligations = [ob for row in originals for ob in row["obligations"] if ob["platform"] != "host"]
+        rate("matrix_original_coverage", "Original matrix IDs fully verified", "Scope",
+             sum(r["verified"] for r in originals), len(originals), [r["id"] for r in originals])
+        rate("matrix_platform_coverage", "Original matrix platform obligations verified", "Scope",
+             sum(r["verified"] for r in obligations), len(obligations), [r["criterion"] for r in obligations])
+        derived = approval["derived_engineering"]
+        rate("derived_engineering_coverage", "Derived engineering requirements delivered", "Scope",
+             len(derived["verified"]), len(derived["total"]), derived["verified"])
     task_status = by_field(tasks, "status")
     requirement_status = by_field(requirements, "status")
     for status in ("pending", "in_progress", "blocked", "regressed", "awaiting_verification"):
@@ -101,10 +171,10 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
         linked = set(task.get("requirements", []))
         if not linked:
             continue
-        scope = [r for _, r in sorted(active_index[rid] for rid in linked if rid in active_index)]
-        if scope:
-            scopes.append({"task": task["id"], "requirements": [r["id"] for r in scope],
-                           "verified": sum(r.get("status") == "delivered" for r in scope), "applicable": len(scope)})
+        task_scope = [r for _, r in sorted(active_index[rid] for rid in linked if rid in active_index)]
+        if task_scope:
+            scopes.append({"task": task["id"], "requirements": [r["id"] for r in task_scope],
+                           "verified": sum(r.get("status") == "delivered" for r in task_scope), "applicable": len(task_scope)})
     open_work = [a for a in attempts if not a.get("finished") and a.get("status") in
                  ("assigned", "executing", "validating", "prepared")]
     metric("wip", "Work in progress", "Flow", "attempts", len(open_work),
@@ -281,8 +351,10 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
         opened = [f for f in findings if f.get("severity") == severity and f.get("status") == "verified"]
         metric("findings_" + severity, "Open verified findings · " + severity, "QA", "findings",
                len(opened) if state.get("independent_qa") else None, samples=len(opened))
-    return {"version": 1, "window": {"since": since, "until": until, "timezone": "UTC", "end_exclusive": True},
+    return with_scorecard({"version": 1, "window": {"since": since, "until": until, "timezone": "UTC", "end_exclusive": True},
             "scope": "Current requirements and tasks; retained terminal attempt history for time measures",
+            "identity": {"checkpoint": state.get("checkpoint"), "plan_sha256": approval["plan_sha256"] if approval else None},
+            "approved_coverage": approval,
             "sample_count": len(selected), "retained_attempts": len(attempts), "metrics": metrics,
             "dimensions": dimensions, "scope_filters": scope, "task_scopes": scopes,
             "criteria": [{k: r.get(k) for k in ("criterion", "platform", "status", "candidate", "proofs")} for r in matrix],
@@ -290,7 +362,8 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
             "review": {"last": (state.get("independent_qa") or {}).get("last", {}).get("at")
                        if (state.get("independent_qa") or {}).get("last") else None},
             "limitations": ["Command evidence may be limited to recent retained detail",
-                            "Queue wait, deployment and billing require recorded transitions or receipts"]}
+                            "Queue wait, deployment and billing require recorded transitions or receipts",
+                            "Original matrix coverage describes the whole approved plan, regardless of task and queue filters"]})
 
 
 def native_operations(root, since=None, until=None):
@@ -387,4 +460,4 @@ def operations(view, observation, native=None):
         add("native_" + key, label, "Infrastructure", "records",
             len(rows) if native is not None else None, len(rows), len(rows), rows,
             "partial" if native and native.get("untimed_leases") else "observed")
-    return view
+    return with_scorecard(view)

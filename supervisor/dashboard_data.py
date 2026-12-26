@@ -329,7 +329,7 @@ class SnapshotReader:
             return {"available": False, "stale": True, "notice": "Waiting for readable, consistent supervisor records."}
 
     def scope_projection(self, *, root, config, state, ledger, spec, tasks, current,
-                         accepted_tasks, accepted_ids, active_tasks, blocks, block_records):
+                         accepted_tasks, accepted_ids, active_tasks, blocks, block_records, approved_plan):
         """Project the approved scope and its checkpoint-bound criterion coverage."""
         routed = obj(state.get("routed_tasks"))
         superseded = {tid for tid, s in obj(state.get("routed_task_status")).items() if obj(s).get("status") == "superseded"}
@@ -415,6 +415,8 @@ class SnapshotReader:
             if req["status"] == "superseded":
                 continue
             platforms = set(obj(definitions.get(rid)).get("native_platforms", []))
+            # An approved native obligation remains native while its provider is unavailable.
+            platforms.update(approved_plan.get("live_requirements", {}).get(rid, []))
             platforms.update(obj(native.get("required_platforms")).get(rid, []))
             platforms.update(c["platform"] for c in rows(native.get("checks"))
                              if rid in ids(c.get("requirements")) and c.get("platform"))
@@ -592,6 +594,7 @@ class SnapshotReader:
         spec = obj(self.read(spec_path)) if spec_path else {}
         binding = obj(config.get("approved_plan"))
         roadmap = None
+        plan = {}
         if binding.get("path") and binding.get("sha256"):
             path = (self.profile.parent / binding["path"]).resolve()
             def load_approved():
@@ -622,7 +625,7 @@ class SnapshotReader:
         tasks, task_map, reqs, definitions, native, matrix = self.scope_projection(
             root=root, config=config, state=state, ledger=ledger, spec=spec, tasks=tasks,
             current=current, accepted_tasks=accepted_tasks, accepted_ids=accepted_ids,
-            active_tasks=active_tasks, blocks=blocks, block_records=block_records)
+            active_tasks=active_tasks, blocks=blocks, block_records=block_records, approved_plan=plan)
         (sprints, intervals, roles, usage_totals, model_calls,
          decision_records, rejection_records) = self.cycle_projection(
             root=root, state=state, decisions=decisions, active_cycles=active_cycles,
@@ -917,9 +920,10 @@ class SnapshotReader:
                                   for key, value in sorted(cohorts.items())]
         view["cohort_scope"] = "Recorded finished invocations across retained lifecycle history"
         from kpi_projection import project as project_kpis
-        self.kpi_inputs = (sprints, list(reqs.values()), list(task_map.values()), evidence, state, now, matrix)
+        contract = {"plan": plan, "sha256": binding.get("sha256")} if plan else None
+        self.kpi_inputs = (sprints, list(reqs.values()), list(task_map.values()), evidence, state, now, matrix, contract)
         view["kpis"] = project_kpis(sprints, list(reqs.values()), list(task_map.values()), evidence,
-                                    state=state, now=now, matrix=matrix)
+                                    state=state, now=now, matrix=matrix, contract=contract)
         if not state:
             metrics["active_assignments"] = None
         if not state and not events:
@@ -984,7 +988,7 @@ class SnapshotReader:
             if self.kpi_inputs is None:
                 return {"version": 1, "metrics": [], "series": [], "invocations": [],
                         "limitations": ["No consistent project records are available"]}
-            attempts, requirements, tasks, evidence, state, now, matrix = self.kpi_inputs
+            attempts, requirements, tasks, evidence, state, now, matrix, contract = self.kpi_inputs
             from kpi_projection import project
             return project(attempts, requirements, tasks, evidence, state=state, now=now, since=since, until=until,
-                           matrix=matrix, dimensions=dimensions, scope=scope)
+                           matrix=matrix, dimensions=dimensions, scope=scope, contract=contract)

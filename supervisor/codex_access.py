@@ -132,34 +132,48 @@ def candidate_call_log(call, expected):
 
 
 def project_check_evidence(summary, cycle_dir):
+    """Verify one evidence graph, reading shared immutable inputs once per call."""
+    return _project_check_evidence(summary, cycle_dir, {})[2]
+
+
+def _project_check_evidence(summary, cycle_dir, verified, expected=None):
     evidence = Path(cycle_dir).resolve(strict=True) / "evidence"
     summary = Path(summary).resolve(strict=True)
     if summary.parent != evidence or summary.name not in {"validation_commands.json", "test_commands.json", "protected_commands.json"}:
         raise ValueError("Invalid project QA summary")
-    document = json.loads(summary.read_text(encoding="utf-8"))
-    if "reused_from" in document:
-        ref = document["reused_from"]
+    if summary in verified:
+        prior = verified[summary]
+        if expected is not None and prior[1] != expected:
+            raise ValueError("Invalid retained check origin")
+        return prior
+    raw = summary.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if expected is not None and digest != expected:
+        raise ValueError("Invalid retained check origin")
+    document = json.loads(raw.decode("utf-8"))
+
+    def retained(ref):
         prior = Path(ref["path"]).resolve(strict=True)
         prior_cycle = prior.parent.parent
         if (prior_cycle.parent != evidence.parent.parent or prior_cycle.name >= evidence.parent.name
-                or prior.name != summary.name or hashlib.sha256(prior.read_bytes()).hexdigest() != ref["sha256"]):
+                or prior.name != summary.name or not isinstance(ref.get("sha256"), str)):
             raise ValueError("Invalid retained check origin")
-        old = json.loads(prior.read_text(encoding="utf-8"))
+        old, _, files = _project_check_evidence(prior, prior_cycle, verified, ref["sha256"])
+        return prior, old, files
+
+    if "reused_from" in document:
+        prior, old, files = retained(document["reused_from"])
         if {k: v for k, v in old.items() if k != "reused_from"} != {
                 k: v for k, v in document.items() if k != "reused_from"}:
             raise ValueError("Retained check summary differs")
-        return [prior, *project_check_evidence(prior, prior_cycle)]
+        verified[summary] = document, digest, [prior, *files]
+        return verified[summary]
     files = []
+    plan = None
     for position, result in enumerate(document["results"]):
         if "reused_from" in result:
-            ref = result["reused_from"]
-            prior = Path(ref["path"]).resolve(strict=True)
-            prior_cycle = prior.parent.parent
-            if (prior_cycle.parent != evidence.parent.parent or prior_cycle.name >= evidence.parent.name
-                    or prior.name != summary.name or hashlib.sha256(prior.read_bytes()).hexdigest() != ref["sha256"]):
-                raise ValueError("Invalid retained command origin")
-            files.extend(project_check_evidence(prior, prior_cycle))
-            old = json.loads(prior.read_text(encoding="utf-8"))
+            _, old, prior_files = retained(result["reused_from"])
+            files.extend(prior_files)
             index = result.get("check_index")
             original = next((r for r in old["results"] if r.get("check_index") == index), None)
             if original is None or {k: v for k, v in original.items() if k != "reused_from"} != {
@@ -189,21 +203,27 @@ def project_check_evidence(summary, cycle_dir):
             host_stem = summary.stem + "-batch-" + str(first)
         if result.get("host_stem", host_stem) != host_stem:
             raise ValueError("Project QA host identity changed")
+        record = None
         for key, suffix in (("stdout", ".stdout.log"), ("stderr", ".stderr.log"),
                             ("worker_record", ".worker.json"), ("worker_log", ".worker.log")):
             if key not in result:
                 continue
             path = Path(result[key]).resolve(strict=True)
             expected_stem = host_stem if key in ("stdout", "stderr") else stem
-            if path != evidence / (expected_stem + suffix) or hashlib.sha256(path.read_bytes()).hexdigest() != result[key + "_sha256"]:
+            if path != evidence / (expected_stem + suffix):
                 raise ValueError("Project QA evidence changed")
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != result[key + "_sha256"]:
+                raise ValueError("Project QA evidence changed")
+            if key == "worker_record":
+                record = json.loads(raw.decode("utf-8"))
             files.append(path)
         if "worker_record" in result:
-            record = json.loads(Path(result["worker_record"]).read_text(encoding="utf-8"))
-            plan_path = evidence / "project-qa-plan.json"
-            plan_bytes = plan_path.read_bytes()
-            plan = json.loads(plan_bytes)
-            if (record.get("plan_sha256") != hashlib.sha256(plan_bytes).hexdigest()
+            if plan is None:
+                plan_bytes = (evidence / "project-qa-plan.json").read_bytes()
+                plan_digest = hashlib.sha256(plan_bytes).hexdigest()
+                plan = json.loads(plan_bytes)
+            if (record.get("plan_sha256") != plan_digest
                     or plan.get("commands", {}).get(summary.stem + "-" + str(index)) != result.get("project_command")
                     or record.get("log") != result.get("worker_log")
                     or record.get("log_sha256") != result.get("worker_log_sha256")
@@ -240,7 +260,8 @@ def project_check_evidence(summary, cycle_dir):
             path = candidate_call_log(call, evidence / (stem + "-call-" + str(i) + ".worker.log"))
             if path is not None:
                 files.append(path)
-    return list(dict.fromkeys(files))
+    verified[summary] = document, digest, list(dict.fromkeys(files))
+    return verified[summary]
 
 
 def previous_qa_evidence(path, run_root):

@@ -10,6 +10,37 @@ import codex_access
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_shared_origin_checks_each_reference_and_revalidates_on_next_call(self):
+        with tempfile.TemporaryDirectory() as temp:
+            runs = Path(temp).resolve() / "runs"
+            first = runs / "cycle-000001-12345678" / "evidence"
+            second = runs / "cycle-000002-12345678" / "evidence"
+            first.mkdir(parents=True)
+            second.mkdir(parents=True)
+            prior = first / "test_commands.json"
+            current = second / prior.name
+            rows = []
+            for index in range(2):
+                log = first / f"test_commands-{index}.stdout.log"
+                log.write_text(str(index))
+                rows.append({"check_index": index, "stdout": str(log),
+                             "stdout_sha256": hashlib.sha256(log.read_bytes()).hexdigest()})
+            prior.write_text(json.dumps({"results": rows}))
+            ref = {"path": str(prior), "sha256": hashlib.sha256(prior.read_bytes()).hexdigest()}
+            results = [dict(row, reused_from=dict(ref)) for row in rows]
+            current.write_text(json.dumps({"results": results}))
+            self.assertEqual(len(codex_access.project_check_evidence(current, second.parent)), 2)
+            for invalid in (None, "wrong"):
+                results[1]["reused_from"]["sha256"] = invalid
+                current.write_text(json.dumps({"results": results}))
+                with self.assertRaises(ValueError):
+                    codex_access.project_check_evidence(current, second.parent)
+            results[1]["reused_from"] = ref
+            current.write_text(json.dumps({"results": results}))
+            Path(rows[1]["stdout"]).write_text("tampered")
+            with self.assertRaisesRegex(ValueError, "Project QA evidence changed"):
+                codex_access.project_check_evidence(current, second.parent)
+
     def test_batch_sparse_and_ordinary_evidence(self):
         with tempfile.TemporaryDirectory() as temp:
             cycle = Path(temp).resolve() / "runs/cycle-000001-12345678"

@@ -471,6 +471,10 @@ async function kpiView(generation){
   const selectedMetrics=primary.map(id=>metrics.find(m=>m.id===id)).filter(Boolean);
   const value=m=>m.value==null?"Unknown":String(m.value)+(m.unit==="%"||m.unit==="percent"?"%":" "+(m.unit||""));
   stats(selectedMetrics.map(m=>[m.label,value(m),m.samples+" samples"]));
+  const scorecard=k.scorecard?.categories||[];
+  table("Efficiency scorecard",scorecard,[["Category",r=>r.label],
+    ["Recorded measures",r=>r.metrics.map(m=>m.label+": "+value(m)).join(" | ")],
+    ["Unrecorded measures",r=>r.unavailable.join(", ").replaceAll("_"," ")]],inspectRow);
   const p=panel("Delivery over time"), series=k.series||[];
   if(!series.length)p.append(node("p","No observations in this window.","empty-state"));
   else {

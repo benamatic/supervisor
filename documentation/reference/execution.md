@@ -254,3 +254,10 @@ separate controls.
 A stopped read-only routed QA invocation can continue automatically when the approved plan, staged candidate, engineering result and ownership checks agree. Continuation is bounded by the original task deadline and approved phase ceiling. An isolated local-check timeout can also continue once at the unchanged approved test-operation cap, within the original task deadline. This requires the same verified retained engineering candidate, confirmed worker release and no uncertain external effects. Linked or native diagnostic replay is excluded. Incomplete checks run again as required. Repeated or uncertain failures remain blocked for reconciliation or review.
 
 Ordinary check reuse requires the reviewed command mapping, unchanged transitive input inventory, matching check configuration and a hash-verified released original worker. Unknown impact widens execution. Final coverage revalidates each retained boundary. A verified structured pytest result may supply a scoped local observation when the exact selected case, interpreter, directory, candidate and approved assertion agree. The worker records setup, call and teardown outcomes independently of terminal summaries. XPASS, XFAIL, skips, incomplete phase records and changed evidence cannot establish a passing case. Older receipts without sufficient phase evidence require fresh measurement. Independent criterion judgment remains required.
+
+Each check-evidence validation reads and verifies a shared retained summary
+once within the call, compares every reference digest and row against that
+verified content, and decodes worker records from the bytes that were hashed.
+The command plan is read and hashed once for the summary. A subsequent
+validation rereads the original evidence and rejects changed logs, records,
+plans and references. There is no retained validation state across calls.

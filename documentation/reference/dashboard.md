@@ -119,3 +119,22 @@ to intervention counts, with duplicate receipts counted once.
 ## Fresh and retained check effort
 
 Cycle resource details distinguish fresh check seconds, retained original seconds, fresh host batches and unique receipt counts. Unknown legacy measurements are reported separately. These values describe recorded work and can differ from elapsed wall time.
+
+## Operational scorecard
+
+The KPIs view and `/api/kpis` expose four categories of measurement over the
+same recorded cohort: code quality and maintainability, execution efficiency,
+independent QA efficiency and quality, and autonomous execution reliability.
+The response retains the metric dictionary, measurement window, filters,
+checkpoint and approved-plan hash, and reports unrecorded measurements as
+unavailable. Static source complexity and independently adjudicated defect
+measures require their own actual analysis evidence.
+
+For an approved supplied acceptance matrix, the response reports distinct
+original requirement coverage, platform obligation coverage, and derived
+engineering delivery separately. An original requiring two platforms is
+fully verified only when both associated platform rows have current verified
+proof. Approved native obligations remain attributed to their platforms even
+while a provider or other prerequisite is unavailable. These approved matrix
+totals describe the complete current plan, including when selecting a task
+or queue in the historical KPI filters.

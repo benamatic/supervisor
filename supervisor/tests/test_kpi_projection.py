@@ -9,6 +9,30 @@ from queue_measurements import observe
 
 
 class CohortTest(unittest.TestCase):
+    def test_original_matrix_requires_all_platforms_and_excludes_derived_engineering(self):
+        contract = {"sha256": "plan", "plan": {
+            "requirements": [{"id": "A"}, {"id": "A:windows", "platform_origin": "A"},
+                             {"id": "E", "derived_from": ["A"]}],
+            "adoption": {"requirements": {rid: {"kind": "confirmed" if rid != "E" else "inferred",
+                                                  "refs": ["client-acceptance-matrix"]}
+                                           for rid in ("A", "A:windows", "E")}},
+            "live_requirements": {"A": ["linux"], "A:windows": ["windows"]}}}
+        requirements = [{"id": rid, "status": "delivered"} for rid in ("A", "A:windows", "E")]
+        matrix = [{"criterion": "A", "platform": "linux", "status": "verified"},
+                  {"criterion": "A:windows", "platform": "windows", "status": "awaiting_verification"}]
+        tasks = [{"id": "T", "requirements": ["A"]}]
+        result = project([], requirements, tasks, {}, matrix=matrix, contract=contract, scope={"task": "T"})
+        metrics = {m["id"]: m for m in result["metrics"]}
+        self.assertEqual(result["scope_filters"], {"task": "T"})
+        self.assertEqual((metrics["matrix_original_coverage"]["numerator"], metrics["matrix_original_coverage"]["denominator"]), (0, 1))
+        self.assertEqual((metrics["matrix_platform_coverage"]["numerator"], metrics["matrix_platform_coverage"]["denominator"]), (1, 2))
+        self.assertEqual(metrics["derived_engineering_coverage"]["numerator"], 1)
+        self.assertEqual(len(result["scorecard"]["categories"]), 4)
+        self.assertEqual(result["scorecard"]["identity"]["plan_sha256"], "plan")
+        matrix[1]["status"] = "verified"
+        accepted = project([], requirements, tasks, {}, matrix=matrix, contract=contract)
+        self.assertTrue(accepted["approved_coverage"]["originals"][0]["verified"])
+
     def test_fresh_and_retained_effort(self):
         attempts = [dict(id="a", status="accepted", finished="2026-12-25T00:00:00Z")]
         checks = [
