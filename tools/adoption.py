@@ -933,6 +933,10 @@ def verify_readiness(directory, profile):
     identity = project_runner.check_configuration(cfg)
     with agency.ownership(cfg, root):
         if agency.control(root) != "run":
+            onboarding_stages.checkpoint(directory, "readiness", identity, "blocked", contract=contract_id,
+                profile_sha256=onboarding_stages.file_identity(profile),
+                blockers=[{"category": "control", "owner": "operator",
+                           "reason": "Resume the prepared profile controls before readiness"}])
             raise ValueError("Resume the prepared profile controls before readiness")
         onboarding_stages.checkpoint(directory, "readiness", identity, "running", contract=contract_id)
         try:

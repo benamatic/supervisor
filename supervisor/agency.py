@@ -2299,6 +2299,17 @@ def final_verification_task(cfg, root, state, current, packet):
         return None
     import routed
     recovery = (state.get("independent_qa") or {}).get("coverage_recovery") == "verification"
+    if recovery:
+        # Existing evidence may become usable after a coverage-builder correction.
+        import qa_coverage
+        try:
+            ledger = load_json(root / "requirements.json")
+            qa_coverage.build(sys.modules[__name__], cfg, root, state, ledger,
+                              identity(current), routed.gate_identity(cfg))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        else:
+            recovery = False
     if cfg.get("observe_unittest_baseline"):
         try:
             baseline = load_json(root / "unittest-baseline.json")
