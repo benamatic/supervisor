@@ -112,3 +112,7 @@ current capability disposition before continuing a blocked readiness operation.
 ## Native resource measurements
 
 Native acquisition timing uses durable lease identities. Historical leases without timestamps remain unknown and repeated status reads do not create activity.
+
+The current criterion projection and lifecycle history are derived separately
+from the same approved scope. Recorded control and binding receipts contribute
+to intervention counts, with duplicate receipts counted once.

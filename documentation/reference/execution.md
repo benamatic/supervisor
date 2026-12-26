@@ -244,3 +244,8 @@ required before acceptance.
 ## v0.3.10 execution phases
 
 The routed coordinator stages engineering, executes checks, verifies native behavior, obtains independent criterion judgment and promotes only after the acceptance journal is bound. Reviewed operation_budgets may set test and cleanup deadlines within governance ceilings. Native build and guest contracts retain their own approved timeouts. The overall task deadline and worker ownership checks still apply. Exact-candidate compatible local proof can be reused after a reviewed native-only binding.
+
+Verification-only tasks recheck the committed candidate without restoring an old
+engineering proposal. A reviewed QA-only protocol mismatch can use the normal
+QA recovery control. Behavioral failures and uncertain ownership retain their
+separate controls.

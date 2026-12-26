@@ -178,3 +178,8 @@ A real service pause drained a live release-owned coordinator lease. The coordin
 ## Software emulation
 
 The QEMU provider supports an explicitly selected TCG accelerator. Its use establishes software-emulated behavior only. Backend, image, host and guest identities still require verified resource binding.
+
+A prepared guest lease is consumed once per platform. Further observations
+acquire their own lease. Final review can inspect the verified Python archive
+entry point and host-measured syntax structure alongside the native receipt.
+These excerpts do not replace behavioral observations or cleanup verification.
