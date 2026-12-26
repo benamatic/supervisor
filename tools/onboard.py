@@ -314,6 +314,16 @@ def prepare(work, runtime, source=None, commands=None, codex=None, static_root=N
         raise ValueError("Plan changed after approval")
     approved_plan.verify(a / "plan.json", approval["plan_sha256"], out)
     static_root = native_root(work, static_root)
+    import onboarding_stages
+    contract_id = onboarding_stages.project(a)["contract_identity"]
+    if contract_id and (not state.get("delegated") or not (a / "resource-plan.json").is_file()):
+        selection = a / "native-qa-install.json"
+        if state.get("native_resource_binding"):
+            selection = a / "native-resource-bindings" / state["native_resource_binding"]["identity"] / "install.json"
+        operation_plan = onboarding_stages.resource_plan(a, contract_id, runtime, commands,
+                                                        selection if selection.is_file() else None, [])
+        onboarding_stages.checkpoint(a, "provisioning", operation_plan["identity"], "pending", contract=contract_id)
+        onboarding_stages.verify_resource_plan(a, operation_plan)
     generated = a / "native-static-commands.json"
     plan = read(a / "plan.json")
     from native_qa.setup import registered_capabilities

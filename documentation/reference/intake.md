@@ -125,3 +125,16 @@ IDs without synthesizing an implementation criterion. The existing
 verification-only task constraint forbids candidate edits. The planner still
 separates local implementation from live acceptance when implementation is
 required.
+
+Preparation retains an immutable resource plan in
+`agency/resource-plans/<identity>.json`. Its inputs include the approved
+contract, selected runtime executable identity, command configuration and
+native registration selection. The ordered operations identify runtime,
+command, offline dependency, profile, and requested native role preparation.
+The active resource plan and inputs are checked before applying preparation;
+a changed command or runtime requires a fresh compatible plan.
+
+When an already accepted task needs renewed verification on the same
+candidate, the coordinator first uses the current candidate read-only under
+the unchanged task contract. The protected checks and independent QA still
+execute. An actual behavioral failure can require renewed engineering.

@@ -78,6 +78,75 @@ def contract(directory, plan, plan_hash, state, evidence=None):
     return record
 
 
+def resource_plan(directory, contract_id, runtime, commands, native_selection, blockers, *, prepared_profile=None):
+    """Freeze the concrete local preparation inputs before applying the existing compiler."""
+    directory = Path(directory)
+    command_path = Path(commands).resolve() if commands else None
+    runtime_path = Path(runtime).resolve() if runtime else None
+    selection = Path(native_selection) if native_selection else None
+    try:
+        spec = read(command_path) if command_path and command_path.is_file() else {}
+    except (ValueError, OSError):
+        spec = {}
+    if not isinstance(spec, dict):
+        spec = {}
+    if prepared_profile:
+        spec = read(prepared_profile)
+    inputs = {"contract": contract_id,
+              "runtime": str(runtime_path) if runtime_path else None,
+              "runtime_executable_sha256": file_identity(runtime_path / "python.exe") if runtime_path else None,
+              "commands": str(command_path) if command_path else None,
+              "commands_sha256": file_identity(command_path) if command_path else None,
+              "native_selection": str(selection) if selection else None,
+              "native_selection_sha256": file_identity(selection) if selection else None,
+              "prepared_profile": str(prepared_profile) if prepared_profile else None,
+              "prepared_profile_sha256": file_identity(prepared_profile) if prepared_profile else None}
+    nodes = [
+        {"id": "runtime", "capability": "local.restricted", "depends_on": [],
+         "operation": "pin runtime inventory", "check": "runtime executable and inventory"},
+        {"id": "commands", "capability": "local.restricted", "depends_on": ["runtime"],
+         "operation": "pin approved commands and toolchains", "check": "restricted command probe"},
+        {"id": "dependencies", "capability": "local.restricted", "depends_on": ["commands"],
+         "operation": "bind reviewed offline dependency inputs", "check": "pinned dependency inventories"},
+        {"id": "profile", "capability": "local.restricted", "depends_on": ["dependencies"],
+         "operation": "compile and prepare approved profile", "check": "approved profile verification"}]
+    for platform in sorted(spec.get("native_qa", {}).get("builds", {})):
+        nodes.append({"id": platform + "-build", "capability": platform + ".build",
+                      "depends_on": ["profile"], "operation": "bind reviewed build recipe",
+                      "check": "registered matching build role and deployment"})
+        nodes.append({"id": platform + "-observe", "capability": platform + ".observe",
+                      "depends_on": [platform + "-build"], "operation": "select independent observation role",
+                      "check": "candidate-bound role preflight"})
+    record = {"version": VERSION, "origin": "observed_prepared_profile" if prepared_profile else "preparation",
+              "inputs": inputs, "operations": nodes,
+              "blockers": [{"category": "resource", "owner": "operator", "reason": reason} for reason in blockers]}
+    identity = gov.digest(record)
+    path = directory / "resource-plans" / (identity + ".json")
+    if path.exists() and read(path) != record:
+        raise ValueError("Saved resource plan changed")
+    if not path.exists():
+        gov.atomic(path, record)
+    gov.atomic(directory / "resource-plan.json", {"identity": identity, "contract": contract_id})
+    return {"identity": identity, **record}
+
+
+def verify_resource_plan(directory, record):
+    inputs = record["inputs"]
+    if project(directory)["contract_identity"] != inputs["contract"]:
+        raise ValueError("Approved contract changed during resource preparation")
+    for path, expected in ((inputs["commands"], inputs["commands_sha256"]),
+                           (inputs["native_selection"], inputs["native_selection_sha256"]),
+                           (inputs.get("prepared_profile"), inputs.get("prepared_profile_sha256")),
+                           (str(Path(inputs["runtime"]) / "python.exe") if inputs["runtime"] else None,
+                            inputs["runtime_executable_sha256"])):
+        if path and file_identity(path) != expected:
+            raise ValueError("Reviewed preparation input changed: " + path)
+    path = Path(directory) / "resource-plans" / (record["identity"] + ".json")
+    if (gov.digest(read(path)) != record["identity"]
+            or gov.digest({key: value for key, value in record.items() if key != "identity"}) != record["identity"]):
+        raise ValueError("Resource plan identity changed")
+
+
 def checkpoint(directory, stage, identity, status, **details):
     """Persist an operation transition and retain preceding attempts."""
     directory = Path(directory)
@@ -128,12 +197,23 @@ def project(directory):
             if not path or file_identity(path) != row["evidence_sha256"]:
                 row["status"] = "stale"
         result.append({"id": name, **row})
+    planning_progress = read(directory / "planning-progress.json")
     if reviewed:
         result[0].update(status="approved", identity=identity)
     elif active_plan and plan_hash != active_plan:
         result[0]["status"] = "historical approval"
+    elif pointer:
+        result[0]["status"] = "stale"
     elif state.get("stage") in ("approved", "prepared", "launched", "completed"):
         result[0]["status"] = "legacy approval"
+    elif planning_progress.get("questions"):
+        result[0].update(status="awaiting clarification",
+                         blockers=[{"category": "intent", "owner": "operator", "reason": question}
+                                   for question in planning_progress["questions"]])
+    elif state.get("stage") == "manual-approval":
+        result[0]["status"] = "review required"
+    elif state:
+        result[0]["status"] = "discovery in progress"
     capabilities = {cap: dict(spec, status="required", tasks=[tid for tid, task in reviewed.get("graph", {}).items()
                                                                if cap in task["capabilities"]])
                     for cap, spec in reviewed.get("capabilities", {}).items()}
@@ -147,7 +227,16 @@ def project(directory):
         role = readiness.get("native_roles", {}).get(cap.split(".")[0], {})
         if readiness["status"] == "local verified" and cap.endswith(".observe") and role.get("status") == "passed":
             spec["status"] = "observed role preflight"
-    planning_calls = read(directory / "planning-progress.json").get("planning_accounting", [])
+    resource_pointer = read(directory / "resource-plan.json")
+    resource_identity = resource_pointer.get("identity")
+    resources = {}
+    if (reviewed and resource_pointer.get("contract") == identity and isinstance(resource_identity, str)
+            and len(resource_identity) == 64 and all(c in "0123456789abcdef" for c in resource_identity)):
+        candidate = read(directory / "resource-plans" / (resource_identity + ".json"))
+        if gov.digest(candidate) == resource_identity:
+            resources = {"identity": resource_identity, "origin": candidate.get("origin"), "operations": candidate.get("operations", []),
+                         "blockers": candidate.get("blockers", [])}
+    planning_calls = planning_progress.get("planning_accounting", [])
     measurements = []
     for row in result:
         transitions = [old for old in ledger.get("history", []) if old.get("stage") == row["id"]
@@ -157,7 +246,7 @@ def project(directory):
         measurements.append({"stage": row["id"], "elapsed_checkpoint_seconds": elapsed,
                              "recorded_transitions": len(timestamps)})
     return {"version": VERSION, "contract_identity": identity if reviewed else None, "active_plan_sha256": active_plan,
-            "stages": result, "capabilities": capabilities, "measurements": measurements,
+            "stages": result, "capabilities": capabilities, "measurements": measurements, "resource_plan": resources,
             "planning_calls": planning_calls, "clarifications": len(state.get("clarifications", [])),
             "graph": reviewed.get("graph", {}), "history": ledger.get("history", [])}
 def task_references(cfg, task):

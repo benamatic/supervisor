@@ -244,7 +244,7 @@ class Manager:
         return data
 
     def execute(self, lease_id, test_id, actions, keep=False, stop=lambda: False, attempt=None,
-                purpose="verification", fixture=None, source=None, files=None):
+                purpose="verification", fixture=None, source=None, files=None, prepared_visual=False):
         lease = self.lease(lease_id)
         own = attempt is None
         if own:
@@ -252,7 +252,8 @@ class Manager:
                 test_id, actions, json.loads(lease["config"]), purpose=purpose)
         evidence = None
         try:
-            evidence = self._execute(lease_id, test_id, actions, keep, stop, attempt, fixture, source, files)
+            evidence = self._execute(lease_id, test_id, actions, keep, stop, attempt, fixture, source, files,
+                                     **({"prepared_visual": True} if prepared_visual else {}))
             return evidence
         finally:
             if own:
@@ -276,7 +277,7 @@ class Manager:
             self.timing(lease_id, reset={"status": "failed", "error": str(exc)[:1000]})
             raise
 
-    def _execute(self, lease_id, test_id, actions, keep, stop, attempt, fixture, source, files):
+    def _execute(self, lease_id, test_id, actions, keep, stop, attempt, fixture, source, files, prepared_visual=False):
         c.identifier(test_id)
         lease = self.lease(lease_id)
         actions = guest_jobs.plan(lease["platform"], actions)
@@ -305,7 +306,8 @@ class Manager:
                     from pathlib import Path
                     with tempfile.TemporaryDirectory() as temp:
                         bundle = guest_jobs.source_bundle(source, files, Path(temp) / "source.zip")
-                        receipt = provider.execute_job(self.lease(lease_id), actions, bundle=bundle, purpose=purpose)
+                        receipt = provider.execute_job(self.lease(lease_id), actions, bundle=bundle, purpose=purpose,
+                                                       **({"already_launched": True} if prepared_visual else {}))
                     if receipt.get("files_sha256") != (c.digest(files) if bundle else None):
                         raise ValueError("Guest source receipt differs")
                     live = self.lease(lease_id)

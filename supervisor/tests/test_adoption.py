@@ -364,6 +364,16 @@ class AdoptionTest(unittest.TestCase):
                 after = onboarding_stages.project(work / "agency")
                 self.assertEqual(before["contract_identity"], after["contract_identity"])
                 self.assertEqual(before["history"], after["history"])
+                resource_id = after["resource_plan"]["identity"]
+                resource_plan = adoption.load(work / "agency/resource-plans" / (resource_id + ".json"))
+                resource_plan["identity"] = resource_id
+                onboarding_stages.verify_resource_plan(work / "agency", resource_plan)
+                selected_commands = work / "agency/commands.json"
+                original_commands = selected_commands.read_bytes()
+                selected_commands.write_bytes(original_commands + b" ")
+                with self.assertRaisesRegex(ValueError, "Reviewed preparation input changed"):
+                    onboarding_stages.verify_resource_plan(work / "agency", resource_plan)
+                selected_commands.write_bytes(original_commands)
                 self.assertEqual(calls.call_count, 1)
             state = adoption.load(work / "agency/onboarding.json")
             self.assertEqual((state["mode"], state["stage"]), ("adopt", "approved"))

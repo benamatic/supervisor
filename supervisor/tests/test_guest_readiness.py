@@ -13,6 +13,31 @@ import qa_coverage
 
 
 class GuestReadinessTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Host QMP visual observation uses Windows OCR")
+    def test_prepared_visual_observer_does_not_launch_again(self):
+        from native_qa.vm import VM
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            vm = VM(root, "windows", "qemu")
+            lease = {"id": "test", "candidate": json.dumps({"candidate_id": "candidate"}),
+                     "config": json.dumps({"app": "application"})}
+            folder = vm.directory(lease)
+            folder.mkdir()
+            (folder / "vm.json").write_text(json.dumps({"endpoint": {}, "qmp_port": 1234}))
+            job = {"files": [], "argv": [], "mode": "interactive", "timeout": 20,
+                   "observation": {"stream": "stdout", "operator": "contains", "expected": "Done"},
+                   "visual_actions": [{"operation": "assert", "selector": "screen",
+                                       "operator": "contains", "expected": "Done"}]}
+            with patch("native_qa.vm.Node") as node, patch("native_qa.host_visual.execute", return_value={
+                    "actual": "Done", "screenshot_sha256": "a" * 64, "passed": True}):
+                result = vm.execute_job(lease, job, already_launched=True)
+                self.assertTrue(result["launch_reused"])
+                node.return_value.execute.assert_not_called()
+                node.return_value.execute.return_value = {"passed": True}
+                result = vm.execute_job(lease, job)
+                self.assertFalse(result["launch_reused"])
+                node.return_value.execute.assert_called_once()
+
     def test_registration_wakes_only_the_matching_requirement(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

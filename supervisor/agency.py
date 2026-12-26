@@ -750,6 +750,11 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                     task["_agency_revalidate"] = True
             if task.get("_agency_revalidate"):
                 task["_agency_budget_key"] = gov.digest([task_signature(task), identity(current), gate])
+                if not failure_count(state, task) and any(
+                        decision.get("outcome") == "accepted" and decision.get("task_id") == task["id"]
+                        and decision.get("task_signature") == task_signature(task)
+                        and decision.get("checkpoint") == identity(current) for decision in state["decisions"]):
+                    task["_agency_verify_existing"] = True
             elif task.get("lineage") or task.get("origin"):
                 task["_agency_budget_key"] = gov.digest([task_signature(task), identity(current), gate])
         p["requirements_status"] = routed.lifecycle_summary(ledger)
@@ -790,9 +795,9 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 continue
             try:
                 routed.qa_budget(len(required),
-                    investigation=not task.get("verification_only") and
+                    investigation=not (task.get("verification_only") or task.get("_agency_verify_existing")) and
                         (failure_count(state, task) >= 2 or task.get("investigate")),
-                    engineering=not task.get("verification_only"), review=qa_oversight.reserve_review(cfg, task),
+                    engineering=not (task.get("verification_only") or task.get("_agency_verify_existing")), review=qa_oversight.reserve_review(cfg, task),
                     deferred=bool(cfg.get("approved_plan") and load_json(Path(cfg["approved_plan"]["path"])).get("adoption", {}).get("version") == 3),
                     guest=bool(set(required) & set((cfg.get("native_qa") or {}).get("guest_acceptance", {}))))
             except ValueError as exc:
@@ -1023,12 +1028,24 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
     prior = envelope.get("prior") or {}
     guest_selection = (cfg.get("mode") == "project" and phase == "oversight_qa"
                        and bool(prior.get("guest_selection") or prior.get("guest_recovery")))
+    visual_selection = False
     if guest_selection:
         context_file = Path(prior["citation_index"])
         if sha_file(context_file) != prior["context_sha256"]:
             raise AgencyError("Guest selection context changed before invocation")
+        context = load_json(context_file)
         if context_file.stat().st_size <= 12000:
-            envelope["selection_context"] = load_json(context_file)
+            envelope["selection_context"] = context
+        reports = context.get("live_environment_reports", {})
+        visual_selection = bool(reports) and all(report.get("observer_isolation") == "host_qmp"
+                                                 for report in reports.values())
+        if visual_selection:
+            # Visual selection has no product-shell obligations; only the
+            # already measured live context is required in its read-only workspace.
+            stage = cycle_dir / ((invocation_label or phase) + "-context")
+            stage.mkdir(exist_ok=True)
+            write_json(stage / "context.json", context)
+            envelope["stage_root"] = str(stage)
     template_name = "guest_selection" if guest_selection else phase
     template = (BASE / "templates" / f"{template_name}.txt").read_text(encoding="utf-8-sig")
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
@@ -1072,6 +1089,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         if retry:
             label += ".retry1"
         invocation_cfg = dict(cfg, _engine_selection=preset)
+        if visual_selection:
+            invocation_cfg.update(codex_read_roots=[], reference_roots=[], protected_suite=None)
         native_version = engines.tool_version(preset, cfg) if cfg["mode"] == "project" else "fake-codex"
         with REGISTRY_LOCK:
             if retry:
@@ -1106,6 +1125,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             references.extend(task.get("evidence", []))
         if phase == "oversight_qa":
             references.append(prior_files["citation_index"])
+        if phase == "oversight_qa" and not visual_selection:
             context = load_json(Path(prior_files["citation_index"]))
             for entry in context.get("coverage", {}).get("requirements", {}).values():
                 for proof in entry.get("proofs", {}).values():
@@ -1161,8 +1181,19 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             timeout = min(active["policy"]["settings"]["phase_seconds"],
                           (bound or {}).get("budgets", {}).get("phase_seconds", gov.LIMITS["phase_seconds"]),
                           cfg.get("phase_timeout_seconds") or gov.LIMITS["phase_seconds"], remaining / reserved)
+            if guest_selection and prior.get("guest_selection"):
+                reviewed = next((row for row in reversed(state.get("historical_task_blocks", []))
+                                 if row.get("recovery") == "guest-selection-timeout"
+                                 and row.get("task_id") == binding["task_id"]
+                                 and row.get("tree_id") == binding["tree_id"]
+                                 and row.get("approved_plan_sha256") == (cfg.get("approved_plan") or {}).get("sha256")), {})
+                limit = reviewed.get("retry_timeout_seconds")
+                if type(limit) is int and 30 <= limit <= gov.LIMITS["phase_seconds"]:
+                    timeout = min(timeout, limit)
             if timeout <= 0:
                 raise TimeoutError("Task deadline exhausted")
+            invocation_record = cycle_dir / f"{label}.invocation.json"
+            write_json(invocation_record, dict(load_json(invocation_record), timeout_seconds=timeout))
             if native_proposal:
                 import native_proposal as proposals
                 proposals.apply(invocation_cfg, phase, stage, envelope["task"], prompt,
@@ -1748,7 +1779,7 @@ def previous_failed_qa(root, state, task_id, base):
 
 
 def task_signature(task):
-    identity_fields = {"_agency_verified", "_agency_revalidate", "_agency_history", "_agency_budget_key", "_agency_stage_only", "_agency_prerequisite_ready", "candidate_id", "candidate_source_sha256", "candidate_manifest_sha256"}
+    identity_fields = {"_agency_verified", "_agency_revalidate", "_agency_verify_existing", "_agency_history", "_agency_budget_key", "_agency_stage_only", "_agency_prerequisite_ready", "candidate_id", "candidate_source_sha256", "candidate_manifest_sha256"}
     stable = {k: v for k, v in task.items() if k not in identity_fields}
     return hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
@@ -2707,11 +2738,20 @@ def launch_outside_windows_job(root):
         return process.wait()
 
 
-def recover_guest_timeout(cfg, root, state, task_id, rejection_hash):
+def recover_guest_timeout(cfg, root, state, task_id, rejection_hash, selection_timeout=None,
+                          observations_file=None, observations_hash=None):
     """Reopen a reviewed, candidate-matched verification-only guest-selection timeout."""
     if (state.get("active") or state.get("reconciliation_required") or state.get("engineering_claims")
             or (state.get("independent_qa") or {}).get("active") or pending_worker_records(root)):
         raise AgencyError("Finish or reconcile active work before timeout recovery")
+    if cfg.get("native_qa") and (root / "native-qa/native.sqlite").is_file():
+        from native_qa.integration import manager, policy
+        from native_qa import capacity
+        owned = manager(root, policy(cfg), readonly=True)
+        if owned.status()["leases"] or capacity.owned(owned.root):
+            raise AgencyError("Reconcile the profile's native leases and capacity before timeout recovery")
+    if selection_timeout is not None and (type(selection_timeout) is not int or not 30 <= selection_timeout <= gov.LIMITS["phase_seconds"]):
+        raise AgencyError("Reviewed selection timeout must fit the existing phase limit")
     block = state["task_blocks"].get(task_id, {})
     if not block.get("reason", "").startswith("Task budget exhausted:"):
         raise AgencyError("Task has no recorded timeout block")
@@ -2740,9 +2780,29 @@ def recover_guest_timeout(cfg, root, state, task_id, rejection_hash):
                 and row.get("phase", "").startswith("oversight_qa.guest_selection")]
     if not attempts or attempts[-1].get("terminal") is not False:
         raise AgencyError("No observed missing-terminal guest selection")
+    reviewed_observations = None
+    if observations_file or observations_hash:
+        if not observations_file or not observations_hash or sha_file(observations_file) != observations_hash:
+            raise AgencyError("Review must identify the exact observation contract hash")
+        from native_qa.integration import diagnostic_plan, policy
+        native = policy(cfg)
+        requests = load_json(observations_file)
+        if not isinstance(requests, list) or not native:
+            raise AgencyError("Reviewed visual observations require an approved desktop provider")
+        required = {rid: platform for rid, platform in native.get("guest_acceptance", {}).items()
+                    if rid in task["requirement_ids"]}
+        if (len(requests) != len(required) or not required
+                or {r["requirement_id"]: r["check_id"] for r in requests} != {rid: "guest:" + p for rid, p in required.items()}):
+            raise AgencyError("Reviewed requests do not cover the exact approved desktop requirements")
+        for request in requests:
+            if set(request) != {"requirement_id", "check_id", "reason", "job"} or not request["job"].get("visual_actions"):
+                raise AgencyError("Reviewed recovery supports only bounded visual observations")
+            diagnostic_plan(native, request, required)
+        reviewed_observations = {"sha256": observations_hash, "requests_sha256": gov.digest(requests), "requests": requests}
     state.setdefault("historical_task_blocks", []).append({
         "task_id": task_id, **block, "reopened_at": now(), "reviewed_rejection_sha256": rejection_hash,
-        "approved_plan_sha256": approved["sha256"], "recovery": "guest-selection-timeout"})
+        "approved_plan_sha256": approved["sha256"], "recovery": "guest-selection-timeout",
+        "retry_timeout_seconds": selection_timeout, "reviewed_observations": reviewed_observations})
     state["task_blocks"].pop(task_id)
     write_json(root / "state.json", state)
 
@@ -2769,6 +2829,9 @@ def main(argv=None):
     sub = commands.add_parser("guest-timeout-recover", help="Reopen a reviewed verification-only guest-selection timeout")
     sub.add_argument("--task", required=True)
     sub.add_argument("--rejection-sha256", required=True)
+    sub.add_argument("--selection-timeout", type=int, help="Bound the reviewed retry within the existing phase limit")
+    sub.add_argument("--observations-file", type=Path, help="Reviewed host visual observation requests")
+    sub.add_argument("--observations-sha256", help="Exact reviewed observation file hash")
     sub.add_argument("--acknowledge", action="store_true", required=True)
     sub = commands.add_parser("native-recover", help="Deliberately reverify one approved native check")
     sub.add_argument("--check", required=True)
@@ -2864,7 +2927,8 @@ def main(argv=None):
                 print("Reviewed QA recovery recorded for " + args.task)
                 return 0
             if args.command == "guest-timeout-recover":
-                recover_guest_timeout(cfg, root, state, args.task, args.rejection_sha256)
+                recover_guest_timeout(cfg, root, state, args.task, args.rejection_sha256, args.selection_timeout,
+                                      args.observations_file, args.observations_sha256)
                 print("Reviewed guest timeout recovery recorded for " + args.task)
                 return 0
             if args.command == "native-recover":

@@ -767,7 +767,7 @@ def provider_names(component):
     return names
 
 
-def setup_inputs(component, args, *, legacy_linux=False, legacy_coordinator=False):
+def setup_inputs(component, args, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False):
     """Fingerprint only the provider's effective inputs, using checkout-relative names."""
     from .contracts import digest
     from .build import sha
@@ -775,6 +775,20 @@ def setup_inputs(component, args, *, legacy_linux=False, legacy_coordinator=Fals
     if legacy_linux and component == "linux":
         names.add("uia.ps1")
     files = [(name, sha(HERE / name) if (HERE / name).is_file() else None) for name in sorted(names)]
+    if legacy_prepared_visual:
+        # Fresh setup smoke leases do not take the prepared-visual branch.
+        # Preserve the exact previous input identity only for this reviewed
+        # host-only change, with every other provider input still checked.
+        transitions = {
+            "manager.py": ("4a1535329876d8f3ce908f89f2b960c2ee99ed8e0001a656fbc688d6890abf72",
+                           "0852237766c9d052e5c176c46e7c6d3e91eb8e944fa886988e07ec3a517ffc06"),
+            "vm.py": ("d3f838641fa23eb8427c4e2eaf05447ea6da18d84f0bdc407231020e344cc29c",
+                      "1786d04bb43836eb9654d65672c0ff516dd2c3117e6776c83ef1f12b1d0fd336")}
+        observed = dict(files)
+        if component not in ("windows", "linux") or any(observed.get(name) != revision[0]
+                                                            for name, revision in transitions.items()):
+            return None
+        files = [(name, transitions[name][1] if name in transitions else value) for name, value in files]
     # Setup calls only the guest receipt validator and its exception from the
     # coordinator integration module. Candidate scheduling changes need not
     # force another smoke deployment of an unchanged provider.
@@ -994,11 +1008,13 @@ def compatible_registration(root, component, registration, args):
         return True
     for legacy_linux in ((False, True) if component == "linux" else (False,)):
         for legacy_coordinator in (False, True):
-            if not legacy_linux and not legacy_coordinator:
-                continue
-            previous = setup_inputs(component, args, legacy_linux=legacy_linux, legacy_coordinator=legacy_coordinator)
-            if previous and reusable(root, component, registration, previous):
-                return True
+            for legacy_prepared_visual in ((False, True) if component in ("windows", "linux") else (False,)):
+                if not legacy_linux and not legacy_coordinator and not legacy_prepared_visual:
+                    continue
+                previous = setup_inputs(component, args, legacy_linux=legacy_linux, legacy_coordinator=legacy_coordinator,
+                                        legacy_prepared_visual=legacy_prepared_visual)
+                if previous and reusable(root, component, registration, previous):
+                    return True
     if component == "windows" and legacy_windows_inputs(root, args, registration):
         return reusable(root, component, registration, registration.get("setup_inputs"))
     if component != "windows" and legacy_provider_inputs(root, component, args, registration):

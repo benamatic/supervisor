@@ -212,7 +212,6 @@ async function render(generation){
   const m=snap.metrics||{};
   if(selected==="Onboarding"){
     const o=statusData.onboarding||{};
-    stats([["Intake stage",o.stage||o.status||"Not started","Project onboarding"],["Prepared plan",statusData.plan_sha256?"Available":"None","Approval required before execution"],["Jobs",(statusData.jobs||[]).length,"Recorded jobs"]]);
     const stages=statusData.stages||{};
     const flow=panel("Onboarding stages"), stageList=node("div",null,"onboarding-stage-list");
     const titles={discovery:"Discovery",provisioning:"Provisioning",readiness:"Execution readiness"};
@@ -224,6 +223,7 @@ async function render(generation){
       stageList.append(card);
     }
     flow.append(stageList);
+    stats([["Intake stage",o.stage||o.status||"Not started","Project onboarding"],["Prepared plan",statusData.plan_sha256?"Available":"None","Approval required before execution"],["Jobs",(statusData.jobs||[]).length,"Recorded jobs"]]);
     table("Task capability requirements",Object.entries(stages.graph||{}).map(([id,row])=>({id,...row})),[colId,["Capabilities",r=>r.capabilities.join(", ")],["Dependencies",r=>r.dependencies.join(", ")]],inspectRow);
     const p=panel("Project intake");
     const form=node("form",null,"form-grid"), fields={};
@@ -238,14 +238,14 @@ async function render(generation){
     const mode=choice("Project mode",[["adopt","Existing project"],["brief","Written brief"],["guided","Guided discovery"]]);
     const authority=choice("Execution authority",[["prepare","Prepare for review"],["plan","Plan only"],["delegate","Delegate after approval"]]);
     const target=choice("Desktop target",[["","No explicit target"],["windows","Windows"],["linux","Linux"]]);
-    const submit=node("button","Submit intake","primary");submit.type="submit";form.append(submit);p.append(form);
+    const submit=node("button","Submit intake","primary");submit.type="submit";submit.disabled=!!statusData.external_profile;form.append(submit);p.append(form);
     form.onsubmit=e=>{e.preventDefault();act("submit",{...Object.fromEntries(Object.entries(fields).filter(([,v])=>v.value).map(([k,v])=>[k,v.value])),
       mode:mode.value,delegate:true,prepare_only:authority.value==="prepare",plan_only:authority.value==="plan",
       ...(target.value?{target_platform:target.value}: {})}).catch(()=>{});};
     if(statusData.plan_sha256){
       const plan=panel("Plan approval");plan.append(node("p","Plan "+statusData.plan_sha256));
       button(plan,"Review plan",()=>inspectRow(statusData.plan||{}));
-      button(plan,"Approve plan",()=>confirm("Approve the displayed plan?")&&act("approve",{sha256:statusData.plan_sha256}));
+      if(!statusData.external_profile)button(plan,"Approve plan",()=>confirm("Approve the displayed plan?")&&act("approve",{sha256:statusData.plan_sha256}));
     }
     const c=panel("Clarification and prerequisites"), answer=node("input");answer.placeholder="Clarification answer";answer.setAttribute("aria-label","Clarification answer");c.append(answer);
     button(c,"Continue clarification",()=>act("clarify",{answer:answer.value}));
@@ -253,7 +253,7 @@ async function render(generation){
       const continuation=stage=>act("submit",{objective:o.objective,mode:o.mode||"adopt",delegate:true,
         [stage]:true,continue_onboarding:true,
         ...Object.fromEntries(["runtime","commands_file"].filter(k=>fields[k].value).map(k=>[k,fields[k].value]))});
-      button(c,"Resume saved preparation",()=>continuation("prepare_only"));
+      if(!statusData.external_profile)button(c,"Resume saved preparation",()=>continuation("prepare_only"));
       if(stages.contract_identity)button(c,"Measure execution readiness",()=>continuation("readiness_only"));
     }
     table("Prerequisites",(statusData.prerequisites||[]).map(x=>typeof x==="string"?{title:x}:x),[colTitle],inspectRow);
@@ -387,6 +387,7 @@ async function infrastructureView(generation){
   if(generation!==renderGeneration)return;
   stats([["Installation",v.configured?"Connected":"Not selected"],["Manual instances",(v.instances||[]).length],["Image versions",(v.images||[]).length],["Agency leases",(agency.leases||[]).length]]);
   table("Project capabilities",Object.entries(statusData.stages?.capabilities||{}).map(([id,row])=>({id,...row})),[colId,colStatus,["Provider",r=>r.provider],["Tasks",r=>r.tasks.join(", ")]],inspectRow);
+  table("Reviewed preparation operations",statusData.stages?.resource_plan?.operations||[],[colId,["Operation",r=>r.operation],["Check",r=>r.check]],inspectRow);
   if(!v.configured){
     const p=panel("Select managed installation"), path=node("input");path.placeholder="Managed installation directory";path.setAttribute("aria-label",path.placeholder);p.append(node("p","Choose an existing managed installation with a verified desktop role."),path);
     button(p,"Select installation",()=>act("infrastructure-installation",{root:path.value,revision:v.revision}));

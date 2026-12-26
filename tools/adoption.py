@@ -893,6 +893,12 @@ def record_prepared(directory, profile):
     identity = onboarding_stages.file_identity(profile)
     cfg = load(profile)
     worker = cfg.get("execution_worker", {})
+    if not (directory / "resource-plan.json").is_file():
+        runtime = (profile.parent / worker["root"]).resolve() if worker.get("root") else None
+        commands = directory / "commands.json"
+        selection = directory / "native-qa-install.json"
+        onboarding_stages.resource_plan(directory, contract_id, runtime, commands if commands.is_file() else None,
+                                        selection if selection.is_file() else None, [], prepared_profile=profile.resolve())
     resources = {"runtime": {"manifest_sha256": worker.get("manifest_sha256"), "status": "configured"},
                  "toolchains": [{"manifest_sha256": tool.get("manifest_sha256"), "status": "configured"}
                                 for tool in worker.get("toolchains", [])],
@@ -1413,10 +1419,9 @@ def _run(host, work, args):
     host.compile_plan(work, plan_hash, None, evidence=evidence)
     import onboarding_stages
     contract_id = onboarding_stages.project(a)["contract_identity"]
-    resource_identity = digest(encoded({"contract": contract_id, "runtime": str(args.runtime),
-                                       "commands_sha256": onboarding_stages.file_identity(args.commands_file) if args.commands_file else None,
-                                       "setup": setup}).encode())
-    onboarding_stages.checkpoint(a, "provisioning", resource_identity,
+    resource_plan = onboarding_stages.resource_plan(a, contract_id, args.runtime, args.commands_file,
+                                                      native_selection if native_selection.exists() else None, setup)
+    onboarding_stages.checkpoint(a, "provisioning", resource_plan["identity"],
                                 "blocked" if setup else "pending", contract=contract_id,
                                 blockers=[{"category": "resource", "owner": "operator", "reason": item}
                                           for item in setup])
@@ -1432,6 +1437,7 @@ def _run(host, work, args):
         return
     if os.name != "nt" or not (args.runtime / "python.exe").is_file():
         raise ValueError("Provision a Windows runtime containing python.exe for the trusted assertion host")
+    onboarding_stages.verify_resource_plan(a, resource_plan)
     commands = args.commands_file.resolve(strict=True) if args.commands_file else a / "commands.json"
     if not commands.exists():
         if state["mode"] == "brief":

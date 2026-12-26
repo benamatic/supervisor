@@ -151,7 +151,7 @@ class VM:
             return host_visual.execute(state, action)
         return Node(state["endpoint"], self.platform).execute(lease, action)
 
-    def execute_job(self, lease, job, bundle=None, purpose="verification"):
+    def execute_job(self, lease, job, bundle=None, purpose="verification", already_launched=False):
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
         if job.get("visual_actions"):
             from . import guest_jobs, host_visual
@@ -163,9 +163,10 @@ class VM:
             state["visual_evidence_root"] = str(self.root.parent / "visual-evidence")
             node = Node(state["endpoint"], self.platform)
             deadline = time.monotonic() + job["timeout"]
-            launched = node.execute(lease, {"operation": "launch", "app": cfg["app"]})
-            if launched.get("passed") is not True:
-                raise ValueError("Restricted candidate launch failed")
+            if not already_launched:
+                launched = node.execute(lease, {"operation": "launch", "app": cfg["app"]})
+                if launched.get("passed") is not True:
+                    raise ValueError("Restricted candidate launch failed")
             results = []
             for action in job["visual_actions"]:
                 if time.monotonic() >= deadline:
@@ -196,6 +197,7 @@ class VM:
             return {"completed": True, "exit_code": 0, "stdout": results[-1]["actual"], "stderr": "",
                     "screenshot_sha256": results[-1]["screenshot_sha256"],
                     "visual_results": results, "observer_isolation": "host_qmp",
+                    "launch_reused": already_launched,
                     "job_sha256": c.digest(job), "candidate": json.loads(lease["candidate"]),
                     "lease": lease["id"], "files_sha256": c.digest(bundle["files"]) if bundle else None}
         return Node(state["endpoint"], self.platform).execute_job(lease, job, bundle=bundle, purpose=purpose)

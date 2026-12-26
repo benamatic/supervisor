@@ -178,7 +178,7 @@ def readiness(a, cfg, root, stop):
     if a.identity(a.snapshot(cfg)) != a.identity(base):
         raise ValueError("Baseline candidate changed during readiness")
     categories = {r["category"] for r in rows}
-    status = ("incomplete" if categories - {"passed", "product_defect"} else
+    status = ("no_commands" if not rows else "incomplete" if categories - {"passed", "product_defect"} else
               "product_defects" if "product_defect" in categories else "passed")
     document = {"identity": key, "candidate": a.identity(base), "status": status, "checks": refs,
                 "rows": rows, "elapsed_seconds": time.monotonic() - started, "at": gov.utc()}

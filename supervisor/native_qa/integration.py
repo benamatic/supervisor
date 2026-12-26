@@ -945,7 +945,9 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                     lease_key = key
                 keep = reusable or (retain_on_miss and using_prepared)
                 evidence = m.execute(lease, identity, actions, keep=keep, stop=stop,
-                                     attempt=attempt, fixture=fixture, source=source, files=files)
+                                     attempt=attempt, fixture=fixture, source=source, files=files,
+                                     **({"prepared_visual": True} if using_prepared and isinstance(actions, dict)
+                                        and actions.get("visual_actions") else {}))
                 m.finish_attempt(attempt, evidence)
                 attempt = None
                 if keep and not reusable:

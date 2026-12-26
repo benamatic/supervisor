@@ -316,6 +316,11 @@ def worker(source, jid):
     write(folder / "state.json", r)
     mode = data.get("mode", "adopt")
     workspace = source if mode == "adopt" else root
+    profile = project_profile(root)
+    if data.get("readiness_only") and data.get("continue_onboarding") and profile != root / "agency/profile/project.json":
+        if profile.parent.name != "profile" or profile.parent.parent.name != "agency":
+            raise ValueError("External profile has no compatible onboarding workspace")
+        workspace = profile.parent.parent.parent
     argv = [sys.executable, "-B", str(ROOT / "tools/onboard.py"), "--workspace", str(workspace)]
     if operation in ("release-check", "qa-request"):
         argv = [sys.executable, "-B", str(ROOT / "supervisor/agency.py"),

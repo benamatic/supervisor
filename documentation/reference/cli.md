@@ -254,3 +254,13 @@ can be reopened using `agency --config PROFILE guest-timeout-recover --task ID
 --rejection-sha256 HASH --acknowledge` after reviewing the exact rejection and
 reconciling owned resources. This authorizes one fresh attempt under the
 existing budget. Original timeout evidence remains in history.
+
+A guest-selection timeout recovery may specify a smaller
+`--selection-timeout SECONDS` within the existing approved phase limit.
+Alternatively, `--observations-file PATH --observations-sha256 HASH` binds a
+separately reviewed, exact host visual request for the task's original
+desktop requirements. The recovery records its operator provenance and
+original timeout. It verifies the visible locator against a fresh live
+environment report before the trusted host executes the observation. A
+reviewed selection produces no inferred model usage or engine result.
+Independent candidate-bound measurement and final review are still required.

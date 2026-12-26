@@ -212,3 +212,11 @@ commands through the protected runner in a disposable stage. The resulting
 candidate and configuration identity distinguish a passed baseline, observed
 test failures, unavailable collection and infrastructure failure. Compatible
 measured summaries and worker evidence are reused on re-entry.
+
+The enrolled Windows and Linux fixture smoke receipts remain reusable for the
+reviewed host-only prepared-visual change. The exact prior and revised host
+input digests are recognized only after normal receipt, enrollment, template
+and backing-chain verification. A prepared guest's verified prior launch is
+retained during the visual job; a fresh guest still launches through the
+restricted node. All before/action/after measurements remain candidate- and
+lease-bound.

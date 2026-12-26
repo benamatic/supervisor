@@ -876,6 +876,7 @@ def require_guest_registration(a, root, cycle_dir, native, guest_required, targe
 def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     import qa_oversight
     task = packet["ready_tasks"][0]
+    verify_existing = bool(task.get("verification_only") or task.get("_agency_verify_existing"))
     state["active"]["task_id"] = task["id"]
     a.write_json(root / "state.json", state)
     review_budget = qa_oversight.reserve_review(cfg, task)
@@ -888,8 +889,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     preview_required = applicable(preview, preview_ids)
     guest = bool(set(preview_required) & set((cfg.get("native_qa") or {}).get("guest_acceptance", {})))
     reserved = qa_budget(len(preview_required),
-                         investigation=not task.get("verification_only") and (failures >= 2 or task.get("investigate")),
-                         engineering=not task.get("verification_only"), review=review_budget, guest=guest, deferred=deferred)["reserved_calls"]
+                         investigation=not verify_existing and (failures >= 2 or task.get("investigate")),
+                         engineering=not verify_existing, review=review_budget, guest=guest, deferred=deferred)["reserved_calls"]
     if gov.LIMITS["task_seconds"] - (time.time() - started) < reserved * a.phase_reserve(cfg, state["active"]):
         if claim:
             import concurrent_engineers
@@ -942,8 +943,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                 raise a.Rejected("Required native acceptance has no approved check: " + rid, kind="infrastructure")
     a.check_reference_revisions(cfg, cycle_dir, should_stop, "before")
     policy = state["active"]["policy"]
-    budget = qa_budget(len(required), investigation=not task.get("verification_only") and
-                       (failures >= 2 or task.get("investigate")), engineering=not task.get("verification_only"),
+    budget = qa_budget(len(required), investigation=not verify_existing and
+                       (failures >= 2 or task.get("investigate")), engineering=not verify_existing,
                         review=review_budget, guest=guest, deferred=deferred)
     state["active"]["planned_model_calls"] = budget["reserved_calls"]
     if claim:
@@ -991,7 +992,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         a.write_json(frozen_baseline, record)
         prior["baseline_observation"] = {"path": str(frozen_baseline), "sha256": a.sha_file(frozen_baseline)}
     failures = a.failure_count(state, task)
-    if not task.get("verification_only") and (failures >= 2 or task.get("investigate")):
+    if not verify_existing and (failures >= 2 or task.get("investigate")):
         investigation = {"attempts": task.get("_agency_history", [])}
         research = a.invoke(cfg, state, root, cycle_dir, "research",
                             envelope("research", initial_identity, investigation), stage, should_stop)
@@ -1011,14 +1012,14 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         a.check_unchanged(stage_cfg, initial_identity)
         prior.update(research=str(cycle_dir / "research-sources.json"),
                      investigation=str(cycle_dir / "synthesize.result.json"))
-    if result is None and task.get("verification_only"):
+    if result is None and verify_existing:
         result = {"changes": [], "tests": ["Supervisor-owned deterministic verification and independent QA"],
                   "hypothesis": "Read-only verification of the current checkpoint", "discoveries": []}
     if result is None:
         result = a.invoke(cfg, state, root, cycle_dir, queue,
                           envelope(queue, initial_identity, prior), stage, should_stop)
     target = a.snapshot(stage_cfg)
-    if task.get("verification_only") and a.identity(target) != a.identity(initial_identity):
+    if verify_existing and a.identity(target) != a.identity(initial_identity):
         raise a.Rejected("Verification-only assignment changed the candidate", block=True)
     lineage = task.get("lineage")
     rows = a.change_manifest(cfg, cycle_dir, base, target, stage,
@@ -1056,7 +1057,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                        if status in ("planned", "open", "regressed")}
         force = None
         if (task.get("milestone") or task["id"] in qa_oversight.policy(cfg)["milestone_tasks"]
-                or task.get("verification_only") or outstanding <= set(ids)
+                or verify_existing or outstanding <= set(ids)
                 or qa_oversight.policy(cfg)["mode"] == "synchronous"
                 or task.get("origin") or task.get("lineage") or task.get("qa_finding_id")
                 or qa_oversight.high_risk(cfg, a.snapshot_changes(base, target))):
@@ -1282,6 +1283,35 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                                              {"candidate": a.identity(target), "path": str(selection_path),
                                               "sha256": a.sha_file(selection_path)})
                     from native_qa.integration import diagnostic_plan
+                    selection_file = cycle_dir / "oversight_qa.guest_selection.result.json"
+                    reviewed = next((row for row in reversed(state.get("historical_task_blocks", []))
+                                     if row.get("recovery") == "guest-selection-timeout"
+                                     and row.get("reviewed_observations")
+                                     and {r["requirement_id"]: r["check_id"] for r in row["reviewed_observations"]["requests"]}
+                                         == {rid: "guest:" + platform for rid, platform in guest_required.items()}
+                                     and row.get("tree_id") == target["tree_id"]
+                                     and row.get("approved_plan_sha256") == (cfg.get("approved_plan") or {}).get("sha256")), {})
+                    if selection is None and reviewed.get("reviewed_observations"):
+                        review = reviewed["reviewed_observations"]
+                        requests = review["requests"]
+                        if gov.digest(requests) != review["requests_sha256"]:
+                            raise a.Rejected("Reviewed observation contract changed", kind="infrastructure")
+                        for request in requests:
+                            platform = guest_required[request["requirement_id"]]
+                            report = environment_reports[platform]
+                            screen = report.get("inspection", {}).get("screen", "")
+                            first = next((action for action in request["job"]["visual_actions"]
+                                          if action["operation"] == "click"), None)
+                            if (report.get("observer_isolation") != "host_qmp" or not first
+                                    or first["selector"].casefold() not in screen.casefold()):
+                                raise a.Rejected("Reviewed visual locator is absent from the fresh environment observation",
+                                                 kind="infrastructure")
+                        selection = {"origin": "reviewed_operator", "guest_requests": requests,
+                                     "candidate": a.identity(target), "context_sha256": context_hash,
+                                     "reviewed_rejection_sha256": reviewed["reviewed_rejection_sha256"],
+                                     "reviewed_observations_sha256": review["sha256"]}
+                        selection_file = cycle_dir / "evidence/reviewed-guest-selection.json"
+                        a.write_json(selection_file, selection)
                     selection_prior = {"citation_index": str(context_path), "context_sha256": context_hash,
                                        "guest_selection": True}
                     selection_label = "oversight_qa.guest_selection"
@@ -1327,8 +1357,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                                  {"environment_reports": {platform: {"evidence": report["evidence"],
                                    "observed_at": report["observed_at"], "lease": report["lease"]}
                                    for platform, report in environment_reports.items()},
-                                  "selection_path": str(cycle_dir / "oversight_qa.guest_selection.result.json"),
-                                  "selection_recorded_at": time.time(), "candidate": a.identity(target)})
+                                  "selection_path": str(selection_file),
+                                  "selection_recorded_at" : time.time(), "candidate": a.identity(target)})
                     prior_rows = []
                     if retry_path.is_file():
                         previous = root / "runs" / a.load_json(retry_path)["previous_cycle"]
@@ -1393,7 +1423,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         native_path = cycle_dir / "evidence/native-verification.json"
         session_records = {}
         if guest_required:
-            for name in ("guest-selection-context.json", "guest-selection-order.json",
+            for name in ("guest-selection-context.json", "guest-selection-order.json", "reviewed-guest-selection.json",
                          "guest-recovery-context.json", "guest-recovery-result.json"):
                 path = cycle_dir / "evidence" / name
                 if path.is_file():
@@ -1988,7 +2018,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
             "cycle_id": cycle_dir.name, "checkpoint": checkpoint, "proof_path": str(cycle_dir),
             "task_signature": lineage["parent_signature"], "validation": validation})
     return {"task_id": task["id"], "test_id": task.get("test_id") or task["id"], "outcome": "accepted",
-            "engineering_outcome": ("verification_only" if task.get("verification_only") else
+            "engineering_outcome": ("verification_only" if verify_existing else
                                     "already_satisfied" if a.identity(target) == a.identity(initial_identity) else "changed"),
             "cycle_id": cycle_dir.name, "validation": validation, "checkpoint": checkpoint,
             "proof_path": str(cycle_dir), "attempt": None, "task_signature": a.task_signature(task)}

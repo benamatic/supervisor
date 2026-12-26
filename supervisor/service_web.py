@@ -116,7 +116,8 @@ def browser_status(source, root):
     if state.get("stage") in ("approved", "prepared", "intake") and not runtime:
         prerequisites.append("Select the pinned runtime to continue preparation")
     from onboarding_stages import project
-    return {"source": Path(source).name, "stages": clean(project(agency)), "prerequisites": prerequisites, "onboarding": clean({k: state.get(k) for k in
+    return {"source": Path(source).name, "stages": clean(project(agency)),
+            "external_profile": profile_path != root / "agency/profile/project.json", "prerequisites": prerequisites, "onboarding": clean({k: state.get(k) for k in
             ("mode", "stage", "objective", "desktop_scope", "planning_accounting")}),
             "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else
                 profile.get("approved_plan", {}).get("sha256"),
@@ -308,7 +309,8 @@ def mutate(source, root, action, data):
     if action not in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "job"):
         raise ValueError("Unknown action")
     if profile_for(root) != root / "agency/profile/project.json" and action in ("submit", "clarify", "approve"):
-        raise ValueError("External profile is already prepared; use its existing planning workflow")
+        if action != "submit" or not data.get("continue_onboarding") or not data.get("readiness_only"):
+            raise ValueError("External profile is already prepared; use its existing planning workflow")
     return dispatch(source, action, data)
 
 

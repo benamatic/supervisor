@@ -191,4 +191,9 @@ def planning_request(cfg,role,work,output,prompt,*,schema_path=None,should_stop=
         measured = parse_result(p/"out", selection)
         if not measured["terminal"]:
             raise ValueError("Planning engine returned without a terminal event")
+        import agency
+        try:
+            agency.parse_events(p/"out")
+        except (agency.AgencyError, OSError, UnicodeError) as exc:
+            raise ValueError("Planning event protocol failure: " + str(exc)) from exc
         return measured
