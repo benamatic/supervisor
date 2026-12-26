@@ -13,7 +13,7 @@ import project_runner
 import routed
 from inventory import sha
 
-ALLOWED = {"project_qa", "execution_worker", "toolchain_root", "npm_dependencies", "locked_dependencies", "native_metadata", "native_resources"}
+ALLOWED = {"project_qa", "execution_worker", "toolchain_root", "npm_dependencies", "locked_dependencies", "native_metadata", "native_resources", "native_policy"}
 
 
 def bind_native_resources(cfg, updated, selection):
@@ -45,6 +45,21 @@ def bind_native_resources(cfg, updated, selection):
     for name in native["builds"]:
         if name in ("windows", "linux"):
             desktop_recipe_ready(native, name)
+
+
+def bind_native_policy(cfg, updated, incoming):
+    """Bind resources for existing provider obligations through the shared binder."""
+    from native_qa import binding
+    plan = agency.load_json(Path(cfg["approved_plan"]["path"]))
+    existing = (cfg.get("native_qa") or {}).get("builds", {})
+    approved = set(plan.get("guest_acceptance", {}).values())
+    if (not isinstance(incoming, dict) or not isinstance(incoming.get("builds"), dict)
+            or set(incoming["builds"]) - approved - set(existing)
+            or incoming.get("desktop_scope") != plan.get("desktop_scope")):
+        raise ValueError("Native policy differs from the approved provider scope")
+    bound = binding.candidate(agency, cfg, dict(updated, native_qa=incoming))
+    bound.update({key: value for key, value in updated.items() if key != "native_qa"})
+    return bound
 
 
 def bind_native_metadata(cfg, updated, specifications):
@@ -106,9 +121,12 @@ def apply(profile, review):
             raise ValueError("Review identity, checkpoint or resource scope differs")
         previous = agency.load_json(profile)
         updated = copy.deepcopy(previous)
-        if "native_resources" in resources and set(resources) != {"native_resources"}:
-            raise ValueError("Review native deployment resources separately from local changes")
-        updated.update({key: value for key, value in resources.items() if key not in ("native_metadata", "native_resources")})
+        native_keys = set(resources) & {"native_resources", "native_policy", "native_metadata"}
+        if native_keys and len(resources) != 1:
+            raise ValueError("Review native resources separately from other changes")
+        updated.update({key: value for key, value in resources.items() if key not in native_keys})
+        if "native_policy" in resources:
+            updated = bind_native_policy(cfg, updated, resources["native_policy"])
         if "native_resources" in resources:
             bind_native_resources(cfg, updated, resources["native_resources"])
         if "native_metadata" in resources:
@@ -118,11 +136,17 @@ def apply(profile, review):
         try:
             checked = agency.config_from(temporary)
             project_runner.system_tools(checked)
+            if "native_policy" in resources:
+                from native_qa.integration import policy, check_capability
+                project_runner.validate(checked)
+                native = policy(checked)
+                for platform in set(native["guest_acceptance"].values()):
+                    check_capability(native, {"platform": platform})
             error = execution_readiness.probe(checked)
             if error:
                 raise ValueError(error)
             new_gate = routed.gate_identity(checked)
-            if "native_resources" in resources and (new_gate == request["gate"] or
+            if ("native_resources" in resources or "native_policy" in resources) and (new_gate == request["gate"] or
                     routed.gate_identity(checked, include_native=False) != routed.gate_identity(cfg, include_native=False)):
                 raise ValueError("Native review must change only the native resource identity")
             record = {"review": request, "previous": previous, "new_gate": new_gate,
