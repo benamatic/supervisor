@@ -201,7 +201,8 @@ def triggers(cfg, q, current, *, complete=False, request=None, gate=None):
         plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
         milestone = next((c for c in reversed(q["checkpoints"])
                           if c["checkpoint"] == current and c["task"] in plan.get("qa_milestones", {})), None)
-        if not milestone or (last and last["checkpoint"] == current):
+        if not milestone or (last and last["checkpoint"] == current and
+                             not (request and request != q["request_seen"])):
             return []
         return ["milestone"]
     last = q["last"]
@@ -1040,7 +1041,7 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
         q.pop("coverage_recovery", None)
     target_key = gov.digest([a.identity(current), reasons, review_gate(cfg), binding,
                              context.get("coverage") if "final" in reasons else None,
-                             *([request_id] if "manual" in reasons and "final" in reasons else [])])
+                             *([request_id] if "milestone" in reasons and request_id != q["request_seen"] else [])])
     attempts = q["attempts"].get(target_key, 0)
     if attempts >= policy(cfg)["max_attempts"]:
         return
