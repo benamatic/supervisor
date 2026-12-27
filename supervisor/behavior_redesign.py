@@ -591,6 +591,7 @@ def measure_scope(a, stage, files, scope):
     Other languages are listed as unmeasured rather than assigned invented scores.
     """
     decisions, functions, conditions, unmeasured = 0, 0, Counter(), []
+    per_file, owners = {}, {}
     for name in sorted(files):
         if not a.scoped(name, scope):
             continue
@@ -605,17 +606,28 @@ def measure_scope(a, stage, files, scope):
         except (SyntaxError, ValueError, OSError):
             unmeasured.append(name)
             continue
+        file_decisions, file_functions = 0, 0
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 functions += 1
+                file_functions += 1
             if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.IfExp, ast.comprehension)):
                 decisions += 1
+                file_decisions += 1
             if isinstance(node, ast.BoolOp):
                 decisions += len(node.values) - 1
+                file_decisions += len(node.values) - 1
             if isinstance(node, ast.Match):
                 decisions += len(node.cases)
+                file_decisions += len(node.cases)
             if isinstance(node, (ast.If, ast.While, ast.IfExp)):
-                conditions[ast.dump(node.test, include_attributes=False)] += 1
+                key = ast.dump(node.test, include_attributes=False)
+                conditions[key] += 1
+                entry = owners.setdefault(key, {"expression": ast.unparse(node.test), "files": []})
+                if name not in entry["files"]:
+                    entry["files"].append(name)
+        per_file[name] = {"decisions": file_decisions, "functions": file_functions}
     return {"ast_decisions": decisions, "functions": functions,
             "repeated_conditions": sum(n - 1 for n in conditions.values() if n > 1),
-            "unmeasured": unmeasured}
+            "unmeasured": unmeasured, "files": per_file,
+            "shared_conditions": [v for v in owners.values() if len(v["files"]) > 1]}

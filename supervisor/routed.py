@@ -2933,11 +2933,8 @@ def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, s
             prior["redesign_metrics_before"] = redesign.measure_scope(a, stage, initial_identity["files"],
                                                                       prior["reviewed_redesign"]["scope"])
             if seeded:
-                previous = a.load_json(cycle_dir / "staged-seed.json")["previous_cycle"]
-                measured = a.load_json(root / "runs" / previous / "evidence/redesign-metrics.json")
-                if measured["plan_sha256"] != gov.digest(prior["reviewed_redesign"]):
-                    raise a.Rejected("Retained design measurement differs", kind="infrastructure")
-                prior["redesign_metrics_before"] = measured["before"]
+                prior["redesign_metrics_before"] = redesign.measure_scope(
+                    a, Path(cfg["source_root"]), base["files"], prior["reviewed_redesign"]["scope"])
     if result is None and verify_existing:
         result = {"changes": [], "tests": ["Supervisor-owned deterministic verification and independent QA"],
                   "hypothesis": "Read-only verification of the current checkpoint", "discoveries": []}

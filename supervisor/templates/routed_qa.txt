@@ -147,6 +147,10 @@ assertions and their named successful executions. Distinguish disposable
 authorized build fixtures from real operator provisioning. Keep native user
 acceptance at its separate gate. Require production-recipe execution when the
 approved engineering criterion calls for it.
+The redesign metrics contain before/after per-file decisions and shared
+condition expressions with owning files. Compare the changed production
+owners and inspect the corresponding source to verify which decisions were
+removed or centralized. Cite concrete ownership changes in your rationale.
 
 BEGIN_PACKET
 {packet}
