@@ -28,9 +28,10 @@ class GuestDouble:
     def destroy(self, lease):
         pass
 
-    def execute_job(self, lease, job, bundle=None):
+    def execute_job(self, lease, job, bundle=None, purpose="verification", **kwargs):
         self.calls += 1
         return {"job_sha256": c.digest(job), "candidate": json.loads(lease["candidate"]),
+                "observer_isolation": "diagnostic_only" if purpose == "diagnostic" else "separate_principal",
                 "lease": lease["id"], "files_sha256": c.digest(bundle["files"]) if bundle else None, "completed": True, "exit_code": 0,
                 "stdout": self.actual, "stderr": "", "artifacts": [],
                 "probe": {"argv_sha256": c.digest(job["probe"]), "completed": True,

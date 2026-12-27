@@ -557,6 +557,152 @@ class SnapshotReader:
             sprints.append(dict(sprint))
         return sprints, intervals, roles, usage_totals, model_calls, decision_records, rejection_records
 
+    def recent_evidence(self, *, root, recent, decision_records, rejection_records,
+                        task_map, blocks, reqs, definitions):
+        """Project hash-bound evidence and behavioral counters for the recent window."""
+        # The event ledger counts proposal work once. Serial verification cycles retain provenance for display.
+        # Revision identity belongs to the approved contract, including older
+        # attempts outside the recent detail window.
+        evidence = {}
+        seen_delivered = set()
+        history_points = []
+        checks_passed = checks_failed = test_passed = test_failed = 0
+        assertion_passed = assertion_failed = 0
+        observed_regressions = 0
+        for sprint in recent:
+            aid = sprint["id"]
+            read = lambda *parts: obj(self.state_file(root, "runs", aid, *parts))
+            contract = read("task-contract.json")
+            result = read("result.json")
+            validation = obj(decision_records.get(aid, {}).get("validation"))
+            qa = self.evidence_record(root, aid, "qa-decision.json", obj(validation.get("independent_qa")).get("sha256"))
+            qa_bound = bool(obj(validation.get("independent_qa")).get("sha256"))
+            index = read("evidence", "requirements-index.json")
+            proposal = read("engineering-proposal.json")
+            if isinstance(proposal.get("proposal_cycle"), str) and CYCLE.fullmatch(proposal["proposal_cycle"]):
+                sprint["proposal"] = proposal["proposal_cycle"]
+            attempt_contract(sprint, contract, decision_records.get(aid))
+            sprint["objective"] = text(contract.get("objective")) or task_map.get(sprint["task"], {}).get("title", "")
+            sprint["blocked"] = sprint["task"] in blocks
+            sprint["blocker"] = blocker_category(rejection_records.get(aid)) or task_map.get(sprint["task"], {}).get("blocker")
+            sprint["qa"] = qa_status(qa)
+            criteria = criterion_projection(qa)
+            summaries = []
+            for group in ("validation_commands", "test_commands", "protected_commands"):
+                summary = self.evidence_record(root, aid, group + ".json", obj(validation.get(group)).get("sha256"))
+                for i, check in enumerate(rows(summary.get("results"))):
+                    code = check.get("exit_code")
+                    item = check_projection(check, group, i, summary)
+                    outcome = item["status"]
+                    item["host_batch_id"] = aid + "/" + check["host_stem"] if (
+                        check.get("worker_record_sha256") and check.get("host_stem")) else None
+                    if group == "protected_commands":
+                        worker = self.evidence_record(root, aid, f"{group}-{i}.worker.json", check.get("worker_record_sha256"))
+                        expected = ids(worker.get("expected_tests"))
+                        actual = ids(worker.get("executed_test_identities"))
+                        failed_ids = ids(worker.get("failed_test_identities"))
+                        if worker and (outcome == "pass" or "failed_test_identities" in worker):
+                            assertion_passed += len(set(actual) & set(expected))
+                            assertion_failed += len(set(failed_ids) & set(expected))
+                        if worker and worker.get("worker_released") is True and worker.get("exit_code") == code:
+                            item["assertions"] = [text(x) for x in expected]
+                            item["unpassed_assertions"] = [text(x) for x in expected if x not in actual] if outcome == "fail" else []
+                    summaries.append(item)
+            check_counts = Counter(c["status"] for c in summaries)
+            test_counts = Counter(c["status"] for c in summaries if c["group"] != "validation_commands")
+            checks_passed += check_counts["pass"]
+            checks_failed += check_counts["fail"]
+            test_passed += test_counts["pass"]
+            test_failed += test_counts["fail"]
+            for field, status in (("checks_passed", "pass"), ("checks_failed", "fail"), ("checks_unavailable", "unavailable")):
+                sprint[field] = check_counts[status] if summaries else None
+            sprint["failed_assertions"] = [name for item in summaries for name in item.get("unpassed_assertions", [])][:100]
+            failed = {c["id"] for c in criteria if c["status"] == "fail"}
+            regression = len(failed & seen_delivered) if criteria else None
+            observed_regressions += regression or 0
+            verified = sprint["status"] == "accepted" and qa_bound and qa.get("passed") is True and index and criteria
+            if verified:
+                seen_delivered.update(c["id"] for c in criteria if c["status"] == "pass")
+                sprint["verified_requirements"] = [rid for rid in seen_delivered if rid in index and rid in reqs and
+                                                    governance.digest(index[rid]) == governance.digest(definitions[rid])]
+            else:
+                sprint["verified_requirements"] = []
+            history_points.append({"label": aid.split("-")[1], "sprint": aid, "verified": len(sprint["verified_requirements"]) if verified else None,
+                                   "test_rate": percentage(test_counts["pass"], test_counts["pass"] + test_counts["fail"]), "regressions": regression,
+                                   "seconds": sprint["seconds"] if sprint["status"] in TERMINAL else None,
+                                   "tokens": sum(sprint["tokens"][k] or 0 for k in ("input_tokens", "output_tokens")) if any(sprint["tokens"][k] is not None for k in ("input_tokens", "output_tokens")) else None,
+                                   "accepted": 1 if sprint["status"] == "accepted" else 0 if sprint["status"] in ("failed", "blocked") else None,
+                                   "queue": sprint["queue"], "status": sprint["status"]})
+            rejection = rejection_records.get(aid, {})
+            local_ref = obj(validation.get("local_verification")).get("sha256") or rejection.get("local_verification_sha256")
+            local = self.evidence_record(root, aid, "local-verification.json", local_ref) if local_ref else {}
+            observations = [{"id": identifier(row.get("requirement_id")), "status": row.get("status"),
+                             "command_exit_code": row.get("command_exit_code", row.get("exit_code")),
+                             "integrity_error": text(row.get("integrity_error")), "reused": bool(row.get("reused_from") or row.get("shared_observation"))}
+                            for row in rows(local.get("rows"))]
+            evidence[aid] = {"id": aid, "qa": sprint["qa"], "qa_reason": text(rejection.get("reason")),
+                             "local_observations": observations, "qa_binding": "verified" if qa_bound and qa else "unbound",
+                             "criteria": criteria, "checks": summaries,
+                             "delivery": sprint["status"] == "accepted", "result_recorded": bool(result)}
+        return (evidence, seen_delivered, history_points, checks_passed, checks_failed,
+                test_passed, test_failed, assertion_passed, assertion_failed, observed_regressions)
+
+    def change_projection(self, root, state):
+        """Read the latest accepted, hash-bound change review."""
+        decision = next((d for d in reversed(state.get("decisions", []))
+                         if d.get("outcome") == "accepted"), {})
+        ref = obj(obj(decision.get("validation")).get("change_qa"))
+        if not ref or not ref.get("sha256"):
+            return None
+        aid = decision["cycle_id"]
+        expected = (root / "runs" / aid / "evidence/change-qa.json").resolve()
+        if Path(ref.get("path", "")).resolve() != expected:
+            return None
+        report = self.evidence_record(root, aid, "change-qa.json", ref["sha256"])
+        if not report:
+            return None
+        checks = report.get("checks", [])
+        counts = Counter(c["status"] for c in checks)
+        return {"impacted": report.get("impacted", []), "fallback": report.get("fallback"),
+                "executed": counts["executed"], "reused": counts["carried_forward"], "checks": checks}
+
+    def native_projection(self, root, config, state):
+        """Project current registration and the last recorded native review."""
+        native_view = None
+        if config.get("native_qa"):
+            native = config["native_qa"]
+            install = (self.profile.parent / native["install_root"]).resolve()
+            registration = obj(self.read(install / "capabilities.json"))
+            registered = obj(registration.get("registered"))
+            native_view = {"capabilities": sorted(registered), "unavailable": sorted(obj(registration.get("unavailable"))),
+                           "checks": [], "leases": [], "recorded_checkpoint": None}
+            native_view["setup_seconds"] = {name: row.get("setup_seconds") for name, row in registered.items()
+                                           if isinstance(row, dict) and "setup_seconds" in row}
+            db_path = root / "native-qa/native.sqlite"
+            self.checked[db_path] = signature(db_path)
+            if db_path.is_file():
+                try:
+                    with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+                        native_view["leases"] = [dict(zip(("platform", "state", "memory_mb"), row)) for row in db.execute(
+                            "SELECT platform,state,memory FROM leases WHERE state!='closed' LIMIT 64")]
+                except sqlite3.Error:
+                    native_view["resource_status"] = "Unavailable"
+            reviews = rows(obj(state.get("independent_qa")).get("reviews"))
+            if reviews:
+                _, context = self.review_records(root, reviews[-1])
+                if context:
+                    native_view["recorded_checkpoint"] = context.get("target")
+                    checks = context.get("native_qa", [])
+                    native_view["counts"] = {k: checks[0].get(k) for k in
+                        ("available_count", "applicable_count", "selected_count", "executed_count", "reused_count",
+                         "review_seconds")} if checks else {}
+                    native_view["checks"] = [{k: row.get(k) for k in ("id", "platform", "status", "reused", "selection",
+                                                "build_resolution_seconds", "acquisition_seconds")}
+                                             | {"timings": obj(obj(row.get("observation")).get("timings"))}
+                                             for row in checks]
+            native_view["required"] = [{"id": x["id"], "platform": x["platform"]} for x in native.get("checks", [])]
+        return native_view
+
     def collect(self):
         config = obj(self.read(self.profile))
         root = self.configured_path(config, "state_dir")
@@ -632,96 +778,16 @@ class SnapshotReader:
          decision_records, rejection_records) = self.cycle_projection(
             root=root, state=state, decisions=decisions, active_cycles=active_cycles,
             dead_cycles=dead_cycles, task_map=task_map, now=now)
-        proposals = set()
-        # The event ledger counts proposal work once. Serial verification cycles retain provenance for display.
+        # Older cycles still retain their approved contract identity.
         recent = sprints[-HISTORY_LIMIT:]
-        # Revision identity belongs to the approved contract, including older
-        # attempts outside the recent detail window.
         for sprint in sprints[:-HISTORY_LIMIT]:
             contract = obj(self.state_file(root, "runs", sprint["id"], "task-contract.json"))
             attempt_contract(sprint, contract)
-        evidence = {}
-        seen_delivered = set()
-        history_points = []
-        checks_passed = checks_failed = test_passed = test_failed = 0
-        assertion_passed = assertion_failed = 0
-        observed_regressions = 0
-        for sprint in recent:
-            aid = sprint["id"]
-            read = lambda *parts: obj(self.state_file(root, "runs", aid, *parts))
-            contract = read("task-contract.json")
-            result = read("result.json")
-            validation = obj(decision_records.get(aid, {}).get("validation"))
-            qa = self.evidence_record(root, aid, "qa-decision.json", obj(validation.get("independent_qa")).get("sha256"))
-            qa_bound = bool(obj(validation.get("independent_qa")).get("sha256"))
-            index = read("evidence", "requirements-index.json")
-            proposal = read("engineering-proposal.json")
-            if isinstance(proposal.get("proposal_cycle"), str) and CYCLE.fullmatch(proposal["proposal_cycle"]):
-                proposals.add(proposal["proposal_cycle"])
-                sprint["proposal"] = proposal["proposal_cycle"]
-            attempt_contract(sprint, contract, decision_records.get(aid))
-            sprint["objective"] = text(contract.get("objective")) or task_map.get(sprint["task"], {}).get("title", "")
-            sprint["blocked"] = sprint["task"] in blocks
-            sprint["blocker"] = blocker_category(rejection_records.get(aid)) or task_map.get(sprint["task"], {}).get("blocker")
-            sprint["qa"] = qa_status(qa)
-            criteria = criterion_projection(qa)
-            summaries = []
-            for group in ("validation_commands", "test_commands", "protected_commands"):
-                summary = self.evidence_record(root, aid, group + ".json", obj(validation.get(group)).get("sha256"))
-                for i, check in enumerate(rows(summary.get("results"))):
-                    code = check.get("exit_code")
-                    item = check_projection(check, group, i, summary)
-                    outcome = item["status"]
-                    item["host_batch_id"] = aid + "/" + check["host_stem"] if (
-                        check.get("worker_record_sha256") and check.get("host_stem")) else None
-                    if group == "protected_commands":
-                        worker = self.evidence_record(root, aid, f"{group}-{i}.worker.json", check.get("worker_record_sha256"))
-                        expected = ids(worker.get("expected_tests"))
-                        actual = ids(worker.get("executed_test_identities"))
-                        failed_ids = ids(worker.get("failed_test_identities"))
-                        if worker and (outcome == "pass" or "failed_test_identities" in worker):
-                            assertion_passed += len(set(actual) & set(expected))
-                            assertion_failed += len(set(failed_ids) & set(expected))
-                        if worker and worker.get("worker_released") is True and worker.get("exit_code") == code:
-                            item["assertions"] = [text(x) for x in expected]
-                            item["unpassed_assertions"] = [text(x) for x in expected if x not in actual] if outcome == "fail" else []
-                    summaries.append(item)
-            check_counts = Counter(c["status"] for c in summaries)
-            test_counts = Counter(c["status"] for c in summaries if c["group"] != "validation_commands")
-            checks_passed += check_counts["pass"]
-            checks_failed += check_counts["fail"]
-            test_passed += test_counts["pass"]
-            test_failed += test_counts["fail"]
-            for field, status in (("checks_passed", "pass"), ("checks_failed", "fail"), ("checks_unavailable", "unavailable")):
-                sprint[field] = check_counts[status] if summaries else None
-            sprint["failed_assertions"] = [name for item in summaries for name in item.get("unpassed_assertions", [])][:100]
-            failed = {c["id"] for c in criteria if c["status"] == "fail"}
-            regression = len(failed & seen_delivered) if criteria else None
-            observed_regressions += regression or 0
-            verified = sprint["status"] == "accepted" and qa_bound and qa.get("passed") is True and index and criteria
-            if verified:
-                seen_delivered.update(c["id"] for c in criteria if c["status"] == "pass")
-                sprint["verified_requirements"] = [rid for rid in seen_delivered if rid in index and rid in reqs and
-                                                    governance.digest(index[rid]) == governance.digest(definitions[rid])]
-            else:
-                sprint["verified_requirements"] = []
-            history_points.append({"label": aid.split("-")[1], "sprint": aid, "verified": len(sprint["verified_requirements"]) if verified else None,
-                                   "test_rate": percentage(test_counts["pass"], test_counts["pass"] + test_counts["fail"]), "regressions": regression,
-                                   "seconds": sprint["seconds"] if sprint["status"] in TERMINAL else None,
-                                   "tokens": sum(sprint["tokens"][k] or 0 for k in ("input_tokens", "output_tokens")) if any(sprint["tokens"][k] is not None for k in ("input_tokens", "output_tokens")) else None,
-                                   "accepted": 1 if sprint["status"] == "accepted" else 0 if sprint["status"] in ("failed", "blocked") else None,
-                                   "queue": sprint["queue"], "status": sprint["status"]})
-            rejection = rejection_records.get(aid, {})
-            local_ref = obj(validation.get("local_verification")).get("sha256") or rejection.get("local_verification_sha256")
-            local = self.evidence_record(root, aid, "local-verification.json", local_ref) if local_ref else {}
-            observations = [{"id": identifier(row.get("requirement_id")), "status": row.get("status"),
-                             "command_exit_code": row.get("command_exit_code", row.get("exit_code")),
-                             "integrity_error": text(row.get("integrity_error")), "reused": bool(row.get("reused_from") or row.get("shared_observation"))}
-                            for row in rows(local.get("rows"))]
-            evidence[aid] = {"id": aid, "qa": sprint["qa"], "qa_reason": text(rejection.get("reason")),
-                             "local_observations": observations, "qa_binding": "verified" if qa_bound and qa else "unbound",
-                             "criteria": criteria, "checks": summaries,
-                             "delivery": sprint["status"] == "accepted", "result_recorded": bool(result)}
+        (evidence, seen_delivered, history_points, checks_passed, checks_failed, test_passed,
+         test_failed, assertion_passed, assertion_failed, observed_regressions) = self.recent_evidence(
+            root=root, recent=recent, decision_records=decision_records, rejection_records=rejection_records,
+            task_map=task_map, blocks=blocks, reqs=reqs, definitions=definitions)
+        proposals = {s["proposal"] for s in recent if "proposal" in s}
         resources = Counter()
         for _, values in self.resource_projections.values():
             resources.update(values)
@@ -788,55 +854,8 @@ class SnapshotReader:
         if not has_records:
             notice = "No project records have been written yet. Metrics will appear when the supervisor records work."
         import qa_oversight
-        change_view = None
-        for decision in reversed(state.get("decisions", [])):
-            if decision.get("outcome") != "accepted":
-                continue
-            ref = obj(obj(decision.get("validation")).get("change_qa"))
-            if ref:
-                path = Path(ref.get("path", "")).resolve()
-                expected = (root / "runs" / decision["cycle_id"] / "evidence/change-qa.json").resolve()
-                if path == expected and path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == ref.get("sha256"):
-                    report = json.loads(path.read_text(encoding="utf-8"))
-                    checks = report.get("checks", [])
-                    change_view = {"impacted": report.get("impacted", []), "fallback": report.get("fallback"),
-                                   "executed": sum(c["status"] == "executed" for c in checks),
-                                   "reused": sum(c["status"] == "carried_forward" for c in checks),
-                                   "checks": checks}
-            break
-        native_view = None
-        if config.get("native_qa"):
-            native = config["native_qa"]
-            install = (self.profile.parent / native["install_root"]).resolve()
-            registration = obj(self.read(install / "capabilities.json"))
-            registered = obj(registration.get("registered"))
-            native_view = {"capabilities": sorted(registered), "unavailable": sorted(obj(registration.get("unavailable"))),
-                           "checks": [], "leases": [], "recorded_checkpoint": None}
-            native_view["setup_seconds"] = {name: row.get("setup_seconds") for name, row in registered.items()
-                                           if isinstance(row, dict) and "setup_seconds" in row}
-            db_path = root / "native-qa/native.sqlite"
-            self.checked[db_path] = signature(db_path)
-            if db_path.is_file():
-                try:
-                    with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
-                        native_view["leases"] = [dict(zip(("platform", "state", "memory_mb"), row)) for row in db.execute(
-                            "SELECT platform,state,memory FROM leases WHERE state!='closed' LIMIT 64")]
-                except sqlite3.Error:
-                    native_view["resource_status"] = "Unavailable"
-            reviews = rows(obj(state.get("independent_qa")).get("reviews"))
-            if reviews:
-                _, context = self.review_records(root, reviews[-1])
-                if context:
-                    native_view["recorded_checkpoint"] = context.get("target")
-                    checks = context.get("native_qa", [])
-                    native_view["counts"] = {k: checks[0].get(k) for k in
-                        ("available_count", "applicable_count", "selected_count", "executed_count", "reused_count",
-                         "review_seconds")} if checks else {}
-                    native_view["checks"] = [{k: row.get(k) for k in ("id", "platform", "status", "reused", "selection",
-                                                "build_resolution_seconds", "acquisition_seconds")}
-                                             | {"timings": obj(obj(row.get("observation")).get("timings"))}
-                                             for row in checks]
-            native_view["required"] = [{"id": x["id"], "platform": x["platform"]} for x in native.get("checks", [])]
+        change_view = self.change_projection(root, state)
+        native_view = self.native_projection(root, config, state)
         view = {"change_qa": change_view, "native_qa": native_view, "independent_qa": qa_oversight.view(state, now),
                 "qa_matrix": matrix,
                 "available": True, "stale": owner_missing, "observed_at": iso(now), "notice": notice,

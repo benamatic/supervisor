@@ -418,22 +418,20 @@ class Manager:
                     break
                 result = dict(provider.execute(live, item))
                 result["operation"] = item["operation"]
-                if item["operation"] == "assert":
-                    actual = result.get("actual")
-                    if (isinstance(actual, str) and not result.get("error")
-                            and result.get("actual_complete", True) and not result.get("ambiguous")):
-                        expected = item["expected"]
-                        result["passed"] = {"equal": actual == expected, "contains": expected in actual,
-                                            "not_equal": actual != expected}[item["operator"]]
-                    else:
-                        result["passed"] = False
-                    result["assertion"] = {k: item[k] for k in ("selector", "operator", "expected")}
+                actual = result.get("actual")
+                observed = (isinstance(actual, str) and not result.get("error")
+                            and result.get("actual_complete", True) and not result.get("ambiguous"))
+                assertion = item["operation"] == "assert"
+                if assertion:
+                    expected = item["expected"]
+                    result["passed"] = bool(observed and {
+                        "equal": actual == expected, "contains": expected in actual if observed else False,
+                        "not_equal": actual != expected}[item["operator"]])
+                    if not observed:
+                        result["assertion"] = {k: item[k] for k in ("selector", "operator", "expected")}
                 results.append(result)
                 if result.get("passed") is not True:
-                    status = ("failed" if item["operation"] == "assert" and
-                              isinstance(result.get("actual"), str) and not result.get("error")
-                              and result.get("actual_complete", True) and not result.get("ambiguous")
-                              else "inconclusive")
+                    status = "failed" if assertion and observed else "inconclusive"
                     break
             else:
                 if not isinstance(actions, dict):
@@ -663,7 +661,7 @@ class Manager:
             return False
         receipt = rows[0]["receipt"]
         return (receipt.get("candidate") == data["candidate"] and receipt.get("lease") == data["lease"]
-                and guest_jobs.measured(job, receipt) is (not failed))
+                and guest_jobs.measured(job, receipt, purpose=data.get("purpose", "verification")) is (not failed))
 
     def cleanup(self, lease_id):
         lease = self.lease(lease_id)

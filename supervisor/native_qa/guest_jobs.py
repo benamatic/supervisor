@@ -1,11 +1,21 @@
 """Candidate-bound guest test definitions and coordinator-side observations."""
+from pathlib import PurePosixPath
+
 from . import contracts as c
 from .build import relative
+
+
+def command_valid(argv):
+    """Validate the shared bounded command contract for jobs and probes."""
+    return (isinstance(argv, list) and 1 <= len(argv) <= 64
+            and all(isinstance(arg, str) and arg and len(arg) <= 8192 and "\0" not in arg for arg in argv))
 
 
 def validate(job):
     if not isinstance(job, dict) or set(job) - {"probe", "visual_actions"} != {"files", "argv", "mode", "timeout", "observation"}:
         raise ValueError("Invalid guest test job")
+    if type(job["timeout"]) is not int or not 1 <= job["timeout"] <= 300:
+        raise ValueError("Invalid guest test execution budget")
     if job.get("visual_actions"):
         actions = job["visual_actions"]
         if (job["mode"] != "interactive" or job.get("probe") or job["files"] or job["argv"]
@@ -22,8 +32,6 @@ def validate(job):
         final = actions[-1]
         if obs != {"stream": "stdout", "operator": final["operator"], "expected": final["expected"]}:
             raise ValueError("Host visual observation differs from final assertion")
-        if type(job["timeout"]) is not int or not 1 <= job["timeout"] <= 300:
-            raise ValueError("Invalid guest test execution budget")
         return job
     files = job["files"]
     if not isinstance(files, list) or not 1 <= len(files) <= 32:
@@ -34,7 +42,6 @@ def validate(job):
         if not isinstance(item, dict) or set(item) != {"path", "content"}:
             raise ValueError("Invalid guest test file")
         name = relative(item["path"])
-        from pathlib import PurePosixPath
         if PurePosixPath(name).as_posix() != name:
             raise ValueError("Guest test path must be canonical")
         if name.casefold() in names or name == "." or name.split("/")[0].casefold().startswith("__sqa_") or not isinstance(item["content"], str):
@@ -44,10 +51,9 @@ def validate(job):
     if size > 1024 * 1024:
         raise ValueError("Guest test source exceeds limit")
     argv = job["argv"]
-    if not isinstance(argv, list) or not 1 <= len(argv) <= 64 or any(
-            not isinstance(x, str) or not x or len(x) > 8192 or "\0" in x for x in argv):
+    if not command_valid(argv):
         raise ValueError("Invalid guest test command")
-    if job["mode"] not in ("background", "interactive") or type(job["timeout"]) is not int or not 1 <= job["timeout"] <= 300:
+    if job["mode"] not in ("background", "interactive"):
         raise ValueError("Invalid guest test execution budget")
     obs = job["observation"]
     if (not isinstance(obs, dict) or set(obs) != {"stream", "operator", "expected"}
@@ -59,9 +65,7 @@ def validate(job):
         raise ValueError("Invalid exit code observation")
     if job.get("probe"):
         argv = job["probe"]
-        if (not isinstance(argv, list) or not 1 <= len(argv) <= 64
-                or any(not isinstance(v, str) or not v or "\0" in v or len(v) > 8192 for v in argv)
-                or not any("{app}" in v for v in argv)):
+        if not command_valid(argv) or not any("{app}" in arg for arg in argv):
             raise ValueError("Independent probe must invoke the installed candidate")
     return job
 
