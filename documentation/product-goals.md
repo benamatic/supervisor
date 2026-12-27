@@ -12,7 +12,7 @@ The target is a consistent workflow across Codex, Claude Code, OpenCode, VS Code
 | Intake | Collect missing consequential information and preserve the full milestone | `tools/adoption.py`, `tools/onboard.py` |
 | Planner | Translate intent into the existing executable plan, dependencies and acceptance criteria | `tools/onboarding_plan.py`, `supervisor/approved_plan.py` |
 | Engineering | Implement scoped assignments and repair confirmed failures | `supervisor/routed.py`, `supervisor/concurrent_engineers.py` |
-| Independent QA | Choose meaningful observations, execute suitable checks and verify the actual candidate | `supervisor/qa_oversight.py`, `supervisor/native_qa/` |
+| Independent QA | Install and exercise usable milestone and final candidates against approved user outcomes | `supervisor/qa_oversight.py`, `supervisor/native_qa/` |
 | Python governance | Preserve approved objectives, constrain scope, track evidence and decide progression and completion | `supervisor/agency.py`, `supervisor/governance.py`, `supervisor/routed.py` |
 
 These are responsibilities within one system. Some are implemented as Python orchestration and model phases rather than separate persistent agents.

@@ -2,6 +2,13 @@
 
 Public source paths by component. Generated state and credentials belong in operator-managed storage.
 
+## Functional QA
+
+`supervisor/qa_oversight.py` schedules independent functional testing and
+checks the current release binding. `supervisor/qa_coverage.py` indexes
+candidate-bound native observations. `supervisor/tests/test_functional_qa_policy.py`
+covers reviewed policy and readiness boundaries.
+
 ## Runtime
 
 - [`supervisor/__init__.py`](../../supervisor/__init__.py)

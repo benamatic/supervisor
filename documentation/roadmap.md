@@ -10,6 +10,13 @@ A neutral VM-management milestone completed with Codex and Linux QEMU TCG. The c
 
 The current closure proof also exercises automatic staged QA continuation, reviewed task splitting and exact pytest case reuse. Windows live dynamic acceptance and further aggregate simplification remain open.
 
+## Independent QA correction
+
+The v0.3.12 milestone separates engineering promotion from independent
+functional acceptance under a reviewed plan policy. The [QAD plan](v0.3.15-independent-qa-decoupling-plan.md)
+defines its six gates. Full snapshot rollback on both platforms and the
+cumulative C315, E11 and S315 gates remain in the v0.3.15 roadmap.
+
 ## Current priorities
 
 | ID | Priority | Product outcome | Status | Complete when |
