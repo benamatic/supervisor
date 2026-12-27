@@ -8,6 +8,12 @@ interaction was observed on managed neutral fixtures. This does not establish
 snapshot application acceptance or full-system rollback. Release and project
 continuation evidence are recorded in the v0.3.12 proof ledger.
 
+Accepted matching task revisions whose trusted controls changed can be
+revalidated with current approved checks through the normal coordinator. This
+preserves historical decisions and avoids a new engineering model or independent
+QA call for the revalidation. Reviewed compatible task splits retain evidence
+only under the validated unchanged controls.
+
 ## v0.3.12 development
 
 Behavior-first redesign is implemented in routed research, synthesis, independent

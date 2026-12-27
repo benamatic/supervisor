@@ -69,6 +69,13 @@ resolved blocking findings. Legacy approved plans retain their previous policy
 until a reviewed migration. See [execution](reference/execution.md) for the
 record boundaries.
 
+When trusted controls change, accepted matching task revisions can be checked
+again against the current candidate and approved commands without dispatching
+an implementation agent or Independent QA. The coordinator records current
+implementation evidence through the normal promotion path. Reviewed task splits
+may retain compatible evidence only when their committed migration preserves the
+relevant controls. Changed definitions and unreviewed gates require revalidation.
+
 ## Ownership and recovery
 
 The source ownership lock prevents simultaneous coordinators for the same source. The state directory holds checkpoints, cycle evidence, lifecycle storage and promotion journals. A crash can leave external effects uncertain. Inspect the journal and worker or lease records before acknowledging reconciliation. The dashboard reads a bounded projection and never authorizes promotion or release.
