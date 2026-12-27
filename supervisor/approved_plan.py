@@ -420,8 +420,10 @@ def compatible_implementation_gate(cfg, old_gate, current_gate):
             committed = json.loads((directory / "committed.json").read_text(encoding="utf-8"))
             if committed.get("plan_sha256") != b["sha256"]:
                 continue
-            old = json.loads(Path(a["path"]).read_text(encoding="utf-8-sig"))
-            new = json.loads(Path(b["path"]).read_text(encoding="utf-8-sig"))
+            old_raw, new_raw = Path(a["path"]).read_bytes(), Path(b["path"]).read_bytes()
+            if hashlib.sha256(old_raw).hexdigest() != a["sha256"] or hashlib.sha256(new_raw).hexdigest() != b["sha256"]:
+                continue
+            old, new = json.loads(old_raw.decode("utf-8-sig")), json.loads(new_raw.decode("utf-8-sig"))
             if before["protected_suite"]["checks"] != after["protected_suite"]["checks"]:
                 continue
             removed = {t["id"] for t in old["tasks"]} - {t["id"] for t in new["tasks"]}
