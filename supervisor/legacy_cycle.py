@@ -73,7 +73,7 @@ def run_cycle(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     research, review = findings_by_role["research"], findings_by_role["review"]
     a.check_unchanged(stage_cfg, base)
     a.check_reference_revisions(cfg, cycle_dir, should_stop, "after")
-    a.record_research(research, stage, task, project["references"], cycle_dir)
+    a.record_research(research, stage, task, project["references"], cycle_dir, cfg)
     findings = review["findings"]
     ids = a.unique_ids(findings, "id")
     for item in review["discoveries"]:

@@ -2072,17 +2072,30 @@ def unique_ids(items, key):
     return values
 
 
-def record_research(research, stage, task, references, cycle_dir):
+def record_research(research, stage, task, references, cycle_dir, cfg=None):
     sources = research["sources"]
     if len(sources) > 6 or (not sources and not research.get("recommendation", "").strip()):
         raise AgencyError("Reference research needs up to six local source files or an unresolved finding")
     allowed, roots = set(), []
+    lineage = task.get("lineage") or {}
+    sealed = lineage.get("evidence_sha256", {})
     for name in [*task.get("evidence", []), *references]:
         p = Path(name)
         if p.is_absolute() and p.is_file():
+            if lineage and name in task.get("evidence", []):
+                if name not in sealed or sha_file(p) != sealed[name]:
+                    raise AgencyError("Linked research evidence changed")
             allowed.add(p.resolve())
         elif p.is_absolute() and p.is_dir():
             roots.append(p.resolve())
+    # The protected suite is a separately pinned, read-only QA input. Allow
+    # its verified files when cited in prior independent failure evidence.
+    suite = (cfg or {}).get("protected_suite")
+    if suite and any(Path(s["path"]).is_absolute() and
+                     Path(s["path"]).resolve().is_relative_to(Path(suite["root"]).resolve())
+                     for s in sources):
+        from inventory import verify_inventory
+        roots.append(verify_inventory(suite["root"], suite["manifest"], suite["sha256"]))
     records, seen = [], set()
     for source in sources:
         name = source["path"]
