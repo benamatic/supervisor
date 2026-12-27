@@ -1048,6 +1048,81 @@ def preparation_commands(host, agency_dir, commands, state):
     return cached
 
 
+def restricted_job_verified(capabilities, registered, platform):
+    """Verify the registered guest receipt against its exact template and restricted job."""
+    import sqlite3
+    from native_qa.setup import restricted_job
+    from native_qa.manager import Manager
+    from native_qa import contracts as c
+    role = registered.get(platform, {}).get("guest_job", {})
+    if role.get("status") != "passed" or role.get("job") != c.digest(restricted_job(platform)):
+        return False
+    try:
+        store = Manager(capabilities.parent / "smoke", {}, readonly=True)
+        fixture = store.evidence_config(role["evidence"])
+        test = c.digest(["restricted-job-readiness", platform, restricted_job(platform)])
+        return bool(fixture and c.digest(fixture["vm"]) == registered[platform]["template"]
+                    and store.verify(role["evidence"], project="setup", platform=platform,
+                        candidate=fixture["candidate"], config=fixture, test_id=test, actions=restricted_job(platform)))
+    except (ValueError, OSError, KeyError, TypeError, sqlite3.Error):
+        return False
+
+
+def collect_native_evidence(native_selection, state, args, host, evidence):
+    """Collect readiness only from registered resources and approved project recipes."""
+    evidence["native_platforms"] = []
+    evidence["managed_platforms"] = []
+    evidence["native_build_platforms"] = []
+    evidence["native_job_platforms"] = []
+    if native_selection.exists():
+        capabilities = Path(load(native_selection)["root"]) / "capabilities.json"
+        from native_qa.setup import registered_capabilities
+        registered = registered_capabilities(capabilities.parent)
+        if state.get("desktop_scope"):
+            target = state["desktop_scope"]["target"]
+            registered = {p: row for p, row in registered.items() if p == target}
+        windows_error = None
+        if "windows" in registered:
+            from native_qa.setup import select_registration
+            try:
+                registered["windows"] = select_registration(capabilities.parent, "windows")
+            except (ValueError, OSError, RuntimeError) as exc:
+                windows_error = str(exc)
+                registered.pop("windows", None)
+        evidence["native_platforms"] = sorted(
+            {p for p in ("web", "windows", "linux", "android", "ios") if p in registered}
+            | ({"web"} if "static_web" in registered else set()))
+        evidence["managed_platforms"] = sorted(p for p in evidence["native_platforms"]
+                                               if registered.get(p, {}).get("managed_node"))
+        command_path = args.commands_file or (Path(state["commands"]["path"]) if state.get("commands") else None)
+        supplied = load(command_path).get("native_qa", {}).get("builds", {}) if command_path and command_path.is_file() else {}
+        from native_qa.integration import desktop_recipe_ready
+        evidence["native_readiness"] = {}
+        for platform in ("windows", "linux"):
+            if state.get("desktop_scope") and platform != state["desktop_scope"]["target"]:
+                continue
+            if platform == "windows" and windows_error:
+                evidence["native_readiness"][platform] = windows_error
+                continue
+            recipe = supplied.get(platform) or registered.get(platform, {}).get("project_defaults", {}).get("build")
+            if not recipe:
+                evidence["native_readiness"][platform] = "Approved project build/deployment recipe missing"
+                continue
+            try:
+                if platform == "windows" and registered.get(platform):
+                    recipe = host.bind_desktop_recipe(recipe, registered[platform])
+                desktop_recipe_ready({"install_root": str(capabilities.parent), "builds": {platform: recipe}},
+                                     platform)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                evidence["native_readiness"][platform] = str(exc)
+            else:
+                evidence["native_build_platforms"].append(platform)
+                evidence["native_readiness"][platform] = "Registered matching desktop template and project recipe; restricted guest job unverified"
+                if restricted_job_verified(capabilities, registered, platform):
+                    evidence["native_job_platforms"].append(platform)
+                    evidence["native_readiness"][platform] = "Registered matching project recipe and restricted guest job"
+
+
 def _run(host, work, args):
     if args.cycles is not None and args.cycles < 1:
         raise ValueError("--cycles must be positive")
@@ -1219,71 +1294,7 @@ def _run(host, work, args):
     native_selection = a / "native-qa-install.json"
     if state.get("native_resource_binding"):
         native_selection = a / "native-resource-bindings" / state["native_resource_binding"]["identity"] / "install.json"
-    evidence["native_platforms"] = []
-    evidence["managed_platforms"] = []
-    evidence["native_build_platforms"] = []
-    evidence["native_job_platforms"] = []
-    if native_selection.exists():
-        capabilities = Path(load(native_selection)["root"]) / "capabilities.json"
-        from native_qa.setup import registered_capabilities
-        registered = registered_capabilities(capabilities.parent)
-        if state.get("desktop_scope"):
-            target = state["desktop_scope"]["target"]
-            registered = {p: row for p, row in registered.items() if p == target}
-        windows_error = None
-        if "windows" in registered:
-            from native_qa.setup import select_registration
-            try:
-                registered["windows"] = select_registration(capabilities.parent, "windows")
-            except (ValueError, OSError, RuntimeError) as exc:
-                windows_error = str(exc)
-                registered.pop("windows", None)
-        evidence["native_platforms"] = sorted(
-            {p for p in ("web", "windows", "linux", "android", "ios") if p in registered}
-            | ({"web"} if "static_web" in registered else set()))
-        evidence["managed_platforms"] = sorted(p for p in evidence["native_platforms"]
-                                               if registered.get(p, {}).get("managed_node"))
-        command_path = args.commands_file or (Path(state["commands"]["path"]) if state.get("commands") else None)
-        supplied = load(command_path).get("native_qa", {}).get("builds", {}) if command_path and command_path.is_file() else {}
-        from native_qa.integration import desktop_recipe_ready
-        evidence["native_readiness"] = {}
-        for platform in ("windows", "linux"):
-            if state.get("desktop_scope") and platform != state["desktop_scope"]["target"]:
-                continue
-            if platform == "windows" and windows_error:
-                evidence["native_readiness"][platform] = windows_error
-                continue
-            recipe = supplied.get(platform) or registered.get(platform, {}).get("project_defaults", {}).get("build")
-            if not recipe:
-                evidence["native_readiness"][platform] = "Approved project build/deployment recipe missing"
-                continue
-            try:
-                if platform == "windows" and registered.get(platform):
-                    recipe = host.bind_desktop_recipe(recipe, registered[platform])
-                desktop_recipe_ready({"install_root": str(capabilities.parent), "builds": {platform: recipe}},
-                                     platform)
-            except (ValueError, OSError, KeyError, TypeError) as exc:
-                evidence["native_readiness"][platform] = str(exc)
-            else:
-                evidence["native_build_platforms"].append(platform)
-                evidence["native_readiness"][platform] = "Registered matching desktop template and project recipe; restricted guest job unverified"
-                from native_qa.setup import restricted_job
-                from native_qa.manager import Manager
-                from native_qa import contracts as c
-                import sqlite3
-                role = registered.get(platform, {}).get("guest_job", {})
-                if role.get("status") == "passed" and role.get("job") == c.digest(restricted_job(platform)):
-                    try:
-                        store = Manager(capabilities.parent / "smoke", {}, readonly=True)
-                        fixture = store.evidence_config(role["evidence"])
-                        test = c.digest(["restricted-job-readiness", platform, restricted_job(platform)])
-                        if (fixture and c.digest(fixture["vm"]) == registered[platform]["template"]
-                                and store.verify(role["evidence"], project="setup", platform=platform,
-                                    candidate=fixture["candidate"], config=fixture, test_id=test, actions=restricted_job(platform))):
-                            evidence["native_job_platforms"].append(platform)
-                            evidence["native_readiness"][platform] = "Registered matching project recipe and restricted guest job"
-                    except (ValueError, OSError, KeyError, TypeError, sqlite3.Error):
-                        pass
+    collect_native_evidence(native_selection, state, args, host, evidence)
     state["managed_platforms"] = evidence["managed_platforms"]
     if "source_id" in state and state["source_id"] != evidence["source_id"]:
         raise ValueError("Source changed during onboarding; preserve the plan and review a new revision")
