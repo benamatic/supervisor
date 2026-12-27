@@ -291,6 +291,10 @@ def continuation(a, root, state, task, current, gate):
     design = Path(record.get("design_receipt") or "")
     if not design.is_file():
         return None
+    origin = a.load_json(design).get("origin") or {}
+    reviewed = Path(origin.get("path") or "")
+    if not reviewed.is_file() or a.sha_file(reviewed) != origin.get("sha256"):
+        return None
     # A reviewed strategy grants one engineering attempt. Failed attempts must
     # establish new evidence before another strategy can be dispatched.
     for attempt in state.get("attempts", {}).get(task["id"], []):
@@ -300,9 +304,9 @@ def continuation(a, root, state, task, current, gate):
         used = Path(root) / "runs" / cycle / "evidence/reviewed-redesign.json"
         if used.is_file():
             origin = a.load_json(used).get("origin", {})
-            if origin.get("path") == str(design):
+            if origin.get("path") == str(reviewed):
                 return None
-    return {"key": key, "receipt": str(path), "design": str(design)}
+    return {"key": key, "receipt": str(path), "design": str(reviewed)}
 
 
 def structural_findings(findings, files, scope):
