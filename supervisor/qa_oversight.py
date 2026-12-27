@@ -258,6 +258,20 @@ def requested(root):
     return json.loads(path.read_text(encoding="utf-8")).get("id") if path.exists() else None
 
 
+def _diagnostic_followup(a, cfg, active, root, cycle, envelope, stage, stop, index,
+                         index_hash, *, native=False):
+    """Review immutable diagnostic evidence once without accepting further proposals."""
+    envelope["prior"].update(context_sha256=index_hash, inspect_diagnostics=True)
+    result = a.invoke(cfg, {"active": active}, root, cycle, "oversight_qa", envelope, stage, stop,
+                      track_phase=False, invocation_label=("oversight_qa.native_diagnostics"
+                      if native else "oversight_qa.diagnostics"))
+    if (result.get("probes") or result.get("expansions") or result.get("native_requests")
+            or result.get("guest_requests") or result["context_sha256"] != index_hash
+            or a.sha_file(index) != index_hash):
+        raise ValueError(("Native diagnostic" if native else "Diagnostic") + " follow-up exceeded its review budget")
+    return result
+
+
 def _worker(a, cfg, root, cycle, active, current, context, stop, available_definitions):
     """Write only audit artifacts. Never mutate coordinator state or canonical source."""
     started = time.time()
@@ -423,12 +437,8 @@ def _worker(a, cfg, root, cycle, active, current, context, stop, available_defin
                 context["definitions"], stage, current["files"], stop)
             gov.atomic(index, context)
             index_hash = a.sha_file(index)
-            envelope["prior"].update(context_sha256=index_hash, inspect_diagnostics=True)
-            result = a.invoke(cfg, {"active": active}, root, cycle, "oversight_qa", envelope, stage, stop,
-                              track_phase=False, invocation_label="oversight_qa.native_diagnostics")
-            if (result.get("guest_requests") or result.get("native_requests") or result.get("probes") or result.get("expansions")
-                    or result["context_sha256"] != index_hash or a.sha_file(index) != index_hash):
-                raise ValueError("Native diagnostic follow-up exceeded its review budget")
+            result = _diagnostic_followup(a, cfg, active, root, cycle, envelope, stage, stop,
+                                          index, index_hash, native=True)
         diagnostic_rows = []
         if proposals or expansions:
             if cfg.get("mode") != "project" or not context.get("impact"):
@@ -471,16 +481,10 @@ def _worker(a, cfg, root, cycle, active, current, context, stop, available_defin
                              "worker_error": r.get("worker_error"), "collection_error": r.get("collection_error")}
                             for r in diagnostic_rows]}
             context["definitions"].update({r: available[r] for r in expanded})
-            first = result
             gov.atomic(index, context)
             index_hash = a.sha_file(index)
-            envelope["prior"]["context_sha256"] = index_hash
-            envelope["prior"]["inspect_diagnostics"] = True
-            result = a.invoke(cfg, {"active": active}, root, cycle, "oversight_qa", envelope, stage, stop,
-                              track_phase=False, invocation_label="oversight_qa.diagnostics")
-            if (result.get("probes") or result.get("expansions") or result.get("native_requests") or result.get("guest_requests")
-                    or result["context_sha256"] != index_hash):
-                raise ValueError("Diagnostic follow-up exceeded its review budget")
+            result = _diagnostic_followup(a, cfg, active, root, cycle, envelope, stage, stop,
+                                          index, index_hash)
             if diagnostic_rows:
                 if a.sha_file(summary) != context["diagnostics"].get("summary_sha256", a.sha_file(summary)):
                     raise ValueError("Diagnostic evidence changed")
