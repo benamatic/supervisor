@@ -95,8 +95,16 @@ def qmp(port_number, name, disk=None, quit=False, *, query=None, arguments=None)
             if disk:
                 blocks = call("query-block")
                 paths = [b.get("inserted", {}).get("file") for b in blocks]
-                if not any(p and os.path.normcase(os.path.abspath(p)) == os.path.normcase(str(disk))
-                           for p in paths):
+                state_file = Path(disk).parent / "vm.json"
+                state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
+                transport = state.get("bounded_transport")
+                if transport is not None:
+                    from .filter_service import validate_receipt
+                    validate_receipt(transport, disk)
+                    if state.get("name") != name or transport["url"] not in paths:
+                        raise ValueError("QEMU bounded disk ownership mismatch")
+                elif not any(p and not p.startswith("nbd://") and
+                             os.path.normcase(os.path.abspath(p)) == os.path.normcase(str(disk)) for p in paths):
                     raise ValueError("QEMU disk ownership mismatch")
             if quit:
                 call("quit")
@@ -153,7 +161,16 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
             raise ValueError("Retained QEMU machine configuration changed")
         if state.get("base_identity") is not None and state["base_identity"] != base_identity:
             raise ValueError("Retained QEMU base identity changed")
-        info = json.loads(subprocess.run([str(image), "info", "--output=json", str(disk)],
+        bounded = (recovery or {}).get("bounded_transport")
+        if bounded is not None:
+            if recovery["mode"] != "recovery" or recovery["target_access"] != "restore_write":
+                raise ValueError("Bounded transport is restricted to approved restore")
+            from .filter_service import validate_receipt
+            validate_receipt(bounded, disk)
+        info_args = [str(image), "info", "--output=json"]
+        if bounded is not None:
+            info_args.append("-U")  # read-only metadata while the owned NBD service holds the image
+        info = json.loads(subprocess.run([*info_args, str(disk)],
                           capture_output=True, check=True, timeout=60, text=True, creationflags=flags).stdout)
         backing = info.get("full-backing-filename") or info.get("backing-filename")
         if info.get("format") != "qcow2" or not backing or Path(backing).resolve() != base:
@@ -167,11 +184,18 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         control_port = port()
     state.update(endpoint=dict(vm["guest"], host="127.0.0.1", port=guest_port),
                  qmp_port=control_port, disk=str(disk), machine=machine, base_identity=base_identity)
+    state.pop("bounded_transport", None)
     if recovery is not None:
         state["recovery"] = recovery
+        if recovery.get("bounded_transport") is not None:
+            state["bounded_transport"] = recovery["bounded_transport"]
     gov.atomic(state_path, state)
     drive = str(disk).replace(",", ",,")
-    target_drive = f"file={drive},if={interface},index=0,format=qcow2,id=systemdisk"
+    target_format = "qcow2"
+    if recovery is not None and recovery.get("bounded_transport") is not None:
+        drive = recovery["bounded_transport"]["url"]
+        target_format = "raw"
+    target_drive = f"file={drive},if={interface},index=0,format={target_format},id=systemdisk"
     if recovery is not None and recovery["mode"] == "recovery" and recovery["target_access"] == "read_only":
         target_drive += ",readonly=on"
     network = f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{guest_port}-:9443"

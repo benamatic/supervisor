@@ -34,6 +34,58 @@ def option_reply(sock, option, kind, payload=b""):
     sock.sendall(struct.pack(">QIII", REPLY, option, kind, len(payload)) + payload)
 
 
+def bind_child_lifetime(process):
+    """Kill the owned qemu-nbd child if its service process disappears."""
+    import os
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    kernel.SetInformationJobObject.restype = wintypes.BOOL
+    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.restype = wintypes.BOOL
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+    class IO(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint64) for name in ("ReadOperationCount", "WriteOperationCount",
+                    "OtherOperationCount", "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+    class Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    limits = Extended()
+    limits.BasicLimitInformation.LimitFlags = 0x2000  # KILL_ON_JOB_CLOSE
+    if (not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+            or not kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(process._handle)))):
+        error = ctypes.get_last_error()
+        kernel.CloseHandle(job)
+        raise ctypes.WinError(error)
+    return lambda: kernel.CloseHandle(job)
+
+
+def parent_death_signal():
+    """Linux qemu-nbd must not survive its owning filter service."""
+    import ctypes
+    import os
+    import signal
+    parent = os.getppid()
+    if ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM, 0, 0, 0) != 0 or os.getppid() != parent:
+        os._exit(1)
+
+
 class Backend:
     def __init__(self, tool, tool_sha, image, size, authorize):
         from pathlib import Path
@@ -51,7 +103,15 @@ class Backend:
         self.process = subprocess.Popen([str(self.tool), "--bind=127.0.0.1", "--port=" + str(port),
             "--persistent", "--cache=writethrough", "--discard=ignore", "--detect-zeroes=off",
             "--format=qcow2", "--export-name=" + self.name, str(image)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags,
+            **({"preexec_fn": parent_death_signal} if os.name == "posix" and __import__("sys").platform == "linux" else {}))
+        self.close_job = None
+        try:
+            self.close_job = bind_child_lifetime(self.process)
+        except BaseException:
+            self.process.terminate()
+            self.process.wait(timeout=10)
+            raise
         self.socket = None
         try:
             deadline = time.monotonic() + 10
@@ -100,6 +160,9 @@ class Backend:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+        if self.close_job:
+            self.close_job()
+            self.close_job = None
 
 
 class WriteFilter:
