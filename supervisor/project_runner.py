@@ -126,6 +126,8 @@ def validate(config):
             name = Path(argv[0])
             if not name.is_absolute() and (len(name.parts) != 1 or name.name in (".", "..")):
                 raise ValueError("Unsafe project executable name: " + str(name))
+            if name.is_absolute():
+                name = name.resolve()
             if name.is_absolute() and not any(name.is_relative_to(p) for p in
                     [root, *tools, *[Path(t["path"]) for t in (config.get("project_qa") or {}).get("system_tools", [])]]):
                 raise ValueError("Project executable outside pinned resources: " + str(name))
