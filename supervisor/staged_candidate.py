@@ -73,7 +73,7 @@ def delivered_feedback(a, cycle, rejection):
         binding = review["binding"]
         if (binding.get("attempt_id") != cycle.name or
                 any(binding.get(k) != v for k, v in a.identity(saved["target"]).items()) or
-                review.get("redesign_review", {}).get("status") != "blocked" or
+                review.get("redesign_review", {}).get("status") not in ("pass", "blocked") or
                 review["redesign_review"].get("plan_sha256") != gov.digest(plan)):
             return None
         return review["redesign_review"]

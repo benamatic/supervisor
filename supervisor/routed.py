@@ -1618,7 +1618,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
             verdict = review.get("redesign_review")
             review_path = cycle_dir / "delivered_design_review.result.json"
             if not redesign.delivered_review([verdict], prior["reviewed_redesign"], str(metrics_path),
-                                             prior["changes"], allowed, proof_paths):
+                                             prior["diff"], allowed, proof_paths):
                 correction = dict(prior, previous_delivered_assessment=review)
                 review = a.invoke(cfg, state, root, cycle_dir, "routed_qa",
                                   envelope("routed_qa", target, correction), stage, should_stop,
@@ -1626,7 +1626,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 verdict = review.get("redesign_review")
                 review_path = cycle_dir / "delivered_design_review.correction.result.json"
             if not redesign.delivered_review([verdict], prior["reviewed_redesign"], str(metrics_path),
-                                             prior["changes"], allowed, proof_paths):
+                                             prior["diff"], allowed, proof_paths):
                 raise a.Rejected("Delivered architecture review incomplete", kind="infrastructure")
             if any(a.sha_file(Path(path)) != digest for path, digest in allowed.items()):
                 raise a.Rejected("Delivered architecture evidence changed", kind="infrastructure")
@@ -1863,7 +1863,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
         design_reviews = [assessment.get("redesign_review") for assessment in assessments]
         qa["redesign_reviews"] = design_reviews
         if not redesign.delivered_review(design_reviews, prior["reviewed_redesign"], prior["redesign_metrics"],
-                                          prior["changes"], allowed, proof_paths):
+                                          prior["diff"], allowed, proof_paths):
             qa["status"] = "blocked"
     a.check_reference_revisions(cfg, cycle_dir, should_stop, "after")
     if isolated:
