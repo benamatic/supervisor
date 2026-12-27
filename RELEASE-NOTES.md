@@ -1,3 +1,12 @@
+# Supervisor v0.3.13
+
+- Share continuation decisions across scheduling and status, and retain verified causal failure evidence through reviewed task revisions.
+- Execute bounded behavior-first architectural recovery through the existing departmental review and engineering workflow.
+- Project independent user acceptance from current release evidence and separate compiler-derived engineering obligations from user scenarios.
+- Resume the snapshot project through the reviewed S6-service redesign and S6-desktop implementation. Full snapshot acceptance and native rollback remain pending.
+
+The matched production Python measurement shows aggregate CC rising from 16,950 to 17,245 and cognitive complexity from 18,415 to 18,730. The scheduling and acceptance owners remove duplicate decisions while the additional recovery workflow increases overall code and complexity. The cumulative hotspot review remains open for v0.3.15.
+
 # Supervisor v0.3.12
 
 - Separate engineering completion from independent functional acceptance in reviewed version-3 plans.
