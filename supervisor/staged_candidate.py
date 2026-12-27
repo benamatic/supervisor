@@ -98,7 +98,9 @@ def delivered_retry(a, root, state, task):
         path = root / "runs" / previous["cycle_id"] / "staged-candidate.json"
         if path.is_file() and a.sha_file(path) == previous.get("staged_candidate_sha256"):
             if a.identity(a.load_json(path)["target"]) == a.identity(saved["target"]):
-                return None
+                metrics = cycle / "evidence/redesign-metrics.json"
+                if not metrics.is_file() or "structure" in a.load_json(metrics):
+                    return None
             break
     return feedback
 
