@@ -1421,8 +1421,8 @@ def _main(parser, args, root):
         effective_args = args
         if component == "static_web":
             effective_args = copy(args)
-            browser = args.browser or registered.get(component, {}).get("runtime", {}).get("browser")
-            effective_args.browser = str(Path(browser).resolve()) if browser else None
+            selected_browser = args.browser or registered.get(component, {}).get("runtime", {}).get("browser")
+            effective_args.browser = str(Path(selected_browser).resolve()) if selected_browser else None
         observed = setup_input_data(component, effective_args)
         inputs = digest(observed)
         if compatible_registration(root, component, registered.get(component), effective_args, observed=observed):
