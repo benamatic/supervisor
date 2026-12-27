@@ -1699,6 +1699,64 @@ def measured_request_hints(a, state, root, cycle, required):
     return result
 
 
+def exact_candidate_probe_requests(a, state, root, cycle, candidate, files, required, cfg, insufficient):
+    """Replay sealed, independently accepted probes for the identical source.
+
+    A resource binding may have changed the gate. Only requests cross that
+    boundary. Every probe executes again under the current gate and is reviewed
+    independently, so historical evidence never establishes current acceptance.
+    """
+    import local_observation
+    runs = (Path(root) / "runs").resolve()
+    result = {}
+    for decision in reversed(state.get("decisions", [])):
+        if decision.get("outcome") != "accepted" or decision.get("checkpoint") != candidate:
+            continue
+        previous = (runs / decision["cycle_id"]).resolve()
+        if previous.parent != runs or previous.name >= cycle.name:
+            continue
+        try:
+            validation = decision["validation"]
+            documents = {}
+            for name, relative in (("local_verification", "evidence/local-verification.json"),
+                                   ("independent_qa", "evidence/qa-decision.json"),
+                                   ("qa_checkpoint", "qa-checkpoint.json")):
+                path = previous / relative
+                ref = validation[name]
+                if Path(ref["path"]).resolve() != path or a.sha_file(path) != ref["sha256"]:
+                    raise ValueError("Historical probe receipt changed")
+                documents[name] = a.load_json(path)
+            measured, reviewed, checkpoint = (documents[name] for name in
+                ("local_verification", "independent_qa", "qa_checkpoint"))
+            if (any(doc.get("candidate") != candidate for doc in documents.values())
+                    or reviewed.get("passed") is not True
+                    or gov.digest({"check_evidence_sha256": reviewed["evidence_sha256"],
+                                   "qa_sha256": validation["independent_qa"]["sha256"]})
+                       != validation["independent_qa"]["evidence_sha256"]):
+                continue
+            definitions = a.load_json(previous / "evidence/requirements-index.json")
+            criteria = {item["id"]: item for item in reviewed["criteria"]}
+            for row in measured["rows"]:
+                rid, request = row["requirement_id"], row["request"]
+                criterion = criteria.get(rid, {})
+                if (rid in result or rid not in required or definitions.get(rid) != required[rid]
+                        or "-c" not in request["argv"] or criterion.get("status") != "pass"
+                        or not {row["plan"], row["worker_record"]} <= set(criterion.get("evidence", []))
+                        or rid in insufficient and repeats_insufficient_observation(request, insufficient[rid])):
+                    continue
+                try:
+                    local_observation.verify_row(a, row, previous, candidate, required, checkpoint["configuration"])
+                    current = local_observation.pin_python(request, cfg)
+                    local_observation.validate(current, required)
+                    local_observation.validate_entrypoint(current, files)
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+                result[rid] = dict(current, fresh_execution=True)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return result
+
+
 def accepted_regression_requests(a, state, root, cycle, candidate, required, configuration):
     """Offer previously sufficient requests for fresh observation of a changed candidate."""
     import local_observation
@@ -1815,6 +1873,9 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                     except (ValueError, KeyError, TypeError):
                         continue
                     retained_requests[request["requirement_id"]] = request
+        for rid, request in exact_candidate_probe_requests(a, state, root, cycle_dir, a.identity(target),
+                target["files"], required, cfg, insufficient).items():
+            retained_requests[rid] = request
     retained_observations = []
     if isolated and deferred and valid and verify_existing:
         import local_observation
