@@ -114,6 +114,47 @@ def validate_receipt(descriptor, target):
         raise ValueError("Owned bounded transport is no longer running")
     return receipt
 
+def stop(descriptor, authorize):
+    """Stop only the recorded service after its owned guest has stopped."""
+    authorize()
+    path = Path(descriptor["receipt_path"]).resolve(strict=True)
+    if not path.name.endswith(".ready.json") or sha(path) != c.sha(descriptor["receipt_sha256"]):
+        raise ValueError("Bounded stop receipt differs")
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    config = path.with_name(path.name.removesuffix(".ready.json") + ".json")
+    if sha(config) != receipt.get("config_sha256"):
+        raise ValueError("Bounded stop configuration differs")
+    spec = json.loads(config.read_text(encoding="utf-8"))
+    root = Path(spec["manager_root"]).resolve(strict=True)
+    expected = root / "recovery-data" / c.identifier(spec["lease_id"]) / "filter-services"
+    if (path.parent != expected or spec["receipt_path"] != str(path)
+            or receipt.get("plan_sha256") != descriptor["plan_sha256"]
+            or receipt.get("url") != descriptor["url"]):
+        raise ValueError("Bounded stop ownership differs")
+    from . import qemu
+    target = Path(receipt["target"]).resolve(strict=True)
+    if target != root / "vms" / spec["lease_id"] / "guest.qcow2":
+        raise ValueError("Bounded stop target differs")
+    state = json.loads((target.parent / "vm.json").read_text(encoding="utf-8"))
+    qemu.confirm_stopped(state)
+    stop_path = config.with_name(config.stem + ".stop.json")
+    done_path = config.with_name(config.stem + ".done.json")
+    request = {"config_sha256": receipt["config_sha256"], "receipt_sha256": descriptor["receipt_sha256"],
+               "pid": receipt["pid"]}
+    if not done_path.exists() and not stop_path.exists():
+        write_new(stop_path, request)
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        if done_path.exists():
+            done = json.loads(done_path.read_text(encoding="utf-8"))
+            if (done.get("closed") is not True or done.get("config_sha256") != receipt["config_sha256"]
+                    or done.get("pid") != receipt["pid"]):
+                raise ValueError("Bounded stop completion differs")
+            return done
+        time.sleep(0.2)
+    raise RuntimeError("Bounded service stop requires reconciliation")
+
+
 def serve(path, expected_sha):
     path = Path(path).resolve(strict=True)
     if sha(path) != c.sha(expected_sha):
@@ -142,7 +183,14 @@ def serve(path, expected_sha):
         started = time.monotonic()
         deadline = started + min(3600, max(30, spec["deadline_seconds"]))
         connected = False
+        stop_path = path.with_name(path.stem + ".stop.json")
         while service.thread.is_alive():
+            if stop_path.exists():
+                request = json.loads(stop_path.read_text(encoding="utf-8"))
+                if (request.get("config_sha256") != expected_sha or request.get("pid") != os.getpid()
+                        or request.get("receipt_sha256") != sha(receipt_path)):
+                    raise ValueError("Bounded stop request differs")
+                break
             connected = connected or service.client is not None
             now = time.monotonic()
             if now >= deadline or (not connected and now - started >= 90):
@@ -157,6 +205,10 @@ def serve(path, expected_sha):
     finally:
         if service:
             service.close()
+            if receipt_path.exists():
+                done_path = path.with_name(path.stem + ".done.json")
+                write_new(done_path, {"pid": os.getpid(), "config_sha256": expected_sha,
+                                      "closed": True})
 
 
 if __name__ == "__main__":
