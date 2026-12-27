@@ -301,6 +301,11 @@ class Manager:
             self.transition(lease_id, "recovery", "ready")
         return result
 
+    def continue_recovery(self, lease_id, approval_sha256, candidate, plan_sha256):
+        """Continue only an exact reviewed owned recovery operation."""
+        from .coordinator import continue_operation
+        return continue_operation(self, lease_id, approval_sha256, candidate, plan_sha256)
+
     def timing(self, lease_id, **values):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")

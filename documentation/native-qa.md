@@ -514,3 +514,16 @@ existing media. The recovery operation rechecks the checksum and catalog. The
 catalog check establishes boot structure only. Product execution, target
 identity, offline capture/restore and resume require separate actual evidence.
 EFI-only media is unsupported by the current BIOS QEMU boot profile.
+
+The trusted coordinator may call
+`Manager.continue_recovery(lease_id, approval_sha256, candidate, plan_sha256)`
+for a previously reviewed operation. It verifies the exact approval, candidate
+and plan before advancing the durable phase journal. It returns a waiting state
+while the product-owned guest is still powered on. The product controls its
+own hibernation and recovery shutdown. Unknown phases or changed identities
+require reconciliation. A finished transport receipt has
+`product_verified=false` and cannot substitute for independent product QA.
+
+This entry point requires an already staged reviewed plan, operation approval,
+pinned bootable media, a live owned lease and sufficient resource budget. The
+ordinary QA scheduler does not infer those approvals from a model request.
