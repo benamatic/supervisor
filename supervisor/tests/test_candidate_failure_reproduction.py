@@ -105,6 +105,22 @@ class CandidateFailureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             failure.verify_probe(*args, self.scope)
 
+    def test_deferred_function_cannot_pass_replay(self):
+        for base in (self.cycle / "stage", self.project):
+            (base / self.name).write_text("def stage_container():\n    yield 'never executed'\n", encoding="utf-8")
+        self.files[self.name] = sha(self.cycle / "stage" / self.name)
+        for program in ("from snapshot_core.media_stage import stage_container; stage_container(); print('verified')",
+                        "from snapshot_core.media_stage import stage_container\ntry:\n    stage_container()"
+                        "\nexcept ValueError:\n    pass\nprint('verified')"):
+            self.request["argv"][-1] = program
+            row = self.run_probe()
+            with self.assertRaises(ValueError):
+                failure.verify_probe(agency, row, self.cycle, self.candidate, self.files,
+                                     self.required, "gate", self.scope)
+            with self.assertRaises(ValueError):
+                failure.verify_probe(agency, row, self.cycle, self.candidate, self.files,
+                                     self.required, "gate", self.scope, passed=True)
+
     def test_trusted_wrapper_does_not_import_candidate_standard_library_shadows(self):
         for name in ("json.py", "traceback.py"):
             (self.project / name).write_text("raise RuntimeError('shadow imported')", encoding="utf-8")

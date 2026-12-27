@@ -31,7 +31,7 @@ def verify_probe(a, row, cycle, candidate, files, required, configuration, scope
         raise ValueError("Candidate reproduction worker binding differs")
     report = failure_probe.read_report(worker, paths["worker_record"], files=files, scope=scope)
     if passed:
-        if report.get("status") != "completed":
+        if report.get("status") != "completed" or not report.get("source"):
             raise ValueError("Candidate reproduction did not complete")
         return None
     if not failure_probe.behavioral_report(report) or not worker.get("exit_code"):

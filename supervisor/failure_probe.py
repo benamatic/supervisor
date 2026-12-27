@@ -28,6 +28,8 @@ def validate_program(argv, files):
     if module + ".py" not in files and module + "/__init__.py" not in files:
         raise ValueError("Failure probe module is outside the candidate")
     name = body[0].names[0].name
+    if name in vars(builtins):
+        raise ValueError("Failure probe cannot shadow a builtin")
     statement = body[1]
     if isinstance(statement, ast.Try):
         if (len(statement.body) != 1 or len(statement.handlers) != 1 or statement.orelse or statement.finalbody):
@@ -70,30 +72,31 @@ def main():
         report = {"status": "completed"}
         try:
             body = ast.parse(code).body
-            if isinstance(body[1], ast.Try):
-                # The host validated the restricted AST. Only the direct call runs.
-                namespace = {"__name__": "__main__"}
-                exec(compile(ast.Module(body=[body[0]], type_ignores=[]), "<supervisor-probe>", "exec"), namespace)
-                statement = body[1]
+            namespace = {"__name__": "__main__"}
+            exec(compile(ast.Module(body=[body[0]], type_ignores=[]), "<supervisor-probe>", "exec"), namespace)
+            statement = body[1]
+            expects = isinstance(statement, ast.Try)
+            call = statement.body[0].value if expects else statement.value
+            function = namespace[call.func.id]
+            if (not isinstance(function, types.FunctionType) or function.__code__.co_flags &
+                    (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR)):
+                raise ValueError("Expected a synchronous candidate Python function")
+            source = function.__code__
+            frame = {"file": source.co_filename, "line": source.co_firstlineno}
+            if expects:
                 expected = getattr(builtins, statement.handlers[0].type.id)
-                call = statement.body[0].value
-                function = namespace[call.func.id]
-                if (not isinstance(function, types.FunctionType) or function.__code__.co_flags &
-                        (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR)):
-                    raise ValueError("Expected a synchronous candidate Python function")
                 try:
                     eval(compile(ast.Expression(call), "<supervisor-probe>", "eval"), namespace)
                 except expected:
-                    if len(body) == 3:
-                        exec(compile(ast.Module(body=[body[2]], type_ignores=[]), "<supervisor-probe>", "exec"), namespace)
+                    pass
                 else:
-                    source = getattr(function, "__code__", None)
-                    if source is None:
-                        raise ValueError("Expected a candidate Python function")
-                    report = {"status": "missing_exception", "exception": expected.__name__,
-                              "frames": [{"file": source.co_filename, "line": source.co_firstlineno}]}
+                    report = {"status": "missing_exception", "exception": expected.__name__, "frames": [frame]}
             else:
-                exec(compile(code, "<supervisor-probe>", "exec"), {"__name__": "__main__"})
+                eval(compile(ast.Expression(call), "<supervisor-probe>", "eval"), namespace)
+            if report["status"] == "completed":
+                report["frames"] = [frame]
+                if len(body) == 3:
+                    exec(compile(ast.Module(body=[body[2]], type_ignores=[]), "<supervisor-probe>", "exec"), namespace)
         except BaseException as exc:
             frames = [{"file": f.filename, "line": f.lineno} for f in traceback.extract_tb(exc.__traceback__)]
             report = {"status": "exception", "exception": type(exc).__name__, "frames": frames}
@@ -116,7 +119,7 @@ def seal_report(scratch, work, files, candidate, plan_hash, command):
     if raw.get("status") not in ("completed", "exception", "missing_exception"):
         raise ValueError("Invalid trusted failure probe result")
     source = line = digest = None
-    if raw["status"] in ("exception", "missing_exception"):
+    if raw.get("frames"):
         frames = raw.get("frames") or []
         if not frames:
             raise ValueError("Trusted failure probe has no traceback")
