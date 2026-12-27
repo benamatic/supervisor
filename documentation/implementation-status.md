@@ -2,6 +2,12 @@
 
 ## v0.3.12 development
 
+Behavior-first redesign is implemented in routed research, synthesis, independent
+design review and candidate QA. The separately recorded supervised demonstration
+and full release acceptance remain pending. Desktop observer compatibility is
+bound to exact historical inputs and current registration verification.
+
+
 The reviewed native transport validates content-addressed BIOS media and complete logical target identity. Recovery operations bind the candidate, plan, lease and stopped source. A product-owned executable, verified artifact, operation approval, and independent full native restoration are still required before product acceptance.
 
 The native recovery path stages a private read-only key device for recovery

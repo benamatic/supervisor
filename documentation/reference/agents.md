@@ -9,7 +9,7 @@ Supervisor invokes fresh Codex contexts for bounded phases. `codex_access.comman
 | `plan.txt` | Bounded task packet and goals; select an offered task and hypothesis. |
 | `research.txt` | Task and reference evidence; return cited local observations and recommendation. |
 | `review.txt` | Investigate source and failed hypotheses; return structured findings. |
-| `synthesize.txt` | Evaluate research and findings; choose repair, verify or defer. |
+| `synthesize.txt` | Evaluate research and findings; choose repair, verify, defer or a reviewed redesign. |
 | `integration.txt` | Implement scoped missing behavior in a stage. Return changes, checks and hypothesis. |
 | `break-fix.txt` | Reproduce and repair a scoped defect. Return changed paths and diagnostics. |
 | `repair.txt` | Repair only supplied findings and preserve a regression check when applicable. |
@@ -63,3 +63,15 @@ A final review receives host-verified excerpts of its exact indexed proof
 files, with requirement IDs, proof aliases, source hashes and availability
 dispositions. A manual request at a blocked final-review boundary is
 scheduled as a reviewed final attempt under the existing governance budget.
+
+## Behavior-first redesign
+
+After repeated verified behavioral failures, research and review reconstruct the
+required and observed contract. Synthesis can propose a bounded design with
+requirement-to-proof traceability, scope, dependencies, migration and failure
+constraints. Independent design review binds the proposal to the source, task,
+requirements and evidence. Earlier redesign requires a source-bound structural
+finding. Infrastructure and test-harness failures retain their own recovery
+paths. The assigned engineer receives the reviewed design through normal staging
+and QA checks the delivered change and original acceptance. Changed bindings
+require review again. Existing task budgets and stop controls still apply.

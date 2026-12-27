@@ -9,6 +9,7 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`supervisor/agency.py`](../../supervisor/agency.py)
 - [`supervisor/agent_settings.py`](../../supervisor/agent_settings.py)
 - [`supervisor/approved_plan.py`](../../supervisor/approved_plan.py)
+- [`supervisor/behavior_redesign.py`](../../supervisor/behavior_redesign.py)
 - [`supervisor/baseline_observation.py`](../../supervisor/baseline_observation.py)
 - [`supervisor/canonical_refresh.py`](../../supervisor/canonical_refresh.py)
 - [`supervisor/change_qa.py`](../../supervisor/change_qa.py)
