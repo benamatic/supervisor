@@ -547,19 +547,30 @@ def clear_scheduling_annotations(task):
         task.pop(key, None)
 
 
-def eligible(packet, state, tree_id, candidate_id, mode):
-    blocked = {b.get("id") for b in packet.get("blockers", []) if isinstance(b, dict)}
-    # Scheduling deduplication only. Every decision remains bound to its
-    # recorded candidate; validators must recheck regressions on new candidates.
-    verified = set()
-    done = set()
+def annotate_delivery(task, lifecycle, accepted_revision):
+    """Use one delivery rule for canonical and routed task revisions."""
+    delivered = set(lifecycle) <= {"delivered"}
+    if delivered:
+        task["_agency_verified"] = True
+    if delivered != accepted_revision or "regressed" in lifecycle:
+        task["_agency_revalidate"] = True
+
+
+def accepted_decisions(state, candidate_id, mode):
+    """Project accepted task revisions once for dependency and dispatch decisions."""
+    latest, done = {}, set()
     for decision in state["decisions"]:
-        if decision.get("outcome") != "accepted":
-            continue
-        pair = decision["task_id"], decision.get("task_signature")
-        verified.add(pair)
-        if mode == "fixture" or decision.get("checkpoint", {}).get("candidate_id") == candidate_id:
-            done.add(pair)
+        if decision.get("outcome") == "accepted":
+            pair = decision["task_id"], decision.get("task_signature")
+            latest[pair] = max(latest.get(pair, ""), decision.get("cycle_id", ""))
+            if mode == "fixture" or decision.get("checkpoint", {}).get("candidate_id") == candidate_id:
+                done.add(pair)
+    return latest, done
+
+
+def eligible(packet, state, tree_id, candidate_id, mode, decisions=None):
+    blocked = {b.get("id") for b in packet.get("blockers", []) if isinstance(b, dict)}
+    verified, done = decisions if decisions is not None else accepted_decisions(state, candidate_id, mode)
     result = []
     seen = set()
     for task in packet.get("ready_tasks", []):
@@ -633,11 +644,8 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         gate = routed.gate_identity(cfg)
         tasks = p.get("ready_tasks", [])
         signatures = {task["id"]: task_signature(task) for task in tasks}
-        latest_cycles = {}
-        for d in state["decisions"]:
-            if d.get("outcome") == "accepted":
-                key = (d["task_id"], d.get("task_signature"))
-                latest_cycles[key] = max(latest_cycles.get(key, ""), d["cycle_id"])
+        decisions = accepted_decisions(state, current["candidate_id"], cfg["mode"])
+        latest_cycles, _ = decisions
         accepted_ids = {tid for tid, _ in latest_cycles}
         reproduction_key = gov.digest([identity(current), gate])
         for tid, repair in state.get("routed_tasks", {}).items():
@@ -673,12 +681,8 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             task["_agency_prerequisite"] = disposition.record()
             ids = routed.requirement_ids(task)
             lifecycle = {ledger["lifecycle"].get(rid) for rid in ids}
-            delivered = lifecycle <= {"delivered"}
             accepted_revision = (task["id"], signatures[task["id"]]) in latest_cycles
-            if delivered:
-                task["_agency_verified"] = True
-            if delivered != accepted_revision or "regressed" in lifecycle:
-                task["_agency_revalidate"] = True
+            annotate_delivery(task, lifecycle, accepted_revision)
             if task.get("_agency_revalidate"):
                 task["_agency_budget_key"] = gov.digest([signatures[task["id"]], identity(current), gate])
         ledger_changed = False
@@ -756,18 +760,13 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 kind = "resource" if bindings and all(b["kind"] == "resource" for b in bindings) else "operator"
                 p.setdefault("blockers", []).append({"id": task["id"], "reason": task["prerequisite"], "kind": kind,
                     "disposition": task["_agency_prerequisite"]})
-            missing = set(task.get("dependencies", [])) - engineering_dependencies
-            if missing:
-                p.setdefault("blockers", []).append({"id": task["id"], "kind": "dependency", "reason": "Unmet dependencies: " + ", ".join(sorted(missing))})
-        p["ready_tasks"] = routed.offered(cfg, state, tasks, accepted_dependencies=engineering_dependencies)
+        p["ready_tasks"] = routed.offered(cfg, state, tasks, accepted_dependencies=engineering_dependencies,
+                                          blockers=p.setdefault("blockers", []), sort=False, accepted_ids=accepted_ids)
         all_signatures = signatures | repair_signatures
         for task in p["ready_tasks"]:
             if task["id"] in state.get("routed_tasks", {}) and task["id"] in accepted_ids:
                 ids = routed.requirement_ids(task)
-                if all(ledger["lifecycle"].get(rid) == "delivered" for rid in ids):
-                    task["_agency_verified"] = True
-                else:
-                    task["_agency_revalidate"] = True
+                annotate_delivery(task, {ledger["lifecycle"].get(rid) for rid in ids}, True)
             if task.get("_agency_revalidate") or task.get("lineage") or task.get("origin"):
                 signature = all_signatures[task["id"]]
                 task["_agency_budget_key"] = gov.digest([signature, identity(current), gate])
@@ -790,7 +789,8 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             p.setdefault("blockers", []).append({"reason": "Requirements remain unverified",
                 "requirement_ids": sorted(rid for rid, status in ledger["lifecycle"].items()
                                           if status in ("planned", "open", "regressed"))})
-    tasks = eligible(p, state, current["tree_id"], current["candidate_id"], cfg["mode"])
+    tasks = eligible(p, state, current["tree_id"], current["candidate_id"], cfg["mode"],
+                     decisions if routed.enabled(cfg) else None)
     observation = None
     if routed.enabled(cfg):
         import qa_oversight

@@ -46,9 +46,10 @@ def enabled(cfg):
     return cfg.get("workflow", "routed" if cfg["mode"] == "project" else "legacy") == "routed"
 
 
-def offered(cfg, state, tasks, *, accepted_dependencies=None):
+def offered(cfg, state, tasks, *, accepted_dependencies=None, blockers=None, sort=True, accepted_ids=None):
     """Only the supervisor admits proposals; dependencies refer to accepted task IDs."""
-    accepted = {d["task_id"] for d in state["decisions"] if d["outcome"] == "accepted"}
+    accepted = (accepted_ids if accepted_ids is not None else
+                {d["task_id"] for d in state["decisions"] if d["outcome"] == "accepted"})
     dependencies = accepted if accepted_dependencies is None else accepted_dependencies
     pending = {tid: task for tid, task in state.get("routed_tasks", {}).items()
                if state.get("routed_task_status", {}).get(tid, {}).get("status") not in ("superseded", "needs_reproduction")}
@@ -65,6 +66,7 @@ def offered(cfg, state, tasks, *, accepted_dependencies=None):
             suspended.add(parent)
     result = []
     seen = set()
+    canonical = {task["id"] for task in tasks}
     for task in [*tasks, *pending.values()]:
         tid = task["id"]
         if tid in seen:
@@ -72,10 +74,14 @@ def offered(cfg, state, tasks, *, accepted_dependencies=None):
         seen.add(tid)
         if task.get("queue", "integration") not in ("integration", "break-fix"):
             raise ValueError("Unknown task queue")
-        if (not task.get("prerequisite") or task.get("_agency_prerequisite_ready")) and tid not in suspended and set(task.get("dependencies", [])) <= dependencies:
-            result.append(task)
+        missing = set(task.get("dependencies", [])) - dependencies
+        if missing and blockers is not None and tid in canonical:
+            blockers.append({"id": tid, "kind": "dependency", "reason": "Unmet dependencies: " + ", ".join(sorted(missing))})
+        if missing or tid in suspended or (task.get("prerequisite") and not task.get("_agency_prerequisite_ready")):
+            continue
+        result.append(task)
     # Explicit priority wins, then canonical break-fix, then stable input order.
-    return sorted(result, key=lambda t: (-int(t.get("priority", 0)), t.get("queue") != "break-fix"))
+    return sorted(result, key=lambda t: (-int(t.get("priority", 0)), t.get("queue") != "break-fix")) if sort else result
 
 
 def fair_order(state, tasks):
