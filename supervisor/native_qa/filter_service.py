@@ -191,8 +191,8 @@ def stop(descriptor, authorize):
             if (done.get("closed") is not True or done.get("config_sha256") != receipt["config_sha256"]
                     or done.get("pid") != receipt["pid"]):
                 raise ValueError("Bounded stop completion differs")
-            if done.get("quota_exceeded"):
-                raise ValueError("System write quota was exceeded")
+            if done.get("quota_exceeded") or done.get("service_failed"):
+                raise ValueError("Bounded transport failed or system write quota was exceeded")
             return done
         time.sleep(0.2)
     raise RuntimeError("Bounded service stop requires reconciliation")
@@ -213,7 +213,8 @@ def verify_quota(descriptor):
     if done.exists():
         status = json.loads(done.read_text(encoding="utf-8"))
         if (status.get("closed") is not True or status.get("config_sha256") != receipt["config_sha256"]
-                or status.get("pid") != receipt["pid"] or status.get("quota_exceeded")):
+                or status.get("pid") != receipt["pid"] or status.get("quota_exceeded")
+                or status.get("service_failed")):
             raise ValueError("System quota completion differs")
     else:
         validate_receipt(descriptor, receipt["target"])
@@ -238,6 +239,7 @@ def serve(path, expected_sha):
     if target != root / "vms" / spec["lease_id"] / "guest.qcow2":
         raise ValueError("Bounded service target differs from the owned lease")
     service = None
+    healthy = False
     quota = spec["plan"].get("kind") == "system_quota"
     try:
         def authorize():
@@ -274,6 +276,9 @@ def serve(path, expected_sha):
                 raise TimeoutError("Bounded recovery transport expired")
             live_authority(spec)
             service.thread.join(timeout=2)
+        if service.error is not None:
+            raise RuntimeError("Bounded transport ended with an I/O error")
+        healthy = True
     except Exception as exc:
         if not receipt_path.exists():
             write_new(receipt_path, {"pid": os.getpid(), "config_sha256": expected_sha,
@@ -285,7 +290,8 @@ def serve(path, expected_sha):
             if receipt_path.exists():
                 done_path = path.with_name(path.stem + ".done.json")
                 write_new(done_path, {"pid": os.getpid(), "config_sha256": expected_sha,
-                                      "closed": True, "quota_exceeded": bool(quota and service.quota.exceeded)})
+                                      "closed": True, "service_failed": not healthy,
+                                      "quota_exceeded": bool(quota and service.quota.exceeded)})
 
 
 if __name__ == "__main__":
