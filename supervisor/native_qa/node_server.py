@@ -109,7 +109,14 @@ class Service:
         memory = r["memory"]
         if type(memory) is not int or not 256 <= memory <= self.config["max_memory_mb"]:
             raise ValueError("Invalid memory budget")
-        if not time.time() < expires <= time.time() + 3600:
+        recovery = r.get("recovery_lease")
+        max_seconds = 3600
+        if recovery is not None:
+            from .lease_budget import validate_deadline
+            max_seconds = validate_deadline(recovery, expires, time.time(),
+                enabled=self.config.get("allow_recovery_leases") is True, platform=self.platform,
+                disposable=self.config.get("disposable_guest"))
+        if not time.time() < expires <= time.time() + max_seconds:
             raise ValueError("Invalid lease expiration")
         active = []
         for other in self.root.iterdir():
@@ -131,6 +138,8 @@ class Service:
         directory.mkdir()
         state = {"lease": lease, "project": project, "candidate": r["candidate"], "app": r["app"],
                  "expires": expires, "memory": memory, "slot": slot}
+        if recovery is not None:
+            state["recovery_lease"] = recovery
         if self.config.get("managed_apps") and "application" in r:
             state["application"] = app
         if self.platform == "android":
@@ -153,7 +162,8 @@ class Service:
             self.destroy(lease)
             raise
         return {"platform": self.platform, "artifact_sha256": r["artifact_sha256"],
-                "template": c.digest(template), "app": c.digest(app)}
+                "template": c.digest(template), "app": c.digest(app),
+                **({"recovery_lease": recovery} if recovery is not None else {})}
 
     def dispatch(self, r):
         if r["platform"] != self.platform:
@@ -161,6 +171,8 @@ class Service:
         op = r["operation"]
         if op == "build":
             if self.platform in ("windows", "linux") and self.config.get("disposable_guest") is True:
+                if self.config.get("allow_recovery_leases") is True:
+                    report["capabilities"].append("recovery_lease")
                 from .guest_build import build
                 return build(self.config, r)
             from .mac_build import build
@@ -234,6 +246,8 @@ class Service:
 
     def renew(self, r):
             state = self.load(r["lease"])
+            if state.get("recovery_lease") is not None:
+                raise ValueError("Reviewed recovery lease deadlines cannot be renewed")
             expires = r["expires"]
             if (state["candidate"] != r["candidate"] or state["expires"] <= time.time()
                     or not state["expires"] < expires <= time.time() + 3600):

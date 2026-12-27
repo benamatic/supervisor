@@ -374,8 +374,9 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
     config = recovery_config(config, r, binding, media_sha, p)
     if stop():
         raise RuntimeError("Recovery cancelled before lease")
+    from .lease_budget import recovery_seconds
     lease_id = m.acquire(p["project"], check["platform"], candidate, config,
-                         check.get("memory_mb", 2048), 3600)
+                         check.get("memory_mb", 2048), recovery_seconds(recovery["target_logical_bytes"]))
     armed = False
     marker = m.root / "recovery-requests" / (lease_id + ".json")
     try:

@@ -260,7 +260,8 @@ def serve(path, expected_sha):
         # A quiet guest is legitimate. Monitor authority and the initial
         # connection separately rather than timing out an idle disk socket.
         started = time.monotonic()
-        deadline = started + min(3600, max(30, spec["deadline_seconds"]))
+        from .lease_budget import MAX_SECONDS
+        deadline = started + min(MAX_SECONDS, max(30, spec["deadline_seconds"]))
         connected = False
         stop_path = path.with_name(path.stem + ".stop.json")
         while service.thread.is_alive():

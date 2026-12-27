@@ -245,11 +245,13 @@ def install(args):
         restricted = json.loads(args.restricted_config.read_text(encoding="utf-8"))
         allowed = {"observer_account", "build_account", "build_sentinel", "build_network_probe", "build_root",
                    "build_python", "build_path", "builds", "test_session_env",
-                   "allow_approved_build_contracts"}
+                   "allow_approved_build_contracts", "allow_recovery_leases"}
         if not set(restricted) <= allowed:
             raise ValueError("Restricted configuration contains unsupported fields")
         if "allow_approved_build_contracts" in restricted and not isinstance(restricted["allow_approved_build_contracts"], bool):
             raise ValueError("allow_approved_build_contracts must be a boolean")
+        if "allow_recovery_leases" in restricted and not isinstance(restricted["allow_recovery_leases"], bool):
+            raise ValueError("allow_recovery_leases must be a boolean")
         account = restricted.get("build_account", {})
         if not isinstance(account, dict) or set(account) - {"name", "password_file"}:
             raise ValueError("Supply an existing restricted account and guest-local password_file reference")

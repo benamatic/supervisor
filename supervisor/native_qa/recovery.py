@@ -331,7 +331,7 @@ class RecoveryOperation:
                 "plan": plan, "plan_sha256": self.contract["bounded_plan_sha256"], "binding": plan["binding"],
                 "nbd_tool": str(root / ("qemu-nbd" + suffix)), "nbd_sha256": self.contract["nbd_sha256"],
                 "image_tool": str(root / ("qemu-img" + suffix)), "image_sha256": self.vm["qemu"]["image_sha256"],
-                "deadline_seconds": min(3400, int(self.lease["expires"] - time.time() - 120))}, self.authorize)
+                "deadline_seconds": int(self.lease["expires"] - time.time() - 120)}, self.authorize)
             current["bounded_transport"] = descriptor
         if mode == "system" and self.contract["version"] in (2, 3):
             from . import filter_service
@@ -342,7 +342,7 @@ class RecoveryOperation:
                 "approval_sha256": self.approval_sha256, "nbd_tool": str(root / ("qemu-nbd" + suffix)),
                 "nbd_sha256": self.contract["nbd_sha256"], "image_tool": str(root / ("qemu-img" + suffix)),
                 "image_sha256": self.vm["qemu"]["image_sha256"],
-                "deadline_seconds": min(3400, int(self.lease["expires"] - time.time() - 120))}, self.authorize)
+                "deadline_seconds": int(self.lease["expires"] - time.time() - 120)}, self.authorize)
         description = self.boot_description(mode, current)
         def authorize_launch():
             self.verify_approval()

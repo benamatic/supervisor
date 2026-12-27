@@ -152,7 +152,15 @@ class Manager:
         if platform not in self.providers or platform not in c.PLATFORMS:
             raise ValueError("Native provider unavailable")
         c.candidate_identity(candidate)
-        if type(memory_mb) is not int or memory_mb < 256 or type(ttl) is not int or not 1 <= ttl <= 3600:
+        recovery = config.get("recovery")
+        if recovery and recovery.get("version") == 3:
+            from .lease_budget import recovery_binding, validate_binding
+            required = validate_binding(recovery_binding(recovery))
+            if ttl != required or platform not in ("windows", "linux"):
+                raise ValueError("Native recovery requires its exact reviewed lease budget")
+        elif type(ttl) is not int or not 1 <= ttl <= 3600:
+            raise ValueError("Invalid native lease limits")
+        if type(memory_mb) is not int or memory_mb < 256 or type(ttl) is not int:
             raise ValueError("Invalid lease limits")
         lease_id = uuid.uuid4().hex
         if not self.lock(lease_id):
@@ -215,6 +223,8 @@ class Manager:
     def renew(self, lease_id, seconds):
         """Extend an active lease only after the provider acknowledges its deadline."""
         lease = self.lease(lease_id)
+        if json.loads(lease["config"]).get("recovery"):
+            raise ValueError("Reviewed recovery lease deadlines cannot be renewed")
         if (type(seconds) is not int or not 1 <= seconds <= 3600 or lease["cancelled"]
                 or lease["state"] not in ("ready", "running") or lease["expires"] <= time.time()):
             raise ValueError("Native lease cannot be renewed")

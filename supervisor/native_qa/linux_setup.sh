@@ -78,7 +78,8 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 python3 - "$base/restricted.json" "$uid" <<'PY'
 import json, pathlib
 python = "/usr/bin/python3"
-config = {"allow_approved_build_contracts": True, "build_account": {"name": "supervisorrunner"},
+config = {"allow_approved_build_contracts": True, "allow_recovery_leases": True,
+          "build_account": {"name": "supervisorrunner"},
           "observer_account": {"name": "supervisorobserver"},
           "build_sentinel": "/var/lib/supervisor-native/sentinel",
           "build_network_probe": ["10.0.2.100", 9444],

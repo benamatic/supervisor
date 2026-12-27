@@ -85,6 +85,11 @@ class Node:
                      "app": c.identifier(cfg["app"]), "memory": lease["memory"], "expires": lease["expires"],
                      "artifact_sha256": artifact["sha256"],
                      **({"application": cfg["node_app"]} if "node_app" in cfg else {})}
+        if (cfg.get("recovery") or {}).get("version") == 3:
+            from .lease_budget import recovery_binding
+            if not self.supports("recovery_lease"):
+                raise ValueError("Native node lacks reviewed recovery lease support")
+            metadata["recovery_lease"] = recovery_binding(cfg["recovery"])
         if self.supports("upload"):
             result = self.upload(path, metadata)
         else:
@@ -95,6 +100,8 @@ class Node:
             result = self.request("create", dict(metadata, artifact=base64.b64encode(path.read_bytes()).decode()), timeout=650)
         if result.get("artifact_sha256") != artifact["sha256"] or result.get("platform") != self.platform:
             raise ValueError("Native deployment receipt differs")
+        if "recovery_lease" in metadata and result.get("recovery_lease") != metadata["recovery_lease"]:
+            raise ValueError("Native recovery lease receipt differs")
         return result
 
     def upload(self, path, metadata, destination=None):
