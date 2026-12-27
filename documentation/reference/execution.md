@@ -44,8 +44,11 @@ acceptance. Eligible dependencies use accepted engineering revisions and
 explicit prerequisites. Ordinary task promotion does not request independent
 semantic review. Protected checks and authority remain mandatory.
 
-Final functional QA starts from implementation readiness and approved scenario
-coverage. The coordinator validates the native receipts and current candidate
+An approved plan may map `qa_milestones` task IDs to the user requirements
+ready for testing at that exact usable checkpoint. These explicit milestones
+can be retried through the QA request control. Ordinary tasks do not schedule
+Independent QA. Final functional QA starts from implementation readiness and
+approved scenario coverage. The coordinator validates the native receipts and current candidate
 binding before release. Missing or incompatible evidence leaves release
 blocked. Older plans retain their original policy until reviewed migration.
 

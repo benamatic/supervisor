@@ -1,4 +1,4 @@
-# Supervisor v0.3.12 development
+# Supervisor v0.3.12
 
 - Separate engineering completion from independent functional acceptance in reviewed version-3 plans.
 - Run independent native acceptance against usable candidates, preserving protected checks and legacy policy behavior.
