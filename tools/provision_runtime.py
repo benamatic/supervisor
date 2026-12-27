@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "supervisor"))
 from inventory import sha, verify_plain_tree
 
 
-def provision(installer, expected, prefix):
+def provision(installer, expected, prefix, native=False):
     if os.name != "nt":
         raise ValueError("Managed Python provisioning requires Windows")
     installer = installer.resolve(strict=True)
@@ -30,6 +30,14 @@ def provision(installer, expected, prefix):
         raise ValueError("Installer did not provide a full Python runtime")
     subprocess.run([str(python), "-I", "-c", "import sys, pip; assert sys.version_info >= (3, 11)"],
                    check=True, timeout=30)
+    if native:
+        requirements = ROOT / "requirements-native.txt"
+        subprocess.run([str(python), "-I", "-m", "pip", "install", "--only-binary=:all:",
+                        "--require-hashes", "-r", str(requirements)], check=True, timeout=900)
+        subprocess.run([str(python), "-I", "-c",
+                        "import cryptography; assert cryptography.__version__ == '51.0.1'"],
+                       check=True, timeout=30)
+        verify_plain_tree(prefix)
     files = {p.relative_to(prefix).as_posix(): sha(p) for p in sorted(prefix.rglob("*")) if p.is_file()}
     manifest = prefix.with_name(prefix.name + ".manifest.json")
     manifest.write_text(json.dumps({"installer_sha256": expected.lower(), "files": files}, indent=2) + "\n",
@@ -42,5 +50,6 @@ if __name__ == "__main__":
     parser.add_argument("--installer", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--prefix", type=Path, required=True)
+    parser.add_argument("--native", action="store_true", help="Install pinned native verification dependencies before sealing")
     args = parser.parse_args()
-    print(provision(args.installer, args.sha256, args.prefix))
+    print(provision(args.installer, args.sha256, args.prefix, args.native))

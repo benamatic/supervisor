@@ -5,6 +5,17 @@
 Recovery media must be an explicitly authorized, content-addressed BIOS ISO. The logical target and stopped-source observations are bound to the candidate and owned lease. Product artifact verification, reviewed operation approval, and independent resume observations remain necessary for acceptance.
 
 
+## Native verifier runtime
+
+The optional archive verifier uses the separately pinned cryptography wheels in
+`requirements-native.txt`. Provision a new owned Windows worker with
+`tools/provision_runtime.py --installer PATH --sha256 SHA256 --prefix NEW_PATH --native`
+using an operator-approved Python installer. The option installs hash-verified
+wheels before sealing the full runtime inventory. Bind that inventory through
+the reviewed project configuration. Never modify an already pinned runtime.
+The published wheel set covers standard CPython 3.11 through 3.15 on x86-64
+Windows and Linux with glibc 2.34 or newer.
+
 ## Local infrastructure console
 
 Open Infrastructure in the unified service and select an existing managed
