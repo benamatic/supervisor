@@ -231,6 +231,149 @@ def resource_values(metrics):
     return values
 
 
+def sprint_history_point(sprint, criteria, qa, qa_bound, index, reqs, definitions, seen_delivered, test_counts):
+    """Project one cycle's delivery and regression history against prior verified requirements."""
+    aid = sprint["id"]
+    failed = {c["id"] for c in criteria if c["status"] == "fail"}
+    regression = len(failed & seen_delivered) if criteria else None
+    verified = sprint["status"] == "accepted" and qa_bound and qa.get("passed") is True and index and criteria
+    if verified:
+        seen_delivered.update(c["id"] for c in criteria if c["status"] == "pass")
+        sprint["verified_requirements"] = [rid for rid in seen_delivered if rid in index and rid in reqs and
+                                            governance.digest(index[rid]) == governance.digest(definitions[rid])]
+    else:
+        sprint["verified_requirements"] = []
+    point = {"label": aid.split("-")[1], "sprint": aid, "verified": len(sprint["verified_requirements"]) if verified else None,
+                           "test_rate": percentage(test_counts["pass"], test_counts["pass"] + test_counts["fail"]), "regressions": regression,
+                           "seconds": sprint["seconds"] if sprint["status"] in TERMINAL else None,
+                           "tokens": sum(sprint["tokens"][k] or 0 for k in ("input_tokens", "output_tokens")) if any(sprint["tokens"][k] is not None for k in ("input_tokens", "output_tokens")) else None,
+                           "accepted": 1 if sprint["status"] == "accepted" else 0 if sprint["status"] in ("failed", "blocked") else None,
+                           "queue": sprint["queue"], "status": sprint["status"]}
+    return point, regression
+
+
+def command_evidence(load, aid, validation, *, detailed):
+    """Project command receipts consistently for recent and historical views."""
+    checks = []
+    passed = failed = 0
+    for group in ("validation_commands", "test_commands", "protected_commands"):
+        summary = load(group + ".json", obj(validation.get(group)).get("sha256"))
+        for index, check in enumerate(rows(summary.get("results"))):
+            item = check_projection(check, group, index, summary)
+            if not detailed:
+                item["host_stem"] = check.get("host_stem")
+            else:
+                item["host_batch_id"] = aid + "/" + check["host_stem"] if (
+                    check.get("worker_record_sha256") and check.get("host_stem")) else None
+                if group == "protected_commands":
+                    worker = load(f"{group}-{index}.worker.json", check.get("worker_record_sha256"))
+                    expected = ids(worker.get("expected_tests"))
+                    actual = ids(worker.get("executed_test_identities"))
+                    failed_ids = ids(worker.get("failed_test_identities"))
+                    if worker and (item["status"] == "pass" or "failed_test_identities" in worker):
+                        passed += len(set(actual) & set(expected))
+                        failed += len(set(failed_ids) & set(expected))
+                    if worker and worker.get("worker_released") is True and worker.get("exit_code") == check.get("exit_code"):
+                        item["assertions"] = [text(x) for x in expected]
+                        item["unpassed_assertions"] = [text(x) for x in expected if x not in actual] if item["status"] == "fail" else []
+            checks.append(item)
+    return checks, passed, failed
+
+
+def scope_tasks(tasks, definitions, accepted_tasks):
+    """Resolve task criteria once and maintain the requirement-to-task index."""
+    task_map = {}
+    associated = defaultdict(list)
+    for task in tasks:
+        tid = identifier(task.get("id"))
+        if not tid:
+            continue
+        criteria = task.get("criteria", [])
+        criteria = criteria if isinstance(criteria, list) else []
+        linked = ids(task.get("requirement_ids")) or [f"{tid}:C{i+1}" for i in range(len(criteria))]
+        for rid, criterion in zip(linked, criteria):
+            existing = obj(definitions.get(rid))
+            if not existing:
+                definitions[rid] = {"id": rid, "text": criterion, "version": "1", "origin": "task"}
+            elif existing.get("origin") == "task" and existing.get("text") != criterion:
+                definitions[rid] = dict(existing, text=criterion)
+        for rid in linked:
+            associated[rid].append(tid)
+        task_map[tid] = {"id": tid, "title": text(task.get("summary")), "requirements": linked,
+                         "dependencies": ids(task.get("dependencies")),
+                         "queue": task.get("queue") if task.get("queue") in ("integration", "break-fix") else "integration",
+                         "accepted": (tid, task_signature(task)) in accepted_tasks}
+    return task_map, associated
+
+
+def scope_requirements(definitions, associated, config, ledger, current, gate, state, blocks, active_tasks):
+    """Project requirement status and protected test names from approved definitions."""
+    checks = [(bool(check.get("requirement_ids")), set(ids(check.get("requirement_ids"))), ids(check.get("expected_tests")))
+              for check in rows(obj(config.get("protected_suite")).get("checks"))]
+    lifecycle, verification = obj(ledger.get("lifecycle")), obj(ledger.get("verification"))
+    reqs = {}
+    for rid, definition in definitions.items():
+        if not identifier(rid) or not isinstance(definition, dict):
+            continue
+        tasks = associated[rid]
+        status = requirement_status(rid, definition, lifecycle, verification, current, gate, state,
+                                    tasks, blocks, active_tasks)
+        tests = dict.fromkeys(test for restricted, required, names in checks if not restricted or rid in required for test in names)
+        reqs[rid] = {"id": rid, "text": text(definition.get("text")), "version": identifier(definition.get("version")),
+                     "status": status, "tasks": tasks, "invariant": definition.get("invariant") is True,
+                     "protected_tests": list(tests)}
+    return reqs
+
+
+def scope_status(task_map, reqs, active_tasks, blocks, block_records, accepted_ids):
+    """Resolve delivery before dependency and requirement blocking."""
+    for task in task_map.values():
+        complete = task["accepted"] and bool(task["requirements"]) and all(
+            reqs.get(rid, {}).get("status") == "delivered" for rid in task["requirements"])
+        task["status"] = ("delivered" if complete else "in_progress" if task["id"] in active_tasks else
+                          "blocked" if task["id"] in blocks else "pending")
+        task["blocker"] = blocker_category(block_records.get(task["id"])) if task["status"] == "blocked" else None
+    for task in task_map.values():
+        if task["status"] == "pending" and any(
+                task_map[dep]["status"] != "delivered" if dep in task_map else dep not in accepted_ids
+                for dep in task["dependencies"]):
+            task["status"] = "blocked"
+            task["blocker"] = "Unmet dependency"
+    for req in reqs.values():
+        if req["status"] == "planned" and req["tasks"] and all(
+                task_map[t]["status"] == "blocked" for t in req["tasks"]):
+            req["status"] = "blocked"
+
+def scope_matrix(reqs, definitions, native, approved_plan, coverage, current):
+    """Index platform obligations once, then match current independently bound proof."""
+    platforms = defaultdict(set)
+    for check in rows(native.get("checks")):
+        for rid in ids(check.get("requirements")):
+            if check.get("platform"):
+                platforms[rid].add(check["platform"])
+    for rid, platform in obj(native.get("guest_acceptance")).items():
+        if platform:
+            platforms[rid].add(platform)
+    required = obj(native.get("required_platforms"))
+    approved = approved_plan.get("live_requirements", {})
+    matrix = []
+    for rid, req in reqs.items():
+        if req["status"] == "superseded":
+            continue
+        obligations = (set(obj(definitions.get(rid)).get("native_platforms", [])) |
+                       set(approved.get(rid, [])) | set(required.get(rid, [])) | platforms[rid])
+        entry = obj(coverage.get(rid))
+        valid = req["status"] == "delivered" and entry.get("definition") == governance.digest(definitions[rid])
+        proofs = rows(list(obj(entry.get("proofs")).values())) if valid else []
+        for platform in sorted(obligations or {"host"}):
+            matched = sum(p.get("platform") == platform if platform != "host" else not p.get("platform") for p in proofs)
+            matrix.append({"criterion": rid, "title": req["text"], "platform": platform,
+                           "status": "verified" if matched else "awaiting_verification",
+                           "candidate": identifier(current.get("candidate_id")),
+                           "proofs": matched, "requirement_status": req["status"]})
+    return matrix
+
+
 class SnapshotReader:
     """A stable in-memory view; never writes or repairs supervisor records."""
 
@@ -339,14 +482,13 @@ class SnapshotReader:
 
     def scope_projection(self, *, root, config, state, ledger, spec, tasks, current,
                          accepted_tasks, accepted_ids, active_tasks, blocks, block_records, approved_plan):
-        """Project the approved scope and its checkpoint-bound criterion coverage."""
+        """Project approved scope and checkpoint-bound criterion coverage."""
         routed = obj(state.get("routed_tasks"))
-        superseded = {tid for tid, s in obj(state.get("routed_task_status")).items() if obj(s).get("status") == "superseded"}
+        superseded = {tid for tid, status in obj(state.get("routed_task_status")).items()
+                      if obj(status).get("status") == "superseded"}
         tasks += [task for tid, task in routed.items() if tid not in superseded and isinstance(task, dict)]
-        definitions = dict(obj(ledger.get("active")))
-        lifecycle = obj(ledger.get("lifecycle"))
-        verification = obj(ledger.get("verification"))
         gate = None
+        verification = obj(ledger.get("verification"))
         if verification:
             try:
                 normalized = config_from(self.profile, validate=False)
@@ -354,86 +496,22 @@ class SnapshotReader:
                 gate = gate_identity(normalized)
             except (AgencyError, OSError, ValueError, TypeError, KeyError):
                 pass
+        definitions = dict(obj(ledger.get("active")))
         for entry in rows(spec.get("requirements")):
             if identifier(entry.get("id")):
                 definitions[entry["id"]] = dict(entry, origin="spec")
-        task_map = {}
-        associated_tasks = defaultdict(list)
-        for task in tasks:
-            tid = identifier(task.get("id"))
-            if not tid:
-                continue
-            criteria = task.get("criteria", [])
-            if not isinstance(criteria, list):
-                criteria = []
-            linked = ids(task.get("requirement_ids")) or [f"{tid}:C{i+1}" for i in range(len(criteria))]
-            for rid, criterion in zip(linked, criteria):
-                existing = obj(definitions.get(rid))
-                if not existing:
-                    definitions[rid] = {"id": rid, "text": criterion, "version": "1", "origin": "task"}
-                elif existing.get("origin") == "task" and existing.get("text") != criterion:
-                    definitions[rid] = dict(existing, text=criterion)
-            for rid in linked:
-                associated_tasks[rid].append(tid)
-            task_map[tid] = {"id": tid, "title": text(task.get("summary")), "requirements": linked,
-                             "dependencies": ids(task.get("dependencies")),
-                             "queue": task.get("queue") if task.get("queue") in ("integration", "break-fix") else "integration",
-                             "accepted": (tid, task_signature(task)) in accepted_tasks}
-        reqs = {}
-        protected_checks = rows(obj(config.get("protected_suite")).get("checks"))
-        for rid, definition in definitions.items():
-            if not identifier(rid) or not isinstance(definition, dict):
-                continue
-            associated = associated_tasks[rid]
-            status = requirement_status(rid, definition, lifecycle, verification, current, gate, state,
-                                        associated, blocks, active_tasks)
-            tests = [test for check in protected_checks if not check.get("requirement_ids") or rid in ids(check["requirement_ids"])
-                     for test in ids(check.get("expected_tests"))]
-            reqs[rid] = {"id": rid, "text": text(definition.get("text")), "version": identifier(definition.get("version")),
-                         "status": status, "tasks": associated, "invariant": definition.get("invariant") is True,
-                         "protected_tests": list(dict.fromkeys(tests))}
-        for task in task_map.values():
-            complete = task["accepted"] and bool(task["requirements"]) and all(reqs.get(rid, {}).get("status") == "delivered" for rid in task["requirements"])
-            task["status"] = "delivered" if complete else "in_progress" if task["id"] in active_tasks else "blocked" if task["id"] in blocks else "pending"
-            task["blocker"] = blocker_category(block_records.get(task["id"])) if task["status"] == "blocked" else None
-        for task in task_map.values():
-            if task["status"] == "pending" and any(task_map[dep]["status"] != "delivered" if dep in task_map else dep not in accepted_ids for dep in task["dependencies"]):
-                task["status"] = "blocked"
-                task["blocker"] = "Unmet dependency"
-        for req in reqs.values():
-            if req["status"] == "planned" and req["tasks"] and all(task_map[t]["status"] == "blocked" for t in req["tasks"]):
-                req["status"] = "blocked"
-        # Only a hash-bound review of this checkpoint and gate supplies platform proof.
-        native = obj(config.get("native_qa"))
-        review = obj(obj(state.get("independent_qa")).get("last"))
+        task_map, associated = scope_tasks(tasks, definitions, accepted_tasks)
+        reqs = scope_requirements(definitions, associated, config, ledger, current, gate, state, blocks, active_tasks)
+        scope_status(task_map, reqs, active_tasks, blocks, block_records, accepted_ids)
         coverage = {}
+        review = obj(obj(state.get("independent_qa")).get("last"))
         if gate and review.get("checkpoint") == current and review.get("status") == "pass":
             _, context = self.review_records(root, review)
             index = obj(context.get("coverage"))
             if index.get("checkpoint") == current and index.get("gate") == gate:
                 coverage = obj(index.get("requirements"))
-        matrix = []
-        for rid, req in reqs.items():
-            if req["status"] == "superseded":
-                continue
-            platforms = set(obj(definitions.get(rid)).get("native_platforms", []))
-            # An approved native obligation remains native while its provider is unavailable.
-            platforms.update(approved_plan.get("live_requirements", {}).get(rid, []))
-            platforms.update(obj(native.get("required_platforms")).get(rid, []))
-            platforms.update(c["platform"] for c in rows(native.get("checks"))
-                             if rid in ids(c.get("requirements")) and c.get("platform"))
-            if native.get("guest_acceptance", {}).get(rid):
-                platforms.add(native["guest_acceptance"][rid])
-            entry = obj(coverage.get(rid))
-            valid = req["status"] == "delivered" and entry.get("definition") == governance.digest(definitions[rid])
-            proofs = rows(list(obj(entry.get("proofs")).values())) if valid else []
-            for platform in sorted(platforms or {"host"}):
-                matched = [p for p in proofs if (p.get("platform") == platform if platform != "host"
-                                                  else not p.get("platform"))]
-                matrix.append({"criterion": rid, "title": req["text"], "platform": platform,
-                               "status": "verified" if matched else "awaiting_verification",
-                               "candidate": identifier(current.get("candidate_id")),
-                               "proofs": len(matched), "requirement_status": req["status"]})
+        native = obj(config.get("native_qa"))
+        matrix = scope_matrix(reqs, definitions, native, approved_plan, coverage, current)
         return tasks, task_map, reqs, definitions, native, matrix
 
     def cycle_projection(self, *, root, state, decisions, active_cycles, dead_cycles, task_map, now):
@@ -587,27 +665,10 @@ class SnapshotReader:
             sprint["blocker"] = blocker_category(rejection_records.get(aid)) or task_map.get(sprint["task"], {}).get("blocker")
             sprint["qa"] = qa_status(qa)
             criteria = criterion_projection(qa)
-            summaries = []
-            for group in ("validation_commands", "test_commands", "protected_commands"):
-                summary = self.evidence_record(root, aid, group + ".json", obj(validation.get(group)).get("sha256"))
-                for i, check in enumerate(rows(summary.get("results"))):
-                    code = check.get("exit_code")
-                    item = check_projection(check, group, i, summary)
-                    outcome = item["status"]
-                    item["host_batch_id"] = aid + "/" + check["host_stem"] if (
-                        check.get("worker_record_sha256") and check.get("host_stem")) else None
-                    if group == "protected_commands":
-                        worker = self.evidence_record(root, aid, f"{group}-{i}.worker.json", check.get("worker_record_sha256"))
-                        expected = ids(worker.get("expected_tests"))
-                        actual = ids(worker.get("executed_test_identities"))
-                        failed_ids = ids(worker.get("failed_test_identities"))
-                        if worker and (outcome == "pass" or "failed_test_identities" in worker):
-                            assertion_passed += len(set(actual) & set(expected))
-                            assertion_failed += len(set(failed_ids) & set(expected))
-                        if worker and worker.get("worker_released") is True and worker.get("exit_code") == code:
-                            item["assertions"] = [text(x) for x in expected]
-                            item["unpassed_assertions"] = [text(x) for x in expected if x not in actual] if outcome == "fail" else []
-                    summaries.append(item)
+            summaries, passed, failed = command_evidence(
+                lambda name, expected: self.evidence_record(root, aid, name, expected), aid, validation, detailed=True)
+            assertion_passed += passed
+            assertion_failed += failed
             check_counts = Counter(c["status"] for c in summaries)
             test_counts = Counter(c["status"] for c in summaries if c["group"] != "validation_commands")
             checks_passed += check_counts["pass"]
@@ -617,22 +678,10 @@ class SnapshotReader:
             for field, status in (("checks_passed", "pass"), ("checks_failed", "fail"), ("checks_unavailable", "unavailable")):
                 sprint[field] = check_counts[status] if summaries else None
             sprint["failed_assertions"] = [name for item in summaries for name in item.get("unpassed_assertions", [])][:100]
-            failed = {c["id"] for c in criteria if c["status"] == "fail"}
-            regression = len(failed & seen_delivered) if criteria else None
+            point, regression = sprint_history_point(sprint, criteria, qa, qa_bound, index, reqs, definitions,
+                                                      seen_delivered, test_counts)
+            history_points.append(point)
             observed_regressions += regression or 0
-            verified = sprint["status"] == "accepted" and qa_bound and qa.get("passed") is True and index and criteria
-            if verified:
-                seen_delivered.update(c["id"] for c in criteria if c["status"] == "pass")
-                sprint["verified_requirements"] = [rid for rid in seen_delivered if rid in index and rid in reqs and
-                                                    governance.digest(index[rid]) == governance.digest(definitions[rid])]
-            else:
-                sprint["verified_requirements"] = []
-            history_points.append({"label": aid.split("-")[1], "sprint": aid, "verified": len(sprint["verified_requirements"]) if verified else None,
-                                   "test_rate": percentage(test_counts["pass"], test_counts["pass"] + test_counts["fail"]), "regressions": regression,
-                                   "seconds": sprint["seconds"] if sprint["status"] in TERMINAL else None,
-                                   "tokens": sum(sprint["tokens"][k] or 0 for k in ("input_tokens", "output_tokens")) if any(sprint["tokens"][k] is not None for k in ("input_tokens", "output_tokens")) else None,
-                                   "accepted": 1 if sprint["status"] == "accepted" else 0 if sprint["status"] in ("failed", "blocked") else None,
-                                   "queue": sprint["queue"], "status": sprint["status"]})
             rejection = rejection_records.get(aid, {})
             local_ref = obj(validation.get("local_verification")).get("sha256") or rejection.get("local_verification_sha256")
             local = self.evidence_record(root, aid, "local-verification.json", local_ref) if local_ref else {}
@@ -958,13 +1007,7 @@ class SnapshotReader:
                 return obj(json.loads(raw)) if hashlib.sha256(raw).hexdigest() == expected else {}
             qa = verified("qa-decision.json", obj(validation.get("independent_qa")).get("sha256"))
             criteria = criterion_projection(qa)
-            checks = []
-            for group in ("validation_commands", "test_commands", "protected_commands"):
-                summary = verified(group + ".json", obj(validation.get(group)).get("sha256"))
-                for i, check in enumerate(rows(summary.get("results"))):
-                    item = check_projection(check, group, i, summary)
-                    item["host_stem"] = check.get("host_stem")
-                    checks.append(item)
+            checks, _, _ = command_evidence(verified, aid, validation, detailed=False)
             if not qa and not checks:
                 return None
             return {"id": aid, "qa": qa_status(qa),
