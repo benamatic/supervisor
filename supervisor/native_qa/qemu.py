@@ -112,13 +112,9 @@ def guest_channel_open(state):
     return channel["frontend-open"]
 
 
-<<<<<<< HEAD
-def launch(directory, state, vm, memory, state_path, platform="windows", bootstrap_port=None, *, retained=False):
-    import governance as gov
-=======
 def launch(directory, state, vm, memory, state_path, platform="windows", bootstrap_port=None, *, retained=False,
            recovery=None, authorize=None):
->>>>>>> 714e9ca (Introduce reviewed read-only same-lease native recovery lifecycle)
+    import governance as gov
     spec = vm.get("qemu")
     if not spec:
         raise ValueError("A pinned QEMU toolchain is required in vm.qemu")
