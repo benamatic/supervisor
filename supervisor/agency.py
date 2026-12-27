@@ -547,6 +547,19 @@ def clear_scheduling_annotations(task):
         task.pop(key, None)
 
 
+def implementation_current(cfg, ledger, rid, gate, gate_cache):
+    """Validate an unchanged requirement against current or reviewed compatible controls."""
+    import approved_plan
+    record = ledger.get("implemented", {}).get(rid) or ledger.get("verification", {}).get(rid, {})
+    if (record.get("definition") != gov.digest(ledger["active"][rid])
+            or not record.get("evidence_sha256") or not record.get("gate_sha256")):
+        return False
+    old = record["gate_sha256"]
+    if old not in gate_cache:
+        gate_cache[old] = approved_plan.compatible_implementation_gate(cfg, old, gate)
+    return gate_cache[old]
+
+
 def annotate_delivery(task, lifecycle, accepted_revision):
     """Use one delivery rule for canonical and routed task revisions."""
     delivered = set(lifecycle) <= {"delivered"}
@@ -671,6 +684,7 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         ledger, _ = routed.requirements(cfg, Path(cfg["state_dir"]), current=identity(current),
                                         persist=persist_requirements, planned_tasks=tasks, retained_ids=retained_ids)
         routed.synchronize_task_revisions(state, signatures)
+        gate_cache = {}
         for task in tasks:
             task.pop("_agency_verified", None)
             task.pop("_agency_revalidate", None)
@@ -688,7 +702,13 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 # even while functional acceptance is pending.
                 task["_agency_verified"] = accepted_revision
                 if accepted_revision:
-                    task.pop("_agency_revalidate", None)
+                    if all(implementation_current(cfg, ledger, rid, gate, gate_cache) for rid in ids):
+                        task.pop("_agency_revalidate", None)
+                    else:
+                        # Recheck accepted work against current trusted controls
+                        # without dispatching another implementation agent.
+                        task["_agency_revalidate"] = True
+                        task["_agency_verify_existing"] = True
             else:
                 annotate_delivery(task, lifecycle, accepted_revision)
             if task.get("_agency_revalidate"):
@@ -785,7 +805,7 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             if task.get("_agency_revalidate") or task.get("lineage") or task.get("origin"):
                 signature = all_signatures[task["id"]]
                 task["_agency_budget_key"] = gov.digest([signature, identity(current), gate])
-                if (task.get("_agency_revalidate") and not failure_count(state, task)
+                if (not qa_oversight.separated(cfg) and task.get("_agency_revalidate") and not failure_count(state, task)
                         and (task["id"], signature) in latest_cycles):
                     gap = revalidation_evidence_gap(state, task["id"], current["tree_id"])
                     if gap:
