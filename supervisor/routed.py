@@ -18,6 +18,23 @@ def correction_coverage_matches(response, evidence_hash, batch, wanted):
             and bool(wanted) and set(wanted) <= set(ids) <= set(batch))
 
 
+def observation_correction_packet(a, cycle_dir, number, round_number, batch_prior, required, wanted, selected, missing, invalid):
+    """Bind a correction to the outstanding criteria and their own index."""
+    subset = {rid: required[rid] for rid in sorted(wanted)}
+    path = cycle_dir / "evidence" / f"requirements-observation-{number}-{round_number}.json"
+    a.write_json(path, subset)
+    packet = dict(batch_prior, requirements_index=str(path), requirements_sha256=a.sha_file(path),
+                  requirement_count=len(subset), retained_local_requests=list(selected.values()),
+                  required_local_observations=sorted(wanted), correction_criterion_ids=sorted(wanted),
+                  missing_local_observations=sorted(missing), invalid_local_observations=invalid)
+    if "requirements" in packet:
+        packet["requirements"] = subset
+    for key in ("previous_insufficient_observations", "previous_accepted_regression_requests",
+                "previous_measured_request_hints"):
+        packet[key] = {rid: value for rid, value in packet.get(key, {}).items() if rid in wanted}
+    return packet, path
+
+
 def enabled(cfg):
     return cfg.get("workflow", "routed" if cfg["mode"] == "project" else "legacy") == "routed"
 
@@ -1904,21 +1921,36 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
             if invalid or missing:
                 diagnostics = cycle_dir / "evidence" / f"local-request-diagnostics-{number}.json"
                 a.write_json(diagnostics, {"invalid": invalid, "omitted": sorted(missing)})
-                wanted = needs - selected.keys()
-                correction = dict(batch_prior, retained_local_requests=list(selected.values()), required_local_observations=sorted(wanted),
-                                  correction_criterion_ids=sorted(wanted),
-                                  missing_local_observations=sorted(missing), invalid_local_observations=invalid)
-                correction_label = f"routed_qa.observations{number}"
-                corrected = invoke_review(correction, correction_label)
-                if not correction_coverage_matches(corrected, evidence_hash, batch, wanted):
-                    raise a.Rejected("Independent QA correction evidence or coverage differs", kind="infrastructure")
-                replacement, errors = selected_requests(corrected, wanted)
-                selected.update(replacement)
-                retain_selection()
-                missing = needs - selected.keys() - errors.keys()
-                if errors or missing:
+                # A full-batch index encourages reviewers to answer for already
+                # selected criteria. Reissue only the outstanding index, retaining
+                # independently validated requests between bounded corrections.
+                errors = {}
+                for round_number in range(2):
+                    wanted = needs - selected.keys()
+                    if not wanted:
+                        break
+                    correction, correction_index = observation_correction_packet(
+                        a, cycle_dir, number, round_number, batch_prior, required, wanted,
+                        selected, missing, invalid)
+                    batch_hashes[correction_index] = a.sha_file(correction_index)
+                    correction_label = f"routed_qa.observations{number}" + (f"r{round_number}" if round_number else "")
+                    corrected = invoke_review(correction, correction_label)
+                    if not correction_coverage_matches(corrected, evidence_hash, batch, wanted):
+                        raise a.Rejected("Independent QA correction evidence or coverage differs", kind="infrastructure")
+                    # Full-batch responses may repeat retained requests. They
+                    # cannot replace the already validated selections.
+                    correction_requests = [r for r in corrected.get("local_requests", [])
+                                           if r.get("requirement_id") in wanted
+                                           or r.get("requirement_id") not in batch]
+                    replacement, errors = selected_requests({"local_requests": correction_requests}, wanted)
+                    selected.update(replacement)
+                    retain_selection()
+                    missing = needs - selected.keys() - errors.keys()
+                    if not errors and not missing:
+                        break
                     a.write_json(diagnostics, {"initial_invalid": invalid, "invalid": errors,
                                               "omitted": sorted(missing)})
+                if errors or missing:
                     repeated = (set(errors) | missing) & insufficient.keys()
                     raise a.Rejected("Independent QA observation selection: invalid=" + repr(errors)
                                      + ", omitted=" + repr(sorted(missing)), kind="infrastructure",

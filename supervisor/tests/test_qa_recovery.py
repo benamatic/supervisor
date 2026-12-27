@@ -18,6 +18,38 @@ class QARecoveryTests(unittest.TestCase):
         new = dict(original, argv=["python.exe", "-B", "-c", "from product import run; assert run() == 1; print('verified')"])
         self.assertFalse(repeats_insufficient_observation(new, prior))
 
+    def test_correction_indexes_only_outstanding_criteria(self):
+        import hashlib
+        import json
+        import tempfile
+        import routed
+
+        class Files:
+            @staticmethod
+            def write_json(path, value):
+                path.write_text(json.dumps(value))
+
+            @staticmethod
+            def sha_file(path):
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "evidence").mkdir()
+            required = {"done": {"text": "first"}, "missing": {"text": "second"}}
+            prior = {"requirements": required, "previous_measured_request_hints": {
+                "done": "old", "missing": "hint"}}
+            packet, path = routed.observation_correction_packet(
+                Files, root, 0, 0, prior, required, {"missing"}, {"done": {"request": "retained"}},
+                {"missing"}, {})
+            self.assertEqual(json.loads(path.read_text()), {"missing": required["missing"]})
+            self.assertEqual(packet["requirements_sha256"], Files.sha_file(path))
+            self.assertEqual(packet["requirements"], {"missing": required["missing"]})
+            self.assertEqual(packet["correction_criterion_ids"], ["missing"])
+            self.assertEqual(packet["previous_measured_request_hints"], {"missing": "hint"})
+            self.assertEqual(packet["retained_local_requests"], [{"request": "retained"}])
+            self.assertEqual(prior["requirements"], required)
+
     def test_protocol_coverage_mismatch_is_recoverable(self):
         self.assertTrue(staged_candidate.qa_recoverable("Independent QA evidence or coverage differs"))
         self.assertFalse(staged_candidate.qa_recoverable("Product failed behavioral assertion"))
