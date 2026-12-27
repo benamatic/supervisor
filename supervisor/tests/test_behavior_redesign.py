@@ -83,7 +83,8 @@ class BehaviorRedesignTests(unittest.TestCase):
                     criteria=[{"id": "0", "verification": "Check preserved behavior"}])
         within = lambda c, p: routed.within_scope(agency, c, p)
         redesign.validate_plan(agency, plan, bound, self.task, self.required, records, within)
-        for changed in (dict(plan, scope=["foreign.py"]), dict(plan, trace=[]), dict(plan, binding={}),
+        for changed in (dict(plan, scope=["foreign.py"]), dict(plan, scope=["New shared service adapters"]),
+                        dict(plan, trace=[]), dict(plan, binding={}),
                         dict(plan, structural_findings=[])):
             with self.assertRaises(ValueError):
                 redesign.validate_plan(agency, changed, bound, self.task, self.required, records, within)

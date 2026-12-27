@@ -22,6 +22,10 @@ Map every assigned requirement to a responsibility and verification, and every
 zero-based criterion index to verification. Include exact editable scope and
 dependencies. For every other action design must be null. The host binds and
 independently reviews any proposal before engineering can use it.
+Scope entries must be concrete repository-relative file paths or directory
+prefixes ending in /, without spaces or prose. Name new files explicitly or
+use their owning directory. Do not include external operator configuration
+as editable source. Keep the scope within the assigned task authority.
 
 For an exhausted assignment or an approved architecture maintenance task,
 produce the smallest executable reviewed redesign. Reconstruct intended and

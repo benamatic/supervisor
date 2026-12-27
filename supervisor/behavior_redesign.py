@@ -11,7 +11,7 @@ from project_scope import canonical_scope, matches, within
 BEHAVIOR_REASONS = ("Deterministic validation failed", "Independent local observation measured an application mismatch",
                     "Independent QA or required checks failed", "Integration routed to FIX-")
 
-RECOVERY_PROTOCOL = 3
+RECOVERY_PROTOCOL = 4
 
 
 def investigation_key(a, task, current, gate, records):
@@ -428,6 +428,8 @@ def validate_plan(a, plan, bound, task, required, records, within_scope):
     if not maintenance(task) and len(records) < 3 and not (records and plan.get("structural_findings")):
         raise ValueError("Redesign requires three behavioral failures or independently established structural cause")
     scope = plan.get("scope") or []
+    if any(not isinstance(path, str) or path == "." or any(c.isspace() for c in path) for path in scope):
+        raise ValueError("Redesign scope must name concrete relative files or directories")
     if not scope or len(scope) != len(set(scope)) or not within_scope(scope, task["scope"]):
         raise ValueError("Redesign exceeds approved scope")
     if sorted(plan.get("dependencies", [])) != bound["dependencies"]:
