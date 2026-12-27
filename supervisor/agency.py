@@ -2821,6 +2821,7 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                     complete = True
                 except (ValueError, OSError, KeyError):
                     complete = False
+            repairs_before_qa = gov.digest(state.get("routed_tasks", {}))
             if qa_oversight.policy(cfg)["mode"] == "asynchronous":
                 qa_oversight.tick(sys.modules[__name__], cfg, root, state, current, should_stop, complete=complete)
                 # At completion the final review is mandatory. Routine audits never
@@ -2832,6 +2833,10 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                 state["independent_qa"]["foreground_wait_seconds"] = (
                     state["independent_qa"].get("foreground_wait_seconds", 0) + time.monotonic() - wait_started)
                 write_json(root / "state.json", state)
+            if (continuous and gov.digest(state.get("routed_tasks", {})) != repairs_before_qa
+                    and packet_for(cfg, state, current)["ready_tasks"]):
+                # A newly admitted real QA defect needs engineering dispatch.
+                continue
             if complete:
                 ready, reason = qa_oversight.release_check(sys.modules[__name__], cfg, root, state)
                 if ready:
