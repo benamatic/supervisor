@@ -20,37 +20,39 @@ class RecoveryBridgeTests(unittest.TestCase):
         self.seal = {"data": {"logical_bytes": 4096, "logical_sha256": self.logical}}
 
     def observer(self):
-        raw = json.dumps(self.seal["data"]).encode()
+        raw = b"authenticated manifest ciphertext"
         (self.root / "observer.bin").write_bytes(raw)
         sha = hashlib.sha256(raw).hexdigest()
         receipt = {"observer_isolation": "separate_principal",
                    "stdout": json.dumps({"complete": True, "logical_bytes": 4096,
                                          "logical_sha256": self.logical, "snapshot_sha256": sha}),
-                   "artifacts": [{"path": "manifest.json", "name": "observer.bin", "sha256": sha}]}
+                   "artifacts": [{"path": "manifest.enc", "name": "observer.bin", "sha256": sha}]}
         detail = {"status": "passed", "results": [{"receipt": receipt}]}
         path = self.root / "evidence.json"
         path.write_text(json.dumps(detail))
         manager = MagicMock(root=self.root)
         manager.describe.return_value = {"artifact": str(path)}
+        self.host = {"format": "SQA-SNAPSHOT-1", "logical_bytes": 4096,
+                     "logical_sha256": self.logical, "snapshot_sha256": sha}
         return manager, receipt, path
 
     def test_archive_matches_stopped_source_and_manifest(self):
         manager, receipt, path = self.observer()
-        result = bridge.archive_observation(manager, "evidence", self.seal)
+        result = bridge.archive_observation(manager, "evidence", self.seal, self.host)
         self.assertEqual(result["observation"]["logical_sha256"], self.logical)
         (self.root / "observer.bin").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "manifest changed"):
-            bridge.archive_observation(manager, "evidence", self.seal)
+            bridge.archive_observation(manager, "evidence", self.seal, self.host)
 
     def test_reader_must_be_independent_and_match_source(self):
         manager, receipt, path = self.observer()
         self.seal["data"]["logical_sha256"] = "b" * 64
         with self.assertRaisesRegex(ValueError, "differ"):
-            bridge.archive_observation(manager, "evidence", self.seal)
+            bridge.archive_observation(manager, "evidence", self.seal, self.host)
         receipt["observer_isolation"] = "diagnostic_only"
         path.write_text(json.dumps({"status": "passed", "results": [{"receipt": receipt}]}))
         with self.assertRaisesRegex(ValueError, "independent reader"):
-            bridge.archive_observation(manager, "evidence", self.seal)
+            bridge.archive_observation(manager, "evidence", self.seal, self.host)
 
     def test_interrupted_trigger_cannot_be_cleaned(self):
         manager = Manager.__new__(Manager)
@@ -71,7 +73,7 @@ class RecoveryBridgeTests(unittest.TestCase):
                "observation": {"stream": "stdout", "operator": "equal", "expected": "ok"}}
         recovery = {"operation_id": "capture", "media_build": {}, "nbd_sha256": "a" * 64,
                     "target_logical_bytes": 32 * 1024**2, "repository_bytes": 64 * 1024**2,
-                    "capture_job": job}
+                    "capture_job": job, "archive_key_sha256": "b" * 64}
         check = {"platform": "linux", "recovery": recovery, "guest_job": dict(job, probe=["{app}"])}
         with self.assertRaisesRegex(ValueError, "installed candidate"):
             bridge.contract(check)

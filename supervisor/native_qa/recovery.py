@@ -91,6 +91,8 @@ class RecoveryOperation:
         self.approval = self.root / "recovery-approvals" / (lease["id"] + ("-restore.json" if restore else ".json"))
         self.capture_proof = self.root / "recovery-approvals" / (lease["id"] + "-capture.json")
         self.capture_journal = self.workspace / "operation.json"
+        self.source_index = self.workspace / "source-index.bin"
+        self.bounded_plan = self.workspace / "restore-plan.json"
         self.plan = self.root / "recovery-approvals" / "plans" / (self.contract["plan_sha256"] + ".json")
         self.repository = self.workspace / "repository.qcow2"
         self.journal = self.workspace / ("restore-operation.json" if restore else "operation.json")
@@ -150,6 +152,7 @@ class RecoveryOperation:
         """Bind restore to the captured archive and original stopped-source seal."""
         plain_file(self.capture_proof)
         plain_file(self.capture_journal)
+        plain_file(self.source_index)
         proof = json.loads(self.capture_proof.read_text(encoding="utf-8"))
         captured = json.loads(self.capture_journal.read_text(encoding="utf-8"))
         seal = captured["capture_seal"]
@@ -168,7 +171,9 @@ class RecoveryOperation:
                 or proof["journal_sha256"] != sha(self.capture_journal)
                 or proof["snapshot_sha256"] != self.contract["snapshot_sha256"]
                 or proof["repository_identity"] != immutable_identity(self.repository)
-                or proof["lease"] != self.lease["id"]):
+                or proof["lease"] != self.lease["id"]
+                or data.get("index_sha256") != sha(self.source_index)
+                or self.contract["repository_bytes"] != captured["contract"]["repository_bytes"]):
             raise ValueError("Restore lacks matching independently verified capture provenance")
         return captured
 
@@ -204,11 +209,16 @@ class RecoveryOperation:
             raise ValueError("Recovery repository exists without its operation journal")
         if self.restore:
             self.verify_capture_provenance()
-        status = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-status")
-        if status.get("running") is not True or qemu.exited(state.get("pid")):
-            raise ValueError("Initial recovery lease must be observed running")
-        qemu.verify_host_slot(state["pid"])
-        if shutil.disk_usage(self.workspace).free < self.contract["repository_bytes"]:
+        if self.restore:
+            qemu.confirm_stopped(state)
+            qemu.verify_host_slot()
+            status = {"stopped": True}
+        else:
+            status = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-status")
+            if status.get("running") is not True or qemu.exited(state.get("pid")):
+                raise ValueError("Initial recovery lease must be observed running")
+            qemu.verify_host_slot(state["pid"])
+        if not self.restore and shutil.disk_usage(self.workspace).free < self.contract["repository_bytes"]:
             raise ValueError("Insufficient host space for approved recovery repository")
         current = {"version": 1, "binding": self.binding, "contract": self.contract,
                    "lease": self.lease["id"], "candidate": json.loads(self.lease["candidate"]),
@@ -245,6 +255,10 @@ class RecoveryOperation:
         if (target.get("format") != "qcow2" or
                 (self.contract["version"] in (2, 3) and target.get("virtual-size") != self.contract["target_logical_bytes"])):
             raise ValueError("Recovery target is not the retained QCOW2 overlay")
+        if self.restore and mode == "recovery":
+            # The approved bounded service checks target growth before launch.
+            # The repository is attached read-only for this operation.
+            return
         # Recovery restore may write both devices. Combine budgets on the
         # same host filesystem before admitting the boot.
         from .extent_budget import allocation_bound
@@ -262,7 +276,8 @@ class RecoveryOperation:
                 raise ValueError("Insufficient host space for approved recovery attachments")
         return volumes
 
-    def boot_description(self, mode):
+
+    def boot_description(self, mode, current=None):
         access = self.contract["target_access"] if mode == "recovery" else "read_only"
         value = {"operation_id": self.contract["operation_id"], "mode": mode, "target_access": access}
         if mode == "recovery":
@@ -270,6 +285,8 @@ class RecoveryOperation:
                          serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
             if self.restore:
                 value["repository_read_only"] = True
+                if current and current.get("bounded_transport"):
+                    value["bounded_transport"] = current["bounded_transport"]
         elif self.contract["version"] == 3:
             value.update(repository=str(self.repository), repository_read_only=True,
                          serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
@@ -280,7 +297,23 @@ class RecoveryOperation:
         qemu.confirm_stopped(state)
         qemu.verify_host_slot()
         self.check_offline_capacity(mode)
-        description = self.boot_description(mode)
+        if self.restore and mode == "recovery":
+            from . import filter_service
+            self.verify_capture_provenance()
+            plain_file(self.bounded_plan)
+            plan = json.loads(self.bounded_plan.read_text(encoding="utf-8"))
+            if c.digest(plan) != self.contract.get("bounded_plan_sha256"):
+                raise ValueError("Reviewed bounded restore plan differs")
+            root = Path(self.vm["qemu"]["root"])
+            suffix = ".exe" if os.name == "nt" else ""
+            descriptor = filter_service.start({"manager_root": str(self.root), "lease_id": self.lease["id"],
+                "approval_path": str(self.approval), "approval_sha256": self.approval_sha256,
+                "plan": plan, "plan_sha256": self.contract["bounded_plan_sha256"], "binding": plan["binding"],
+                "nbd_tool": str(root / ("qemu-nbd" + suffix)), "nbd_sha256": self.contract["nbd_sha256"],
+                "image_tool": str(root / ("qemu-img" + suffix)), "image_sha256": self.vm["qemu"]["image_sha256"],
+                "deadline_seconds": min(3400, int(self.lease["expires"] - time.time() - 120))}, self.authorize)
+            current["bounded_transport"] = descriptor
+        description = self.boot_description(mode, current)
         self.record(current, mode + "_booting", description)
         def authorize_launch():
             self.verify_approval()
@@ -288,19 +321,28 @@ class RecoveryOperation:
             if current["repository"] != identity(self.repository):
                 raise ValueError("Recovery repository identity changed before launch")
             self.authorize()
-        qemu.launch(self.vm_directory, state, self.vm, self.lease["memory"], self.state_path,
-                    self.lease["platform"], retained=True, recovery=description, authorize=authorize_launch)
+        try:
+            qemu.launch(self.vm_directory, state, self.vm, self.lease["memory"], self.state_path,
+                        self.lease["platform"], retained=True, recovery=description, authorize=authorize_launch)
+        except BaseException:
+            if self.restore and mode == "recovery" and current.get("bounded_transport"):
+                from .filter_service import stop
+                stop(current["bounded_transport"], self.authorize)
+            raise
         return current
 
     def observe_running(self, current, mode):
         state = self.state()
-        if state.get("recovery") != self.boot_description(mode) or qemu.exited(state.get("pid")):
+        if state.get("recovery") != self.boot_description(mode, current) or qemu.exited(state.get("pid")):
             raise ValueError("Recovery boot identity or running process is unverified")
         qemu.verify_host_slot(state["pid"])
         blocks = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-block")
-        found = {str(Path(item["inserted"]["file"]).resolve()): item["inserted"].get("ro") for item in blocks
+        def attachment(path):
+            return path if path.startswith("nbd://") else str(Path(path).resolve())
+        found = {attachment(item["inserted"]["file"]): item["inserted"].get("ro") for item in blocks
                  if item.get("inserted", {}).get("file")}
-        expected = {str(self.target): mode == "recovery" and self.contract["target_access"] == "read_only"}
+        target = current["bounded_transport"]["url"] if self.restore and mode == "recovery" else str(self.target)
+        expected = {target: mode == "recovery" and self.contract["target_access"] == "read_only"}
         if mode == "recovery":
             expected.update({str(self.repository): self.restore, str(self.media): True})
         elif self.contract["version"] == 3:
@@ -319,7 +361,7 @@ class RecoveryOperation:
         This seal describes source bytes. It does not certify that the product
         subsequently captured or authenticated those bytes in its repository.
         """
-        from .logical import logical_digest
+        from .bounded_nbd import scan_index
         state = self.state()
         if current["launch"] != launch_identity(state):
             raise ValueError("Recorded recovery launch identity changed")
@@ -332,15 +374,21 @@ class RecoveryOperation:
         if budget > 3400:
             raise ValueError("Logical verification exceeds supported operation budget")
         tool = Path(self.vm["qemu"]["root"]) / ("qemu-nbd.exe" if os.name == "nt" else "qemu-nbd")
-        digest = logical_digest(self.target, tool, self.contract["nbd_sha256"], size,
-                                time.monotonic() + budget, self.authorize)
+        digest, index = scan_index(self.target, tool, self.contract["nbd_sha256"], size,
+                                   time.monotonic() + budget, self.authorize)
+        if self.source_index.exists():
+            raise ValueError("Capture source index already exists")
+        with self.source_index.open("xb") as stream:
+            stream.write(index)
+            stream.flush()
+            os.fsync(stream.fileno())
         qemu.confirm_stopped(state)
         if immutable_identity(self.target) != before:
             raise ValueError("Stopped capture target changed during verification")
         data = {"binding": self.binding, "lease": self.lease["id"], "candidate": current["candidate"],
                 "plan_sha256": self.contract["plan_sha256"], "media_sha256": self.contract["media_sha256"],
                 "machine_sha256": c.digest(current["machine"]), "target_identity": before,
-                "logical_bytes": size, "logical_sha256": digest}
+                "logical_bytes": size, "logical_sha256": digest, "index_sha256": sha(self.source_index)}
         current["capture_seal"] = {"data": data, "sha256": c.digest(data)}
 
     def verify_capture_seal(self, current):
@@ -352,7 +400,8 @@ class RecoveryOperation:
                 or data.get("media_sha256") != self.contract["media_sha256"]
                 or data.get("machine_sha256") != c.digest(current["machine"])
                 or data.get("logical_bytes") != self.contract["target_logical_bytes"]
-                or data.get("target_identity") != immutable_identity(self.target)):
+                or data.get("target_identity") != immutable_identity(self.target)
+                or data.get("index_sha256") != sha(self.source_index)):
             raise ValueError("Independent capture seal differs from the owned target")
         c.sha(data.get("logical_sha256"))
 
@@ -415,6 +464,9 @@ class RecoveryOperation:
                 self.seal_capture(current)
             if operation == "observe_recovery_stopped" and self.contract["version"] == 3:
                 self.verify_capture_seal(current)
+            if operation == "observe_recovery_stopped" and self.restore:
+                from .filter_service import stop
+                stop(current["bounded_transport"], self.authorize)
             return self.record(current, after, {"process_exit_verified": True})
         if operation == "finish":
             state = self.state()

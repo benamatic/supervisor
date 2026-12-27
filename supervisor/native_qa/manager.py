@@ -664,6 +664,11 @@ class Manager:
             if (marker.get("lease") != lease_id or marker.get("phase") not in ("observing", "completed")
                     or not journal.exists()):
                 raise ValueError("Interrupted recovery trigger requires reviewed reconciliation")
+        restore_journal = journal.with_name("restore-operation.json")
+        if restore_journal.exists():
+            restore = json.loads(restore_journal.read_text(encoding="utf-8"))
+            if restore.get("phase") != "finished" or restore.get("lease") != lease_id:
+                raise ValueError("Interrupted restore requires reviewed reconciliation")
         if journal.exists():
             record = json.loads(journal.read_text(encoding="utf-8"))
             if (record.get("phase") != "finished" or record.get("lease") != lease_id

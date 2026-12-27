@@ -56,6 +56,9 @@ def recovery_contract(value):
         fields |= {"nbd_sha256", "target_logical_bytes"}
     if version == 2:
         fields |= {"snapshot_sha256", "target_logical_sha256", "target_logical_bytes", "nbd_sha256"}
+        if "bounded_plan_sha256" in value:
+            fields.add("bounded_plan_sha256")
+            sha(value["bounded_plan_sha256"])
     if set(value) != fields or version not in (1, 2, 3):
         raise ValueError("Invalid reviewed recovery contract")
     identifier(value["operation_id"])

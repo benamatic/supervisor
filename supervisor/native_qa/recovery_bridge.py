@@ -5,29 +5,56 @@ verification. A transport seal alone never establishes product acceptance.
 """
 import hashlib
 import json
+import os
+import subprocess
+import sys
+import uuid
 from pathlib import Path
 import time
 
 import approved_plan
 import governance as gov
-from . import contracts as c, guest_jobs, media
+from . import contracts as c, guest_jobs, media, archive_reader, capacity
 from .build import Builds, sha
-from .recovery import RecoveryOperation
+from .recovery import RecoveryOperation, immutable_identity
 
 
 def contract(check):
     r = check.get("recovery")
-    if not isinstance(r, dict) or set(r) != {"operation_id", "media_build", "nbd_sha256",
-                                            "target_logical_bytes", "repository_bytes", "capture_job"}:
+    fields = {"operation_id", "media_build", "nbd_sha256", "target_logical_bytes",
+              "repository_bytes", "capture_job", "archive_key_sha256"}
+    if isinstance(r, dict) and "restore" in r:
+        fields.add("restore")
+    if not isinstance(r, dict) or set(r) != fields:
         raise ValueError("Invalid reviewed native capture contract")
     c.identifier(r["operation_id"])
     c.sha(r["nbd_sha256"])
+    c.sha(r["archive_key_sha256"])
+    if r["target_logical_bytes"] % 65536:
+        raise ValueError("Native capture requires complete 64 KiB logical clusters")
+    if "restore" in r:
+        restore = r["restore"]
+        if (not isinstance(restore, dict) or set(restore) !=
+                {"operation_id", "seed_job", "archive_job", "mutate_job", "restore_job"}):
+            raise ValueError("Invalid reviewed native restore contract")
+        c.identifier(restore["operation_id"])
+        if restore["operation_id"] == r["operation_id"]:
+            raise ValueError("Capture and restore require distinct operation identities")
+        for name in ("seed_job", "archive_job", "mutate_job"):
+            guest_jobs.session_job(check["platform"], restore[name])
+        if any(restore[name]["mode"] != "background" for name in ("seed_job", "mutate_job")):
+            raise ValueError("Live session observations must avoid guest result files")
+        guest_jobs.validate(restore["restore_job"])
+        if not restore["restore_job"].get("probe"):
+            raise ValueError("Restore must invoke the installed candidate")
     guest_jobs.validate(r["capture_job"])
     if not any("{app}" in arg for arg in r["capture_job"]["argv"] + r["capture_job"].get("probe", [])):
         raise ValueError("Capture must invoke the installed candidate")
     if not check.get("guest_job") or check["guest_job"].get("visual_actions") or not check["guest_job"].get("probe"):
         raise ValueError("Recovery requires an independent archive reader and candidate probe")
     guest_jobs.session_job(check["platform"], check["guest_job"])
+    if "restore" in r and check["guest_job"]["mode"] != "background":
+        raise ValueError("Live resume observation must avoid guest result files")
     if not isinstance(r["media_build"], dict):
         raise ValueError("Reviewed recovery media build is required")
     c.recovery_contract({"version": 3, "operation_id": r["operation_id"], "plan_sha256": "0"*64,
@@ -45,7 +72,7 @@ def approved(cfg, check):
     return binding
 
 
-def archive_observation(manager, evidence, seal):
+def archive_observation(manager, evidence, seal, host):
     """Require an independently executed reader and its actual manifest artifact."""
     detail = json.loads(Path(manager.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
     if detail.get("status") != "passed" or len(detail.get("results", [])) != 1:
@@ -57,32 +84,81 @@ def archive_observation(manager, evidence, seal):
     # is authenticated by the native runner, and the manifest is retained.
     observed = json.loads(receipt["stdout"].splitlines()[-1])
     artifacts = receipt.get("artifacts", [])
-    matches = [a for a in artifacts if a.get("path") == "manifest.json"]
+    matches = [a for a in artifacts if a.get("path") == "manifest.enc"]
     if len(matches) != 1:
         raise ValueError("Independent archive manifest is missing")
     a = matches[0]
     path = manager.root / a["name"]
     if path.parent != manager.root or sha(path) != a["sha256"]:
         raise ValueError("Independent archive manifest changed")
-    manifest = json.loads(path.read_text(encoding="utf-8-sig"))
     data = seal["data"]
+    if (host.get("format") != "SQA-SNAPSHOT-1" or host.get("logical_bytes") != data["logical_bytes"]
+            or host.get("logical_sha256") != data["logical_sha256"]
+            or host.get("snapshot_sha256") != a["sha256"]):
+        raise ValueError("Independent host archive verification differs")
     if (observed.get("complete") is not True or observed.get("logical_bytes") != data["logical_bytes"]
             or observed.get("logical_sha256") != data["logical_sha256"]
-            or observed.get("snapshot_sha256") != a["sha256"]
-            or manifest.get("logical_bytes") != data["logical_bytes"]
-            or manifest.get("logical_sha256") != data["logical_sha256"]):
+            or observed.get("snapshot_sha256") != a["sha256"]):
         raise ValueError("Independent archive bytes differ from the stopped source")
     return {"manifest": a, "observation": observed}
 
 
-def trigger_observation(manager, evidence, lease_id, candidate, config, identity, job):
+def host_archive(manager, operation, current, cfg, p, r, stop):
+    """Run the pinned Supervisor decoder with the verified worker runtime."""
+    import project_runner
+    runtime = project_runner.runtime(cfg)
+    python = runtime / ("python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file() or not python.resolve().is_relative_to(runtime):
+        raise ValueError("Pinned archive runtime is unavailable")
+    lease = manager.lease(operation.lease["id"])
+    seal = current["capture_seal"]["data"]
+    size = seal["logical_bytes"]
+    budget = int(size / (32 * 1024**2) + 120)
+    if budget > 3400 or lease["expires"] - time.time() < budget + 120:
+        raise ValueError("Archive verification exceeds remaining lease budget")
+    key_path = p["archive_keys"][r["archive_key_sha256"]]
+    tool = Path(operation.vm["qemu"]["root"]) / ("qemu-nbd.exe" if os.name == "nt" else "qemu-nbd")
+    spec = {"manager_root": str(manager.root), "lease": lease["id"],
+            "lease_binding": c.digest([lease["config"], lease["candidate"], lease["expires"]]),
+            "journal_sha256": sha(operation.journal), "tool": str(tool),
+            "tool_sha256": operation.contract["nbd_sha256"],
+            "repository_bytes": operation.contract["repository_bytes"], "logical_bytes": size,
+            "logical_sha256": seal["logical_sha256"], "key_path": str(key_path),
+            "key_sha256": r["archive_key_sha256"], "budget_seconds": budget}
+    path = operation.workspace / "archive-verifications" / (uuid.uuid4().hex + ".json")
+    write_once(path, json.dumps(spec, sort_keys=True).encode())
+    bootstrap = ("import sys;sys.path.insert(0,sys.argv.pop(1));"
+                 "from native_qa.archive_worker import run;import json;"
+                 "print(json.dumps(run(sys.argv[1],sys.argv[2]),sort_keys=True))")
+    process = subprocess.Popen([str(python), "-I", "-B", "-c", bootstrap,
+                               str(Path(__file__).resolve().parents[1]), str(path), sha(path)],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    while True:
+        try:
+            out, _ = process.communicate(timeout=1)
+            break
+        except subprocess.TimeoutExpired:
+            if stop():
+                path.with_suffix(".cancel").touch(exist_ok=True)
+    if process.returncode:
+        raise ValueError("Pinned native archive verification failed")
+    result = json.loads(out)
+    if (result.get("key_sha256") != r["archive_key_sha256"]
+            or result.get("logical_sha256") != seal["logical_sha256"]
+            or result.get("logical_bytes") != size):
+        raise ValueError("Pinned native archive verification differs")
+    return result
+
+
+def trigger_observation(manager, evidence, lease_id, candidate, config, identity, job, role="capture-trigger"):
     """Authenticate the retained diagnostic trigger without treating it as QA."""
     description = manager.describe(evidence)
     if (description["lease"] != lease_id or description["candidate"] != candidate
             or description["purpose"] != "diagnostic" or description["status"] != "passed"):
         return False
     detail = json.loads(Path(description["artifact"]).read_text(encoding="utf-8"))
-    if (detail["environment"] != c.digest(config) or detail["test"] != c.digest(["capture-trigger", identity])
+    if (detail["environment"] != c.digest(config) or detail["test"] != c.digest([role, identity])
             or detail["plan"] != c.digest(job) or len(detail["results"]) != 1
             or detail["results"][0]["operation"] != "guest_test"):
         return False
@@ -96,6 +172,103 @@ def trigger_observation(manager, evidence, lease_id, candidate, config, identity
             and guest_jobs.measured(job, receipt, purpose="diagnostic") is True)
 
 
+def observation(manager, lease_id, candidate, config, identity, job, stop, source, files, *, keep=True):
+    budget = job["timeout"] * (2 if job.get("probe") else 1) + 120
+    if manager.lease(lease_id)["expires"] - time.time() < budget:
+        raise ValueError("Native observation cannot renew the approved lease")
+    evidence = manager.execute(lease_id, identity, job, keep=keep, stop=stop,
+                               purpose="verification", source=source, files=files)
+    detail = manager.describe(evidence)
+    raw = json.loads(Path(detail["artifact"]).read_text(encoding="utf-8"))
+    if (detail["status"] != "passed" or detail["lease"] != lease_id or detail["candidate"] != candidate
+            or detail["purpose"] != "verification" or raw["environment"] != c.digest(config)
+            or raw["test"] != identity or raw["plan"] != c.digest(job)
+            or len(raw["results"]) != 1 or raw["results"][0]["operation"] != "guest_test"
+            or guest_jobs.measured(job, raw["results"][0]["receipt"]) is not True):
+        raise ValueError("Independent native observation differs")
+    return evidence
+
+
+def session_token(manager, evidence):
+    detail = json.loads(Path(manager.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
+    receipt = detail["results"][0]["receipt"]
+    if receipt.get("observer_isolation") != "separate_principal":
+        raise ValueError("Session observation requires an independent principal")
+    observed = json.loads(receipt["stdout"].splitlines()[-1])
+    token = observed.get("session_token")
+    if not isinstance(token, str) or not 16 <= len(token) <= 256 or observed.get("observed_live") is not True:
+        raise ValueError("Native session token was not independently observed")
+    return token
+
+
+def advance(manager, lease_id, approval_sha, candidate, plan_sha, expires, stop, *, restore=False):
+    while True:
+        if stop() or time.time() >= expires - 180:
+            raise RuntimeError("Recovery interrupted or budget exhausted; reconcile owned lease")
+        result = manager.continue_recovery(lease_id, approval_sha, candidate, plan_sha,
+                                           **({"restore": True} if restore else {}))
+        if result["status"] == "finished":
+            return
+        if result["status"] != "waiting_for_guest_powerdown":
+            raise ValueError("Recovery needs reconciliation")
+        time.sleep(1)
+
+
+def restore_operation(manager, operation, current, host, archive, observations, r, candidate,
+                      plan_sha, identity, config, stop, source, files):
+    """Prepare an independently bounded restore after the product stops state B."""
+    from . import bounded_nbd, qemu
+    lease_id = operation.lease["id"]
+    lease = manager.lease(lease_id)
+    state = operation.state()
+    while not qemu.exited(state["pid"]):
+        if stop() or time.time() >= lease["expires"] - 180:
+            raise RuntimeError("Restore shutdown requires reviewed reconciliation")
+        time.sleep(1)
+    qemu.confirm_stopped(state)
+    qemu.verify_host_slot()
+    def authorize():
+        live = manager.lease(lease_id)
+        if (lease_id not in manager._locks or live["state"] != "ready" or live["cancelled"]
+                or live["config"] != lease["config"] or live["expires"] != lease["expires"]
+                or time.time() >= live["expires"] - 180 or not capacity.exclusive(lease_id, manager.root)):
+            raise ValueError("Restore planning authority changed")
+    proof = {"lease": lease_id, "journal_sha256": sha(operation.journal),
+             "snapshot_sha256": host["snapshot_sha256"], "repository_identity": host["repository_identity"],
+             "archive_evidence": observations["archive"], "archive": archive,
+             "host_archive": host}
+    write_once(operation.capture_proof, json.dumps(proof, sort_keys=True).encode())
+    seal = current["capture_seal"]
+    index = operation.source_index.read_bytes()
+    if sha(operation.source_index) != seal["data"]["index_sha256"]:
+        raise ValueError("Capture source index changed")
+    binding = c.digest([lease_id, candidate, plan_sha, seal["sha256"], r["restore"]["operation_id"]])
+    root = Path(operation.vm["qemu"]["root"])
+    suffix = ".exe" if os.name == "nt" else ""
+    budget = int(r["target_logical_bytes"] / (32 * 1024**2) + 120)
+    plan = bounded_nbd.make_plan(operation.target, root / ("qemu-nbd" + suffix), r["nbd_sha256"],
+        r["target_logical_bytes"], index, seal["data"]["index_sha256"], seal["data"]["logical_sha256"],
+        binding, time.monotonic() + budget, authorize)
+    write_once(operation.bounded_plan, json.dumps(plan, sort_keys=True).encode())
+    contract = {"version": 2, "operation_id": r["restore"]["operation_id"], "plan_sha256": plan_sha,
+        "media_sha256": operation.contract["media_sha256"], "repository_bytes": r["repository_bytes"],
+        "target_access": "restore_write", "nbd_sha256": r["nbd_sha256"],
+        "snapshot_sha256": host["snapshot_sha256"], "target_logical_sha256": seal["data"]["logical_sha256"],
+        "target_logical_bytes": r["target_logical_bytes"], "bounded_plan_sha256": c.digest(plan)}
+    provider = manager.providers[lease["platform"]]
+    prepared = RecoveryOperation(manager.root, provider, lease, "0"*64, authorize,
+                                 restore=True, restore_contract=contract)
+    raw = json.dumps(prepared.approval_record(), sort_keys=True, separators=(",", ":")).encode()
+    write_once(prepared.approval, raw)
+    approval = hashlib.sha256(raw).hexdigest()
+    prepared = RecoveryOperation(manager.root, provider, lease, approval, authorize, restore=True)
+    prepared.verify_approval()
+    advance(manager, lease_id, approval, candidate, plan_sha, lease["expires"], stop, restore=True)
+    return {"approval_sha256": approval, "journal": str(prepared.journal),
+            "journal_sha256": sha(prepared.journal), "capture_proof_sha256": sha(operation.capture_proof),
+            "plan_sha256": c.digest(plan)}
+
+
 def write_once(path, raw):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.parent.resolve() != path.parent or path.is_symlink():
@@ -106,6 +279,22 @@ def write_once(path, raw):
     except FileExistsError:
         if path.read_bytes() != raw:
             raise ValueError("Recovery approval already differs")
+
+
+def verify_restore_observations(manager, observations, restore, candidate, config, identity, p, check, lease_id):
+    for role in ("seed", "archive", "mutate"):
+        if manager.describe(observations[role])["lease"] != lease_id:
+            raise ValueError("Restore observation belongs to another lease")
+        if not manager.verify(observations[role], project=p["project"], platform=check["platform"],
+                candidate=candidate, config=config, test_id=c.digest([role, identity]), actions=restore[role + "_job"]):
+            raise ValueError("Independent restore observation did not verify")
+    if not trigger_observation(manager, observations["restore_trigger"], lease_id,
+                               candidate, config, identity, restore["restore_job"], "restore-trigger"):
+        raise ValueError("Independent restore trigger did not verify")
+    seed = session_token(manager, observations["seed"])
+    if session_token(manager, observations["mutate"]) == seed:
+        raise ValueError("Native state B equals captured state A")
+    return seed
 
 
 def run(cfg, p, root, candidate, check, config, source, files, stop, identity, actions):
@@ -150,42 +339,60 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
         # An interrupted trigger must never be silently repeated or cleaned.
         gov.atomic(marker, {"lease": lease_id, "phase": "triggering", "candidate": candidate})
         armed = True
+        observations = {}
+        restore = r.get("restore")
+        if restore:
+            observations["seed"] = observation(m, lease_id, candidate, config, c.digest(["seed", identity]),
+                restore["seed_job"], stop, source, files)
+            seed_token = session_token(m, observations["seed"])
         trigger = m.execute(lease_id, c.digest(["capture-trigger", identity]), r["capture_job"],
                             keep=True, stop=stop, purpose="diagnostic", source=source, files=files)
         if m.describe(trigger)["status"] != "passed":
             raise ValueError("Product capture trigger was not observed")
         gov.atomic(marker, {"lease": lease_id, "phase": "triggered", "candidate": candidate,
                             "trigger": trigger, "approval_sha256": approval_sha})
-        while True:
-            if stop() or time.time() >= lease["expires"] - 180:
-                raise RuntimeError("Recovery interrupted or budget exhausted; reconcile owned lease")
-            result = m.continue_recovery(lease_id, approval_sha, candidate, binding["sha256"])
-            if result["status"] == "finished":
-                break
-            if result["status"] != "waiting_for_guest_powerdown":
-                raise ValueError("Recovery needs reconciliation")
-            time.sleep(1)
+        advance(m, lease_id, approval_sha, candidate, binding["sha256"], lease["expires"], stop)
         journal = op.journal
         current = json.loads(journal.read_text(encoding="utf-8"))
         if current.get("phase") != "finished":
             raise ValueError("Recovery transport did not finish")
-        # The observer is the check's approved independent product-format reader.
+        host = host_archive(m, op, current, cfg, p, r, stop)
+        if restore:
+            observations["archive"] = observation(m, lease_id, candidate, config, c.digest(["archive", identity]),
+                restore["archive_job"], stop, source, files)
+            archive = archive_observation(m, observations["archive"], current["capture_seal"], host)
+            observations["mutate"] = observation(m, lease_id, candidate, config, c.digest(["mutate", identity]),
+                restore["mutate_job"], stop, source, files)
+            if session_token(m, observations["mutate"]) == seed_token:
+                raise ValueError("Native state B did not differ from captured state A")
+            gov.atomic(marker, {"lease": lease_id, "phase": "restoring", "candidate": candidate,
+                                "trigger": trigger, "observations": observations})
+            restore_trigger = m.execute(lease_id, c.digest(["restore-trigger", identity]), restore["restore_job"],
+                keep=True, stop=stop, purpose="diagnostic", source=source, files=files)
+            observations["restore_trigger"] = restore_trigger
+            if m.describe(restore_trigger)["status"] != "passed":
+                raise ValueError("Product restore trigger was not observed")
+            restored = restore_operation(m, op, current, host, archive, observations, r, candidate,
+                binding["sha256"], identity, config, stop, source, files)
+        else:
+            restored = None
         gov.atomic(marker, {"lease": lease_id, "phase": "observing", "candidate": candidate,
                             "journal_sha256": sha(journal), "trigger": trigger})
-        budget = actions["timeout"] * (2 if actions.get("probe") else 1) + 120
-        if m.lease(lease_id)["expires"] - time.time() < budget:
-            raise ValueError("Recovery observer cannot renew the approved lease")
-        evidence = m.execute(lease_id, identity, actions, keep=False, stop=stop,
-                             purpose="verification", source=source, files=files)
-        binding_args = dict(project=p["project"], platform=check["platform"], candidate=candidate,
-                            config=config, test_id=identity, actions=actions)
-        if not m.verify(evidence, **binding_args):
+        evidence = observation(m, lease_id, candidate, config, identity, actions, stop, source, files, keep=False)
+        if not m.verify(evidence, project=p["project"], platform=check["platform"], candidate=candidate,
+                        config=config, test_id=identity, actions=actions):
             raise ValueError("Independent recovery observer receipt did not verify")
-        archive = archive_observation(m, evidence, current["capture_seal"])
+        if restore:
+            if session_token(m, evidence) != seed_token:
+                raise ValueError("Restored live session did not match captured state A")
+            verify_restore_observations(m, observations, restore, candidate, config, identity, p, check, lease_id)
+        else:
+            archive = archive_observation(m, evidence, current["capture_seal"], host)
         record = {"candidate": candidate, "check": check["id"], "plan": binding["sha256"],
                   "lease": lease_id, "approval_sha256": approval_sha, "journal": str(journal),
-                  "journal_sha256": sha(journal), "observer": evidence, "archive": archive,
-                  "config_sha256": c.digest(config), "trigger": trigger}
+                  "journal_sha256": sha(journal), "observer": evidence, "archive": archive, "host_archive": host,
+                  "config_sha256": c.digest(config), "trigger": trigger,
+                  "observations": observations, "restore": restored}
         target = m.root / "recovery-receipts" / (c.digest([candidate, check["id"], evidence]) + ".json")
         write_once(target, json.dumps(record, sort_keys=True).encode())
         gov.atomic(marker, {"lease": lease_id, "phase": "completed", "candidate": candidate,
@@ -196,6 +403,49 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
             m.close(lease_id)
         else:
             m.unlock(lease_id)
+
+
+def verify_restore_record(manager, record, journal, seal, r, candidate, config, identity, p, check):
+    restored = record["restore"]
+    folder = journal.parent
+    path = folder / "restore-operation.json"
+    if str(path) != restored["journal"] or sha(path) != restored["journal_sha256"]:
+        return False
+    data = json.loads(path.read_text(encoding="utf-8"))
+    approval_path = manager.root / "recovery-approvals" / (record["lease"] + "-restore.json")
+    proof_path = manager.root / "recovery-approvals" / (record["lease"] + "-capture.json")
+    if sha(approval_path) != restored["approval_sha256"] or sha(proof_path) != restored["capture_proof_sha256"]:
+        return False
+    approval = json.loads(approval_path.read_text(encoding="utf-8"))
+    proof = json.loads(proof_path.read_text(encoding="utf-8"))
+    plan = json.loads((folder / "restore-plan.json").read_text(encoding="utf-8"))
+    contract = data["contract"]
+    lease = manager.lease(record["lease"])
+    expected_binding = c.digest([lease["id"], lease["project"], lease["platform"], candidate,
+        lease["memory"], lease["expires"], json.loads(lease["config"]), restored["approval_sha256"], contract])
+    if (data["phase"] != "finished" or data["binding"] != expected_binding or data["lease"] != lease["id"]
+            or data["candidate"] != candidate or data["approval_sha256"] != restored["approval_sha256"]
+            or contract["version"] != 2 or contract["operation_id"] != r["restore"]["operation_id"]
+            or contract["plan_sha256"] != record["plan"] or contract["snapshot_sha256"] != record["host_archive"]["snapshot_sha256"]
+            or contract["target_logical_sha256"] != seal["data"]["logical_sha256"]
+            or contract["target_logical_bytes"] != seal["data"]["logical_bytes"]
+            or contract["bounded_plan_sha256"] != c.digest(plan) or restored["plan_sha256"] != c.digest(plan)
+            or plan["binding"] != c.digest([lease["id"], candidate, record["plan"], seal["sha256"], r["restore"]["operation_id"]])
+            or sha(folder / "source-index.bin") != seal["data"]["index_sha256"]
+            or approval["contract"] != contract or approval["capture_proof_sha256"] != sha(proof_path)
+            or approval["capture_journal_sha256"] != sha(journal)
+            or proof["journal_sha256"] != sha(journal) or proof["lease"] != lease["id"]
+            or proof["host_archive"] != record["host_archive"] or proof["archive"] != record["archive"]
+            or proof["archive_evidence"] != record["observations"]["archive"]):
+        return False
+    measured = [h.get("observation") for h in data["history"]
+                if h["phase"] == "recovery_stopped" and (h.get("observation") or {}).get("independently_read") is True]
+    if (len(measured) != 1 or measured[0]["logical_sha256"] != seal["data"]["logical_sha256"]
+            or measured[0]["logical_bytes"] != seal["data"]["logical_bytes"]
+            or measured[0]["snapshot_sha256"] != record["host_archive"]["snapshot_sha256"]):
+        return False
+    verify_restore_observations(manager, record["observations"], r["restore"], candidate, config, identity, p, check, lease["id"])
+    return True
 
 
 def verify(cfg, p, root, candidate, check, config, row, identity, actions):
@@ -251,6 +501,22 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions):
         if not m.verify(row["evidence"], project=p["project"], platform=check["platform"], candidate=candidate,
                         config=actual, test_id=identity, actions=actions):
             return False
-        return archive_observation(m, row["evidence"], seal) == record["archive"]
+        repository = journal.parent / "repository.qcow2"
+        host = record["host_archive"]
+        if (host["repository_identity"] != immutable_identity(repository)
+                or host["key_sha256"] != r["archive_key_sha256"]):
+            return False
+        if "restore" in r:
+            if not record.get("restore") or not verify_restore_record(m, record, journal, seal, r, candidate,
+                                                                       actual, identity, p, check):
+                return False
+            if session_token(m, row["evidence"]) != session_token(m, record["observations"]["seed"]):
+                return False
+            archive_evidence = record["observations"]["archive"]
+        else:
+            if record.get("restore"):
+                return False
+            archive_evidence = row["evidence"]
+        return archive_observation(m, archive_evidence, seal, host) == record["archive"]
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return False

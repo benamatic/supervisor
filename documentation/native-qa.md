@@ -588,3 +588,40 @@ version 2 operation must bind the verified archive manifest and logical digest
 to the exact owned target and lease. Independent restored-disk identity and
 volatile-session continuity observations remain necessary for product
 acceptance. An interrupted trigger is never silently repeated.
+
+### Optional encrypted archive adapter and restore
+
+The reviewed native check may select the Supervisor-owned SQA-SNAPSHOT-1
+adapter. Unknown formats fail closed. This adapter verifies actual repository
+bytes with a pinned read-only NBD tool and the pinned worker runtime. It
+decrypts the manifest and each compressed chunk, checks every chunk digest,
+and compares the complete reconstructed logical digest to the independently
+sealed stopped source. Candidate output alone cannot establish capture.
+
+The format has a 56-byte big-endian header containing the 16-byte magic
+`SQA-SNAPSHOT-1\0\0`, ciphertext manifest length, a zero reserved word and
+a fresh random 32-byte salt. HKDF-SHA256 derives a 32-byte AES key from the
+external 32-byte master key, with that salt and info `SQA-SNAPSHOT-1`.
+AES-256-GCM uses a zero 12-byte nonce for the UTF-8 JSON manifest and AAD
+consisting of the magic and salt. The manifest contains version 1,
+logical_bytes, logical_sha256, chunk_bytes 65536, and ordered chunks with
+compressed_bytes and sha256. Each chunk contains a zlib stream encrypted
+with the 12-byte big-endian index plus one. Its AAD consists of the magic,
+salt, eight-byte big-endian index and the 32-byte plaintext chunk digest.
+Lengths include the GCM tag. The snapshot identity is the SHA-256 of the
+encrypted manifest. The operator provisions the key outside the captured
+target and maps its SHA-256 to a canonical absolute path in
+`native_qa.archive_keys`. The approved check pins only the key digest.
+The reviewed observer attaches the ciphertext as `manifest.enc`.
+
+An optional restore contract supplies distinct seed, archive, mutation and
+restore jobs. Independent background observations establish live session
+tokens A and B. A separate operation approval binds the captured archive,
+source seal, stopped target and exact bounded write plan. The owned
+loopback filter allows writes only to independently identified changed
+clusters. The product controls recovery shutdown. Supervisor independently
+hashes the stopped restored disk before boot and requires the live token A
+after actual OS resume. These checks require a compatible product-owned
+recovery medium and real observed session behavior. A transport receipt or
+synthetic fixture alone cannot certify product acceptance. Interrupted
+operations and uncertain cleanup require reviewed reconciliation.
