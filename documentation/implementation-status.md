@@ -188,3 +188,11 @@ to the larger total. Final compatible acceptance remains pending.
 Both refreshed owned desktop registrations passed authenticated cold broker
 health. This does not establish product-owned hibernation, boot or full disk
 and volatile-session rollback. Those require independent native execution.
+
+The later 0e6421b candidate measures 16730 total CC, 95 functions above 30,
+19 above 100, p99 111 and maximum 237. Weighted excess above 30 is 4083
+and above 100 is 977, compared with 4090 and 1230 at aa5ab81. The
+100-token duplicate proxy is 38 groups across 27 lines, and import fan-out
+is 557. These include the new protected and native paths. The measured
+failure route retains a verified engineering seed and requires fresh review.
+The first broker action identified missing guest hibernation preparation.
