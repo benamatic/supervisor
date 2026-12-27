@@ -1294,14 +1294,21 @@ def validate_probe_adjudication(a, cycle, target, row, entry):
             or not entry["excerpt"].strip() or len(entry["rationale"].strip()) < 20):
         raise a.Rejected("Independent probe adjudication remains unresolved", kind="infrastructure")
     name = entry["source"]
-    if name == row["log"] and entry["classification"] == "probe_error" and row["status"] in (
-            "harness_error", "insufficient_execution", "collection_unavailable"):
+    is_log = (name == row["log"] and entry["classification"] == "probe_error" and row["status"] in (
+        "harness_error", "insufficient_execution", "collection_unavailable"))
+    if is_log:
         source, expected = Path(name), row["log_sha256"]
     elif name in target["files"]:
         source, expected = a.safe_path(cycle / "stage", name), target["files"][name]
     else:
         raise a.Rejected("Independent probe adjudication source differs", kind="infrastructure")
-    if a.sha_file(source) != expected or entry["excerpt"] not in source.read_text(encoding="utf-8-sig"):
+    # Match worker_output's replacement decoding for process output. Candidate
+    # source remains strict UTF-8 and all bytes are authenticated before decoding.
+    if a.sha_file(source) != expected:
+        raise a.Rejected("Independent probe adjudication source differs", kind="infrastructure")
+    text = source.read_text(encoding="utf-8" if is_log else "utf-8-sig",
+                            errors="replace" if is_log else "strict")
+    if entry["excerpt"] not in text:
         raise a.Rejected("Independent probe adjudication source differs", kind="infrastructure")
 
 

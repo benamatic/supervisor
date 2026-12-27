@@ -34,6 +34,15 @@ class QARecoveryTests(unittest.TestCase):
                         dict(row, log=str(log.parent / "other.log"))):
                 with self.assertRaises((ValueError, TypeError)):
                     routed.validate_probe_adjudication(Files, Path(tmp), {"files": {}}, bad, entry)
+            # Process logs may contain non-UTF-8 bytes from native tools.
+            log.write_bytes(b"FileNotFoundError: caf\xe9")
+            row["log_sha256"] = Files.sha_file(log)
+            entry["excerpt"] = "FileNotFoundError: caf\ufffd"
+            routed.validate_probe_adjudication(Files, Path(tmp), {"files": {}}, row, entry)
+            entry["excerpt"] = "unobserved output"
+            with self.assertRaises(ValueError):
+                routed.validate_probe_adjudication(Files, Path(tmp), {"files": {}}, row, entry)
+            entry["excerpt"] = "FileNotFoundError: caf\ufffd"
             log.write_text("changed", encoding="utf-8")
             with self.assertRaises(ValueError):
                 routed.validate_probe_adjudication(Files, Path(tmp), {"files": {}}, row, entry)
