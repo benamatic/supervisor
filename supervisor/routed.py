@@ -1624,7 +1624,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                                        "aggregate": row["measured_command"]["summary"]})
             proof_paths.add(row["worker_record"])
             criterion_proofs[rid] = [{"kind": "local", "assertions": [row["plan"]], "results": [row["worker_record"]]}]
-        evidence_hash = review_evidence_hash()
+        evidence_hash = gov.digest(evidence_inputs)
         def publish_citations():
             a.write_json(catalog, {"allowed": allowed, "protected_results": sorted(proof_paths),
                                    "retained_proofs": retained, "protected_assertions": sorted(assertion_paths),
@@ -1698,12 +1698,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                     criterion_proofs[row["requirement_id"]] = [{"kind": "local", "assertions": [row["plan"]],
                                                               "results": [row["worker_record"]]}]
                 measured_cases = [c for c in measured_cases if c["requirement_id"] not in bad]
-                evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
-                    "candidate": a.identity(target), "contract": bound["contract_hash"],
-                    "requirements": required, "checks": checks,
-                    "baseline_observation": prior.get("baseline_observation"),
-                    "suite": (cfg.get("protected_suite") or {}).get("sha256"),
-                    "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")})
+                evidence_hash = gov.digest(evidence_inputs)
                 catalog_hash = publish_citations()
                 # Keep the original semantic failure dispositions in the second review.
                 assessments = review_measured(assessments, ".refined")
