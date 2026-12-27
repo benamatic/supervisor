@@ -78,6 +78,44 @@ def delivered_feedback(a, cycle, rejection):
         return None
 
 
+def permission_feedback(a, root, state, task):
+    """Identify one distinct Windows worker permission failure on a reviewed stage."""
+    from codex_access import project_check_evidence
+    rows = [r for r in state.get("rejections", []) if r.get("task_id") == task["id"]]
+    if not rows or rows[-1].get("reason") != "Deterministic validation failed":
+        return None
+    try:
+        rejection = rows[-1]
+        cycle = root / "runs" / rejection["cycle_id"]
+        if cycle.resolve().parent != (root / "runs").resolve():
+            return None
+        saved_path = cycle / "staged-candidate.json"
+        if a.sha_file(saved_path) != rejection.get("staged_candidate_sha256"):
+            return None
+        saved = a.load_json(saved_path)
+        if saved["task_signature"] != a.task_signature(task) or not (cycle / "evidence/reviewed-redesign.json").is_file():
+            return None
+        project_check_evidence(cycle / "evidence/test_commands.json", cycle)
+        worker = a.load_json(cycle / "evidence/test_commands-0.worker.json")
+        log = Path(worker["log"])
+        if (worker["candidate"] != a.identity(saved["target"]) or a.sha_file(log) != worker["log_sha256"]
+                or not (worker.get("unittest_summary") or {}).get("failures")):
+            return None
+        text = log.read_text(encoding="utf-8", errors="replace")
+        if "PermissionError:" not in text or "WinError 5" not in text:
+            return None
+        # One retry for this observed environment failure. Repetition needs a new disposition.
+        if len(rows) > 1 and rows[-2].get("reason") == "Deterministic validation failed":
+            prior = root / "runs" / rows[-2]["cycle_id"] / "evidence/test_commands-0.worker.log"
+            if prior.is_file() and "PermissionError:" in prior.read_text(encoding="utf-8", errors="replace"):
+                return None
+        return {"cycle": cycle.name, "candidate": worker["candidate"],
+                "failed_tests": [line for line in text.splitlines() if line.startswith("FAIL: ")],
+                "excerpt": text[-5000:]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 SELECTION_FAILURE = "Independent local observation unavailable: Invalid independently selected local observation"
 
 
@@ -227,11 +265,13 @@ def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
 
 
 def find(a, cfg, root, state, base, task, gate, *, seed=False):
+    permission = permission_feedback(a, root, state, task) if seed else None
     for rejection in reversed(state.get("rejections", [])):
         if rejection.get("task_id") != task["id"]:
             continue
         if rejection.get("classification") == "behavioral" and not (
-                seed and rejection.get("reason") == "Independent local observation measured an application mismatch"):
+                seed and (rejection.get("reason") == "Independent local observation measured an application mismatch"
+                          or permission and rejection.get("cycle_id") == permission["cycle"])):
             break
         infrastructure = rejection.get("classification") == "infrastructure"
         resource_failure = infrastructure and rejection.get("reason") == "Isolated check infrastructure failed; inspect check evidence"
@@ -240,7 +280,8 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
                 {"reason": SELECTION_FAILURE, "tree_id": rejection.get("baseline")}))
         delivered = (seed and infrastructure and rejection.get("reason") == "Delivered architecture review incomplete"
                      and delivered_feedback(a, root / "runs" / rejection.get("cycle_id", ""), rejection))
-        if (rejection.get("classification") != "staged"
+        permitted = permission and rejection.get("cycle_id") == permission["cycle"]
+        if (rejection.get("classification") != "staged" and not permitted
                 and not (infrastructure and qa_recoverable(rejection.get("reason", "")))
                 and not resource_failure and not selection_failure and not delivered):
             continue
@@ -259,7 +300,7 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
         saved = a.load_json(path)
         if saved["task_signature"] != a.task_signature(task):
             continue
-        if seed and not selection_failure and not delivered and (not rejection.get("staged_candidate_sha256") or
+        if seed and not selection_failure and not delivered and not permitted and (not rejection.get("staged_candidate_sha256") or
                      not rejection.get("reason", "").startswith(
                          ("Independent QA evidence insufficient:", "Independent QA observation selection:",
                           "Independent QA sufficiency review differs",

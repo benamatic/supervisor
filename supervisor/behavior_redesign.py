@@ -433,6 +433,9 @@ def continuation(a, root, state, task, current, gate):
         if used.is_file():
             origin = a.load_json(used).get("origin", {})
             if origin.get("path") == str(reviewed):
+                import staged_candidate
+                if staged_candidate.permission_feedback(a, Path(root), state, task):
+                    return {"key": key, "receipt": str(path), "design": str(reviewed)}
                 return None
     return {"key": key, "receipt": str(path), "design": str(reviewed)}
 
