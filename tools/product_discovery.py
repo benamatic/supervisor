@@ -38,35 +38,8 @@ def workflow_defaults(lines):
     return result
 
 
-def discover(evidence):
-    names = set(evidence.get("files", []))
-    excerpts = evidence.get("excerpts", {})
-    found = []
-    excluded = []
-    prerequisites = []
-    # CI often builds unrelated release utilities, documentation and web assets.
-    # A root build system is stronger evidence of the product's entry point.
-    root_system = ("cmake" if "CMakeLists.txt" in names else
-                   "autotools" if {"configure.ac", "Makefile.am"} <= names else None)
-    if root_system == "cmake":
-        prerequisites.append({"source": "CMakeLists.txt", "kind": "cmake", "cwd": ".",
-            "target": evidence.get("desktop_target") or evidence.get("target_platform"),
-            "reason": "Configure the root CMake build with its platform toolchain and dependencies before running CTest"})
-    elif root_system == "autotools":
-        prerequisites.append({"source": "configure.ac", "kind": "autotools", "cwd": ".",
-            "target": evidence.get("desktop_target") or evidence.get("target_platform"),
-            "reason": "Configure the root Autotools build with its dependencies before running make check"})
-    def add(argv, ref, cwd=".", kind="test", platform=None):
-        if not argv or cwd.startswith(("/", "\\")) or ".." in P(cwd).parts:
-            return
-        row = dict(argv=argv, cwd=cwd, kind=kind, ref=ref, platform=platform,
-                   source_id=evidence.get("source_id"),
-                   target=evidence.get("target_platform") or evidence.get("desktop_target"))
-        def canonical(args):
-            return [args[0], *args[2:]] if len(args) > 2 and args[0] in ("npm", "pnpm", "yarn") and args[1] == "run" else args
-        if not any((canonical(x["argv"]), x["cwd"]) == (canonical(argv), cwd) for x in found):
-            found.append(row)
-
+def workflow_entries(names, excerpts, root_system, add, excluded):
+    """Collect safe CI commands within their declared working directories."""
     def consider(command, name, lines, i):
         if re.search(r"[;&|<>\x60$#\r\n]", command):
             return
@@ -139,6 +112,38 @@ def discover(evidence):
                 commands = [command]
             for command in commands:
                 consider(command, name, lines, i)
+
+
+def discover(evidence):
+    names = set(evidence.get("files", []))
+    excerpts = evidence.get("excerpts", {})
+    found = []
+    excluded = []
+    prerequisites = []
+    # CI often builds unrelated release utilities, documentation and web assets.
+    # A root build system is stronger evidence of the product's entry point.
+    root_system = ("cmake" if "CMakeLists.txt" in names else
+                   "autotools" if {"configure.ac", "Makefile.am"} <= names else None)
+    if root_system == "cmake":
+        prerequisites.append({"source": "CMakeLists.txt", "kind": "cmake", "cwd": ".",
+            "target": evidence.get("desktop_target") or evidence.get("target_platform"),
+            "reason": "Configure the root CMake build with its platform toolchain and dependencies before running CTest"})
+    elif root_system == "autotools":
+        prerequisites.append({"source": "configure.ac", "kind": "autotools", "cwd": ".",
+            "target": evidence.get("desktop_target") or evidence.get("target_platform"),
+            "reason": "Configure the root Autotools build with its dependencies before running make check"})
+    def add(argv, ref, cwd=".", kind="test", platform=None):
+        if not argv or cwd.startswith(("/", "\\")) or ".." in P(cwd).parts:
+            return
+        row = dict(argv=argv, cwd=cwd, kind=kind, ref=ref, platform=platform,
+                   source_id=evidence.get("source_id"),
+                   target=evidence.get("target_platform") or evidence.get("desktop_target"))
+        def canonical(args):
+            return [args[0], *args[2:]] if len(args) > 2 and args[0] in ("npm", "pnpm", "yarn") and args[1] == "run" else args
+        if not any((canonical(x["argv"]), x["cwd"]) == (canonical(argv), cwd) for x in found):
+            found.append(row)
+
+    workflow_entries(names, excerpts, root_system, add, excluded)
 
     # Root manifests take precedence over nested helpers. Multiple independent
     # modules are retained when no root aggregate exists.

@@ -416,6 +416,36 @@ def expand_platform_obligations(plan, tasks, ids, platforms, blocked, explicit_e
     return obligations
 
 
+def sprint_tasks(result, ids, state, evidence, requirements):
+    """Validate sprint scope and dependencies before constructing executable tasks."""
+    tasks = []
+    engineering_blocks = {r["id"]: r["reason"] for r in result["engineering_blockers"]}
+    if not set(engineering_blocks) <= {s["id"] for s in result["sprints"]}:
+        raise ValueError("Unknown blocked sprint")
+    for sprint in result["sprints"]:
+        refs = list(dict.fromkeys(sprint["requirement_ids"]))
+        if not refs or not set(refs) <= ids:
+            raise ValueError("Unknown sprint requirements")
+        from project_scope import canonical_scope, within
+        scope = canonical_scope(sprint["scope"] or state.get("editable_scope", ["."]), evidence["files"])
+        if any(p != "." and not valid_scope(p.rstrip("/"), evidence) for p in scope):
+            raise ValueError("Unsafe sprint scope")
+        if not within(scope, state.get("editable_scope", ["."])):
+            raise ValueError("Sprint exceeds the allowed editable scope: " + sprint["id"])
+        capabilities = sorted(set(sprint.get("external_capabilities", [])))
+        if not set(capabilities) <= EXTERNAL_CAPABILITIES:
+            raise ValueError("Unknown requested execution capability")
+        prerequisite = engineering_blocks.get(sprint["id"]) or ("Required external capabilities: " + ", ".join(capabilities) if capabilities else None)
+        tasks.append({"id": sprint["id"], "summary": sprint["summary"], "scope": scope,
+                      "evidence": list(dict.fromkeys(ref for r in requirements if r["id"] in refs for ref in r["refs"])),
+                      "criteria": [next(r["text"] for r in requirements if r["id"] == rid) for rid in refs],
+                      "requirement_ids": refs, "dependencies": sprint["dependencies"],
+                      "queue": "integration", **({"verification_only": True} if sprint.get("verification_only") is True else {}),
+                      **({"required_capabilities": capabilities} if capabilities else {}),
+                      **({"prerequisite": prerequisite} if prerequisite else {})})
+    return tasks
+
+
 def propose(state, evidence, runtime, request, progress_path, save, load):
     """Plan the full milestone in one conversation, retaining supplied acceptance IDs."""
     identity = {"source_id": evidence["source_id"], "objective": state["objective"],
@@ -566,31 +596,7 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
             sprint = by_sprint[assignment["sprint"]]
             sprint["requirement_ids"].append(assignment["id"])
             sprint["summary"] += " " + assignment["summary"]
-    tasks = []
-    engineering_blocks = {r["id"]: r["reason"] for r in result["engineering_blockers"]}
-    if not set(engineering_blocks) <= {s["id"] for s in result["sprints"]}:
-        raise ValueError("Unknown blocked sprint")
-    for sprint in result["sprints"]:
-        refs = list(dict.fromkeys(sprint["requirement_ids"]))
-        if not refs or not set(refs) <= ids:
-            raise ValueError("Unknown sprint requirements")
-        from project_scope import canonical_scope, within
-        scope = canonical_scope(sprint["scope"] or state.get("editable_scope", ["."]), evidence["files"])
-        if any(p != "." and not valid_scope(p.rstrip("/"), evidence) for p in scope):
-            raise ValueError("Unsafe sprint scope")
-        if not within(scope, state.get("editable_scope", ["."])):
-            raise ValueError("Sprint exceeds the allowed editable scope: " + sprint["id"])
-        capabilities = sorted(set(sprint.get("external_capabilities", [])))
-        if not set(capabilities) <= EXTERNAL_CAPABILITIES:
-            raise ValueError("Unknown requested execution capability")
-        prerequisite = engineering_blocks.get(sprint["id"]) or ("Required external capabilities: " + ", ".join(capabilities) if capabilities else None)
-        tasks.append({"id": sprint["id"], "summary": sprint["summary"], "scope": scope,
-                      "evidence": list(dict.fromkeys(ref for r in requirements if r["id"] in refs for ref in r["refs"])),
-                      "criteria": [next(r["text"] for r in requirements if r["id"] == rid) for rid in refs],
-                      "requirement_ids": refs, "dependencies": sprint["dependencies"],
-                      "queue": "integration", **({"verification_only": True} if sprint.get("verification_only") is True else {}),
-                      **({"required_capabilities": capabilities} if capabilities else {}),
-                      **({"prerequisite": prerequisite} if prerequisite else {})})
+    tasks = sprint_tasks(result, ids, state, evidence, requirements)
     blocked = {r["id"]: r["reason"] for r in result["acceptance_blockers"]}
     if not set(blocked) <= ids or any(not reason.strip() for reason in blocked.values()):
         raise ValueError("Invalid acceptance prerequisite")
