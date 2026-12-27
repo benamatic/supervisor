@@ -929,7 +929,7 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
                 f["severity"] in ("critical", "high") for f in raw["findings"])
             coverage_hash = None
             coverage_error = None
-            if "final" in active["reasons"]:
+            if "final" in active["reasons"] and raw["status"] == "pass":
                 try:
                     if (context.get("review_gate") != active.get("gate")
                             or context.get("completion_binding") != active.get("binding")
