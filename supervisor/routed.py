@@ -349,7 +349,7 @@ def within_scope(a, scope, parent):
     return within(canonical_scope(scope), canonical_scope(parent))
 
 
-def verified_discovery(a, task, finding, cycle_dir, base, target, *, fixture=False):
+def verified_discovery(a, task, finding, cycle_dir, base, target, *, fixture=False, cfg=None):
     """Check assignment scope and bind citations to recorded check evidence."""
     scope = finding.get("scope", [])
     if not scope or not finding.get("evidence") or not finding.get("criteria"):
@@ -359,6 +359,13 @@ def verified_discovery(a, task, finding, cycle_dir, base, target, *, fixture=Fal
     if (a.load_json(cycle_dir / "base.json") != a.identity(base) or
             a.load_json(cycle_dir / "target.json") != a.identity(target)):
         raise ValueError("Repair evidence identities differ")
+    receipt = cycle_dir / "evidence/candidate-failure-reproduction.json"
+    if cfg and finding["evidence"] == [str(receipt)]:
+        import failure_reproduction
+        failure_reproduction.verify_receipt(a, receipt, cycle_dir, a.identity(target), target["files"],
+            {r["id"]: r for r in json.loads(Path(cfg["requirements_file"]).read_text(encoding="utf-8-sig"))["requirements"]},
+            task, finding, cfg)
+        return {str(receipt): a.sha_file(receipt)}, []
     allowed = {}
     checks = {}
     for group, path, summary in check_summaries(a, cycle_dir):
@@ -401,7 +408,7 @@ def approved_repair_binding(cfg, task, finding):
 
 
 def admit_repair(a, root, state, task, finding, cycle_dir, base, target, *, fixture=False, cfg=None):
-    evidence, failed = verified_discovery(a, task, finding, cycle_dir, base, target, fixture=fixture)
+    evidence, failed = verified_discovery(a, task, finding, cycle_dir, base, target, fixture=fixture, cfg=cfg)
     scope = finding["scope"]
     key = gov.digest([task["id"], base["source_id"], target["tree_id"], finding])[:16]
     tid = "FIX-" + key
@@ -413,6 +420,9 @@ def admit_repair(a, root, state, task, finding, cycle_dir, base, target, *, fixt
                "parent_signature": a.task_signature(task), "parent_scope": task["scope"],
                "evidence_sha256": evidence}
     lineage["failed_check"] = failed
+    receipt = cycle_dir / "evidence/candidate-failure-reproduction.json"
+    if finding["evidence"] == [str(receipt)]:
+        lineage["failed_probe"] = {"path": str(receipt), "sha256": a.sha_file(receipt)}
     if finding.get("cause") == "structural" and failed:
         lineage["cause"] = "structural"
     parent_ids = task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
@@ -1401,6 +1411,15 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
     approved_checks = project_runner.selected_checks(cfg, required) if impact else []
     # Every repair runs the ordinary acceptance floor. The original failing
     # behavior must also be present and pass, even under a baseline exception.
+    if valid and (task.get("lineage") or {}).get("failed_probe"):
+        import failure_reproduction
+        try:
+            checks["candidate_failure_replay"] = failure_reproduction.replay(
+                a, cfg, state, root, cycle_dir, base, target, task, required, plan_config, should_stop)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise a.Rejected("Linked candidate reproduction did not pass: " + str(exc), attempt={
+                "hypothesis": result["hypothesis"], "source_id": target["source_id"],
+                "tree_id": target["tree_id"], "cycle_id": cycle_dir.name}) from exc
     repair_checks = (origin or lineage or {}).get("failed_check", [])
     if valid and any(not repair_check_passed(a, check, checks) for check in repair_checks):
         raise a.Rejected("Original failed check did not pass", attempt={
@@ -1524,9 +1543,13 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
         assessments, batch_hashes, assessment_hashes, retained_observations = assess_criteria(
             a, cfg, state, root, cycle_dir, target, required, ids, valid, failed_requirements,
             isolated, deferred, plan_config, index, prior, checks, invoke_review,
-            verify_existing, task, criterion_proofs, stage, evidence_hash)
+            verify_existing, task, criterion_proofs, stage, evidence_hash, base, should_stop)
     else:
         assessments, batch_hashes, assessment_hashes, retained_observations = [], {}, {}, []
+    for assessment in assessments:
+        if assessment.get("reproduced_failure"):
+            receipt = Path(assessment["reproduced_failure"])
+            allowed[str(receipt)] = a.sha_file(receipt)
     local_requests = [request for assessment in assessments for request in assessment.get("local_requests", [])]
     if local_requests:
         if not isolated or not deferred or not valid:
@@ -1788,6 +1811,15 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                         for row in group["results"] for path, _ in check_artifacts(row))
         confirmed = []
         for finding in candidate_findings:
+            receipt = next((assessment.get("reproduced_failure") for assessment in assessments
+                            if assessment.get("reproduced_failure")), None)
+            if receipt:
+                import failure_reproduction
+                failure_reproduction.verify_receipt(a, receipt, cycle_dir, a.identity(target), target["files"],
+                                                    required, task, finding, cfg)
+                if set(finding["evidence"]) <= set(allowed):
+                    confirmed.append(dict(finding, evidence=[receipt]))
+                continue
             paths = set(finding["evidence"])
             citations = paths & verified
             if citations and paths <= set(allowed) and (not isolated or any(cited_failures(a, checks, citations))):
@@ -2058,15 +2090,76 @@ def repeats_insufficient_observation(request, previous):
     return bool(before and after and set(after) <= set(before))
 
 
+def reproduce_candidate_finding(a, cfg, state, root, cycle, base, target, task, required, prior,
+                                assessment, assessment_label, invoke_review, stop, config, number):
+    """Spend one bounded selection on a candidate failure before unrelated QA work."""
+    import failure_reproduction as reproduction
+    import local_observation as local
+    findings = [f for f in assessment.get("findings", []) if f.get("basis") == "candidate"]
+    if len(findings) != 1:
+        return None
+    finding = findings[0]
+    ids = set(finding.get("requirement_ids", []))
+    criteria = {c["id"]: c for c in assessment["criteria"]}
+    if (len(ids) != 1 or not ids <= set(task.get("requirement_ids", [])) or not ids <= required.keys()
+            or not finding.get("scope") or not within_scope(a, finding["scope"], task["scope"])
+            or not all(rid in criteria and criteria[rid]["status"] == "fail" for rid in ids)):
+        return None
+    rid = next(iter(ids))
+    packet, _ = observation_correction_packet(a, cycle, f"reproduce-{number}", 0, prior, required,
+                                               ids, {}, ids, {})
+    packet.update(observation_selection_only=True, failure_reproduction_only=True,
+                  candidate_failure_finding=finding, selection_criteria={rid: criteria[rid]},
+                  criterion_proofs={rid: []})
+    label = f"routed_qa.reproduction{number}"
+    selected = invoke_review(packet, label)
+    if not review_subset_matches(selected, assessment["evidence_sha256"], ids):
+        return None
+    requests = selected.get("local_requests", [])
+    if len(requests) != 1 or requests[0].get("requirement_id") != rid:
+        return None
+    try:
+        request = dict(local.pin_python(requests[0], cfg), fresh_execution=True)
+        local.validate(request, {rid: required[rid]})
+        local.validate_entrypoint(request, target["files"])
+        if request["exit_code"] != 0 or "-c" not in request["argv"]:
+            return None
+    except (ValueError, KeyError, TypeError):
+        return None
+    ref, rows = local.observe(a, cfg, state, root, cycle, base, target, task, [request], required, stop,
+                              start_index=80, summary_name="local-verification-reproduction.json")
+    if len(rows) != 1 or rows[0].get("passed"):
+        return None
+    try:
+        source = reproduction.verify_probe(a, rows[0], cycle, a.identity(target), target["files"],
+                                           required, config, finding["scope"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    assessment_path = cycle / ((assessment_label or "routed_qa") + ".result.json")
+    selection_path = cycle / (label + ".result.json")
+    if not assessment_path.is_file() or not selection_path.is_file():
+        return None
+    receipt = cycle / "evidence/candidate-failure-reproduction.json"
+    reference = lambda path: {"path": str(path), "sha256": a.sha_file(path)}
+    a.write_json(receipt, {"candidate": a.identity(target), "task_signature": a.task_signature(task),
+        "configuration": config, "evidence_sha256": assessment["evidence_sha256"], "source": source,
+        "finding": {k: finding[k] for k in ("summary", "scope", "criteria", "requirement_ids")},
+        "assessment": reference(assessment_path), "selection": reference(selection_path),
+        "summary": {"path": ref["path"], "sha256": ref["sha256"]}})
+    reproduction.verify_receipt(a, receipt, cycle, a.identity(target), target["files"], required, task, finding, cfg)
+    return receipt
+
+
 def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid, failed_requirements,
                     isolated, deferred, plan_config, index, prior, checks, invoke_review,
-                    verify_existing, task, criterion_proofs, stage, evidence_hash):
+                    verify_existing, task, criterion_proofs, stage, evidence_hash, base=None, stop=lambda: False):
     """Collect bounded independent judgments and retain valid observation requests."""
     review_ids = list(required) if valid else [rid for rid in dict.fromkeys(
         [*failed_requirements, *ids, *required]) if rid in required][:50]
     batches = [review_ids[i:i + 50] for i in range(0, len(review_ids), 50)]
     assessments = []
     selection_calls = 0
+    reproduction_attempted = False
     selection_limit = (state.get("active") or {}).get("selection_call_limit", float("inf"))
     batch_hashes = {}
     assessment_hashes = {}
@@ -2163,6 +2256,17 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
         if not (review_subset_matches(assessment, evidence_hash, batch)
                 or empty_review_matches(assessment, evidence_hash)):
             raise a.Rejected("Independent QA evidence or coverage differs", kind="infrastructure")
+        if (base is not None and isolated and deferred and valid and not reproduction_attempted
+                and selection_calls < selection_limit and assessment.get("status") == "fail"
+                and any(f.get("basis") == "candidate" for f in assessment.get("findings", []))):
+            reproduction_attempted = True
+            selection_calls += 1
+            receipt = reproduce_candidate_finding(a, cfg, state, root, cycle_dir, base, target, task,
+                required, batch_prior, assessment, label, invoke_review, stop, plan_config, number)
+            if receipt:
+                # A reproduced failure makes further acceptance work unnecessary.
+                return [dict(assessment, local_requests=[], reproduced_failure=str(receipt))], batch_hashes, {
+                    p: a.sha_file(p) for p in cycle_dir.glob("routed_qa*.result.json")}, retained_observations
         # Some reviewers return only the task-local criterion even though the
         # index also contains inherited requirements. Complete the missing
         # review against a narrowly bound index before any proof is credited.

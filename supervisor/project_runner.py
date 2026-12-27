@@ -96,7 +96,7 @@ def check_configuration(config, *, reconciliation_runner_hashes=None):
                       "unittest_driver": gov.digest(UNITTEST_DRIVER),
                       "trusted_runner": {name: ((reconciliation_runner_hashes or {}).get(name)
                                                   or sha(Path(__file__).with_name(name))) for name in
-                                         ("project_runner.py", "inventory.py", "governance.py", "pytest_case_probe.py", "project_scratch.py", "execution_readiness.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "execution_reuse.py", "project_commands.py", "project_scope.py")}})
+                                         ("project_runner.py", "inventory.py", "governance.py", "pytest_case_probe.py", "project_scratch.py", "execution_readiness.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "failure_reproduction.py", "execution_reuse.py", "project_commands.py", "project_scope.py")}})
     if config.get("change_qa"):
         import change_qa
         inputs = {key: sha(Path(config[key])) for key in ("tasks_file", "requirements_file") if config.get(key)}
