@@ -2521,6 +2521,15 @@ def retained_evidence(cycle, *, local=True, required=()):
             if (path := cycle / name).is_file() or key in required}
 
 
+def finish_failed_cycle(cfg, root, state, cycle_dir, active, result, disposition, reason):
+    """Retain the same failed-cycle evidence across rejection and timeout paths."""
+    result["sprint_metrics"] = sprint_metrics(cfg, root, active, cycle_dir)
+    state["last_result"] = result
+    state["rejections"].append(result)
+    write_json(cycle_dir / "result.json", result)
+    gov.finish(root, active, disposition, reason)
+
+
 def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None):
     global STOPPED
     _worker_indexes.pop(Path(root).resolve(), None)
@@ -2869,11 +2878,8 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             if guest_revision:
                 result["guest_retry_revision"] = guest_revision
             result.update(retained_evidence(cycle_dir))
-            result["sprint_metrics"] = sprint_metrics(cfg, root, state["active"], cycle_dir)
-            state["last_result"] = result
-            state["rejections"].append(result)
-            write_json(cycle_dir / "result.json", result)
-            gov.finish(root, state["active"], "blocked" if exc.block else "failed", str(exc))
+            finish_failed_cycle(cfg, root, state, cycle_dir, state["active"], result,
+                                "blocked" if exc.block else "failed", str(exc))
             print(f"Cycle {state['cycle']} rejected {tid}: {exc}", flush=True)
         except (Interrupted, KeyboardInterrupt) as exc:
             cancelled = assignment_cancelled()
@@ -2928,19 +2934,13 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                               **retained_evidence(cycle_dir, local=False, required=("staged_candidate_sha256",)))
                 if active.get("check_timeout"):
                     result["check_timeout"] = active["check_timeout"]
-            result["sprint_metrics"] = sprint_metrics(cfg, root, active, cycle_dir)
-            state["last_result"] = result
-            state["rejections"].append(result)
-            write_json(cycle_dir / "result.json", result)
-            gov.finish(root, active, "interrupted" if continuation else "quarantined", str(exc))
+            finish_failed_cycle(cfg, root, state, cycle_dir, active, result,
+                                "interrupted" if continuation else "quarantined", str(exc))
         except Exception as exc:
             state["status"] = "blocked"
-            state["last_result"] = {"outcome": "rejected", "task_id": state["active"].get("task_id"),
-                                    "cycle_id": cycle_dir.name, "reason": str(exc), "at": now()}
-            state["rejections"].append(state["last_result"])
-            state["last_result"]["sprint_metrics"] = sprint_metrics(cfg, root, state["active"], cycle_dir)
-            write_json(cycle_dir / "result.json", state["last_result"])
-            gov.finish(root, state["active"], "quarantined", str(exc))
+            result = {"outcome": "rejected", "task_id": state["active"].get("task_id"),
+                      "cycle_id": cycle_dir.name, "reason": str(exc), "at": now()}
+            finish_failed_cycle(cfg, root, state, cycle_dir, state["active"], result, "quarantined", str(exc))
             if uncertain_effects(state["active"]) or pending_worker_records(root):
                 state["reconciliation_required"] = True
             else:
