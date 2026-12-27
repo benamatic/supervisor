@@ -118,7 +118,7 @@ def main():
         findings = packet.get("prior", {}).get("findings", [])
         result = {"task_id": task["id"], "action": "repair" if findings else "verify",
                   "finding_ids": [f["id"] for f in findings],
-                  "hypothesis": "Check the arithmetic operator", "rationale": "The tester and source agree."}
+                  "hypothesis": "Check the arithmetic operator", "rationale": "The tester and source agree.", "design": None}
     elif role in ("integration", "break-fix") and task["id"] in control.get("fixture_edits", {}):
         edit = control["fixture_edits"][task["id"]]
         source = Path(args.root) / edit["file"]
@@ -177,7 +177,7 @@ def main():
         fail = (control.get("routed_fail") or control.get("canonical_fail")) and task["id"] == "T-ADD"
         findings = ([{"basis": "canonical" if control.get("canonical_fail") else "candidate", "summary": "Arithmetic defect", "evidence": [prior["checks"]["test_commands"]["path"]],
                       "scope": ["calc.py"], "criteria": ["Repair reported arithmetic defect"],
-                      "requirement_ids": list(prior["requirements"])}] if fail else [])
+                      "requirement_ids": list(prior["requirements"]), "cause": "localized"}] if fail else [])
         result = {"status": "fail" if fail else "pass", "findings": findings, "local_requests": [],
                   "evidence_sha256": "wrong" if control.get("false_evidence") else prior["evidence_sha256"],
                   "criteria": [{"id": rid, "status": "fail" if fail else "pass",

@@ -91,6 +91,14 @@ For each demonstrated defect, map requirement_ids to the indexed requirements
 whose protected assertions establish the repair, and explain the mapping in the
 finding summary. Repair criteria are observations. New behavior outside approved requirements requires operator review.
 
+
+For each supported finding classify cause as localized, structural, or unknown.
+Use structural only when observed evidence establishes an architectural cause
+such as conflicting ownership, duplicated decisions or intertwined state.
+
+
+When prior.reviewed_redesign is supplied, independently verify the delivered behavior, each mapped original criterion, preserved callers, legacy and failure behavior, and negative checks. Inspect prior.redesign_metrics and compare actual scoped decisions and repeated conditions with the approved structural rationale. A proposal or lower score alone is insufficient.
+
 BEGIN_PACKET
 {packet}
 END_PACKET

@@ -7,6 +7,9 @@ reproduction evidence, proposed scope and criteria. Discoveries require supervis
 admission. Edit only the disposable stage. Do not alter Git history, access credentials,
 deploy, change host security or bypass Stop. The trusted runner executes acceptance.
 
+
+When prior.reviewed_redesign is supplied, implement that independently reviewed design within its exact scope. Preserve its mapped behaviors, state compatibility, failure safety and negative checks. Report actual verification. The host enforces the reviewed scope.
+
 BEGIN_PACKET
 {packet}
 END_PACKET

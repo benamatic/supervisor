@@ -817,9 +817,11 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                         rid + ": " + reason for rid, reason in sorted(prerequisites.items()))})
                 continue
             try:
+                import behavior_redesign
                 routed.qa_budget(len(required),
                     investigation=not (task.get("verification_only") or task.get("_agency_verify_existing")) and
-                        (failure_count(state, task) >= 2 or task.get("investigate")),
+                        behavior_redesign.needs_investigation(sys.modules[__name__], Path(cfg["state_dir"]), state,
+                                                              task, failure_count(state, task)),
                     engineering=not (task.get("verification_only") or task.get("_agency_verify_existing")), review=qa_oversight.reserve_review(cfg, task),
                     deferred=deferred_review,
                     guest=bool(set(required) & set((cfg.get("native_qa") or {}).get("guest_acceptance", {}))))
@@ -928,6 +930,8 @@ def validate_schema(value, schema):
     elif typ == "string":
         if not isinstance(value, str) or not value.strip() or len(value) > 8000:
             raise OutputSchemaError("Invalid output string")
+    elif typ == "null" and value is not None:
+        raise OutputSchemaError("Expected null")
     if "enum" in schema and value not in schema["enum"]:
         raise OutputSchemaError("Invalid output enum")
 
@@ -1159,7 +1163,7 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                 "the correct nesting. Use the measured parse result for syntax and inspect behavior separately. "
                 "Read the original file only when needed for incomplete evidence. Report a reference unavailable only after "
                 "an actual failed read or an explicit unavailable_or_changed disposition.")
-    template_name = "guest_selection" if guest_selection else phase
+    template_name = "guest_selection" if guest_selection else "review" if phase == "design_review" else phase
     template = (BASE / "templates" / f"{template_name}.txt").read_text(encoding="utf-8-sig")
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
     maximum = int(cfg.get("max_packet_bytes", 16000))
@@ -1251,6 +1255,8 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
     # transcribe long hashes. The coordinator still verifies the binding.
     for key, expected in binding.items():
         schema["properties"]["binding"]["properties"][key]["enum"] = [expected]
+    if phase == "design_review":
+        schema["properties"]["plan_sha256"]["enum"] = [envelope["prior"]["plan_sha256"]]
     context_hash = (envelope.get("prior") or {}).get("context_sha256")
     if context_hash and "context_sha256" in schema["properties"]:
         schema["properties"]["context_sha256"]["enum"] = [context_hash]
@@ -1273,6 +1279,10 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         prior_files = envelope.get("prior") or {}
         references.extend(prior_files[k] for k in ("changes", "diff", "research", "prior_review", "candidate_proof", "validation", "tests", "qa_decision", "previous_qa", "requirements_index", "citation_index", "investigation", "change_qa")
                           if isinstance(prior_files.get(k), str))
+        if isinstance(prior_files.get("reviewed_redesign_receipt"), str):
+            references.append(prior_files["reviewed_redesign_receipt"])
+        if isinstance(prior_files.get("redesign_metrics"), str):
+            references.append(prior_files["redesign_metrics"])
         for task in project.get("ready_tasks", []):
             references.extend(task.get("evidence", []))
         if phase == "oversight_qa":

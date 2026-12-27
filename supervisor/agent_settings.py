@@ -17,7 +17,7 @@ AREAS = {
     "research": ("Research", ("research",)),
     "integration": ("Integration engineering", ("integration",)),
     "break-fix": ("Break-fix engineering", ("break-fix", "repair")),
-    "review": ("Code & scope review", ("review", "preflight", "integrate")),
+    "review": ("Code & scope review", ("review", "design_review", "preflight", "integrate")),
     "qa": ("Independent QA", ("qa", "routed_qa", "verify", "close")),
     "oversight_qa": ("QA oversight", ("oversight_qa",)),
     "policy_propose": ("Policy proposals", ("policy_propose",)),

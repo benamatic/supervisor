@@ -15,16 +15,49 @@
       "items": {
         "type": "object",
         "properties": {
-          "requirement_id": {"type": "string"},
-          "argv": {"type": "array", "items": {"type": "string"}},
-          "cwd": {"type": "string"},
-          "exit_code": {"type": "integer"},
-          "operator": {"type": "string", "enum": ["equal", "contains"]},
-          "expected": {"type": "string"},
-          "rationale": {"type": "string"},
-          "fresh_execution": {"type": "boolean", "description": "True if this criterion requires a separate fresh execution even when an identical test observation exists."}
+          "requirement_id": {
+            "type": "string"
+          },
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "exit_code": {
+            "type": "integer"
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "equal",
+              "contains"
+            ]
+          },
+          "expected": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "fresh_execution": {
+            "type": "boolean",
+            "description": "True if this criterion requires a separate fresh execution even when an identical test observation exists."
+          }
         },
-        "required": ["requirement_id", "argv", "cwd", "exit_code", "operator", "expected", "rationale", "fresh_execution"],
+        "required": [
+          "requirement_id",
+          "argv",
+          "cwd",
+          "exit_code",
+          "operator",
+          "expected",
+          "rationale",
+          "fresh_execution"
+        ],
         "additionalProperties": false
       }
     },
@@ -98,7 +131,17 @@
           },
           "requirement_ids": {
             "type": "array",
-            "items": {"type": "string"}
+            "items": {
+              "type": "string"
+            }
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "localized",
+              "structural",
+              "unknown"
+            ]
           }
         },
         "required": [
@@ -107,7 +150,8 @@
           "scope",
           "criteria",
           "basis",
-          "requirement_ids"
+          "requirement_ids",
+          "cause"
         ],
         "additionalProperties": false
       }

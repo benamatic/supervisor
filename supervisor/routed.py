@@ -394,6 +394,8 @@ def admit_repair(a, root, state, task, finding, cycle_dir, base, target, *, fixt
                "parent_signature": a.task_signature(task), "parent_scope": task["scope"],
                "evidence_sha256": evidence}
     lineage["failed_check"] = failed
+    if finding.get("cause") == "structural" and failed:
+        lineage["cause"] = "structural"
     parent_ids = task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
     binding = approved_repair_binding(cfg or {}, task, finding)
     extra = [] if binding else [criterion for criterion in finding["criteria"] if criterion not in task["criteria"]]
@@ -439,6 +441,11 @@ def admit_canonical(a, root, state, task, finding, base, cycle_dir=None, *, cfg=
                         "priority": task.get("priority", 0), "origin": {"canonical": a.identity(base), "parent_task": task["id"],
                             "parent_signature": a.task_signature(task), "gate": gate, "failed_check": check_identity,
                             "evidence_sha256": evidence}}
+        reproduction = cycle_dir / "reproduction.json"
+        pending[tid]["origin"]["parent_cycle"] = (a.load_json(reproduction).get("parent_cycle", cycle_dir.name)
+                                                  if reproduction.is_file() else cycle_dir.name)
+        if finding.get("cause") == "structural" and check_identity:
+            pending[tid]["origin"]["cause"] = "structural"
         if binding:
             pending[tid].update(binding, repair_observations=finding["criteria"])
         gov.append(root, {"id": gov.digest(["admission", tid]), "event": "repair_admitted",
@@ -640,7 +647,7 @@ def reapply_inventory(a, cfg, stage, base, original, parent, parent_stage, scope
 def qa_budget(required_count, *, investigation=False, engineering=True, proposal=False, review=True, guest=False, deferred=False):
     """Reserve one transient retry in addition to every mandatory review batch."""
     batches = (required_count + 49) // 50 if review else 0
-    calls = (3 if deferred else 1) * batches + (3 if investigation else 0) + int(engineering or proposal) + (2 if guest else 0) + 1
+    calls = (3 if deferred else 1) * batches + (6 if investigation else 0) + int(engineering or proposal) + (2 if guest else 0) + 1
     if calls > gov.LIMITS["model_calls"]:
         raise ValueError(f"Acceptance requires {calls} model calls; split the assignment before dispatch")
     return {"qa_batches": batches, "reserved_calls": calls}
@@ -952,12 +959,14 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     deferred = bool(binding and a.load_json(Path(binding["path"])).get("adoption", {}).get("version") == 3)
     preview, preview_ids = requirements(cfg, root, task, current=a.identity(base), persist=False)
     failures = a.failure_count(state, task)
+    import behavior_redesign as redesign
+    investigate = not verify_existing and redesign.needs_investigation(a, root, state, task, failures)
     claim = state.get("engineering_claims", {}).get(task["id"])
     started = (claim or {}).get("active", {}).get("started_epoch", state["active"].get("started_epoch", time.time()))
     preview_required = applicable(preview, preview_ids)
     guest = bool(set(preview_required) & set((cfg.get("native_qa") or {}).get("guest_acceptance", {})))
     reserved = qa_budget(len(preview_required),
-                         investigation=not verify_existing and (failures >= 2 or task.get("investigate")),
+                         investigation=investigate,
                          engineering=not verify_existing, review=review_budget, guest=guest, deferred=deferred)["reserved_calls"]
     if gov.LIMITS["task_seconds"] - (time.time() - started) < reserved * a.phase_reserve(cfg, state["active"]):
         if claim:
@@ -1020,8 +1029,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                 raise a.Rejected("Required native acceptance has no approved check: " + rid, kind="infrastructure")
     a.check_reference_revisions(cfg, cycle_dir, should_stop, "before")
     policy = state["active"]["policy"]
-    budget = qa_budget(len(required), investigation=not verify_existing and
-                       (failures >= 2 or task.get("investigate")), engineering=not verify_existing,
+    budget = qa_budget(len(required), investigation=investigate, engineering=not verify_existing,
                         review=review_budget, guest=guest, deferred=deferred)
     state["active"]["planned_model_calls"] = budget["reserved_calls"]
     if claim:
@@ -1077,11 +1085,23 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     result = engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
                                 verify_existing, failures, initial_identity, prior, envelope, queue, result, packet)
     target = a.snapshot(stage_cfg)
+    if prior.get("reviewed_redesign"):
+        import behavior_redesign as redesign
+        plan = prior["reviewed_redesign"]
+        metrics = {"baseline": a.identity(initial_identity), "candidate": a.identity(target),
+                   "plan_sha256": gov.digest(plan), "scope": plan["scope"],
+                   "before": prior["redesign_metrics_before"],
+                   "after": redesign.measure_scope(a, stage, target["files"], plan["scope"])}
+        metrics_path = cycle_dir / "evidence/redesign-metrics.json"
+        a.write_json(metrics_path, metrics)
+        prior["redesign_metrics"] = str(metrics_path)
     if verify_existing and a.identity(target) != a.identity(initial_identity):
         raise a.Rejected("Verification-only assignment changed the candidate", block=True)
     lineage = task.get("lineage")
-    a.change_manifest(cfg, cycle_dir, base, target, stage,
-                             dict(task, scope=lineage["parent_scope"] if lineage else task["scope"]))
+    allowed_scope = lineage["parent_scope"] if lineage else task["scope"]
+    if prior.get("reviewed_redesign"):
+        allowed_scope = prior["reviewed_redesign"]["scope"]
+    a.change_manifest(cfg, cycle_dir, base, target, stage, dict(task, scope=allowed_scope))
     a.record_engineer_handoff(cycle_dir, task, result, base, target, cfg)
     # Check this engineer's changes against its own scope as well as the parent's.
     initial = initial_identity
@@ -1300,6 +1320,12 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
         impact_path = cycle_dir / "evidence" / "change-qa.json"
         a.write_json(impact_path, impact)
         impact_ref = {"path": str(impact_path), "sha256": a.sha_file(impact_path)}
+    if prior.get("redesign_metrics"):
+        path = Path(prior["redesign_metrics"])
+        measured = a.load_json(path)
+        if measured.get("candidate") != a.identity(target) or measured.get("plan_sha256") != gov.digest(prior["reviewed_redesign"]):
+            raise a.Rejected("Redesign measurement binding differs", kind="infrastructure")
+        checks["redesign_metrics"] = {"path": str(path), "sha256": a.sha_file(path), "results": []}
     evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
                                 "candidate": a.identity(target), "contract": bound["contract_hash"],
                                 "requirements": required, "checks": checks,
@@ -1551,6 +1577,8 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                         "criteria": list(dict.fromkeys(c for f in confirmed for c in f["criteria"])),
                         "requirement_ids": list(dict.fromkeys(r for f in confirmed for r in f.get("requirement_ids", []))),
                         "evidence": list(dict.fromkeys(e for f in confirmed for e in f["evidence"]))}
+            if any(f.get("cause") == "structural" for f in confirmed):
+                combined["cause"] = "structural"
             tid = admit_repair(a, root, state, task, combined, cycle_dir, base, target, fixture=not isolated, cfg=cfg)
             raise a.Rejected("Integration routed to " + tid,
                              attempt={"hypothesis": result["hypothesis"], "source_id": target["source_id"],
@@ -2307,26 +2335,31 @@ def verify_native(a, cfg, state, root, cycle_dir, stage, target, required, check
 
 def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
                        verify_existing, failures, initial_identity, prior, envelope, queue, result, packet):
-    if not verify_existing and (failures >= 2 or task.get("investigate")):
-        investigation = {"attempts": task.get("_agency_history", [])}
-        research = a.invoke(cfg, state, root, cycle_dir, "research",
-                            envelope("research", initial_identity, investigation), stage, should_stop)
-        review = a.invoke(cfg, state, root, cycle_dir, "review",
-                          envelope("review", initial_identity, investigation), stage, should_stop)
-        a.check_unchanged(stage_cfg, initial_identity)
-        a.record_research(research, stage, task, packet["references"], cycle_dir)
-        findings = review["findings"]
-        finding_ids = a.unique_ids(findings, "id")
-        synthesis = a.invoke(cfg, state, root, cycle_dir, "synthesize",
-                             envelope("synthesize", initial_identity, {"research": research, "findings": findings}),
-                             stage, should_stop)
-        if synthesis["task_id"] != task["id"] or set(synthesis["finding_ids"]) != set(finding_ids):
-            raise a.Rejected("Investigation synthesis differs from assigned findings", block=True)
-        if synthesis["action"] == "defer":
-            raise a.Rejected("Investigation deferred: " + synthesis["rationale"], block=True)
-        a.check_unchanged(stage_cfg, initial_identity)
-        prior.update(research=str(cycle_dir / "research-sources.json"),
-                     investigation=str(cycle_dir / "synthesize.result.json"))
+    import behavior_redesign as redesign
+    if not verify_existing and redesign.needs_investigation(a, root, state, task, failures):
+        records = redesign.history(a, root, state, task)
+        required = a.load_json(Path(prior["requirements_index"]))
+        bound = redesign.binding(a, cfg, task, prior["contract"]["baseline"], initial_identity,
+                                 required, records, gate_identity(cfg))
+        try:
+            cached = redesign.load(a, root, bound, task, required, records,
+                                   lambda child, parent: within_scope(a, child, parent))
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise a.Rejected("Reviewed redesign requires renewed review: " + str(exc), kind="infrastructure") from exc
+        if cached:
+            path, record = cached
+            attach_reviewed_redesign(a, cycle_dir, prior, path, record["plan"])
+        else:
+            investigation = {"attempts": task.get("_agency_history", []), "requirements_index": prior["requirements_index"], "behavior_redesign": {
+                "binding": bound, "behavioral_failures": records,
+                "eligible": len(records) >= 2 or redesign.structural_lineage(a, task, records),
+                "requirements_index": prior["requirements_index"], "criteria": task["criteria"]}}
+            investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
+                                       initial_identity, prior, envelope, packet, investigation, bound, records, required)
+        if prior.get("reviewed_redesign"):
+            result = None
+            prior["redesign_metrics_before"] = redesign.measure_scope(a, stage, initial_identity["files"],
+                                                                      prior["reviewed_redesign"]["scope"])
     if result is None and verify_existing:
         result = {"changes": [], "tests": ["Supervisor-owned deterministic verification and independent QA"],
                   "hypothesis": "Read-only verification of the current checkpoint", "discoveries": []}
@@ -2334,6 +2367,66 @@ def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, s
         result = a.invoke(cfg, state, root, cycle_dir, queue,
                           envelope(queue, initial_identity, prior), stage, should_stop)
     return result
+
+
+def investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
+                               initial_identity, prior, envelope, packet, investigation, bound, records, required):
+    import behavior_redesign as redesign
+    research = a.invoke(cfg, state, root, cycle_dir, "research",
+                        envelope("research", initial_identity, investigation), stage, should_stop)
+    review = a.invoke(cfg, state, root, cycle_dir, "review",
+                      envelope("review", initial_identity, investigation), stage, should_stop)
+    a.check_unchanged(stage_cfg, initial_identity)
+    a.record_research(research, stage, task, packet["references"], cycle_dir)
+    findings = review["findings"]
+    finding_ids = a.unique_ids(findings, "id")
+    context = dict(investigation, research=research, findings=findings)
+    for attempt in range(2):
+        suffix = ".correction" if attempt else ""
+        synthesis = a.invoke(cfg, state, root, cycle_dir, "synthesize",
+            envelope("synthesize", initial_identity, context), stage, should_stop,
+            invocation_label="synthesize" + suffix)
+        if synthesis["task_id"] != task["id"] or set(synthesis["finding_ids"]) != set(finding_ids):
+            raise a.Rejected("Investigation synthesis differs from assigned findings", block=True)
+        if synthesis["action"] == "defer":
+            raise a.Rejected("Investigation deferred: " + synthesis["rationale"], block=True)
+        a.check_unchanged(stage_cfg, initial_identity)
+        prior.update(research=str(cycle_dir / "research-sources.json"),
+                     investigation=str(cycle_dir / ("synthesize" + suffix + ".result.json")))
+        if synthesis["action"] != "redesign":
+            if synthesis.get("design") is not None:
+                raise a.Rejected("Unexpected design for non-redesign decision", kind="infrastructure")
+            return
+        if not findings or not research["sources"]:
+            raise a.Rejected("Redesign requires supported source findings", kind="infrastructure")
+        try:
+            plan = dict(synthesis["design"], binding=bound)
+            redesign.validate_plan(a, plan, bound, task, required,
+                                   lambda child, parent: within_scope(a, child, parent))
+            plan_hash = gov.digest(plan)
+            design_review = a.invoke(cfg, state, root, cycle_dir, "design_review",
+                envelope("design_review", initial_identity, {"design": plan, "plan_sha256": plan_hash,
+                    "requirements_index": investigation["requirements_index"],
+                    "behavior_redesign": investigation["behavior_redesign"], "findings": findings,
+                    "research": research}), stage, should_stop, invocation_label="design_review" + suffix)
+            a.check_unchanged(stage_cfg, initial_identity)
+            redesign.validate_review(design_review, plan, bound, task)
+        except (ValueError, KeyError, TypeError) as exc:
+            if attempt:
+                raise a.Rejected("Redesign review rejected: " + str(exc), kind="infrastructure") from exc
+            context = dict(context, correction_reason=str(exc), previous_design=synthesis.get("design"),
+                           previous_design_review=locals().get("design_review"))
+            continue
+        path = redesign.save(a, root, bound, plan, design_review, cycle_dir, suffix=suffix)
+        attach_reviewed_redesign(a, cycle_dir, prior, path, plan)
+        return
+
+
+def attach_reviewed_redesign(a, cycle, prior, path, plan):
+    """Expose the reviewed design through the normal cycle evidence boundary."""
+    receipt = cycle / "evidence/reviewed-redesign.json"
+    a.write_json(receipt, {"plan": plan, "origin": {"path": str(path), "sha256": a.sha_file(path)}})
+    prior.update(reviewed_redesign=plan, reviewed_redesign_receipt=str(receipt))
 
 
 def compatible_candidate_origins(a, cfg, root, state, candidate, task):

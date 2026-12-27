@@ -7,6 +7,19 @@ task ID, all assigned finding IDs, a distinct hypothesis and a short rationale.
 Do not edit files. Consult only the stage and listed read-only
 references. Preserve privacy, target, confirmation and Stop authority.
 
+
+Choose redesign only when prior.behavior_redesign.eligible is true and a scoped
+structural change is better justified than a localized repair. Reconstruct the
+required behavior and distinguish verified behavior, defects and inference.
+For redesign populate design with the smallest sufficient responsibilities,
+interfaces and invariants, actual structural cause, reused or replaced logic,
+state and legacy compatibility, failure/cleanup/concurrency constraints, risks,
+and a concrete comparison of decisions, coupling, repeated work and complexity.
+Map every assigned requirement to a responsibility and verification, and every
+zero-based criterion index to verification. Include exact editable scope and
+dependencies. For every other action design must be null. The host binds and
+independently reviews any proposal before engineering can use it.
+
 BEGIN_PACKET
 {packet}
 END_PACKET

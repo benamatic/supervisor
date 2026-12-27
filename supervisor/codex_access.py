@@ -127,6 +127,8 @@ def review_artifact(path, cycle_dir, run_root):
     if cycle.parent != Path(run_root).resolve() or not re.fullmatch(r"cycle-\d{6}-[0-9a-f]{8}", cycle.name):
         return False
     names = {"changes.json", "changes.patch", "research-sources.json", "task-contract.json", "scope-review.json"}
+    names.update(phase + ".correction.result.json" for phase in ("synthesize", "design_review"))
+    names.add("design_review.result.json")
     names.update(phase + ".result.json" for phase in ("plan", "research", "review", "synthesize", "repair",
                                                       "preflight", "integrate", "verify", "qa", "close"))
     return path.parent == cycle and path.name in names

@@ -9,7 +9,8 @@
       "enum": [
         "repair",
         "verify",
-        "defer"
+        "defer",
+        "redesign"
       ]
     },
     "finding_ids": {
@@ -63,6 +64,115 @@
         "candidate_id"
       ],
       "additionalProperties": false
+    },
+    "design": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "behavior": {
+              "type": "string"
+            },
+            "cause": {
+              "type": "string"
+            },
+            "responsibilities": {
+              "type": "string"
+            },
+            "reuse": {
+              "type": "string"
+            },
+            "compatibility": {
+              "type": "string"
+            },
+            "failure_safety": {
+              "type": "string"
+            },
+            "comparison": {
+              "type": "string"
+            },
+            "risks": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "dependencies": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "trace": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "responsibility": {
+                    "type": "string"
+                  },
+                  "verification": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "responsibility",
+                  "verification"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "criteria": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "verification": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "verification"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "negative_checks": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "behavior",
+            "cause",
+            "responsibilities",
+            "reuse",
+            "compatibility",
+            "failure_safety",
+            "comparison",
+            "risks",
+            "scope",
+            "dependencies",
+            "trace",
+            "criteria",
+            "negative_checks"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -71,7 +181,8 @@
     "finding_ids",
     "hypothesis",
     "rationale",
-    "binding"
+    "binding",
+    "design"
   ],
   "additionalProperties": false
 }
