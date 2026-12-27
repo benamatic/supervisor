@@ -2813,6 +2813,14 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             write_json(root / "state.json", state)
         if not packet["ready_tasks"]:
             complete = packet.get("requirements_status", {}).get("verified_current") is True
+            if qa_oversight.separated(cfg):
+                # Functional acceptance is scheduled after implementation, before
+                # the independent results can establish verified_current.
+                try:
+                    qa_oversight.functional_ready(load_json(root / "requirements.json"), cfg)
+                    complete = True
+                except (ValueError, OSError, KeyError):
+                    complete = False
             if qa_oversight.policy(cfg)["mode"] == "asynchronous":
                 qa_oversight.tick(sys.modules[__name__], cfg, root, state, current, should_stop, complete=complete)
                 # At completion the final review is mandatory. Routine audits never
