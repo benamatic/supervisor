@@ -1,5 +1,10 @@
 # Supervisor v0.3.12 development
 
+- Separate engineering completion from independent functional acceptance in reviewed version-3 plans.
+- Run independent native acceptance against usable candidates, preserving protected checks and legacy policy behavior.
+- Retain original snapshot requirements and platform obligations during reviewed migration.
+
+
 - Reproduce independently selected candidate failures with constrained direct probes and sealed worker evidence.
 - Preserve linked protected-check identity across verified assertion-only plan migrations.
 - Add a lease-bound fixed-action native hibernation transport and authenticated receipt checks.
