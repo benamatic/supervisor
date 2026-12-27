@@ -70,6 +70,18 @@ class VM:
         cfg = json.loads(lease["config"])
         return dict(result, vm_template=cfg["vm"]["sha256"])
 
+    def hibernate_receipt(self, lease, operation_id):
+        state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        return Node(state["endpoint"], self.platform).hibernate_receipt(lease, operation_id)
+
+    def arm_hibernate(self, lease, operation_id):
+        state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        return Node(state["endpoint"], self.platform).arm_hibernate(lease, operation_id)
+
+    def commit_hibernate(self, lease, operation_id):
+        state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+        return Node(state["endpoint"], self.platform).commit_hibernate(lease, operation_id)
+
     def boot(self, lease):
         cfg = json.loads(lease["config"])
         vm = cfg["vm"]

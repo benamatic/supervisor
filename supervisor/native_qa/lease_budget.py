@@ -16,16 +16,30 @@ def recovery_seconds(size):
     return seconds
 
 
-def recovery_binding(contract):
+def recovery_binding(contract, target_base_sha256=None):
     contract = c.recovery_contract(contract)
     if contract["version"] != 3:
         raise ValueError("Extended native lease requires reviewed capture")
     size = contract["target_logical_bytes"]
-    return {"contract_sha256": c.digest(contract), "target_logical_bytes": size}
+    result = {"contract_sha256": c.digest(contract), "target_logical_bytes": size}
+    if contract.get("hibernate_broker"):
+        result["hibernate_operations"] = [contract["operation_id"]]
+        result["target_base_sha256"] = c.sha(target_base_sha256)
+        if contract.get("secondary_operation_id"):
+            result["hibernate_operations"].append(contract["secondary_operation_id"])
+    return result
 
 
 def validate_binding(binding):
-    if not isinstance(binding, dict) or set(binding) != {"contract_sha256", "target_logical_bytes"}:
+    fields = {"contract_sha256", "target_logical_bytes"}
+    if isinstance(binding, dict) and "hibernate_operations" in binding:
+        fields.update(("hibernate_operations", "target_base_sha256"))
+        c.sha(binding.get("target_base_sha256"))
+        ops = binding["hibernate_operations"]
+        if (not isinstance(ops, list) or not 1 <= len(ops) <= 2
+                or len({c.identifier(op) for op in ops}) != len(ops)):
+            raise ValueError("Invalid native hibernation operations")
+    if not isinstance(binding, dict) or set(binding) != fields:
         raise ValueError("Invalid native recovery lease binding")
     c.sha(binding["contract_sha256"])
     return recovery_seconds(binding["target_logical_bytes"])

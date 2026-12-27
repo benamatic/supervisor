@@ -155,7 +155,7 @@ class Manager:
         recovery = config.get("recovery")
         if recovery and recovery.get("version") == 3:
             from .lease_budget import recovery_binding, validate_binding
-            required = validate_binding(recovery_binding(recovery))
+            required = validate_binding(recovery_binding(recovery, config["vm"]["sha256"]))
             if ttl != required or platform not in ("windows", "linux"):
                 raise ValueError("Native recovery requires its exact reviewed lease budget")
         elif type(ttl) is not int or not 1 <= ttl <= 3600:

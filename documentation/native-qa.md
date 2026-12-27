@@ -671,3 +671,29 @@ its SQLite WAL and cleanly unmount the filesystem before shutdown. The
 toolchain inventory. Unknown formats, changed objects and missing observations
 fail closed. A COW attachment or candidate-reported counters alone cannot
 establish reuse.
+
+### Lease-bound hibernation transport
+
+An explicitly reviewed recovery check may set `hibernate_broker: true`.
+The authenticated coordinator arms one capture operation at a time on the
+owned disposable desktop node. The restricted installed product receives the
+descriptor path in `SQA_HIBERNATE_BROKER`. The descriptor identifies the
+lease, candidate, pinned target and recovery contract, and contains one
+single-use nonce. Linux uses an abstract Unix socket with peer UID validation.
+Windows uses a loopback socket and a descriptor restricted to the managed
+account. The product sends a newline-delimited JSON object with `action`
+set to `hibernate`, the descriptor's lease, candidate and target identities,
+the armed `operation_id`, its nonce, and the SHA-256 of its durable handoff.
+The broker accepts only that fixed action. After the coordinator retains the
+successful product trigger result, it commits the request and the broker
+requests native OS hibernation. This avoids interrupting the trigger receipt.
+It does not run product code with elevated privileges or accept commands.
+
+The coordinator verifies the authenticated node receipt after an independently
+observed stop and resume. A receipt alone does not prove a durable handoff or
+successful hibernation. The product must persist its handoff before requesting
+the transition and independently verified archive, disk and live-session
+evidence remains mandatory. A standalone product may use its normal
+OS-authorized hibernation path when no broker is present. New node source and
+setup fingerprints require reviewed owned registration provisioning before
+this capability can be used. Interrupted or expired leases fail closed.

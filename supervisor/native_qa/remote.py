@@ -89,7 +89,9 @@ class Node:
             from .lease_budget import recovery_binding
             if not self.supports("recovery_lease"):
                 raise ValueError("Native node lacks reviewed recovery lease support")
-            metadata["recovery_lease"] = recovery_binding(cfg["recovery"])
+            metadata["recovery_lease"] = recovery_binding(cfg["recovery"], cfg["vm"]["sha256"])
+            if cfg["recovery"].get("hibernate_broker") and not self.supports("hibernate_broker"):
+                raise ValueError("Native node lacks reviewed hibernation broker support")
         if self.supports("upload"):
             result = self.upload(path, metadata)
         else:
@@ -102,7 +104,32 @@ class Node:
             raise ValueError("Native deployment receipt differs")
         if "recovery_lease" in metadata and result.get("recovery_lease") != metadata["recovery_lease"]:
             raise ValueError("Native recovery lease receipt differs")
+        if cfg.get("recovery", {}).get("hibernate_broker"):
+            from .hibernate_broker import binding
+            expected = binding(lease["id"], cfg["candidate"], metadata["recovery_lease"])
+            if result.get("hibernate_broker") != expected:
+                raise ValueError("Native hibernation broker binding differs")
         return result
+
+    def hibernate_receipt(self, lease, operation_id):
+        return self.request("hibernate_receipt", {"lease": lease["id"],
+            "candidate": json.loads(lease["candidate"]), "operation_id": c.identifier(operation_id)})
+
+    def arm_hibernate(self, lease, operation_id):
+        self.hibernate_control(lease, operation_id, "arm", "armed")
+
+    def commit_hibernate(self, lease, operation_id):
+        self.hibernate_control(lease, operation_id, "commit", "committed")
+
+    def hibernate_control(self, lease, operation_id, action, receipt):
+        from .hibernate_broker import binding
+        from .lease_budget import recovery_binding
+        cfg = json.loads(lease["config"])
+        expected = binding(lease["id"], cfg["candidate"], recovery_binding(cfg["recovery"], cfg["vm"]["sha256"]))
+        result = self.request("hibernate_" + action, {"lease": lease["id"], "candidate": cfg["candidate"],
+                                               "operation_id": c.identifier(operation_id)})
+        if result != {receipt: operation_id, "binding": expected}:
+            raise ValueError("Native hibernation control binding differs")
 
     def upload(self, path, metadata, destination=None):
         """Stream a verified artifact over the authenticated connection."""

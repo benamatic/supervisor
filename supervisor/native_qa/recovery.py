@@ -604,5 +604,14 @@ class RecoveryOperation:
             reconnected = self.provider.ready(self.lease)
             if reconnected.get("passed") is not True:
                 raise ValueError("Authenticated original guest readiness is unavailable")
-            return self.record(current, after, {"guest_ready": True, "product_verified": False})
+            detail = {"guest_ready": True, "product_verified": False}
+            if self.contract.get("hibernate_broker"):
+                from .hibernate_broker import binding, verify_receipt
+                from .lease_budget import recovery_binding
+                receipt = self.provider.hibernate_receipt(self.lease, self.contract["operation_id"])
+                expected = binding(self.lease["id"], json.loads(self.lease["candidate"]),
+                                   recovery_binding(self.config["recovery"], self.vm["sha256"]))
+                verify_receipt(receipt, expected, self.contract["operation_id"])
+                detail["hibernate_receipt"] = receipt
+            return self.record(current, after, detail)
         return self.observe_running(current, operation.removeprefix("observe_"))

@@ -27,6 +27,10 @@ def contract(check):
         fields.add("restore")
     if isinstance(r, dict) and "secondary" in r:
         fields.add("secondary")
+    if isinstance(r, dict) and "hibernate_broker" in r:
+        fields.add("hibernate_broker")
+        if r["hibernate_broker"] is not True:
+            raise ValueError("Invalid native hibernation broker approval")
     if any(str(rid).split(":")[0] == "SNAP-12" for rid in check.get("requirements", [])) and (
             not isinstance(r, dict) or "secondary" not in r):
         raise ValueError("Native A/B acceptance requires both retained captures and restores")
@@ -292,10 +296,14 @@ def secondary_capture(manager, lease_id, candidate, cfg, p, r, plan_sha, identit
     approval = hashlib.sha256(raw).hexdigest()
     operation = RecoveryOperation(manager.root, provider, lease, approval, authorize, secondary=True)
     operation.verify_approval()
+    if r.get("hibernate_broker"):
+        provider.arm_hibernate(lease, r["operation_id"])
     trigger = manager.execute(lease_id, c.digest(["capture-trigger", identity]), r["capture_job"],
                               keep=True, stop=stop, purpose="diagnostic", source=source, files=files)
     if manager.describe(trigger)["status"] != "passed":
         raise ValueError("Secondary product capture trigger was not observed")
+    if r.get("hibernate_broker"):
+        provider.commit_hibernate(lease, r["operation_id"])
     advance(manager, lease_id, approval, candidate, plan_sha, lease["expires"], stop, secondary=True)
     current = json.loads(operation.journal.read_text(encoding="utf-8"))
     host = host_archive(manager, operation, current, cfg, p, r, stop)
@@ -501,6 +509,7 @@ def preflight_identity(identity):
 
 def recovery_config(config, r, binding, media_sha, p):
     return dict(config, recovery={**({"secondary_operation_id": r["secondary"]["operation_id"]} if "secondary" in r else {}),
+        **({"hibernate_broker": True} if r.get("hibernate_broker") else {}),
         "version": 3, "operation_id": r["operation_id"],
         "plan_sha256": binding["sha256"], "media_sha256": media_sha, "repository_bytes": r["repository_bytes"],
         "target_access": "read_only", "nbd_sha256": r["nbd_sha256"],
@@ -586,10 +595,14 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
             observations["seed"] = observation(m, lease_id, candidate, config, c.digest(["seed", identity]),
                 restore["seed_job"], stop, source, files)
             seed_token = session_token(m, observations["seed"])
+        if r.get("hibernate_broker"):
+            m.providers[check["platform"]].arm_hibernate(lease, r["operation_id"])
         trigger = m.execute(lease_id, c.digest(["capture-trigger", identity]), r["capture_job"],
                             keep=True, stop=stop, purpose="diagnostic", source=source, files=files)
         if m.describe(trigger)["status"] != "passed":
             raise ValueError("Product capture trigger was not observed")
+        if r.get("hibernate_broker"):
+            m.providers[check["platform"]].commit_hibernate(lease, r["operation_id"])
         gov.atomic(marker, {"lease": lease_id, "phase": "triggered", "candidate": candidate,
                             "trigger": trigger, "approval_sha256": approval_sha})
         advance(m, lease_id, approval_sha, candidate, binding["sha256"], lease["expires"], stop)
@@ -787,6 +800,15 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, se
                 or seal["data"]["media_sha256"] != data["contract"]["media_sha256"]
                 or seal["data"]["logical_bytes"] != r["target_logical_bytes"]):
             return False
+        if r.get("hibernate_broker"):
+            from .hibernate_broker import binding as broker_binding, verify_receipt
+            from .lease_budget import recovery_binding
+            finishes = [item["observation"] for item in data["history"] if item["phase"] == "finished"]
+            if len(finishes) != 1:
+                return False
+            expected = broker_binding(lease["id"], candidate, recovery_binding(
+                json.loads(lease["config"])["recovery"], json.loads(lease["config"])["vm"]["sha256"]))
+            verify_receipt(finishes[0]["hibernate_receipt"], expected, r["operation_id"])
         actual = m.evidence_config(row["evidence"])
         expected_recovery = dict(actual["recovery"]) if actual else {}
         if secondary:

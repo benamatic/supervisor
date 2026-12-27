@@ -244,6 +244,11 @@ def run(config, request, directory, state):
         env = {"PATH": config["build_path"], "HOME": str(work), "TMPDIR": str(work),
                "TEMP": str(work), "TMP": str(work), "SQA_APP_ROOT": str(directory / "app"),
                "SQA_JOB_ROOT": str(work), "SQA_EVIDENCE_ROOT": str(evidence_root)}
+        if "hibernate_operations" in state.get("recovery_lease", {}):
+            descriptor = directory / "hibernate-broker.json"
+            if not descriptor.is_file() or descriptor.is_symlink():
+                raise ValueError("Owned hibernation broker descriptor is unavailable")
+            env["SQA_HIBERNATE_BROKER"] = str(descriptor)
         if bundle:
             env["SQA_SOURCE_ROOT"] = str(source)
         if os.name == "nt":

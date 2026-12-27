@@ -61,6 +61,10 @@ def recovery_contract(value):
             raise ValueError("Archive key must use a canonical absolute path")
     if version == 3:
         fields |= {"nbd_sha256", "target_logical_bytes"}
+        if "hibernate_broker" in value:
+            fields.add("hibernate_broker")
+            if value["hibernate_broker"] is not True:
+                raise ValueError("Invalid native hibernation broker approval")
         if "secondary_operation_id" in value:
             fields.add("secondary_operation_id")
             identifier(value["secondary_operation_id"])

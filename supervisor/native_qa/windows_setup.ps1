@@ -94,6 +94,7 @@ try {
         build_sentinel = $sentinel; build_network_probe = @('10.0.2.100', 9444)
         allow_approved_build_contracts = $true
         allow_recovery_leases = $true
+        allow_hibernate_broker = $true
         build_root = $root; build_python = $python
         build_path = "$runtime;$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
         builds = @{

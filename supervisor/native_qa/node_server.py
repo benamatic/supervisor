@@ -20,6 +20,7 @@ class Service:
         self.config = config
         self.operation_lock = threading.RLock()
         self.state_lock = threading.RLock()
+        self.brokers = {}
         self.platform = config["platform"]
         if not 1 <= config["max_active"] <= 64 or config["max_memory_mb"] < 256:
             raise ValueError("Invalid node resource budget")
@@ -71,6 +72,9 @@ class Service:
             if not directory.exists():
                 return {}
             state = self.load(lease)
+            broker = self.brokers.pop(lease, None)
+            if broker:
+                broker.close()
             self.backend.destroy(directory, state)
             shutil.rmtree(directory)
         return {}
@@ -116,6 +120,9 @@ class Service:
             max_seconds = validate_deadline(recovery, expires, time.time(),
                 enabled=self.config.get("allow_recovery_leases") is True, platform=self.platform,
                 disposable=self.config.get("disposable_guest"))
+            if ("hibernate_operations" in recovery and
+                    self.config.get("allow_hibernate_broker") is not True):
+                raise ValueError("Native hibernation broker is not authorized")
         if not time.time() < expires <= time.time() + max_seconds:
             raise ValueError("Invalid lease expiration")
         active = []
@@ -158,11 +165,23 @@ class Service:
             else:
                 shutil.copyfile(artifact_path, destination)
             self.backend.create(directory, state, template, app)
+            if recovery and "hibernate_operations" in recovery:
+                from .hibernate_broker import Broker, binding
+                expected = binding(lease, r["candidate"], recovery)
+                def authorize():
+                    current = self.load(lease)
+                    if (current["candidate"] != r["candidate"] or current.get("recovery_lease") != recovery
+                            or current["expires"] != expires or time.time() >= expires):
+                        raise ValueError("Hibernation lease is no longer authorized")
+                broker = Broker(directory, expected, recovery["hibernate_operations"], expires,
+                                self.config["build_account"], authorize)
+                self.brokers[lease] = broker
         except BaseException:
             self.destroy(lease)
             raise
         return {"platform": self.platform, "artifact_sha256": r["artifact_sha256"],
                 "template": c.digest(template), "app": c.digest(app),
+                **({"hibernate_broker": expected} if recovery and "hibernate_operations" in recovery else {}),
                 **({"recovery_lease": recovery} if recovery is not None else {})}
 
     def dispatch(self, r):
@@ -182,6 +201,8 @@ class Service:
             if self.platform in ("windows", "linux") and self.config.get("disposable_guest") is True:
                 if self.config.get("allow_recovery_leases") is True:
                     report["capabilities"].append("recovery_lease")
+                    if self.config.get("allow_hibernate_broker") is True:
+                        report["capabilities"].append("hibernate_broker")
                 from .guest_test import isolation_prerequisites
                 if self.config.get("interactive_runner"):
                     from .windows_session import session_ready
@@ -206,6 +227,18 @@ class Service:
             return self.create(r)
         if op == "destroy":
             return self.destroy(r["lease"])
+        if op in ("hibernate_arm", "hibernate_commit", "hibernate_receipt"):
+            state = self.load(r["lease"])
+            if state["expires"] <= time.time() or state["candidate"] != r["candidate"]:
+                raise ValueError("Hibernation receipt lease differs")
+            broker = self.brokers.get(r["lease"])
+            if not broker:
+                raise ValueError("Hibernation broker is unavailable")
+            if op == "hibernate_arm":
+                return broker.arm(c.identifier(r["operation_id"]))
+            if op == "hibernate_commit":
+                return broker.commit(c.identifier(r["operation_id"]))
+            return broker.receipt(r["operation_id"])
         if op == "renew":
             with self.state_lock:
                 return self.renew(r)
@@ -213,6 +246,9 @@ class Service:
             state = self.load(r["lease"])
             if state["expires"] <= time.time():
                 raise ValueError("Lease expired")
+            if ("hibernate_operations" in state.get("recovery_lease", {}) and
+                    r["lease"] not in self.brokers):
+                raise ValueError("Hibernation broker is unavailable")
             from .guest_test import run
             bundle = r.get("bundle")
             if bundle and "blob" in bundle:

@@ -72,6 +72,7 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`supervisor/native_qa/guest_build.py`](../../supervisor/native_qa/guest_build.py)
 - [`supervisor/native_qa/guest_jobs.py`](../../supervisor/native_qa/guest_jobs.py)
 - [`supervisor/native_qa/guest_test.py`](../../supervisor/native_qa/guest_test.py)
+- [`supervisor/native_qa/hibernate_broker.py`](../../supervisor/native_qa/hibernate_broker.py)
 - [`supervisor/native_qa/host_ocr.ps1`](../../supervisor/native_qa/host_ocr.ps1)
 - [`supervisor/native_qa/host_visual.py`](../../supervisor/native_qa/host_visual.py)
 - [`supervisor/native_qa/image_activation.py`](../../supervisor/native_qa/image_activation.py)
