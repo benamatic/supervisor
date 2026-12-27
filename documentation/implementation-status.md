@@ -169,3 +169,22 @@ Codex selector returned a terminal structured response. Current integrated
 Windows/Linux native acceptance, full selective-reuse verification, structured
 engineering/QA handoffs and final installed-service acceptance remain open.
 These observations do not establish release readiness.
+
+## v0.3.12 evidence update
+
+The v0.3.12 development candidate now supports constrained, independently
+selected candidate-failure reproduction and verified protected-check rebinding
+through assertion-only plan revisions. Focused checks include the real
+retained candidate and a normal delegated linked repair. A qualifying actual
+behavior-first redesign demonstration remains open.
+
+The tracked-production Radon comparison from aa5ab81 to 622eaa5 measures
+total CC 14264 to 16660, functions above 30 from 87 to 95, and functions
+above 100 from 20 to 19. The maximum fell from 244 to 226 and p99 from 162
+to 127. The source-bound high-function inventory has 95 current functions.
+The additional protected migration and native recovery safeguards contribute
+to the larger total. Final compatible acceptance remains pending.
+
+Both refreshed owned desktop registrations passed authenticated cold broker
+health. This does not establish product-owned hibernation, boot or full disk
+and volatile-session rollback. Those require independent native execution.

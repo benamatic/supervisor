@@ -1,5 +1,14 @@
 # Supervisor v0.3.12 development
 
+- Reproduce independently selected candidate failures with constrained direct probes and sealed worker evidence.
+- Preserve linked protected-check identity across verified assertion-only plan migrations.
+- Add a lease-bound fixed-action native hibernation transport and authenticated receipt checks.
+- Support independently reviewed behavior-first redesign after qualifying engineering failures.
+
+The refreshed Windows and Linux registrations passed cold broker health checks.
+Product-owned native boot, full disk and volatile-session rollback, final redesign
+demonstration and installed release verification remain pending.
+
 - Preserve exact prior candidate work and offer sealed historical direct probes for fresh independent execution.
 - Schedule eligible engineering ahead of standalone equal-priority regression rechecks.
 - Validate pinned recovery media and complete logical targets, and bind stopped-source observations to the exact owned native lease.
