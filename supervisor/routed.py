@@ -2837,7 +2837,7 @@ def run_exhausted_investigation(a, cfg, state, root, cycle, base, task, packet, 
     key = task["_agency_redesign_investigation"]
     gate = gate_identity(cfg)
     records = redesign.history(a, root, state, task)
-    expected = gov.digest([a.task_signature(task), a.identity(base), gate, records])
+    expected = redesign.investigation_key(a, task, base, gate, records)
     if key != expected or len(records) < 3:
         raise a.Rejected("Behavior investigation binding changed", kind="infrastructure")
     receipt = root / "behavior-investigations" / (key + ".json")
@@ -2869,7 +2869,8 @@ def run_exhausted_investigation(a, cfg, state, root, cycle, base, task, packet, 
     bound = redesign.binding(a, cfg, task, base, initial, required, records, gate)
     context = {"attempts": task.get("_agency_history", []), "requirements_index": str(index),
                "behavior_redesign": {"binding": bound, "behavioral_failures": records, "eligible": True,
-                                     "exhausted": True, "criteria": task["criteria"]}}
+                                     "exhausted": True, "criteria": task["criteria"],
+                                     "previous_investigation": redesign.previous_investigation(a, root, state, task, bound)}}
     disposition = "investigated"
     try:
         investigate_and_synthesize(a, cfg, state, root, cycle, task, stage, stage_cfg, stop, initial, prior,
@@ -2979,6 +2980,7 @@ def investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stag
                     "requirements_index": investigation["requirements_index"],
                     "behavior_redesign": investigation["behavior_redesign"], "findings": findings,
                     "research": research}), stage, should_stop, invocation_label="design_review" + suffix)
+            design_review = redesign.bind_review(design_review, plan, task)
             a.check_unchanged(stage_cfg, initial_identity)
             redesign.validate_review(design_review, plan, bound, task)
         except (ValueError, KeyError, TypeError) as exc:

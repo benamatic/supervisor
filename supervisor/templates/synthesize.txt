@@ -35,6 +35,12 @@ callers. A fixture-only change cannot resolve a production failure. When source
 authentication is involved, distinguish the independently authorized build inputs
 from unrelated evolving application files. Preserve rejection of unauthorized
 or modified inputs and prove the authorized current build can advance.
+Use the previous reviewed investigation when supplied. Address its concrete
+critique. A design may specify an operator-provided independently approved
+manifest and pinned digest as explicit build inputs. Do not invent a digest,
+derive trust from the unverified tree, or claim an existing authority that is
+absent. Describe how an authorized fixture can exercise the same production
+entry point, how bytes are verified before use and how unauthorized inputs fail.
 
 BEGIN_PACKET
 {packet}

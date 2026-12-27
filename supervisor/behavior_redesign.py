@@ -11,6 +11,36 @@ from project_scope import canonical_scope, matches, within
 BEHAVIOR_REASONS = ("Deterministic validation failed", "Independent local observation measured an application mismatch",
                     "Independent QA or required checks failed", "Integration routed to FIX-")
 
+RECOVERY_PROTOCOL = 2
+
+
+def investigation_key(a, task, current, gate, records):
+    """Version the reviewed recovery protocol without rewriting old receipts."""
+    return gov.digest([RECOVERY_PROTOCOL, a.task_signature(task), a.identity(current), gate, records])
+
+
+def previous_investigation(a, root, state, task, bound):
+    key = state.get("task_blocks", {}).get(task["id"], {}).get("investigation", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", key):
+        return {}
+    path = Path(root) / "behavior-investigations" / (key + ".json")
+    if not path.is_file():
+        return {}
+    record = a.load_json(path)
+    if (record.get("sha256") != gov.digest({k: v for k, v in record.items() if k != "sha256"})
+            or record.get("binding") != bound or not re.fullmatch(r"cycle-\d+-[a-f0-9]+", record.get("cycle", ""))):
+        return {}
+    folder = Path(root) / "runs" / record["cycle"]
+    result = {}
+    for name, digest in record.get("proofs", {}).items():
+        if name not in ("design_review.result.json", "design_review.correction.result.json",
+                        "synthesize.result.json", "synthesize.correction.result.json"):
+            continue
+        artifact = folder / name
+        if artifact.is_file() and a.sha_file(artifact) == digest:
+            result[name] = a.load_json(artifact)
+    return result
+
 
 def behavioral_output(text, exit_code):
     """Exclude collection, import, and harness failures from architectural escalation."""
@@ -314,7 +344,7 @@ def exhausted_investigation(a, root, state, task, current, gate):
     records = history(a, root, state, task)
     if len(records) < 3:
         return None
-    key = gov.digest([a.task_signature(task), a.identity(current), gate, records])
+    key = investigation_key(a, task, current, gate, records)
     receipt = Path(root) / "behavior-investigations" / (key + ".json")
     return (key, records) if not receipt.exists() else None
 
@@ -322,7 +352,7 @@ def exhausted_investigation(a, root, state, task, current, gate):
 def continuation(a, root, state, task, current, gate):
     """Return an unconsumed reviewed strategy for this exact exhausted assignment."""
     records = history(a, root, state, task)
-    key = gov.digest([a.task_signature(task), a.identity(current), gate, records])
+    key = investigation_key(a, task, current, gate, records)
     path = Path(root) / "behavior-investigations" / (key + ".json")
     if not path.is_file():
         return None
@@ -408,6 +438,9 @@ def bind_trace(design, task):
     Findings may also appear in model output and are not requirement IDs.
     """
     result = dict(design)
+    # Task dependencies are coordinator authority. Technical dependencies belong
+    # in the design's responsibility and reuse descriptions.
+    result["dependencies"] = sorted(task.get("dependencies", []))
     for field, ids in (("trace", list(task.get("requirement_ids", []))),
                        ("criteria", [str(i) for i, _ in enumerate(task.get("criteria", []))])):
         rows = result.get(field) or []
@@ -451,7 +484,7 @@ def load(a, root, bound, task, required, records, within_scope, files):
                 or a.sha_file(source) != ref["sha256"]):
             raise ValueError("Reviewed redesign role proof differs")
         documents[name] = a.load_json(source)
-    reviewed = {k: v for k, v in documents["design_review"].items() if k != "binding"}
+    reviewed = bind_review({k: v for k, v in documents["design_review"].items() if k != "binding"}, record["plan"], task)
     structural = structural_findings(documents["review"].get("findings", []), files, task["scope"])
     if (reviewed != record["review"] or documents["synthesize"].get("action") != "redesign"
             or record["plan"].get("structural_findings") != structural
@@ -460,6 +493,14 @@ def load(a, root, bound, task, required, records, within_scope, files):
     validate_plan(a, record["plan"], bound, task, required, records, within_scope)
     validate_review(record["review"], record["plan"], bound, task)
     return path, record
+
+
+def bind_review(review, plan, task):
+    """An approval covers the exact hashed plan presented to the reviewer."""
+    if review.get("decision") != "approve" or review.get("plan_sha256") != gov.digest(plan):
+        return review
+    return dict(review, requirements=sorted(task.get("requirement_ids", [])),
+                criteria=[str(i) for i, _ in enumerate(task.get("criteria", []))], scope=sorted(plan["scope"]))
 
 
 def validate_review(review, plan, bound, task):

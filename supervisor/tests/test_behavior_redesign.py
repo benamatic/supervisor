@@ -13,6 +13,15 @@ import routed
 
 
 class BehaviorRedesignTests(unittest.TestCase):
+    def test_trace_uses_only_approved_ids(self):
+        design = {"trace": [{"id": "R", "responsibility": "service", "verification": "test"},
+                            {"id": "finding", "responsibility": "detail", "verification": "test"}],
+                  "criteria": [{"id": "0", "verification": "test"}]}
+        task = {"requirement_ids": ["R"], "criteria": ["criterion"]}
+        bound = redesign.bind_trace(design, task)
+        self.assertEqual([row["id"] for row in bound["trace"]], ["R"])
+        self.assertEqual([row["id"] for row in bound["criteria"]], ["0"])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
