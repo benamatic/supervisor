@@ -31,6 +31,8 @@ Acknowledgement records the operator's inspection. The command checks recorded b
 
 Preserve the original approved artifacts. Prepare and review a separate revision with the intended changed requirements and checks. `tools/migrate_plan.py` takes the existing profile, revision workspace and approved hash. Its assertion-only option requires unchanged requirements, tasks and test identities. Stop and reconcile the existing profile first. Inspect help and the migration output before resuming. A changed gate requires fresh applicable verification.
 
+Linked repairs can reuse a protected test identity across assertion-only revisions after the runner verifies the retained migration chain and both approved suites. The current suite must execute and pass the same named tests. Other plan changes require fresh review.
+
 ## Troubleshooting
 
 | Symptom | Inspect and act |

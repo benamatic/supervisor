@@ -123,6 +123,7 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`supervisor/project_scope.py`](../../supervisor/project_scope.py)
 - [`supervisor/project_scratch.py`](../../supervisor/project_scratch.py)
 - [`supervisor/protected_assertions.py`](../../supervisor/protected_assertions.py)
+- [`supervisor/protected_rebind.py`](../../supervisor/protected_rebind.py) verifies retained protected-check identities across reviewed assertion revisions.
 - [`supervisor/protected_blackbox.py`](../../supervisor/protected_blackbox.py)
 - [`supervisor/pytest_case_probe.py`](../../supervisor/pytest_case_probe.py)
 - [`supervisor/qa_coverage.py`](../../supervisor/qa_coverage.py)

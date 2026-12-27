@@ -488,11 +488,15 @@ def same_failed_check(expected, observed):
             and (not expected["tests"] or bool(set(expected["tests"]) & set(observed["tests"]))))
 
 
-def repair_check_passed(a, expected, checks):
+def repair_check_passed(a, expected, checks, cfg=None, root=None):
     for row in checks.get(expected["group"], {}).get("results", []):
-        if ((row.get("project_command") or row.get("argv")) != expected["command"]
-                or row.get("exit_code") or row.get("worker_error") or row.get("collection_error")):
+        command = row.get("project_command") or row.get("argv")
+        if row.get("exit_code") or row.get("worker_error") or row.get("collection_error"):
             continue
+        if command != expected["command"]:
+            import protected_rebind
+            if not cfg or not root or not protected_rebind.equivalent(a, cfg, root, expected, command):
+                continue
         if not expected["tests"]:
             return True
         if row.get("worker_record"):
@@ -1421,7 +1425,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 "hypothesis": result["hypothesis"], "source_id": target["source_id"],
                 "tree_id": target["tree_id"], "cycle_id": cycle_dir.name}) from exc
     repair_checks = (origin or lineage or {}).get("failed_check", [])
-    if valid and any(not repair_check_passed(a, check, checks) for check in repair_checks):
+    if valid and any(not repair_check_passed(a, check, checks, cfg, root) for check in repair_checks):
         raise a.Rejected("Original failed check did not pass", attempt={
             "hypothesis": result["hypothesis"], "source_id": target["source_id"],
             "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
