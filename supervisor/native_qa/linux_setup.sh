@@ -7,6 +7,57 @@ user=supervisorrunner
 step=preflight
 trap 'printf "failed: %s (exit %s)\n" "$step" "$?" > "$base/setup-result"' EXIT
 install -d -m 700 "$base"
+step=full-native-hibernation-readiness
+# The preparation VM is owned and disposable. Configure its resume device before
+# sealing the overlay. Refuse unknown existing swap or resume configuration.
+python3 - <<'PY'
+import os, pathlib, re, shutil, subprocess
+
+def output(argv):
+    return subprocess.check_output(argv, text=True, timeout=60).strip()
+
+def run(argv, timeout=60):
+    subprocess.run(argv, check=True, timeout=timeout, stdout=subprocess.DEVNULL)
+
+for tool in ('findmnt', 'filefrag', 'fallocate', 'mkswap', 'swapon', 'update-initramfs', 'update-grub'):
+    if not shutil.which(tool):
+        raise RuntimeError('Missing native hibernation prerequisite')
+device, fs, fs_uuid = output(['findmnt', '-n', '-o', 'SOURCE,FSTYPE,UUID', '/']).split()
+if not re.fullmatch(r'/dev/vda[0-9]+', device) or fs != 'ext4' or not re.fullmatch(r'[0-9a-fA-F-]{36}', fs_uuid):
+    raise RuntimeError('Unsupported owned native resume geometry')
+if 'disk' not in pathlib.Path('/sys/power/state').read_text().split():
+    raise RuntimeError('Native suspend to disk unavailable')
+page = os.sysconf('SC_PAGE_SIZE')
+block = os.statvfs('/').f_frsize
+size = 2304 * 1024**2  # The approved Linux guest uses 2 GiB of RAM.
+swap = pathlib.Path('/var/lib/supervisor-native/hibernate.swap')
+resume = pathlib.Path('/etc/initramfs-tools/conf.d/resume')
+grub = pathlib.Path('/etc/default/grub.d/99-supervisor-native-resume.cfg')
+if (page != block or swap.exists() or swap.is_symlink() or grub.exists()
+        or len(pathlib.Path('/proc/swaps').read_text().splitlines()) != 1
+        or shutil.disk_usage('/').free < size + 512 * 1024**2):
+    raise RuntimeError('Owned native resume prerequisites differ')
+fd = os.open(swap, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+os.close(fd)
+run(['fallocate', '-l', str(size), str(swap)])
+run(['mkswap', str(swap)])
+run(['swapon', str(swap)])
+extent = output(['filefrag', '-v', '-b' + str(page), str(swap)])
+match = re.search(r'^\s*0:\s+0\.\.\s*\d+:\s*(\d+)\.\.', extent, re.M)
+if not match:
+    raise RuntimeError('Native swap resume offset unavailable')
+offset = int(match.group(1))
+if offset <= 0 or not resume.parent.is_dir() or not grub.parent.is_dir():
+    raise RuntimeError('Native resume configuration unavailable')
+with pathlib.Path('/etc/fstab').open('a') as f:
+    f.write(f'\n{swap} none swap sw 0 0\n')
+resume.write_text(f'RESUME=UUID={fs_uuid}\n')
+with grub.open('x') as f:
+    f.write(f'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT resume=UUID={fs_uuid} resume_offset={offset}"\n')
+run(['update-initramfs', '-u', '-k', os.uname().release], 600)
+run(['update-grub'], 120)
+os.sync()
+PY
 for command in python3 useradd nft lightdm systemctl; do
     command -v "$command" >/dev/null || { step="missing $command"; exit 1; }
 done

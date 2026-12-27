@@ -14,6 +14,17 @@ try {
     New-Item -ItemType Directory -Force $base, $runtime | Out-Null
     & icacls $base /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE) { throw 'Protect node directory ACL' }
+    $step = 'full native hibernation readiness'
+    $powercfg = Join-Path $env:SystemRoot 'System32\powercfg.exe'
+    if (!(Test-Path -LiteralPath $powercfg -PathType Leaf)) { throw 'Power configuration tool unavailable' }
+    & $powercfg /hibernate on | Out-Null
+    if ($LASTEXITCODE) { throw 'Enable owned guest hibernation' }
+    & $powercfg /hibernate /type full | Out-Null
+    if ($LASTEXITCODE) { throw 'Require full owned guest hibernation' }
+    $power = (& $powercfg /a | Out-String)
+    if ($LASTEXITCODE -or (($power -split 'The following sleep states are not available')[0] -notmatch '(?m)^\s*Hibernate\s*$')) {
+        throw 'Full native hibernation is unavailable'
+    }
     $step = 'verify or expand Python runtime'
     $python = "$runtime\python.exe"
     if (!(Test-Path $python) -or (Get-FileHash $python -Algorithm SHA256).Hash.ToLowerInvariant() -ne '5341746f92483a93e44c313de830f2fba2956f0759094404a16b2fed06c9a2ed') {

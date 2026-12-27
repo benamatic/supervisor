@@ -713,3 +713,15 @@ The normal artifact transfer limit also applies. Candidate files cannot use
 the reserved namespace. Changed, missing, conflicting or noncanonical inputs
 fail closed. The product's media builder remains responsible for verifying its
 own input manifest and producing the approved candidate-bound output.
+
+### Native hibernation preparation
+
+Owned desktop preparation enables full Windows hibernation and checks the
+reported power state. Linux preparation requires a directly mounted ext4
+virtio root, native suspend-to-disk support, no existing active swap and
+measured free space. It creates a dedicated 2,304 MiB swapfile for the approved
+2 GiB guest, binds its physical resume offset to the root UUID, and updates
+the guest initramfs and GRUB configuration before sealing. Unknown layouts
+fail closed. These preparation checks do not establish successful hibernation
+or resume. The scoped broker action and independent product acceptance still
+require their own observations on the cold registered template.
