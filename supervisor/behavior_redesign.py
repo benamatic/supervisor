@@ -66,6 +66,38 @@ def worker_behavior(a, path, expected_hash):
     return behavioral_output(log.read_text(encoding="utf-8", errors="replace"), worker.get("exit_code"))
 
 
+def failure_fingerprint(a, folder):
+    """Extract normalized failing test, exception and responsible source from sealed logs."""
+    observations = []
+    for name in ("test_commands", "validation_commands", "protected_commands", "local-verification"):
+        path = folder / "evidence" / (name + ".json")
+        if not path.is_file():
+            continue
+        group = a.load_json(path)
+        for row in group.get("results", group.get("rows", [])):
+            record = row.get("worker_record")
+            digest = row.get("worker_record_sha256")
+            if not record or not digest or not worker_behavior(a, Path(record), digest):
+                continue
+            worker = a.load_json(Path(record))
+            logs = [Path(worker["log"])]
+            logs.extend(Path(c["log"]) for c in worker.get("candidate_calls", []) if c.get("log"))
+            for log in logs:
+                text = log.read_text(encoding="utf-8", errors="replace")
+                tests = re.findall(r"(?m)^(?:FAIL|ERROR): (.+)$", text)
+                errors = re.findall(r"(?m)^([A-Za-z_][\w.]*(?:Error|Exception))(?:: (.*))?$", text)
+                frames = re.findall(r'File "([^"]+)", line \d+', text)
+                if not errors:
+                    continue
+                frame = frames[-1].replace(chr(92), "/") if frames else ""
+                frame = re.split(r"/(?:project|stage)/", frame)[-1]
+                frame = re.sub(r"^.*?/((?:tests|snapshot_core)/)", r"\1", frame)
+                error = re.sub(r"[A-Za-z]:[/\\][^ ]+|/[^ ]+/stage/", "<path>", errors[-1][1] or "")
+                observations.append({"test": tests[-1] if tests else "", "error": errors[-1][0],
+                                     "message": error, "path": frame})
+    return sorted({gov.digest(o): o for o in observations}.values(), key=gov.digest)
+
+
 def historical_probe(a, folder, state, tid, signature, target, task):
     """Authenticate a routed failure through the child that owns its sealed receipt."""
     import failure_reproduction as reproduction
@@ -194,7 +226,8 @@ def history(a, root, state, task):
                     continue
                 records.append({"cycle": cycle, "task": tid, "signature": signature, "candidate": a.identity(target),
                                 "reason": reason, "requirements": sorted(set(ids) & set(task.get("requirement_ids", []))),
-                                "receipt": rejection.get("staged_candidate_sha256")})
+                                "receipt": rejection.get("staged_candidate_sha256"),
+                                "causes": failure_fingerprint(a, folder)})
                 seen.add(cycle)
             except (OSError, ValueError, KeyError, TypeError):
                 continue
@@ -204,7 +237,12 @@ def history(a, root, state, task):
 def needs_investigation(a, root, state, task, failures):
     """Legacy investigation remains available, while redesign requires adjudicated failures."""
     records = history(a, root, state, task)
-    return failures >= 2 or bool(task.get("investigate")) or len(records) >= 2 or structural_lineage(a, task, records)
+    return maintenance(task) or failures >= 2 or bool(task.get("investigate")) or len(records) >= 2 or structural_lineage(a, task, records)
+
+
+def maintenance(task):
+    request = task.get("maintenance") or {}
+    return request.get("kind") == "architecture" and len(request.get("rationale", "").strip()) >= 12
 
 
 def structural_lineage(a, task, records):
@@ -239,6 +277,34 @@ def exhausted_investigation(a, root, state, task, current, gate):
     return (key, records) if not receipt.exists() else None
 
 
+def continuation(a, root, state, task, current, gate):
+    """Return an unconsumed reviewed strategy for this exact exhausted assignment."""
+    records = history(a, root, state, task)
+    key = gov.digest([a.task_signature(task), a.identity(current), gate, records])
+    path = Path(root) / "behavior-investigations" / (key + ".json")
+    if not path.is_file():
+        return None
+    record = a.load_json(path)
+    if (record.get("sha256") != gov.digest({k: v for k, v in record.items() if k != "sha256"})
+            or record.get("disposition") != "reviewed_design"):
+        return None
+    design = Path(record.get("design_receipt") or "")
+    if not design.is_file():
+        return None
+    # A reviewed strategy grants one engineering attempt. Failed attempts must
+    # establish new evidence before another strategy can be dispatched.
+    for attempt in state.get("attempts", {}).get(task["id"], []):
+        cycle = attempt.get("cycle_id", "")
+        if not re.fullmatch(r"cycle-\d+-[a-f0-9]+", cycle):
+            continue
+        used = Path(root) / "runs" / cycle / "evidence/reviewed-redesign.json"
+        if used.is_file():
+            origin = a.load_json(used).get("origin", {})
+            if origin.get("path") == str(design):
+                return None
+    return {"key": key, "receipt": str(path), "design": str(design)}
+
+
 def structural_findings(findings, files, scope):
     """Bind structural findings to existing, authorized source and concrete observations."""
     result = []
@@ -262,7 +328,7 @@ def validate_plan(a, plan, bound, task, required, records, within_scope):
     """Validate authority and complete traceability before asking for independent review."""
     if not isinstance(plan, dict) or plan.get("binding") != bound:
         raise ValueError("Redesign binding differs")
-    if len(records) < 3 and not (records and plan.get("structural_findings")):
+    if not maintenance(task) and len(records) < 3 and not (records and plan.get("structural_findings")):
         raise ValueError("Redesign requires three behavioral failures or independently established structural cause")
     scope = plan.get("scope") or []
     if not scope or len(scope) != len(set(scope)) or not within_scope(scope, task["scope"]):

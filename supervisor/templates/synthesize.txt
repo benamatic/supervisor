@@ -23,6 +23,14 @@ zero-based criterion index to verification. Include exact editable scope and
 dependencies. For every other action design must be null. The host binds and
 independently reviews any proposal before engineering can use it.
 
+For an exhausted assignment or an approved architecture maintenance task,
+produce the smallest executable reviewed redesign. Reconstruct intended and
+observed behavior, actual callers, dependencies and security constraints.
+Explain the specific failing assertion and responsible code using the supplied
+causal evidence. Preserve original requirements and protected negative checks.
+Describe staged implementation, rollback and measurable structural changes.
+An ordinary localized repair is insufficient for an exhausted assignment.
+
 BEGIN_PACKET
 {packet}
 END_PACKET

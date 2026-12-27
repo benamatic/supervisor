@@ -2851,7 +2851,7 @@ def run_exhausted_investigation(a, cfg, state, root, cycle, base, task, packet, 
     bound = redesign.binding(a, cfg, task, base, initial, required, records, gate)
     context = {"attempts": task.get("_agency_history", []), "requirements_index": str(index),
                "behavior_redesign": {"binding": bound, "behavioral_failures": records, "eligible": True,
-                                     "criteria": task["criteria"]}}
+                                     "exhausted": True, "criteria": task["criteria"]}}
     disposition = "investigated"
     try:
         investigate_and_synthesize(a, cfg, state, root, cycle, task, stage, stage_cfg, stop, initial, prior,
@@ -2868,7 +2868,7 @@ def run_exhausted_investigation(a, cfg, state, root, cycle, base, task, packet, 
               "design_receipt": prior.get("reviewed_redesign_receipt"), "authority": "reviewed task revision required"}
     record["sha256"] = gov.digest(record)
     gov.atomic(receipt, record)
-    raise a.Rejected("Behavior investigation complete; reviewed task or remaining-plan revision required",
+    raise a.Rejected("Behavior investigation recorded: " + disposition,
                      kind="blocked", block=True)
 
 
@@ -2891,7 +2891,8 @@ def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, s
         else:
             investigation = {"attempts": task.get("_agency_history", []), "requirements_index": prior["requirements_index"], "behavior_redesign": {
                 "binding": bound, "behavioral_failures": records,
-                "eligible": len(records) >= 3 or bool(records),
+                "eligible": redesign.maintenance(task) or len(records) >= 3 or bool(records),
+                "maintenance": task.get("maintenance"),
                 "requirements_index": prior["requirements_index"], "criteria": task["criteria"]}}
             investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
                                        initial_identity, prior, envelope, packet, investigation, bound, records, required)
@@ -2937,10 +2938,17 @@ def investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stag
         prior.update(research=str(cycle_dir / "research-sources.json"),
                      investigation=str(cycle_dir / ("synthesize" + suffix + ".result.json")))
         if synthesis["action"] != "redesign":
+            if investigation["behavior_redesign"].get("exhausted") or redesign.maintenance(task):
+                if attempt:
+                    raise a.Rejected("Architectural disposition requires a reviewed design or specific authority blocker",
+                                     kind="infrastructure")
+                context = dict(context, correction_reason="This assignment requires an executable architectural design",
+                               previous_synthesis=synthesis)
+                continue
             if synthesis.get("design") is not None:
                 raise a.Rejected("Unexpected design for non-redesign decision", kind="infrastructure")
             return
-        if not findings or not research["sources"]:
+        if (not findings and not redesign.maintenance(task)) or not research["sources"]:
             raise a.Rejected("Redesign requires supported source findings", kind="infrastructure")
         try:
             plan = dict(synthesis["design"], binding=bound,
