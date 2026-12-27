@@ -73,11 +73,21 @@ def open_repository(image, executable, tool_sha, expected_size, deadline, author
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     export = secrets.token_hex(24)
+    from .bounded_nbd import bind_child_lifetime, parent_death_signal
+    import sys
     proc = subprocess.Popen([str(executable), "--bind=127.0.0.1", "--port=" + str(port),
         "--persistent", "--read-only", "--format=qcow2", "--export-name=" + export, str(image)],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        **({"preexec_fn": parent_death_signal} if sys.platform == "linux" else {}))
+    close_job = None
     try:
+        try:
+            close_job = bind_child_lifetime(proc)
+        except BaseException:
+            proc.terminate()
+            proc.wait(timeout=10)
+            raise
         sock = None
         while time.monotonic() < deadline:
             if proc.poll() is not None:
@@ -114,6 +124,8 @@ def open_repository(image, executable, tool_sha, expected_size, deadline, author
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        if close_job:
+            close_job()
         if proc.stderr:
             proc.stderr.close()
 
