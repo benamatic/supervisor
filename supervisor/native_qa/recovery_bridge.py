@@ -249,6 +249,8 @@ def restore_operation(manager, operation, current, host, archive, observations, 
     plan = bounded_nbd.make_plan(operation.target, root / ("qemu-nbd" + suffix), r["nbd_sha256"],
         r["target_logical_bytes"], index, seal["data"]["index_sha256"], seal["data"]["logical_sha256"],
         binding, time.monotonic() + budget, authorize)
+    if not plan["changed_clusters"] or plan["target_logical_sha256"] == seal["data"]["logical_sha256"]:
+        raise ValueError("Restore requires independently observed changed disk state")
     write_once(operation.bounded_plan, json.dumps(plan, sort_keys=True).encode())
     contract = {"version": 2, "operation_id": r["restore"]["operation_id"], "plan_sha256": plan_sha,
         "media_sha256": operation.contract["media_sha256"], "repository_bytes": r["repository_bytes"],
