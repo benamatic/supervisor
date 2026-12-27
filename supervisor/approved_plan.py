@@ -1,5 +1,7 @@
 """Deterministic compilation and verification of operator-approved plans."""
 import hashlib
+from collections import defaultdict
+from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
 
@@ -34,6 +36,121 @@ STRATEGY_FORMAT = (
 def validate_check(check):
     classname, method = check["test"].split("::")
     parse_check(check["python"], classname, method)
+
+
+def validate_native_jobs(native_checks, definitions):
+    """Validate each native job and index its requirement/platform obligations."""
+    from native_qa import contracts as native
+    names = set()
+    covered = set()
+    for check in native_checks:
+        if "verification" in check:
+            verification.validate(check["verification"], native=True)
+            if (check["verification"]["fidelity"] == "user"
+                    and not check.get("guest_job")
+                    and not any(a.get("operation") in ("navigate", "launch", "click", "type")
+                                for a in check["actions"])):
+                raise ValueError("User verification requires a user workflow")
+        name = native.identifier(check["id"])
+        if (name in names or check["platform"] not in native.PLATFORMS or not check.get("paths")
+                or not check.get("requirements")):
+            raise ValueError("Invalid approved native check")
+        names.add(name)
+        from native_qa import guest_jobs
+        if check.get("guest_job"):
+            if check.get("actions"):
+                raise ValueError("Choose one native test method")
+            guest_jobs.plan(check["platform"], check["guest_job"])
+        else:
+            native.plan(check["platform"], check["actions"])
+        native.diagnostic_catalog(check)
+        for rid in check["requirements"]:
+            if rid not in definitions:
+                raise ValueError("Unknown native requirement")
+            covered.add((rid, check["platform"]))
+    return covered
+
+
+def validate_native_configuration(plan):
+    """Validate platform configuration and approved application bindings."""
+    if plan.get("native_web_runtime") not in (None, "static", "isolated"):
+        raise ValueError("Invalid native web runtime")
+    if set(plan.get("native_builds", {})) - {"web", "windows", "linux", "android", "ios"}:
+        raise ValueError("Invalid native build platform")
+    if plan.get("native_apps"):
+        from native_qa.enrollment import validate_app
+        for platform, app in plan["native_apps"].items():
+            if platform not in ("windows", "linux", "android", "ios"):
+                raise ValueError("Invalid native application platform")
+            validate_app(platform, app)
+
+
+
+def validate_native_coverage(plan, req, definitions, checks):
+    """Validate native jobs once and reuse their indexed platform obligations."""
+    native_checks = plan.get("native_checks", [])
+    covered = set()
+    validate_native_configuration(plan)
+    if native_checks or any(r.get("native_platforms") for r in req):
+        covered = validate_native_jobs(native_checks, definitions)
+        for r in req:
+            platforms = r.get("native_platforms", [])
+            if not isinstance(platforms, list) or any((r["id"], p) not in covered and
+                    plan.get("guest_acceptance", {}).get(r["id"]) != p for p in platforms):
+                raise ValueError("Required platform lacks an approved native check")
+
+    for rid, platform in plan.get("guest_acceptance", {}).items():
+        if rid not in definitions or platform not in ("linux", "windows"):
+            raise ValueError("Invalid guest acceptance")
+    for rid, platforms in plan.get("live_requirements", {}).items():
+        if (rid not in definitions or not isinstance(platforms, list) or not platforms
+                or any(p not in ("windows", "linux", "web", "android", "ios") for p in platforms)):
+            raise ValueError("Invalid live requirement platform coverage")
+        for platform in platforms:
+            if (plan.get("guest_acceptance", {}).get(rid) != platform
+                    and (rid, platform) not in covered
+                    and "blocked" not in checks[rid]):
+                raise ValueError("Live requirement lacks independent acceptance: " + rid)
+    for rid, item in plan.get("acceptance_prerequisites", {}).items():
+        if (rid not in checks or item.get("kind") not in ("provider", "external")
+                or not item.get("reason") or item["reason"] != checks[rid].get("blocked")
+                or (item["kind"] == "provider" and item.get("platform") != plan.get("guest_acceptance", {}).get(rid))):
+            raise ValueError("Invalid acceptance prerequisite: " + rid)
+
+def validate_task_traceability(plan, req, tasks, requirement_tasks, definitions, checks):
+    """Validate the dependency graph and derived acceptance using one index."""
+    dependency_map = {t["id"]: set(t.get("dependencies", [])) for t in tasks}
+    if any(not deps <= dependency_map.keys() for deps in dependency_map.values()):
+        raise ValueError("Unresolved dependency or cycle")
+    try:
+        order = tuple(TopologicalSorter(dependency_map).static_order())
+    except CycleError as exc:
+        raise ValueError("Unresolved dependency or cycle") from exc
+    # Derived acceptance uses the same validated graph as cycle detection.
+    # Compute its transitive closure once in dependency order when needed.
+    ancestors = {}
+    if any("derived_from" in definition for definition in req):
+        for tid in order:
+            direct = dependency_map[tid]
+            ancestors[tid] = set(direct).union(*(ancestors[dep] for dep in direct))
+    for definition in req:
+        if "derived_from" not in definition:
+            continue
+        rid = definition["id"]
+        originals = definition["derived_from"]
+        if (not isinstance(originals, list) or not originals or len(set(originals)) != len(originals)
+                or rid in originals or not set(originals) <= definitions.keys()
+                or checks.get(rid) != {"deferred": True}
+                or any("blocked" not in checks.get(original, {}) and "native" not in checks.get(original, {})
+                       and original not in plan.get("guest_acceptance", {}) for original in originals)
+                or any(not any(t.get("verification_only") for t in requirement_tasks[original])
+                       for original in originals)):
+            raise ValueError("Invalid local engineering traceability: " + rid)
+        owners = {t["id"] for t in requirement_tasks[rid]}
+        if any(not t.get("verification_only") or not owners <= ancestors[t["id"]]
+               for original in originals for t in requirement_tasks[original]):
+            raise ValueError("Original acceptance must follow its local engineering: " + rid)
+
 
 
 def render(plan, fingerprint):
@@ -74,6 +191,7 @@ def render(plan, fingerprint):
     if not tasks or len(set(tids)) != len(tids):
         raise ValueError("Tasks must have unique IDs")
     covered = set()
+    requirement_tasks = defaultdict(list)
     from project_scope import canonical_scope, within
     permitted = canonical_scope(plan.get("editable_scope", ["."]))
     from onboarding_stages import EXTERNAL_CAPABILITIES
@@ -88,6 +206,8 @@ def render(plan, fingerprint):
         if t["criteria"] != [definitions[r]["text"] for r in refs]:
             raise ValueError("Criteria must match requirement text")
         covered.update(refs)
+        for rid in refs:
+            requirement_tasks[rid].append(t)
         # Canonical scope validation rejects unsafe paths and checks authority.
         if not within(canonical_scope(t["scope"]), permitted):
             raise ValueError("Task exceeds the approved editable scope: " + t["id"])
@@ -97,47 +217,19 @@ def render(plan, fingerprint):
             raise ValueError("Invalid queue or priority")
     if covered != set(ids):
         raise ValueError("Orphan requirements: " + ", ".join(sorted(set(ids) - covered)))
-    remaining = {t["id"]: set(t.get("dependencies", [])) for t in tasks}
-    while remaining:
-        ready = {k for k, v in remaining.items() if not v}
-        if not ready:
-            raise ValueError("Unresolved dependency or cycle")
-        remaining = {k: v - ready for k, v in remaining.items() if k not in ready}
     checks = plan["checks"]
-    dependency_map = {t["id"]: set(t.get("dependencies", [])) for t in tasks}
-    def ancestors(tid):
-        result = set(dependency_map[tid])
-        pending = list(result)
-        while pending:
-            for dep in dependency_map[pending.pop()] - result:
-                result.add(dep)
-                pending.append(dep)
-        return result
-    for definition in req:
-        if "derived_from" not in definition:
-            continue
-        rid = definition["id"]
-        originals = definition["derived_from"]
-        if (not isinstance(originals, list) or not originals or len(set(originals)) != len(originals)
-                or rid in originals or not set(originals) <= definitions.keys()
-                or checks.get(rid) != {"deferred": True}
-                or any("blocked" not in checks.get(original, {}) and "native" not in checks.get(original, {})
-                       and original not in plan.get("guest_acceptance", {}) for original in originals)
-                or any(not any(t.get("verification_only") and original in t["requirement_ids"] for t in tasks)
-                       for original in originals)):
-            raise ValueError("Invalid local engineering traceability: " + rid)
-        owners = {t["id"] for t in tasks if rid in t["requirement_ids"]}
-        if any(not t.get("verification_only") or not owners <= ancestors(t["id"])
-               for t in tasks if set(originals) & set(t["requirement_ids"])):
-            raise ValueError("Original acceptance must follow its local engineering: " + rid)
+    validate_task_traceability(plan, req, tasks, requirement_tasks, definitions, checks)
+    native_references = {(check.get("id"), rid)
+                         for check in plan.get("native_checks", [])
+                         if isinstance(check.get("id"), str)
+                         for rid in check.get("requirements", []) if isinstance(rid, str)}
     if set(checks) != set(ids):
         raise ValueError("Each requirement needs a protected test")
     for rid, check in checks.items():
         if check == {"deferred": True} and plan.get("adoption", {}).get("version") == 3:
             continue
         if "native" in check:
-            if ("python" not in check and set(check) != {"native"}) or not any(c.get("id") == check["native"] and rid in c.get("requirements", [])
-                                                   for c in plan.get("native_checks", [])):
+            if ("python" not in check and set(check) != {"native"}) or not isinstance(check["native"], str) or (check["native"], rid) not in native_references:
                 raise ValueError("Missing native acceptance: " + rid)
             if "python" not in check:
                 continue
@@ -146,7 +238,7 @@ def render(plan, fingerprint):
                 raise ValueError("Invalid acceptance prerequisite: " + rid)
             if plan.get("adoption", {}).get("version") == 3:
                 continue
-            owners = [t for t in tasks if rid in t["requirement_ids"]]
+            owners = requirement_tasks[rid]
             if len(owners) != 1 or owners[0].get("prerequisite") != check["blocked"]:
                 raise ValueError("Blocked acceptance needs a matching task prerequisite: " + rid)
             continue
@@ -156,69 +248,7 @@ def render(plan, fingerprint):
         if len(parts) != 2 or not all(part.isidentifier() for part in parts) or not parts[1].startswith("test"):
             raise ValueError("Check identity must be ClassName::test_method")
         validate_check(check)
-    native_checks = plan.get("native_checks", [])
-    if plan.get("native_web_runtime") not in (None, "static", "isolated"):
-        raise ValueError("Invalid native web runtime")
-    if set(plan.get("native_builds", {})) - {"web", "windows", "linux", "android", "ios"}:
-        raise ValueError("Invalid native build platform")
-    if plan.get("native_apps"):
-        from native_qa.enrollment import validate_app
-        for platform, app in plan["native_apps"].items():
-            if platform not in ("windows", "linux", "android", "ios"):
-                raise ValueError("Invalid native application platform")
-            validate_app(platform, app)
-    if native_checks or any(r.get("native_platforms") for r in req):
-        from native_qa import contracts as native
-        covered = set()
-        names = set()
-        for check in native_checks:
-            if "verification" in check:
-                verification.validate(check["verification"], native=True)
-                if (check["verification"]["fidelity"] == "user"
-                        and not check.get("guest_job")
-                        and not any(a.get("operation") in ("navigate", "launch", "click", "type")
-                                    for a in check["actions"])):
-                    raise ValueError("User verification requires a user workflow")
-            name = native.identifier(check["id"])
-            if (name in names or check["platform"] not in native.PLATFORMS or not check.get("paths")
-                    or not check.get("requirements")):
-                raise ValueError("Invalid approved native check")
-            names.add(name)
-            from native_qa import guest_jobs
-            if check.get("guest_job"):
-                if check.get("actions"):
-                    raise ValueError("Choose one native test method")
-                guest_jobs.plan(check["platform"], check["guest_job"])
-            else:
-                native.plan(check["platform"], check["actions"])
-            native.diagnostic_catalog(check)
-            for rid in check["requirements"]:
-                if rid not in definitions:
-                    raise ValueError("Unknown native requirement")
-                covered.add((rid, check["platform"]))
-        for r in req:
-            platforms = r.get("native_platforms", [])
-            if not isinstance(platforms, list) or any((r["id"], p) not in covered and
-                    plan.get("guest_acceptance", {}).get(r["id"]) != p for p in platforms):
-                raise ValueError("Required platform lacks an approved native check")
-
-    for rid, platform in plan.get("guest_acceptance", {}).items():
-        if rid not in definitions or platform not in ("linux", "windows"):
-            raise ValueError("Invalid guest acceptance")
-    for rid, platforms in plan.get("live_requirements", {}).items():
-        if (rid not in definitions or not isinstance(platforms, list) or not platforms
-                or any(p not in ("windows", "linux", "web", "android", "ios") for p in platforms)):
-            raise ValueError("Invalid live requirement platform coverage")
-        for platform in platforms:
-            if (plan.get("guest_acceptance", {}).get(rid) != platform
-                    and not any(c.get("platform") == platform and rid in c.get("requirements", []) for c in native_checks)
-                    and "blocked" not in checks[rid]):
-                raise ValueError("Live requirement lacks independent acceptance: " + rid)
-    for rid, item in plan.get("acceptance_prerequisites", {}).items():
-        if (rid not in checks or item.get("kind") not in ("provider", "external")
-                or not item.get("reason") or item["reason"] != checks[rid].get("blocked")
-                or (item["kind"] == "provider" and item.get("platform") != plan.get("guest_acceptance", {}).get(rid))):
-            raise ValueError("Invalid acceptance prerequisite: " + rid)
+    validate_native_coverage(plan, req, definitions, checks)
 
     def encoded(obj):
         return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
