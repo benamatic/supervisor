@@ -427,8 +427,8 @@ class Manager:
                     result["passed"] = bool(observed and {
                         "equal": actual == expected, "contains": expected in actual if observed else False,
                         "not_equal": actual != expected}[item["operator"]])
-                    if not observed:
-                        result["assertion"] = {k: item[k] for k in ("selector", "operator", "expected")}
+                    # Bind the measured outcome to the approved assertion on the host.
+                    result["assertion"] = {k: item[k] for k in ("selector", "operator", "expected")}
                 results.append(result)
                 if result.get("passed") is not True:
                     status = "failed" if assertion and observed else "inconclusive"
