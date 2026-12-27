@@ -13,7 +13,7 @@ import project_runner
 import routed
 from inventory import sha
 
-ALLOWED = {"project_qa", "execution_worker", "toolchain_root", "npm_dependencies", "locked_dependencies", "native_metadata", "native_resources", "native_policy"}
+ALLOWED = {"project_qa", "execution_worker", "toolchain_root", "npm_dependencies", "locked_dependencies", "native_metadata", "native_resources", "native_policy", "codex_read_roots"}
 
 
 def bind_native_resources(cfg, updated, selection):
@@ -97,6 +97,31 @@ def bind_native_metadata(cfg, updated, specifications):
         updated["native_qa"]["builds"][platform]["deployment"]["config"]["node_app"] = app
 
 
+def bind_codex_read_roots(cfg, previous, updated, additions):
+    """Append only exact, inventoried execution toolchains to the Codex read boundary."""
+    if cfg.get("mode") != "project" or not isinstance(additions, list) or not additions:
+        raise ValueError("Supply a nonempty list of approved toolchain roots")
+    tools = {Path(item["root"]).resolve(strict=True): item
+             for item in (cfg.get("execution_worker") or {}).get("toolchains", [])}
+    existing = list(previous.get("codex_read_roots", []))
+    seen = {Path(p).resolve() for p in cfg.get("codex_read_roots", [])}
+    approved = []
+    for value in additions:
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            raise ValueError("Codex read additions must be absolute toolchain roots")
+        path = Path(value)
+        resolved = path.resolve(strict=True)
+        if path != resolved or resolved not in tools or resolved in seen:
+            raise ValueError("Codex read addition is linked, duplicate or outside the pinned toolchains")
+        item = tools[resolved]
+        verified = project_runner.verify_inventory(resolved, item["manifest"], item["manifest_sha256"])
+        if verified != resolved:
+            raise ValueError("Codex read toolchain identity differs")
+        seen.add(resolved)
+        approved.append(str(resolved))
+    updated["codex_read_roots"] = existing + approved
+
+
 def apply(profile, review):
     profile = Path(profile).resolve(strict=True)
     review = Path(review).resolve(strict=True)
@@ -124,7 +149,12 @@ def apply(profile, review):
         native_keys = set(resources) & {"native_resources", "native_policy", "native_metadata"}
         if native_keys and len(resources) != 1:
             raise ValueError("Review native resources separately from other changes")
-        updated.update({key: value for key, value in resources.items() if key not in native_keys})
+        updated.update({key: value for key, value in resources.items()
+                        if key not in native_keys and key != "codex_read_roots"})
+        if "codex_read_roots" in resources:
+            if "execution_worker" in resources:
+                raise ValueError("Review toolchain changes before adding Codex read roots")
+            bind_codex_read_roots(cfg, previous, updated, resources["codex_read_roots"])
         if "native_policy" in resources:
             updated = bind_native_policy(cfg, updated, resources["native_policy"])
         if "native_resources" in resources:
@@ -136,6 +166,8 @@ def apply(profile, review):
         try:
             checked = agency.config_from(temporary)
             project_runner.system_tools(checked)
+            if "codex_read_roots" in resources:
+                project_runner.validate(checked)
             if "native_policy" in resources:
                 from native_qa.integration import policy, check_capability
                 project_runner.validate(checked)
