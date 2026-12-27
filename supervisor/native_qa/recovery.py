@@ -97,6 +97,8 @@ class RecoveryOperation:
         plain_file(self.media)
         if sha(self.media) != self.contract["media_sha256"]:
             raise ValueError("Recovery medium checksum differs")
+        from .media import inspect_iso
+        inspect_iso(self.media)
 
     def verify_approval(self):
         # The trusted caller stages the actual previously approved plan and

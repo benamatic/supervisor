@@ -502,3 +502,15 @@ the complete logical target while the owned machine is stopped. The journal
 records the matching size, digest and snapshot identity. The lease must cover
 the bounded verification budget. These transport checks do not establish a
 successful product restore.
+
+### Recovery medium provisioning
+
+Stage a reviewed, product-owned x86 BIOS bootable ISO into the existing native
+QA manager before approving a recovery operation. Run
+`python -B tools/native_recovery_media.py --manager-root MANAGER --iso ISO --sha256 SHA256 --authorize`.
+The command checks available space, verifies the content hash and El Torito BIOS
+boot catalog, and publishes a content-addressed regular file without replacing
+existing media. The recovery operation rechecks the checksum and catalog. The
+catalog check establishes boot structure only. Product execution, target
+identity, offline capture/restore and resume require separate actual evidence.
+EFI-only media is unsupported by the current BIOS QEMU boot profile.
