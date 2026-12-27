@@ -13,45 +13,7 @@ import approved_plan
 import project_runner
 
 
-def validate_remaining_split(previous, incoming, task_id):
-    """Authorize only a structural split of one unfinished task contract."""
-    if {k: v for k, v in previous.items() if k != "tasks"} != {
-            k: v for k, v in incoming.items() if k != "tasks"}:
-        raise ValueError("A remaining split cannot change milestone or checks")
-    old = {t["id"]: t for t in previous["tasks"]}
-    new = {t["id"]: t for t in incoming["tasks"]}
-    if task_id not in old or task_id in new:
-        raise ValueError("Split must replace the original task")
-    parent = old[task_id]
-    children = [t for tid, t in new.items() if tid not in old]
-    if len(children) < 2 or set(old) - set(new) != {task_id}:
-        raise ValueError("Split must introduce at least two tasks")
-    if set().union(*(set(t["requirement_ids"]) for t in children)) != set(parent["requirement_ids"]):
-        raise ValueError("Split must retain exactly the original requirements")
-    for child in children:
-        if child.get("scope") != parent.get("scope"):
-            raise ValueError("Split must preserve authorized scope")
-        if set(child.get("dependencies", [])) - set(parent.get("dependencies", [])) - {
-                t["id"] for t in children}:
-            raise ValueError("Split introduces unrelated dependencies")
-        if not set(parent.get("dependencies", [])) <= set(child.get("dependencies", [])):
-            raise ValueError("Split must retain prerequisites")
-        if child.get("verification_only", False) != parent.get("verification_only", False):
-            raise ValueError("Split cannot change task role")
-    child_ids = {t["id"] for t in children}
-    for tid in set(old) - {task_id}:
-        expected = dict(old[tid])
-        deps = expected.get("dependencies", [])
-        if task_id in deps:
-            expected["dependencies"] = sorted((set(deps) - {task_id}) | child_ids)
-        actual = dict(new[tid])
-        if "dependencies" in actual:
-            actual["dependencies"] = sorted(actual["dependencies"])
-        if "dependencies" in expected:
-            expected["dependencies"] = sorted(expected["dependencies"])
-        if actual != expected:
-            raise ValueError("Split changes unrelated task: " + tid)
-    return children
+validate_remaining_split = approved_plan.validate_remaining_split
 
 
 def retain_intake(previous_directory, directory):
