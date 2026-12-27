@@ -37,6 +37,17 @@ def worker_behavior(a, path, expected_hash):
     if (not worker.get("worker_released") or worker.get("collection_error") or worker.get("integrity_error")
             or a.sha_file(log) != worker.get("log_sha256")):
         return False
+    calls = worker.get("candidate_calls")
+    if calls or Path(path).name.startswith("protected_commands-"):
+        for call in calls:
+            child = Path(call.get("log", "")).resolve()
+            if (child.parent != Path(path).resolve().parent or not call.get("log_sha256")
+                    or a.sha_file(child) != call["log_sha256"]):
+                return False
+            if (call.get("status") == "completed" and call.get("exit_code") and
+                    behavioral_output(child.read_text(encoding="utf-8", errors="replace"), call["exit_code"])):
+                return True
+        return False
     return behavioral_output(log.read_text(encoding="utf-8", errors="replace"), worker.get("exit_code"))
 
 

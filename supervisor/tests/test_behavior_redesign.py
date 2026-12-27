@@ -105,6 +105,22 @@ class BehaviorRedesignTests(unittest.TestCase):
         self.assertTrue(redesign.behavioral_output('File "C:/project/core.py", line 5\nValueError: source changed', 1))
         self.assertTrue(redesign.behavioral_output("AssertionError: incorrect bytes", 1))
 
+    def test_protected_wrapper_cannot_hide_harness_failure(self):
+        log = self.root / "wrapper.log"
+        log.write_text("AssertionError: 1 != 0")
+        child = self.root / "child.log"
+        child.write_text("SyntaxError: invalid syntax")
+        worker = self.root / "protected_commands-0.worker.json"
+        def write_worker():
+            agency.write_json(worker, {"worker_released": True, "log": str(log), "log_sha256": agency.sha_file(log),
+                "candidate_calls": [{"log": str(child), "log_sha256": agency.sha_file(child), "exit_code": 1, "status": "completed"}]})
+        write_worker()
+        self.assertFalse(redesign.worker_behavior(agency, worker, agency.sha_file(worker)))
+        child.write_text("AssertionError: incorrect behavior")
+        self.assertFalse(redesign.worker_behavior(agency, worker, agency.sha_file(worker)))
+        write_worker()
+        self.assertTrue(redesign.worker_behavior(agency, worker, agency.sha_file(worker)))
+
     def test_delivered_design_requires_independent_bound_proof(self):
         plan = {"scope": ["component/"]}
         review = {"status": "pass", "plan_sha256": gov.digest(plan), "evidence": ["metrics", "diff", "test"],
