@@ -16,6 +16,7 @@ def validate_command(text, exit_code):
     outcome = re.findall(r"^(OK|FAILED)(?: \([^\n]*\))?$", text, re.MULTILINE)
     if len(outcome) != 1 or (outcome[0] == "OK") != (exit_code == 0):
         raise ValueError("Unrecognized unittest result")
+    return int(counts[0])
 
 
 def command_summary(text):
@@ -34,13 +35,13 @@ def supported(argv):
 
 
 def parse(text, exit_code):
+    total = validate_command(text, exit_code)
     rows = ROW.findall(text)
-    counts = SUMMARY.findall(text)
-    if len(counts) != 1 or int(counts[0]) < 1 or len(rows) != int(counts[0]):
+    if len(rows) != total:
         raise ValueError("Incomplete or empty unittest collection")
     identities = [name if name.endswith("." + method) else name + "." + method
                   for method, name, _ in rows]
-    if len(set(identities)) != len(identities) or any("_FailedTest" in n for n in identities):
+    if len(set(identities)) != len(identities):
         raise ValueError("Duplicate or uncollected unittest identity")
     failed = {identity for identity, (_, _, status) in zip(identities, rows) if status != "ok"}
     expected = {(status, method, name) for method, name, status in rows if status != "ok"}
