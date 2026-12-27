@@ -337,4 +337,14 @@ def open_reviewed_filter(plan, expected_plan_sha, binding, tool, tool_sha, image
     if shutil.disk_usage(image.parent).free < budget["additional_bytes"]:
         raise ValueError("Insufficient bounded restore capacity")
     authorize()
-    return WriteFilter(tool, tool_sha, image, size, changed, authorize)
+    service = WriteFilter(tool, tool_sha, image, size, changed, authorize)
+    try:
+        # Recheck after the backend holds its image lock and before publishing
+        # the endpoint. A replacement between scan and open must fail closed.
+        if immutable_identity(image) != plan["target_identity"]:
+            raise ValueError("Bounded restore target changed before backend lock")
+        authorize()
+        return service
+    except BaseException:
+        service.close()
+        raise
