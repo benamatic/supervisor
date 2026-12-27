@@ -1106,31 +1106,41 @@ def view(state, now=None):
     if not q:
         return None
     last = q.get("last")
-    findings = list(q.get("findings", {}).values())
-    counts = {s: sum(f["severity"] == s for f in findings) for s in SEVERITIES}
+    counts = dict.fromkeys(SEVERITIES, 0)
+    statuses = dict.fromkeys(("pending", "verified", "maintenance", "recorded", "resolved", "superseded"), 0)
+    assignments = 0
+    high_verified = False
+    for finding in q.get("findings", {}).values():
+        severity, status = finding["severity"], finding["status"]
+        if severity in counts:
+            counts[severity] += 1
+        if status in statuses:
+            statuses[status] += 1
+        assignments += bool(finding.get("assignment"))
+        high_verified |= status == "verified" and severity in ("critical", "high")
+    tokens = dict.fromkeys(("input_tokens", "cached_input_tokens", "output_tokens"))
+    seconds = calls = 0
+    for review in q.get("reviews", []) + q.get("inline_reviews", []) + q.get("interrupted", []):
+        seconds += review.get("seconds", 0)
+        calls += review.get("model_calls", 0)
+        for key, total in tokens.items():
+            value = review.get("usage", {}).get(key)
+            if value is not None:
+                tokens[key] = (total or 0) + value
     from datetime import datetime
     elapsed = max(0, (now or time.time()) - datetime.fromisoformat(last["at"]).timestamp()) if last else None
-    reviews = q.get("reviews", []) + q.get("inline_reviews", []) + q.get("interrupted", [])
-    tokens = {k: [r.get("usage", {}).get(k) for r in reviews if r.get("usage", {}).get(k) is not None]
-              for k in ("input_tokens", "cached_input_tokens", "output_tokens")}
+    lag = len(q["checkpoints"]) - (last or {}).get("checkpoint_count", 0)
+    release_ready = bool(last and last.get("final") and last.get("coverage_sha256")
+                         and not q.get("final_review_blocked") and last["checkpoint"] == state.get("checkpoint")
+                         and not high_verified)
     return {"active": {k: q["active"].get(k) for k in ("task_id", "checkpoint", "reasons")} if q.get("active") else None,
             "last_review": {k: last.get(k) for k in ("checkpoint", "at", "status", "final")} if last else None,
             "last_completed_review": ({k: q["reviews"][-1].get(k) for k in ("checkpoint", "at", "status")}
                                       if q.get("reviews") else None),
-            "seconds_since_review": elapsed,
-            "sprints_since_review": len(q["checkpoints"]) - (last or {}).get("checkpoint_count", 0),
-            "coverage_lag": len(q["checkpoints"]) - (last or {}).get("checkpoint_count", 0),
+            "seconds_since_review": elapsed, "sprints_since_review": lag, "coverage_lag": lag,
             "active_seconds_since_review": q["active_seconds"] - q["reviewed_seconds"],
-            "findings_by_severity": counts, "finding_statuses": {
-                s: sum(f["status"] == s for f in findings) for s in ("pending", "verified", "maintenance", "recorded", "resolved", "superseded")},
-            "break_fix_assignments": sum(bool(f.get("assignment")) for f in findings),
-            "tokens": {k: sum(v) if v else None for k, v in tokens.items()},
-            "operating_seconds": sum(r.get("seconds", 0) for r in reviews),
-            "model_calls": sum(r.get("model_calls", 0) for r in reviews),
+            "findings_by_severity": counts, "finding_statuses": statuses, "break_fix_assignments": assignments,
+            "tokens": tokens, "operating_seconds": seconds, "model_calls": calls,
             "diagnostics": (q["reviews"][-1].get("diagnostics", {}) if q.get("reviews") else {}),
-            "coverage_error": q.get("coverage_error"),
-            "release_ready": bool(last and last.get("final") and last.get("coverage_sha256")
-                                  and not q.get("final_review_blocked") and last["checkpoint"] == state.get("checkpoint")
-                                  and not any(f["status"] == "verified" and f["severity"] in ("critical", "high")
-                                              for f in findings)),
+            "coverage_error": q.get("coverage_error"), "release_ready": release_ready,
             "reviews": len(q.get("reviews", []))}
