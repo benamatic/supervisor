@@ -32,6 +32,10 @@ Use the stated requirement and available evidence to mark pass, fail, or blocked
 Return no local_requests in this coverage-only response. The coordinator handles
 observation selection separately after coverage is complete.
 When correction_criterion_ids is supplied, return the requested criterion IDs and local requests for those IDs. The original complete review remains authoritative.
+When refinement_only is true, inspect the exact previous probe, log and stated
+missing behavior. Select a genuinely different direct probe that asserts the
+missing behavior against the candidate. A harness exception is a probe error.
+Keep already verified requirements intact. Do not claim a result.
 When observation_selection_only is true, select one executable local_requests entry
 for EACH required_local_observations ID. Read that ID in requirements_index and
 selection_criteria, and inspect the candidate implementation. Your task is to

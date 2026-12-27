@@ -674,10 +674,13 @@ def qa_budget(required_count, *, investigation=False, engineering=True, proposal
     if calls > gov.LIMITS["model_calls"]:
         raise ValueError(f"Acceptance requires {calls} model calls; split the assignment before dispatch")
     available = gov.LIMITS["model_calls"] - calls
-    retries = min(groups, max(0, available - groups))
-    selection_limit = min(available, groups + retries)
-    return {"qa_batches": batches, "reserved_calls": calls + selection_limit,
-            "selection_retries": retries, "selection_call_limit": selection_limit}
+    # One refinement round selects narrow probes and rereviews each batch.
+    refinement = min(groups + batches, max(0, available - groups)) if deferred and review else 0
+    retries = min(groups, max(0, available - groups - refinement))
+    selection_limit = min(available - refinement, groups + retries)
+    return {"qa_batches": batches, "reserved_calls": calls + selection_limit + refinement,
+            "selection_retries": retries, "selection_call_limit": selection_limit,
+            "refinement_call_limit": refinement}
 
 
 def restore_guest_retry(a, cfg, root, state, base, task, stage):
@@ -1063,6 +1066,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     state["active"]["planned_model_calls"] = budget["reserved_calls"]
     state["active"]["selection_retries"] = budget["selection_retries"]
     state["active"]["selection_call_limit"] = budget["selection_call_limit"]
+    state["active"]["refinement_call_limit"] = budget["refinement_call_limit"]
     if claim:
         proposal_active = claim["active"]
         proposal_id = proposal_active["cycle_id"]
@@ -1284,6 +1288,75 @@ def build_citation_catalog(a, cfg, root, cycle_dir, checks, required, isolated, 
     return allowed, proof_paths, assertion_paths, criterion_proofs, catalog, catalog_hash, retained
 
 
+def refine_local_observations(a, cfg, state, root, cycle, base, target, task, required, observed,
+                              bad, prior, invoke_review, stop, limit, hypothesis):
+    """Select and execute one new probe per inconclusive criterion on this candidate."""
+    import local_observation as local
+    import shutil
+    rows = {r["requirement_id"]: r for r in observed}
+    groups = observation_selection_groups(bad)
+    if not bad or len(groups) > limit or not set(bad) <= rows.keys():
+        raise a.Rejected("Independent QA probe refinement budget exhausted", kind="infrastructure")
+    requests, indexes = [], {}
+    for number, group in enumerate(groups):
+        packet, index = observation_correction_packet(
+            a, cycle, f"refinement-{number}", 0, prior, required, set(group), {}, set(group), {})
+        packet.update(observation_selection_only=True, refinement_only=True,
+                      selection_criteria={rid: bad[rid] for rid in group},
+                      previous_insufficient_observations={rid: {
+                          "reason": bad[rid], "request": rows[rid]["request"],
+                          "plan": rows[rid]["plan"], "worker_record": rows[rid]["worker_record"],
+                          "log": rows[rid]["log"]} for rid in group})
+        indexes[index] = a.sha_file(index)
+        response = invoke_review(packet, f"routed_qa.refinement{number}")
+        if not correction_coverage_matches(response, prior["evidence_sha256"], set(group), set(group)):
+            raise a.Rejected("Independent QA probe refinement binding differs", kind="infrastructure")
+        if response.get("findings") or any(c["status"] == "fail" for c in response["criteria"]):
+            raise a.Rejected("Independent QA probe refinement reported an unresolved finding", kind="infrastructure")
+        chosen = {}
+        for request in response.get("local_requests", []):
+            try:
+                request = local.pin_python(request, cfg)
+                local.validate(request, set(group))
+                local.validate_entrypoint(request, target["files"])
+                rid = request["requirement_id"]
+                if rid in chosen or repeats_insufficient_observation(request, {"request": rows[rid]["request"]}):
+                    raise ValueError("Repeated insufficient probe")
+                chosen[rid] = dict(request, fresh_execution=True)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise a.Rejected("Independent QA probe refinement invalid: " + str(exc), kind="infrastructure") from exc
+        if set(chosen) != set(group):
+            raise a.Rejected("Independent QA probe refinement omitted criteria", kind="infrastructure")
+        requests.extend(chosen[rid] for rid in group)
+    evidence = cycle / "evidence"
+    original = evidence / "local-verification.json"
+    archive = evidence / "local-verification-before-refinement.json"
+    shutil.copyfile(original, archive)
+    original_hash = a.sha_file(archive)
+    _, fresh = local.observe(a, cfg, state, root, cycle, base, target, task, requests,
+                             required, stop, start_index=50, summary_name="local-verification-refinement.json")
+    if any(not r["passed"] and r["status"] not in ("harness_error", "insufficient_execution", "collection_unavailable")
+           for r in fresh):
+        raise a.Rejected("Independent local observation measured an application mismatch", attempt={
+            "hypothesis": hypothesis, "source_id": target["source_id"], "tree_id": target["tree_id"],
+            "cycle_id": cycle.name})
+    if len(fresh) != len(requests) or any(not r["passed"] for r in fresh):
+        raise a.Rejected("Independent QA probe refinement did not establish the requested behavior: " +
+                         repr({r["requirement_id"]: r["status"] for r in fresh if not r["passed"]}),
+                         kind="infrastructure")
+    replacements = {r["requirement_id"]: r for r in fresh}
+    merged = [replacements.get(r["requirement_id"], r) for r in observed]
+    a.write_json(original, {"candidate": a.identity(target), "rows": merged})
+    receipt = evidence / "local-refinement.json"
+    a.write_json(receipt, {"candidate": a.identity(target), "before": {
+        "path": str(archive), "sha256": original_hash}, "reasons": bad,
+        "selection_indexes": {str(p): h for p, h in indexes.items()},
+        "after": {"path": str(original), "sha256": a.sha_file(original)},
+        "fresh": {"path": str(evidence / "local-verification-refinement.json"),
+                  "sha256": a.sha_file(evidence / "local-verification-refinement.json")}})
+    return {"path": str(original), "sha256": a.sha_file(original), "results": []}, merged, receipt, indexes
+
+
 def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, base, task, should_stop,
                      required, ledger, ids, verify_existing, replay, plan_config, isolated, checks, impact,
                      valid, guest_rows, deferred, bound, prior, requirement_packet, envelope, result,
@@ -1433,6 +1506,30 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                                                          local_requests, candidates, should_stop, retained_observations)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             raise a.Rejected("Independent local observation unavailable: " + str(exc), kind="infrastructure") from exc
+        refinement_used = False
+        refinement_limit = (state.get("active") or {}).get("refinement_call_limit", 0)
+        probe_errors = {r["requirement_id"]: (r.get("actual") or r["status"]) for r in observed
+                        if r.get("status") in ("harness_error", "insufficient_execution", "collection_unavailable")}
+        if any(not r["passed"] and r["requirement_id"] not in probe_errors for r in observed):
+            raise a.Rejected("Independent local observation measured an application mismatch", attempt={
+                "hypothesis": result["hypothesis"], "source_id": target["source_id"],
+                "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+        if probe_errors:
+            try:
+                ref, observed, receipt, indexes = refine_local_observations(
+                    a, cfg, state, root, cycle_dir, base, target, task, required, observed, probe_errors,
+                    prior, invoke_review, should_stop, refinement_limit, result["hypothesis"])
+            except a.Rejected:
+                raise
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                raise a.Rejected("Independent QA probe refinement unavailable: " + str(exc), kind="infrastructure") from exc
+            refinement_used = True
+            batch_hashes.update(indexes)
+            checks["local_refinement"] = {"path": str(receipt), "sha256": a.sha_file(receipt), "results": []}
+            allowed[str(receipt)] = a.sha_file(receipt)
+            for name in ("before", "fresh"):
+                reference = a.load_json(receipt)[name]
+                allowed[reference["path"]] = reference["sha256"]
         if any(row.get("collection_error") or row.get("status") == "insufficient_execution" for row in observed):
             a.write_json(cycle_dir / "evidence/local-request-selection.json", {
                 "candidate": a.identity(target), "configuration": plan_config,
@@ -1486,34 +1583,82 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
         catalog_hash = a.sha_file(catalog)
         # Measurements establish only their selected assertions. Independent QA
         # must explicitly assess the complete approved criterion after execution.
-        reviewed = []
-        for number, assessment in enumerate(assessments):
-            review_ids = [c["id"] for c in assessment["criteria"]]
-            review_prior = dict(prior, evidence_sha256=evidence_hash,
-                                required_local_observations=[], measured_local_observations=observed,
-                                measured_pytest_cases=[c for c in measured_cases if c["requirement_id"] in review_ids],
-                                criterion_proofs={rid: criterion_proofs.get(rid, []) for rid in review_ids},
-                                requirements_index=str(index if len(assessments) == 1 else cycle_dir / "evidence" / f"requirements-batch-{number}.json"),
-                                requirements={rid: required[rid] for rid in review_ids},
-                                initial_assessment=assessment["criteria"], observation_review=True)
-            label = f"routed_qa.measured{number}"
-            review = invoke_review(review_prior, label)
-            if (review["evidence_sha256"] != evidence_hash or review.get("local_requests")
-                    or len(review["criteria"]) != len(review_ids)
-                    or {c["id"] for c in review["criteria"]} != set(review_ids)):
-                raise a.Rejected("Independent QA sufficiency review differs", kind="infrastructure")
-            confirmed_failures = {c["id"]: c for c in assessment["criteria"] if c["status"] == "fail"}
-            if confirmed_failures:
-                review["criteria"] = [confirmed_failures.get(c["id"], c) for c in review["criteria"]]
-                review["status"] = "fail"
-                for finding in assessment["findings"]:
-                    if finding not in review["findings"]:
-                        review["findings"].append(finding)
-            reviewed.append(review)
-            output = cycle_dir / (label + ".result.json")
-            if output.is_file():
-                assessment_hashes[output] = a.sha_file(output)
-        assessments = reviewed
+        def review_measured(assessments, label_suffix):
+            reviewed = []
+            for number, assessment in enumerate(assessments):
+                review_ids = [c["id"] for c in assessment["criteria"]]
+                review_prior = dict(prior, evidence_sha256=evidence_hash,
+                                checks={name: {"path": group["path"], "sha256": group["sha256"]} for name, group in checks.items()},
+                                    required_local_observations=[], measured_local_observations=observed,
+                                    measured_pytest_cases=[c for c in measured_cases if c["requirement_id"] in review_ids],
+                                    criterion_proofs={rid: criterion_proofs.get(rid, []) for rid in review_ids},
+                                    requirements_index=str(index if len(assessments) == 1 else cycle_dir / "evidence" / f"requirements-batch-{number}.json"),
+                                    requirements={rid: required[rid] for rid in review_ids},
+                                    initial_assessment=assessment["criteria"], observation_review=True)
+                label = f"routed_qa.measured{number}{label_suffix}"
+                review = invoke_review(review_prior, label)
+                if (review["evidence_sha256"] != evidence_hash or review.get("local_requests")
+                        or len(review["criteria"]) != len(review_ids)
+                        or {c["id"] for c in review["criteria"]} != set(review_ids)):
+                    raise a.Rejected("Independent QA sufficiency review differs", kind="infrastructure")
+                confirmed_failures = {c["id"]: c for c in assessment["criteria"] if c["status"] == "fail"}
+                if confirmed_failures:
+                    review["criteria"] = [confirmed_failures.get(c["id"], c) for c in review["criteria"]]
+                    review["status"] = "fail"
+                    for finding in assessment["findings"]:
+                        if finding not in review["findings"]:
+                            review["findings"].append(finding)
+                reviewed.append(review)
+                output = cycle_dir / (label + ".result.json")
+                if output.is_file():
+                    assessment_hashes[output] = a.sha_file(output)
+            return reviewed
+        assessments = review_measured(assessments, "")
+        # Only blocked, measured local criteria can request one refinement.
+        # A second independent sufficiency judgment is always required.
+        if not refinement_used:
+            by_id = {r["requirement_id"]: r for r in observed if r["passed"]}
+            bad = {c["id"]: c["rationale"] for review in assessments for c in review["criteria"]
+                   if c["status"] == "blocked" and c["id"] in by_id}
+            groups = len(observation_selection_groups(bad))
+            if bad and groups + len(assessments) <= refinement_limit:
+                try:
+                    ref, observed, receipt, indexes = refine_local_observations(
+                        a, cfg, state, root, cycle_dir, base, target, task, required, observed, bad,
+                        dict(prior, evidence_sha256=evidence_hash), invoke_review, should_stop,
+                        refinement_limit - len(assessments), result["hypothesis"])
+                except a.Rejected:
+                    raise
+                except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                    raise a.Rejected("Independent QA probe refinement unavailable: " + str(exc), kind="infrastructure") from exc
+                refinement_used = True
+                batch_hashes.update(indexes)
+                checks["local_verification"] = ref
+                checks["local_refinement"] = {"path": str(receipt), "sha256": a.sha_file(receipt), "results": []}
+                allowed[ref["path"]] = ref["sha256"]
+                allowed[str(receipt)] = a.sha_file(receipt)
+                for name in ("before", "fresh"):
+                    reference = a.load_json(receipt)[name]
+                    allowed[reference["path"]] = reference["sha256"]
+                for row in observed:
+                    for key in ("plan", "worker_record", "log"):
+                        allowed[row[key]] = row[key + "_sha256"]
+                    proof_paths.add(row["worker_record"])
+                    criterion_proofs[row["requirement_id"]] = [{"kind": "local", "assertions": [row["plan"]],
+                                                              "results": [row["worker_record"]]}]
+                measured_cases = [c for c in measured_cases if c["requirement_id"] not in bad]
+                evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
+                    "candidate": a.identity(target), "contract": bound["contract_hash"],
+                    "requirements": required, "checks": checks,
+                    "baseline_observation": prior.get("baseline_observation"),
+                    "suite": (cfg.get("protected_suite") or {}).get("sha256"),
+                    "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")})
+                a.write_json(catalog, {"allowed": allowed, "protected_results": sorted(proof_paths),
+                    "retained_proofs": retained, "protected_assertions": sorted(assertion_paths),
+                    "criterion_proofs": criterion_proofs})
+                catalog_hash = a.sha_file(catalog)
+                # Keep the original semantic failure dispositions in the second review.
+                assessments = review_measured(assessments, ".refined")
     a.check_unchanged(stage_cfg, target)
     if prior.get("baseline_observation"):
         baseline_ref = prior["baseline_observation"]

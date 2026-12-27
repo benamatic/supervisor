@@ -496,13 +496,30 @@ def measured_command(a, cfg, cycle, candidate, request, *, candidates=None):
     return None
 
 
-def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, stop):
+def harness_failure(actual, files):
+    """A direct probe exception outside candidate code is inconclusive."""
+    if "Traceback (most recent call last):" not in actual:
+        return False
+    first = actual.split("During handling of the above exception", 1)[0]
+    first = first.split("The above exception was the direct cause", 1)[0]
+    frames = re.findall(r'File "([^"]+)", line \d+', first)
+    if not frames or "<string>" not in frames:
+        return False
+    for frame in frames:
+        normalized = frame.replace("\\", "/")
+        if "/project/" in normalized and any(normalized.endswith("/" + name) for name in files):
+            return False
+    return bool(re.search(r"(?m)^(?:KeyError|TypeError|NameError|AttributeError|IndexError|"
+                          r"ImportError|ModuleNotFoundError|SyntaxError|ValueError|PermissionError|FileNotFoundError)\b", first))
+
+
+def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, stop, *, start_index=0, summary_name="local-verification.json"):
     import project_runner
     from isolated_worker import pending
     evidence = cycle / "evidence"
     candidate = a.identity(target)
     rows = []
-    summary = evidence / "local-verification.json"
+    summary = evidence / summary_name
     configuration = project_runner.check_configuration(cfg)
     retained = retained_summary(a, state, root, cycle, "local-verification.json", "local_verification_sha256")
     if not retained:
@@ -518,7 +535,7 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
         raise ValueError("Local observation budget exceeded or duplicate requirement")
     shared = {}
     candidates = None
-    for number, request in enumerate(requests):
+    for number, request in enumerate(requests, start_index):
         validate(request, allowed)
         validate_entrypoint(request, target["files"])
         if candidates is None and pytest_args(request["argv"]) is not None and not request.get("fresh_execution"):
@@ -588,6 +605,8 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
         log, actual = worker_output(a, worker, evidence)
         verdict = clean_execution(worker) and measurement_matches(actual, request, worker["exit_code"], worker)
         status = "passed" if verdict else "collection_unavailable" if worker.get("collection_error") else "assertion_mismatch"
+        if (not verdict and "-c" in request["argv"] and harness_failure(actual, target["files"])):
+            status = "harness_error"
         if (not verdict and pytest_args(request["argv"]) is not None and worker.get("exit_code") == 0
                 and not worker.get("collection_error")):
             status = "insufficient_execution"

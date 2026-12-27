@@ -76,9 +76,9 @@ class SelectionTests(unittest.TestCase):
     def test_budget_reserves_selection_and_limits_retries(self):
         budget = routed.qa_budget(100, deferred=True)
         self.assertEqual(budget["reserved_calls"], 64)
-        self.assertEqual(budget["selection_retries"], 22)
+        self.assertEqual(budget["selection_retries"], 0)
         self.assertEqual(routed.qa_budget(7, deferred=True)["selection_retries"], 3)
-        self.assertEqual(routed.qa_budget(7, deferred=True)["reserved_calls"], 12)
+        self.assertEqual(routed.qa_budget(7, deferred=True)["reserved_calls"], 15)
         self.assertEqual(routed.qa_budget(100, deferred=False)["selection_retries"], 0)
         self.assertEqual(routed.qa_budget(500, deferred=True)["reserved_calls"], 64)
         self.assertEqual(routed.qa_budget(500, deferred=True)["selection_retries"], 0)
