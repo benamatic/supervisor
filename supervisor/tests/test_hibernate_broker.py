@@ -106,3 +106,11 @@ class HibernateBrokerTests(unittest.TestCase):
         self.assertRaises(ValueError, key_media.windows_system_executable, "../icacls.exe")
         if os.name == "nt":
             self.assertTrue(Path(key_media.windows_system_executable("icacls.exe")).is_absolute())
+
+    def test_guest_enrollment_accepts_only_explicit_boolean_broker_opt_in(self):
+        from tools.native_companion import validate_restricted_config
+        validate_restricted_config({"build_account": {"name": "runner"}, "allow_recovery_leases": True,
+                                    "allow_hibernate_broker": True})
+        for config in ({"allow_hibernate_broker": True}, {"allow_hibernate_broker": "true"},
+                       {"allow_recovery_leases": True, "arbitrary_command": "anything"}):
+            self.assertRaises(ValueError, validate_restricted_config, config)

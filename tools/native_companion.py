@@ -198,6 +198,22 @@ UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromCla
     return artifact, {"bundle": "org.supervisor.smoke"}, {"device": device}
 
 
+def validate_restricted_config(restricted):
+    flags = {"allow_approved_build_contracts", "allow_recovery_leases", "allow_hibernate_broker"}
+    allowed = {"observer_account", "build_account", "build_sentinel", "build_network_probe", "build_root",
+               "build_python", "build_path", "builds", "test_session_env"} | flags
+    if not isinstance(restricted, dict) or not set(restricted) <= allowed:
+        raise ValueError("Restricted configuration contains unsupported fields")
+    for flag in flags:
+        if flag in restricted and not isinstance(restricted[flag], bool):
+            raise ValueError(flag + " must be a boolean")
+    if restricted.get("allow_hibernate_broker") and not restricted.get("allow_recovery_leases"):
+        raise ValueError("Hibernation broker requires reviewed recovery leases")
+    account = restricted.get("build_account", {})
+    if not isinstance(account, dict) or set(account) - {"name", "password_file"}:
+        raise ValueError("Supply an existing restricted account and guest-local password_file reference")
+
+
 def install(args):
     source = Path(__file__).resolve().parents[1]
     data = json.loads((source / "enrollment.json").read_text(encoding="utf-8"))
@@ -243,18 +259,7 @@ def install(args):
             raise ValueError("Restricted guest execution is available only on desktop guests")
         from native_qa.guest_test import isolation_prerequisites
         restricted = json.loads(args.restricted_config.read_text(encoding="utf-8"))
-        allowed = {"observer_account", "build_account", "build_sentinel", "build_network_probe", "build_root",
-                   "build_python", "build_path", "builds", "test_session_env",
-                   "allow_approved_build_contracts", "allow_recovery_leases"}
-        if not set(restricted) <= allowed:
-            raise ValueError("Restricted configuration contains unsupported fields")
-        if "allow_approved_build_contracts" in restricted and not isinstance(restricted["allow_approved_build_contracts"], bool):
-            raise ValueError("allow_approved_build_contracts must be a boolean")
-        if "allow_recovery_leases" in restricted and not isinstance(restricted["allow_recovery_leases"], bool):
-            raise ValueError("allow_recovery_leases must be a boolean")
-        account = restricted.get("build_account", {})
-        if not isinstance(account, dict) or set(account) - {"name", "password_file"}:
-            raise ValueError("Supply an existing restricted account and guest-local password_file reference")
+        validate_restricted_config(restricted)
         config.update(restricted)
         missing = isolation_prerequisites(config, interactive=True)
         if missing:
