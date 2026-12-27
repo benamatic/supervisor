@@ -913,7 +913,12 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         if not verify_existing:
             # Restore the admitted parent before applying any retained repair.
             restore_lineage(a, cfg, root, stage, base, task)
-            if not task.get("_agency_evidence_repair"):
+            if task.get("_agency_evidence_repair"):
+                staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg), seed=True)
+            else:
+                result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
+                if result is None:
+                    result = restore_guest_retry(a, cfg, root, state, base, task, stage)
                 result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
                 if result is None:
                     result = restore_guest_retry(a, cfg, root, state, base, task, stage)

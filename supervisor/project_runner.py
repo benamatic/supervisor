@@ -89,12 +89,13 @@ def system_tools(config):
     return found
 
 
-def check_configuration(config):
+def check_configuration(config, *, reconciliation_runner_hashes=None):
     gov.operation_seconds(config, "test")  # Validate all approved operation budgets.
     base = gov.digest({"settings": {key: config.get(key) for key in ("execution_worker", "protected_suite",
                       "project_qa", "npm_dependencies", "locked_dependencies", "validation_commands", "test_commands", "command_working_directories", "toolchain_root", "check_artifacts", "approved_plan", "observe_unittest_baseline", "operation_budgets")},
                       "unittest_driver": gov.digest(UNITTEST_DRIVER),
-                      "trusted_runner": {name: sha(Path(__file__).with_name(name)) for name in
+                      "trusted_runner": {name: ((reconciliation_runner_hashes or {}).get(name)
+                                                  or sha(Path(__file__).with_name(name))) for name in
                                          ("project_runner.py", "inventory.py", "governance.py", "pytest_case_probe.py", "project_scratch.py", "execution_readiness.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "execution_reuse.py", "project_commands.py", "project_scope.py")}})
     if config.get("change_qa"):
         import change_qa

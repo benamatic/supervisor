@@ -2057,7 +2057,8 @@ def revalidation_evidence_gap(state, task_id, tree_id):
     last = next((r for r in reversed(state.get("rejections", []))
                  if r.get("task_id") == task_id and r.get("baseline") == tree_id), {})
     reason = last.get("reason", "")
-    return reason if reason.startswith("Independent QA evidence insufficient:") else None
+    return reason if reason.startswith(("Independent QA evidence insufficient:",
+                                        "Independent QA observation selection:")) else None
 
 
 def task_signature(task):

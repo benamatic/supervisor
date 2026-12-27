@@ -12,9 +12,29 @@ import qa_coverage
 import routed
 import staged_candidate
 import local_observation
+import isolated_worker
 
 
 class ReleaseBoundaries(unittest.TestCase):
+    def test_reconcile_probe_requires_exact_trusted_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycle = Path(tmp)
+            root = cycle / "evidence" / "local-observation-0.pytest-probe"
+            root.mkdir(parents=True)
+            probe = root / ("_supervisor_pytest_" + "a" * 32 + ".py")
+            probe.write_bytes(Path(isolated_worker.__file__).with_name("pytest_case_probe.py").read_bytes())
+            scratch = cycle / "evidence" / "project-worker-local-observation-0"
+            plan = {"observation": True, "commands": {"local-observation-0": ["python.exe", "-m", "pytest", "test_x.py"]}}
+            self.assertEqual(isolated_worker.approved_pytest_probe(scratch, cycle, plan), root)
+            self.assertIsNone(isolated_worker.approved_pytest_probe(scratch, cycle, dict(plan, observation=False)))
+            probe.write_text("untrusted")
+            with self.assertRaisesRegex(ValueError, "content differs"):
+                isolated_worker.approved_pytest_probe(scratch, cycle, plan)
+            probe.write_text("untrusted")
+            (root / "extra.py").write_text("extra")
+            with self.assertRaisesRegex(ValueError, "contents"):
+                isolated_worker.approved_pytest_probe(scratch, cycle, plan)
+
     def test_sealed_project_index_reuses_only_unchanged_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

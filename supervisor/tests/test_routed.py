@@ -18,12 +18,36 @@ import governance as gov
 
 
 class RoutedTests(unittest.TestCase):
+    def test_evidence_seed_does_not_reuse_engineering_result(self):
+        cycle = self.root / "runs" / "old"
+        cycle.mkdir(parents=True)
+        result = cycle / "integration.result.json"
+        result.write_text(json.dumps({"binding": {"attempt_id": "old"}, "tests": ["check"]}))
+        (cycle / "staged-candidate.json").write_text("{}")
+        target = {"files": {}}
+        saved = {"baseline": {}, "target": target, "result_sha256": agency.sha_file(result)}
+        task = {"queue": "integration", "scope": ["."]}
+        with patch.object(staged_candidate, "find", return_value=(cycle, saved)) as find, \
+             patch.object(agency, "snapshot", return_value=target), \
+             patch.object(agency, "stage_config", return_value={}), \
+             patch.object(agency, "identity", return_value={}), \
+             patch.object(routed, "reapply_inventory") as replay:
+            self.assertIsNone(staged_candidate.restore(agency, {}, self.root, {}, {}, task,
+                                                       self.root / "new" / "stage", "gate", seed=True))
+        find.assert_called_once_with(agency, {}, self.root, {}, {}, task, "gate", seed=True)
+        replay.assert_called_once()
+        self.assertTrue((self.root / "new" / "staged-seed.json").is_file())
+        self.assertFalse((self.root / "new" / "staged-reuse.json").exists())
+
     def test_revalidation_evidence_gap_requires_same_task_and_baseline(self):
         state = {"rejections": [{"task_id": "S1", "baseline": "tree",
                   "reason": "Independent QA evidence insufficient: missing catalog assertions"}]}
         self.assertIn("catalog", agency.revalidation_evidence_gap(state, "S1", "tree"))
         self.assertIsNone(agency.revalidation_evidence_gap(state, "S2", "tree"))
         self.assertIsNone(agency.revalidation_evidence_gap(state, "S1", "other"))
+        state["rejections"].append({"task_id": "S1", "baseline": "tree",
+                                    "reason": "Independent QA observation selection: invalid selector"})
+        self.assertIn("selector", agency.revalidation_evidence_gap(state, "S1", "tree"))
         state["rejections"].append({"task_id": "S1", "baseline": "tree", "reason": "resource unavailable"})
         self.assertIsNone(agency.revalidation_evidence_gap(state, "S1", "tree"))
 
