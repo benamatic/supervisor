@@ -64,7 +64,7 @@ class BudgetTests(unittest.TestCase):
         for count in (300, 301, 450, 451):
             for investigation in (False, True):
                 result = routed.qa_budget(count, investigation=investigation, proposal=True)
-                self.assertEqual(result["reserved_calls"], (count + 49) // 50 + 2 + 3 * investigation)
+                self.assertEqual(result["reserved_calls"], (count + 49) // 50 + 2 + 6 * investigation)
         with self.assertRaises(ValueError):
             routed.qa_budget(3200, investigation=True)
 
