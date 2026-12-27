@@ -270,6 +270,7 @@ class NativeTests(unittest.TestCase):
         operation = RecoveryOperation.__new__(RecoveryOperation)
         operation.contract = contract
         operation.restore = False
+        operation.secondary = False
         operation.workspace = Path("workspace")
         operation.repository = Path("repository")
         operation.media = Path("media")
