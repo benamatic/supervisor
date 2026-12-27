@@ -220,6 +220,17 @@ def current_worker(worker, checkpoint):
     return worker.get("candidate") == checkpoint and worker.get("exit_code") == 0 and worker.get("worker_released") is True
 
 
+def current_summary(cycle, name, reference, checkpoint):
+    """Admit only the named, intact summary for the current source tree."""
+    path = Path(reference.get("path", "")).resolve()
+    if path != cycle / "evidence" / (name + ".json"):
+        raise ValueError("Final check summary changed: " + name)
+    document = verified_receipt(path, reference["sha256"])
+    if any(document.get(k) != checkpoint[k] for k in ("source_id", "tree_id")):
+        raise ValueError("Final check summary belongs to another candidate: " + name)
+    return path, document
+
+
 def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
     import routed
     import project_runner
@@ -290,13 +301,12 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
             or receipt.get("evidence_sha256") != gov.digest({"check_evidence_sha256": check_hash,
                                                             "qa_sha256": receipt["sha256"]})):
         raise ValueError("Final check evidence does not match the verification receipt")
+    @lru_cache(maxsize=None)
+    def summary_for(name):
+        return current_summary(cycle, name, validation[name], checkpoint)
+
     group = validation[group_name]
-    summary = Path(group["path"]).resolve()
-    if summary != cycle / "evidence" / (group_name + ".json"):
-        raise ValueError("Final check summary changed")
-    document = verified_receipt(summary, group["sha256"])
-    if any(document.get(k) != checkpoint[k] for k in ("source_id", "tree_id")):
-        raise ValueError("Final check summary belongs to another candidate")
+    summary, document = summary_for(group_name)
     rows = document["results"]
     index = {}
     if cfg.get("mode") == "project" and deferred:
@@ -305,11 +315,7 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         if execution_plan.get("candidate") != checkpoint:
             raise ValueError("Project check plan changed")
         for name in ("validation_commands", "test_commands"):
-            path = cycle / "evidence" / (name + ".json")
-            ref = validation[name]
-            if str(path) != ref["path"]:
-                raise ValueError("Project check summary changed")
-            check_document = document if name == group_name else verified_receipt(path, ref["sha256"])
+            path, check_document = summary_for(name)
             codex_access.project_check_evidence(path, cycle)
             results = check_document["results"]
             if (len(results) != len(cfg.get(name, [])) or (name == "test_commands" and not results)
@@ -327,14 +333,8 @@ def _build(a, cfg, root, state, ledger, checkpoint, gate, *, publish=False):
         # independently measured local observations below.
     if cfg.get("mode") == "project":
         rules = project_runner.selected_checks(cfg, definitions)
-        protected_group = validation.get("protected_commands", {})
         if rules:
-            protected_summary = Path(protected_group.get("path", "")).resolve()
-            if protected_summary != cycle / "evidence/protected_commands.json":
-                raise ValueError("Final protected check summary changed")
-            protected_document = document if group_name == "protected_commands" else verified_receipt(protected_summary, protected_group["sha256"])
-            if any(protected_document.get(k) != checkpoint[k] for k in ("source_id", "tree_id")):
-                raise ValueError("Final protected summary belongs to another candidate")
+            protected_summary, protected_document = summary_for("protected_commands")
             codex_access.project_check_evidence(protected_summary, cycle)
             protected_rows = protected_document["results"]
         else:

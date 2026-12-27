@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -14,6 +15,23 @@ from fixture import create_fixture
 
 
 class OversightTests(unittest.TestCase):
+    def test_current_summary_binds_name_tree_and_bytes(self):
+        cycle = self.root / "cycle"
+        directory = cycle / "evidence"
+        directory.mkdir(parents=True)
+        path = directory / "test_commands.json"
+        checkpoint = {"source_id": "source", "tree_id": "tree"}
+        path.write_text(json.dumps(checkpoint), encoding="utf-8")
+        ref = {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        self.assertEqual(coverage.current_summary(cycle, "test_commands", ref, checkpoint)[1], checkpoint)
+        with self.assertRaises(ValueError):
+            coverage.current_summary(cycle, "protected_commands", ref, checkpoint)
+        with self.assertRaises(ValueError):
+            coverage.current_summary(cycle, "test_commands", ref, dict(checkpoint, tree_id="other"))
+        path.write_text("{}", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            coverage.current_summary(cycle, "test_commands", ref, checkpoint)
+
     def test_citation_correction_requires_valid_bound_proofs(self):
         proof = {"checkpoint": "C", "gate": "G", "requirement": "R", "definition": "D", "assertion": "test"}
         key = governance.digest(proof)
