@@ -188,15 +188,20 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
             "-qmp", f"tcp:127.0.0.1:{control_port},server=on,wait=off"]
     if platform in ("windows", "linux"):
         argv[1:1] = ["-chardev", "null,id=isolationsink"]
-    if recovery is not None and recovery["mode"] == "recovery":
-        # The trusted recovery owner validated these exact lease-local
-        # resources. Keep the original system disk and normal machine shape.
+    if recovery is not None and "repository" in recovery:
+        # Only the reviewed recovery owner supplies this exact lease-local
+        # attachment. System-mode observation can never write the repository.
+        if recovery["mode"] == "system" and recovery.get("repository_read_only") is not True:
+            raise ValueError("System repository observation must be read-only")
         repository = recovery["repository"].replace(",", ",,")
+        access = ",readonly=on" if recovery.get("repository_read_only") is True else ""
+        argv += ["-drive", f"file={repository},if=none,id=recoveryrepo,format=qcow2{access}",
+                 "-device", f"virtio-blk-pci,drive=recoveryrepo,serial={recovery['serial']}"]
+    if recovery is not None and recovery["mode"] == "recovery":
         media = recovery["media"].replace(",", ",,")
-        argv += ["-drive", f"file={repository},if=none,id=recoveryrepo,format=qcow2",
-                 "-device", f"virtio-blk-pci,drive=recoveryrepo,serial={recovery['serial']}",
-                 "-drive", f"file={media},if=ide,index=2,media=cdrom,readonly=on,format=raw,id=recoverymedia",
+        argv += ["-drive", f"file={media},if=ide,index=2,media=cdrom,readonly=on,format=raw,id=recoverymedia",
                  "-boot", "order=d,strict=on"]
+
     if bootstrap_port is not None:
         # This channel exists only on the owned preparation VM, never on leases.
         argv += ["-device", "virtio-serial-pci", "-chardev",
