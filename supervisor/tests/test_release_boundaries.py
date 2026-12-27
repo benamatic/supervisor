@@ -16,6 +16,16 @@ import isolated_worker
 
 
 class ReleaseBoundaries(unittest.TestCase):
+    def test_revalidation_does_not_preempt_equal_priority_engineering(self):
+        state = {"queue_dispatch": {"queue": "break-fix", "count": 3}}
+        tasks = [{"id": "fix", "queue": "break-fix"},
+                 {"id": "recheck", "queue": "integration", "_agency_verify_existing": True}]
+        agency.order_candidate_tasks(state, tasks)
+        self.assertEqual([t["id"] for t in tasks], ["fix", "recheck"])
+        tasks[1]["priority"] = 1
+        agency.order_candidate_tasks(state, tasks)
+        self.assertEqual(tasks[0]["id"], "recheck")
+
     def test_engineering_dependencies_require_unchanged_unblocked_acceptance(self):
         latest = {("S1", "same"): "cycle", ("S2", "old"): "cycle", ("S3", "same"): "cycle",
                   ("S4", "same"): "cycle"}

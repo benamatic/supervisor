@@ -586,6 +586,19 @@ def engineering_dependency_ids(accepted, latest_cycles, signatures, revalidating
                        and tid not in blocks and tid not in pending_parents}
 
 
+def order_candidate_tasks(state, tasks):
+    import routed
+    tasks.sort(key=lambda task: (-int(task.get("priority", 0)),
+               task.get("queue", "integration") != "break-fix",
+               bool(task.get("_agency_revalidate"))))
+    routed.fair_order(state, tasks)
+    # A new engineering candidate already carries the full regressed
+    # requirement floor. Avoid repeatedly dispatching standalone read-only
+    # revalidation ahead of that work after a queue rotation.
+    tasks.sort(key=lambda task: (-int(task.get("priority", 0)),
+                                 bool(task.get("_agency_verify_existing"))))
+
+
 def packet_for(cfg, state, current, *, persist_requirements=True):
     import routed
     if routed.enabled(cfg):
@@ -834,10 +847,7 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         ready.append(dict(task, _agency_history=policies.context_history(history, settings)))
     tasks = ready
     if routed.enabled(cfg):
-        tasks.sort(key=lambda task: (-int(task.get("priority", 0)),
-                   task.get("queue", "integration") != "break-fix",
-                   bool(task.get("_agency_revalidate"))))
-        routed.fair_order(state, tasks)
+        order_candidate_tasks(state, tasks)
     decisions = [{k: d.get(k) for k in ("task_id", "test_id", "outcome", "checkpoint", "proof_path", "cycle_id", "validation")}
                  for d in state["decisions"][-4:]]
     rejections = [{"task_id": r.get("task_id"), "outcome": r.get("outcome"),
