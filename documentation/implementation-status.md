@@ -6,6 +6,8 @@ Retained retries bind read-only validation to the restored stage. Linked repairs
 
 Revalidation can return to scoped engineering when independent QA identifies missing evidence on the same task and tree. The original acceptance remains independently checked.
 
+Literal unittest discovery and named selections require a recognized runner and inventoried candidate test files.
+
 The Windows Server 2022 and Debian 12 feasibility observations establish same-machine full hibernation and resume on the recorded owned configurations. They do not establish product-owned recovery boot, dynamic native QA, or full disk and session rollback. Those gates remain open. Additional live engines remain deferred to v0.4.0.
 
 ## v0.3.11 development checkpoint (core)
