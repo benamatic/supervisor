@@ -171,8 +171,6 @@ class Service:
         op = r["operation"]
         if op == "build":
             if self.platform in ("windows", "linux") and self.config.get("disposable_guest") is True:
-                if self.config.get("allow_recovery_leases") is True:
-                    report["capabilities"].append("recovery_lease")
                 from .guest_build import build
                 return build(self.config, r)
             from .mac_build import build
@@ -182,6 +180,8 @@ class Service:
                       "capabilities": ["upload", "blob_exists", "renew", "build_download"],
                       "max_artifact": MAX_ARTIFACT}
             if self.platform in ("windows", "linux") and self.config.get("disposable_guest") is True:
+                if self.config.get("allow_recovery_leases") is True:
+                    report["capabilities"].append("recovery_lease")
                 from .guest_test import isolation_prerequisites
                 if self.config.get("interactive_runner"):
                     from .windows_session import session_ready
