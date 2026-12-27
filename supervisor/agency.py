@@ -703,6 +703,8 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             clear_scheduling_annotations(repair)
             signature = task_signature(repair)
             repair_signatures[tid] = signature
+            if qa_oversight.separated(cfg) and (tid, signature) in latest_cycles:
+                repair["_agency_verified"] = True
             repair_key = gov.digest([signature, identity(current), gate])
             repair["_agency_budget_key"] = repair_key
             failures = failure_count(state, repair)
