@@ -75,6 +75,7 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`supervisor/native_qa/host_visual.py`](../../supervisor/native_qa/host_visual.py)
 - [`supervisor/native_qa/image_activation.py`](../../supervisor/native_qa/image_activation.py)
 - [`supervisor/native_qa/integration.py`](../../supervisor/native_qa/integration.py)
+- [`supervisor/native_qa/key_media.py`](../../supervisor/native_qa/key_media.py)
 - [`supervisor/native_qa/legacy_manifest.json`](../../supervisor/native_qa/legacy_manifest.json)
 - [`supervisor/native_qa/linux-base.json`](../../supervisor/native_qa/linux-base.json)
 - [`supervisor/native_qa/linux_setup.sh`](../../supervisor/native_qa/linux_setup.sh)

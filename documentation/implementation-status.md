@@ -4,6 +4,16 @@
 
 The reviewed native transport validates content-addressed BIOS media and complete logical target identity. Recovery operations bind the candidate, plan, lease and stopped source. A product-owned executable, verified artifact, operation approval, and independent full native restoration are still required before product acceptance.
 
+The native recovery path stages a private read-only key device for recovery
+boot only. It verifies the complete archive independently and bounds writable
+system boot with a durable approved quota. Exact compatible recovery receipts
+may be reused after current identity and intervening-attempt checks.
+
+Completed retained oversight can be applied during explicit reconciliation.
+Scoped QA corrections complete missing criterion coverage against a bound
+index. Reviewed Codex read grants are limited to pinned toolchains and their
+inventoried brief files.
+
 Historical direct observations may be offered as sealed hints for fresh independent execution. They carry no acceptance credit. Eligible same-priority engineering precedes standalone regression rechecks.
 
 

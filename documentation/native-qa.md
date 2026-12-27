@@ -5,6 +5,22 @@
 Recovery media must be an explicitly authorized, content-addressed BIOS ISO. The logical target and stopped-source observations are bound to the candidate and owned lease. Product artifact verification, reviewed operation approval, and independent resume observations remain necessary for acceptance.
 
 
+## Recovery ownership and limits
+
+Reviewed capture uses a read-only logical target and an independently verified
+archive. Recovery boot receives a private read-only key sector only for the
+approved operation. The key is never attached to the system boot or stored in
+the captured guest. The host verifies the archive independently before restore.
+The bounded NBD transport checks approved changed ranges and enforces a durable
+unique-cluster write quota for the system boot. Interrupted ownership or quota
+failures require reconciliation. A quota is an upper bound, and exhaustion
+fails closed.
+
+The registered 64 GiB logical geometry permits up to 1,048,576 fixed-size
+chunks and a 128 MiB manifest. Resource capacity and remaining lease time are
+checked independently. These bounds do not establish actual product boot or
+session rollback.
+
 ## Native verifier runtime
 
 The optional archive verifier uses the separately pinned cryptography wheels in

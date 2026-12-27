@@ -2,7 +2,7 @@
 
 ## v0.3.12 development
 
-Pinned BIOS recovery-media staging and full logical target validation are available in the owned native recovery path. Product-owned boot and complete snapshot rollback remain subject to independent native acceptance.
+Pinned BIOS recovery-media staging and full logical target validation are available in the owned native recovery path. Private recovery key media, bounded system writes and independent archive verification are implemented. Product-owned boot and complete snapshot rollback remain subject to independent native acceptance.
 
 
 ## v0.3.11 scoped verification
