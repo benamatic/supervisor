@@ -913,9 +913,10 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         if not verify_existing:
             # Restore the admitted parent before applying any retained repair.
             restore_lineage(a, cfg, root, stage, base, task)
-            result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
-            if result is None:
-                result = restore_guest_retry(a, cfg, root, state, base, task, stage)
+            if not task.get("_agency_evidence_repair"):
+                result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
+                if result is None:
+                    result = restore_guest_retry(a, cfg, root, state, base, task, stage)
     stage_cfg = a.stage_config(cfg, stage, base)
     origin = task.get("origin")
     replay = (origin or {}).get("diagnostic_replay")
@@ -984,6 +985,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     # Bind read-only phases to the restored stage, independently of the canonical base.
     initial_identity = a.snapshot(stage_cfg)
     prior = {"contract": bound, **requirement_packet}
+    if task.get("_agency_evidence_repair"):
+        prior["independent_evidence_gap"] = task["_agency_evidence_repair"]
     if cfg.get("native_qa"):
         prior["native_build_contracts"] = {platform: recipe["guest_build"]["contract"]
             for platform, recipe in cfg["native_qa"]["builds"].items() if recipe.get("guest_build")}

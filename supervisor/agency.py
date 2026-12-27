@@ -733,7 +733,11 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 task["_agency_budget_key"] = gov.digest([signature, identity(current), gate])
                 if (task.get("_agency_revalidate") and not failure_count(state, task)
                         and (task["id"], signature) in latest_cycles):
-                    task["_agency_verify_existing"] = True
+                    gap = revalidation_evidence_gap(state, task["id"], current["tree_id"])
+                    if gap:
+                        task["_agency_evidence_repair"] = gap
+                    else:
+                        task["_agency_verify_existing"] = True
         p["requirements_status"] = routed.lifecycle_summary(ledger)
         if any(status in ("planned", "open", "regressed") for status in ledger["lifecycle"].values()):
             p.setdefault("blockers", []).append({"reason": "Requirements remain unverified",
@@ -2048,8 +2052,16 @@ def previous_failed_qa(root, state, task_id, base):
     return None
 
 
+def revalidation_evidence_gap(state, task_id, tree_id):
+    """Return the latest same-baseline independent evidence gap for this task."""
+    last = next((r for r in reversed(state.get("rejections", []))
+                 if r.get("task_id") == task_id and r.get("baseline") == tree_id), {})
+    reason = last.get("reason", "")
+    return reason if reason.startswith("Independent QA evidence insufficient:") else None
+
+
 def task_signature(task):
-    identity_fields = {"_agency_verified", "_agency_revalidate", "_agency_verify_existing", "_agency_history", "_agency_budget_key", "_agency_stage_only", "_agency_prerequisite_ready", "_agency_prerequisite", "candidate_id", "candidate_source_sha256", "candidate_manifest_sha256"}
+    identity_fields = {"_agency_verified", "_agency_revalidate", "_agency_verify_existing", "_agency_evidence_repair", "_agency_history", "_agency_budget_key", "_agency_stage_only", "_agency_prerequisite_ready", "_agency_prerequisite", "candidate_id", "candidate_source_sha256", "candidate_manifest_sha256"}
     stable = {k: v for k, v in task.items() if k not in identity_fields}
     return hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 

@@ -18,6 +18,15 @@ import governance as gov
 
 
 class RoutedTests(unittest.TestCase):
+    def test_revalidation_evidence_gap_requires_same_task_and_baseline(self):
+        state = {"rejections": [{"task_id": "S1", "baseline": "tree",
+                  "reason": "Independent QA evidence insufficient: missing catalog assertions"}]}
+        self.assertIn("catalog", agency.revalidation_evidence_gap(state, "S1", "tree"))
+        self.assertIsNone(agency.revalidation_evidence_gap(state, "S2", "tree"))
+        self.assertIsNone(agency.revalidation_evidence_gap(state, "S1", "other"))
+        state["rejections"].append({"task_id": "S1", "baseline": "tree", "reason": "resource unavailable"})
+        self.assertIsNone(agency.revalidation_evidence_gap(state, "S1", "tree"))
+
     def test_retained_linked_target_uses_parent_scope(self):
         cycle = self.root / "runs" / "old"
         cycle.mkdir(parents=True)
