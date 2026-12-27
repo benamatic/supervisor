@@ -1328,6 +1328,7 @@ def refine_local_observations(a, cfg, state, root, cycle, base, target, task, re
             source = a.safe_path(cycle / "stage", name)
             if a.sha_file(source) != target["files"][name] or entry["excerpt"] not in source.read_text(encoding="utf-8-sig"):
                 raise a.Rejected("Independent probe adjudication source differs", kind="infrastructure")
+        adjudications_all.extend(adjudications)
         chosen = {}
         for request in response.get("local_requests", []):
             try:
