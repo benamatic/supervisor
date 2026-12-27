@@ -17,7 +17,7 @@ class BehaviorRedesignTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
         self.task = {"id": "T", "scope": ["component/"], "criteria": ["Preserve behavior"],
-                     "requirement_ids": ["R"], "dependencies": []}
+                     "requirement_ids": ["R"], "dependencies": [], "evidence": ["component/"]}
         self.required = {"R": {"id": "R", "text": "Preserve behavior"}}
         self.candidate = {"candidate_id": "C", "source_id": "S", "tree_id": "S"}
         self.state = {"attempts": {"T": []}, "rejections": []}
@@ -114,3 +114,18 @@ class BehaviorRedesignTests(unittest.TestCase):
         for bad in (dict(review, plan_sha256="stale"), dict(review, evidence=["metrics", "diff"]),
                     dict(review, status="blocked")):
             self.assertFalse(redesign.delivered_review([bad], plan, "metrics", "diff", allowed, {"test"}))
+
+    def test_exhausted_budget_dispatch_is_read_only_and_once(self):
+        for i in range(1, 4):
+            self.failure(i)
+        self.state.update(decisions=[], task_blocks={"T": {"reason": "Three unsuccessful fixes require fresh investigation", "permanent": True}})
+        key, records = redesign.exhausted_investigation(agency, self.root, self.state, self.task, self.candidate, "gate")
+        self.assertEqual(len(records), 3)
+        task = dict(self.task, _agency_redesign_investigation=key)
+        self.assertEqual(agency.task_signature(task), agency.task_signature(self.task))
+        self.assertEqual(agency.eligible({"ready_tasks": [task]}, self.state, "S", "C", "project"), [task])
+        self.assertEqual(agency.eligible({"ready_tasks": [self.task]}, self.state, "S", "C", "project"), [])
+        receipt = self.root / "behavior-investigations" / (key + ".json")
+        receipt.parent.mkdir()
+        receipt.write_text("{}")
+        self.assertIsNone(redesign.exhausted_investigation(agency, self.root, self.state, self.task, self.candidate, "gate"))

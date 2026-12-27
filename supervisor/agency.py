@@ -543,7 +543,7 @@ def guest_retry_revision(cfg=None, task=None):
 def clear_scheduling_annotations(task):
     """Discard derived scheduling flags before evaluating a durable task again."""
     for key in ("_agency_verified", "_agency_revalidate", "_agency_verify_existing",
-                "_agency_evidence_repair", "_agency_history", "_agency_budget_key"):
+                "_agency_evidence_repair", "_agency_history", "_agency_budget_key", "_agency_redesign_investigation"):
         task.pop(key, None)
 
 
@@ -571,9 +571,10 @@ def eligible(packet, state, tree_id, candidate_id, mode):
         failures = failure_count(state, task)
         pair = tid, task_signature(task)
         accepted = pair in done or (task.get("_agency_verified") and pair in verified)
-        if tid in blocked or (accepted and not task.get("_agency_revalidate")) or (b and block_applies(b, task, tree_id)):
+        investigation = task.get("_agency_redesign_investigation")
+        if tid in blocked or (not investigation and ((accepted and not task.get("_agency_revalidate")) or (b and block_applies(b, task, tree_id)))):
             continue
-        if int(task.get("prior_attempts", 0)) + failures >= 3:
+        if not investigation and int(task.get("prior_attempts", 0)) + failures >= 3:
             state["task_blocks"][tid] = {"reason": "Three unsuccessful fixes require fresh investigation", "permanent": True,
                                          **({"budget_key": task["_agency_budget_key"]} if task.get("_agency_budget_key") else {})}
             continue
@@ -696,8 +697,9 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             if statuses.get(tid, {}).get("status") == "superseded":
                 continue
             if failures >= settings["repair_limit"]:
-                state["task_blocks"][tid] = {"reason": "Linked repair retry budget exhausted", "permanent": True,
-                                             "budget_key": repair_key}
+                if state["task_blocks"].get(tid, {}).get("category") != "behavior_redesign":
+                    state["task_blocks"][tid] = {"reason": "Linked repair retry budget exhausted", "permanent": True,
+                                                 "budget_key": repair_key}
             lineage = repair.get("lineage")
             if not lineage or tid in accepted_ids:
                 continue
@@ -776,6 +778,13 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                         task["_agency_evidence_repair"] = gap
                     else:
                         task["_agency_verify_existing"] = True
+            block = state.get("task_blocks", {}).get(task["id"])
+            if block:
+                import behavior_redesign
+                investigation = behavior_redesign.exhausted_investigation(sys.modules[__name__], Path(cfg["state_dir"]),
+                    state, task, current, gate)
+                if investigation:
+                    task["_agency_redesign_investigation"] = investigation[0]
         p["requirements_status"] = routed.lifecycle_summary(ledger)
         if any(status in ("planned", "open", "regressed") for status in ledger["lifecycle"].values()):
             p.setdefault("blockers", []).append({"reason": "Requirements remain unverified",
@@ -792,6 +801,9 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         binding = cfg.get("approved_plan")
         deferred_review = bool(binding and load_json(Path(binding["path"])).get("adoption", {}).get("version") == 3)
         for task in tasks:
+            if task.get("_agency_redesign_investigation"):
+                feasible.append(task)
+                continue
             if resource_error:
                 p.setdefault("blockers", []).append({"id": task["id"], "kind": "resource", "reason": resource_error})
                 continue
@@ -843,13 +855,13 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
     if routed.enabled(cfg):
         for task in p["ready_tasks"]:
             block = state["task_blocks"].get(task["id"], {})
-            if block and block_applies(block, task, current["tree_id"]):
+            if block and not task.get("_agency_redesign_investigation") and block_applies(block, task, current["tree_id"]):
                 p.setdefault("blockers", []).append({"id": task["id"], "reason": block["reason"],
                     "kind": "resource" if block["reason"].startswith(routed.GUEST_REGISTRATION_BLOCK)
                     or block.get("guest_retry_revision") else "operator"})
     deferred, ready = [], []
     for task in tasks:
-        if int(task.get("prior_attempts", 0)) + failure_count(state, task) >= settings["repair_limit"]:
+        if not task.get("_agency_redesign_investigation") and int(task.get("prior_attempts", 0)) + failure_count(state, task) >= settings["repair_limit"]:
             deferred.append({"id": task["id"], "reason": "Current policy repair limit reached; independent investigation required."})
             continue
         attempts = state["attempts"].get(task["id"], [])[-3:]
@@ -2123,7 +2135,7 @@ def revalidation_evidence_gap(state, task_id, tree_id):
 
 
 def task_signature(task):
-    identity_fields = {"_agency_verified", "_agency_revalidate", "_agency_verify_existing", "_agency_evidence_repair", "_agency_history", "_agency_budget_key", "_agency_stage_only", "_agency_prerequisite_ready", "_agency_prerequisite", "candidate_id", "candidate_source_sha256", "candidate_manifest_sha256"}
+    identity_fields = {"_agency_verified", "_agency_revalidate", "_agency_verify_existing", "_agency_evidence_repair", "_agency_history", "_agency_budget_key", "_agency_stage_only", "_agency_prerequisite_ready", "_agency_prerequisite", "_agency_redesign_investigation", "candidate_id", "candidate_source_sha256", "candidate_manifest_sha256"}
     stable = {k: v for k, v in task.items() if k not in identity_fields}
     return hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
@@ -2904,6 +2916,9 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                         state["task_blocks"][tid]["guest_retry_revision"] = guest_revision
             if exc.block and tid:
                 state["task_blocks"][tid] = {"reason": str(exc), "tree_id": current["tree_id"]}
+                if task.get("_agency_redesign_investigation"):
+                    state["task_blocks"][tid].update(category="behavior_redesign", owner="operator",
+                        retry="reviewed task or remaining-plan revision", investigation=task["_agency_redesign_investigation"])
                 if readiness_failure:
                     state["task_blocks"][tid].update(permanent=True, guest_retry_revision=guest_revision)
             result = {"outcome": "rejected", "task_id": tid, "cycle_id": cycle_dir.name,

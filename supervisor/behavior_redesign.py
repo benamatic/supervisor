@@ -157,6 +157,21 @@ def binding(a, cfg, task, base, stage, required, records, gate):
             "dependencies": sorted(task.get("dependencies", [])), "history": gov.digest(records), "gate": gate}
 
 
+def exhausted_investigation(a, root, state, task, current, gate):
+    """Authorize one read-only investigation after the actual repair budget is spent."""
+    block = state.get("task_blocks", {}).get(task["id"], {})
+    if (block.get("reason") not in ("Three unsuccessful fixes require fresh investigation",
+                                    "Linked repair retry budget exhausted")
+            and block.get("category") != "behavior_redesign"):
+        return None
+    records = history(a, root, state, task)
+    if len(records) < 3:
+        return None
+    key = gov.digest([a.task_signature(task), a.identity(current), gate, records])
+    receipt = Path(root) / "behavior-investigations" / (key + ".json")
+    return (key, records) if not receipt.exists() else None
+
+
 def structural_findings(findings, files, scope):
     """Bind structural findings to existing, authorized source and concrete observations."""
     result = []

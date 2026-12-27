@@ -951,6 +951,8 @@ def measured_failure_feedback(a, root, state, task, base):
 def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     import qa_oversight
     task = packet["ready_tasks"][0]
+    if task.get("_agency_redesign_investigation"):
+        return run_exhausted_investigation(a, cfg, state, root, cycle_dir, base, task, packet, should_stop)
     verify_existing = bool(task.get("verification_only") or task.get("_agency_verify_existing"))
     state["active"]["task_id"] = task["id"]
     a.write_json(root / "state.json", state)
@@ -2342,6 +2344,65 @@ def verify_native(a, cfg, state, root, cycle_dir, stage, target, required, check
                                    "plans": (cfg["native_qa"]["checks"])})
         checks["native_verification"] = {"results": [], "path": str(native_path), "sha256": a.sha_file(native_path)}
     return guest_rows
+
+
+def run_exhausted_investigation(a, cfg, state, root, cycle, base, task, packet, stop):
+    """Investigate without spending an unauthorized engineering attempt."""
+    import behavior_redesign as redesign
+    key = task["_agency_redesign_investigation"]
+    gate = gate_identity(cfg)
+    records = redesign.history(a, root, state, task)
+    expected = gov.digest([a.task_signature(task), a.identity(base), gate, records])
+    if key != expected or len(records) < 3:
+        raise a.Rejected("Behavior investigation binding changed", kind="infrastructure")
+    receipt = root / "behavior-investigations" / (key + ".json")
+    if receipt.exists():
+        raise a.Rejected("Behavior investigation already recorded", block=True)
+    stage = cycle / "stage"
+    a.make_stage(cfg, base, stage, cycle, stop)
+    stage_cfg = a.stage_config(cfg, stage, base)
+    initial = a.snapshot(stage_cfg)
+    if a.identity(initial) != a.identity(base):
+        raise a.Rejected("Behavior investigation source changed", kind="infrastructure")
+    ledger, ids = requirements(cfg, root, task, current=a.identity(base))
+    required = applicable(ledger, ids)
+    active = state["active"]
+    bound_contract = gov.contract(dict(task, task_revision=a.task_signature(task)), a.identity(base),
+                                 active["run_id"], cycle.name, policy=active["policy"]["version"])
+    active.update(task_id=task["id"], contract=bound_contract, phase="behavior_investigation")
+    a.write_json(cycle / "task-contract.json", bound_contract)
+    index = cycle / "evidence/requirements-index.json"
+    a.write_json(index, required)
+    a.write_json(root / "state.json", state)
+    gov.transition(root, bound_contract, None, "assigned", "Read-only exhausted-budget investigation")
+    gov.transition(root, bound_contract, "assigned", "executing", "Behavior investigation")
+    prior = {"contract": bound_contract, "requirements_index": str(index), "requirements_sha256": a.sha_file(index)}
+    def envelope(phase, target, context):
+        return {"phase": phase, "cycle_id": cycle.name, "stage_root": str(stage), "identity": a.identity(target),
+                "task": task, "prior": context,
+                "project": {"objective": packet["objective"], "references": packet["references"]}}
+    bound = redesign.binding(a, cfg, task, base, initial, required, records, gate)
+    context = {"attempts": task.get("_agency_history", []), "requirements_index": str(index),
+               "behavior_redesign": {"binding": bound, "behavioral_failures": records, "eligible": True,
+                                     "criteria": task["criteria"]}}
+    disposition = "investigated"
+    try:
+        investigate_and_synthesize(a, cfg, state, root, cycle, task, stage, stage_cfg, stop, initial, prior,
+                                   envelope, packet, context, bound, records, required)
+    except a.Rejected as exc:
+        if not str(exc).startswith("Investigation deferred:"):
+            raise
+        disposition = "deferred"
+    a.check_unchanged(stage_cfg, initial)
+    if prior.get("reviewed_redesign"):
+        disposition = "reviewed_design"
+    proofs = {p.name: a.sha_file(p) for p in cycle.glob("*.result.json")}
+    record = {"binding": bound, "cycle": cycle.name, "disposition": disposition, "proofs": proofs,
+              "design_receipt": prior.get("reviewed_redesign_receipt"), "authority": "reviewed task revision required"}
+    record["sha256"] = gov.digest(record)
+    gov.atomic(receipt, record)
+    raise a.Rejected("Behavior investigation complete; reviewed task or remaining-plan revision required",
+                     kind="blocked", block=True)
 
 
 def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,

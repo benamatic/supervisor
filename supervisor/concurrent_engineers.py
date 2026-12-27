@@ -42,7 +42,8 @@ def select(state, tasks):
     # A retry may have a retained candidate or proof checkpoint. Only the serial
     # path validates and restores that evidence before considering fresh engineering.
     retry_ids = {r.get("task_id") for r in state.get("rejections", [])}
-    serial_flags = ("_agency_stage_only", "verification_only", "lineage", "origin", "investigate", "_agency_revalidate")
+    serial_flags = ("_agency_stage_only", "verification_only", "lineage", "origin", "investigate", "_agency_revalidate",
+                    "_agency_redesign_investigation")
     eligible = [t for t in tasks if t["id"] not in retry_ids and not any(t.get(key) for key in serial_flags)
                 and sum(row["outcome"] == "failed" for row in state["attempts"].get(t["id"], [])) < 2]
     if not tasks or len(eligible) < 2 or eligible[0]["id"] != tasks[0]["id"]:
