@@ -189,7 +189,7 @@ class WriteFilter:
         try:
             self.client, _ = self.listener.accept()
             with self.client as sock:
-                sock.settimeout(60)
+                sock.settimeout(None)
                 sock.sendall(struct.pack(">QQH", MAGIC, OPTIONS, 3))
                 flags = struct.unpack(">I", receive(sock, 4))[0]
                 if not flags & 1 or flags & ~3:

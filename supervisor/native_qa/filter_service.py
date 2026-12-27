@@ -125,8 +125,8 @@ def serve(path, expected_sha):
     if path.parent != expected_folder or receipt_path.parent != expected_folder:
         raise ValueError("Bounded service storage differs")
     target = Path(spec["plan"]["target"]).resolve(strict=True)
-    if not target.is_relative_to(root) or target.name != "guest.qcow2":
-        raise ValueError("Bounded service target is outside the owned manager")
+    if target != root / "vms" / spec["lease_id"] / "guest.qcow2":
+        raise ValueError("Bounded service target differs from the owned lease")
     service = None
     try:
         def authorize():
@@ -137,7 +137,18 @@ def serve(path, expected_sha):
         write_new(receipt_path, {"pid": os.getpid(), "config_sha256": expected_sha,
                   "target": str(target), "target_identity": [target.stat().st_dev, target.stat().st_ino],
                   "plan_sha256": spec["plan_sha256"], "url": f"nbd://127.0.0.1:{service.port}/{service.name}"})
-        service.thread.join(timeout=min(3600, max(30, spec["deadline_seconds"])))
+        # A quiet guest is legitimate. Monitor authority and the initial
+        # connection separately rather than timing out an idle disk socket.
+        started = time.monotonic()
+        deadline = started + min(3600, max(30, spec["deadline_seconds"]))
+        connected = False
+        while service.thread.is_alive():
+            connected = connected or service.client is not None
+            now = time.monotonic()
+            if now >= deadline or (not connected and now - started >= 90):
+                raise TimeoutError("Bounded recovery transport expired")
+            live_authority(spec)
+            service.thread.join(timeout=2)
     except Exception as exc:
         if not receipt_path.exists():
             write_new(receipt_path, {"pid": os.getpid(), "config_sha256": expected_sha,
