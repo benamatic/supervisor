@@ -126,9 +126,13 @@ class BehaviorRedesignTests(unittest.TestCase):
         initial = dict(self.candidate, files={"component/file.py": "hash"})
         envelope = lambda phase, target, context: {"phase": phase, "prior": context}
         investigation = {"requirements_index": "index", "behavior_redesign": {"binding": bound}}
+        index = self.root / "evidence/requirements-index.json"
+        index.parent.mkdir(exist_ok=True)
+        index.write_text("{}", encoding="utf-8")
+        prior = {"requirements_index": str(index), "requirements_sha256": agency.sha_file(index)}
         with patch.object(agency, "invoke", side_effect=invoke), patch.object(agency, "check_unchanged"),                 patch.object(agency, "record_research"), patch.object(redesign, "save", return_value=self.root / "receipt") as save,                 patch.object(routed, "attach_reviewed_redesign") as attach:
             routed.investigate_and_synthesize(agency, {}, {}, self.root, self.root, self.task, self.root, {},
-                lambda: False, initial, {}, envelope, {"references": []}, investigation, bound, records, self.required)
+                lambda: False, initial, prior, envelope, {"references": []}, investigation, bound, records, self.required)
         self.assertEqual(calls, ["research", "review", "synthesize", "design_review"])
         self.assertEqual(save.call_count, 1)
         self.assertEqual(attach.call_count, 1)

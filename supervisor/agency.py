@@ -2873,7 +2873,7 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
                 write_json(root / "state.json", state)
                 raise AgencyError("Canonical source changed during parallel assignment")
         queue = {"ready": len(packet["ready_tasks"]), "known_blockers": len(packet["blockers"]),
-                 "blockers": packet["blockers"]}
+                 "blockers": packet["blockers"], "continuation_decisions": packet.get("continuation_decisions", {})}
         import queue_measurements
         waits_changed = queue_measurements.observe(state, packet["blockers"], now())
         previous_queue = state.get("queue", {})
@@ -2913,6 +2913,9 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             if complete:
                 ready, reason = qa_oversight.release_check(sys.modules[__name__], cfg, root, state)
                 if ready:
+                    if qa_oversight.separated(cfg):
+                        state["queue"]["requirement_proof"] = qa_oversight.requirement_status(
+                            sys.modules[__name__], cfg, root, state, load_json(root / "requirements.json"))
                     state["status"] = "completed"
                     write_json(root / "state.json", state)
                     print(reason, flush=True)
@@ -3420,6 +3423,7 @@ def main(argv=None):
             print("Independent QA requested for the next accepted checkpoint.")
             return 0
         if args.command == "inspect":
+            import qa_oversight
             state = read_state(root)
             current = snapshot(cfg)
             packet = packet_for(cfg, state, current, persist_requirements=False)
@@ -3427,6 +3431,9 @@ def main(argv=None):
                               "objective": packet.get("objective"),
                               "approved_plan_sha256": (cfg.get("approved_plan") or {}).get("sha256"),
                               "requirements_status": packet.get("requirements_status"),
+                              "continuation_decisions": packet.get("continuation_decisions", {}),
+                              "requirement_proof": (qa_oversight.requirement_status(sys.modules[__name__], cfg, root, state,
+                                  load_json(root / "requirements.json")) if state.get("status") == "completed" else {}),
                               "identity": identity(current),
                               "candidate_matches_source": current.get("candidate_matches_source"),
                               "ready_count": len(packet["ready_tasks"]),

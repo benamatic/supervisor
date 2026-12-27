@@ -299,7 +299,7 @@ def continuation(a, root, state, task, current, gate):
     # establish new evidence before another strategy can be dispatched.
     for attempt in state.get("attempts", {}).get(task["id"], []):
         cycle = attempt.get("cycle_id", "")
-        if not re.fullmatch(r"cycle-\d+-[a-f0-9]+", cycle):
+        if cycle == record.get("cycle") or not re.fullmatch(r"cycle-\d+-[a-f0-9]+", cycle):
             continue
         used = Path(root) / "runs" / cycle / "evidence/reviewed-redesign.json"
         if used.is_file():
