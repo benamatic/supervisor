@@ -135,6 +135,44 @@ def historical_probe(a, folder, state, tid, signature, target, task):
     return []
 
 
+def failure_fingerprints(a, worker_path):
+    """Identify the observed test and responsible failure, independent of staging paths.
+
+    The caller authenticates the worker and its log before using these identities.
+    """
+    worker = a.load_json(Path(worker_path))
+    logs = [Path(worker["log"])]
+    logs.extend(Path(call["log"]) for call in worker.get("candidate_calls", [])
+                if call.get("status") == "completed" and call.get("exit_code"))
+    result = set()
+    for log in logs:
+        text = log.read_text(encoding="utf-8", errors="replace")
+        headings = list(re.finditer(r"(?m)^(?:FAIL|ERROR): (.+)$|^_+ (.+?) _+$", text))
+        for i, heading in enumerate(headings):
+            section = text[heading.end():headings[i + 1].start() if i + 1 < len(headings) else None]
+            errors = re.findall(r"(?m)^([A-Za-z_][\w.]*(?:Error|Exception|Failure)(?::[^\n]*)?)$", section)
+            frames = re.findall(r'File "([^"]+)", line \d+, in ([^\n]+)', section)
+            if not errors or not frames:
+                continue
+            path, function = frames[-1]
+            path = path.replace("\\", "/")
+            if "/project/" in path:
+                path = path.split("/project/", 1)[1]
+            else:
+                path = path.rsplit("/", 1)[-1]
+            error = re.sub(r"0x[0-9a-fA-F]+", "<address>", errors[-1]).strip()
+            test = (heading.group(1) or heading.group(2)).strip()
+            result.add(gov.digest([test, error, path, function.strip()]))
+    return sorted(result)
+
+
+def causal_summary(records):
+    """Count equivalent measured causes while retaining every exact receipt."""
+    counts = Counter(key for record in records for key in set(record.get("causal_keys", [])))
+    return {"behavioral_failures": len(records), "causes": dict(sorted(counts.items())),
+            "repeated": sorted(key for key, count in counts.items() if count >= 2)}
+
+
 def history(a, root, state, task):
     """Count sealed behavioral observations on this assignment and its verified parent lineage."""
     tasks = state.get("routed_tasks", {})
@@ -204,10 +242,12 @@ def history(a, root, state, task):
                     if not failed:
                         continue
                     ids = [r["requirement_id"] for r in failed]
+                    workers = [r["worker_record"] for r in failed]
                 elif reason.startswith("Integration routed to FIX-") and (folder / "evidence/candidate-failure-reproduction.json").is_file():
                     ids = historical_probe(a, folder, state, tid, signature, saved["target"], task)
                     if not ids:
                         continue
+                    workers = []  # Probe receipt carries its own authenticated observation.
                 else:
                     groups = []
                     for name in ("test_commands", "validation_commands", "protected_commands"):
@@ -222,9 +262,11 @@ def history(a, root, state, task):
                     if not failed:
                         continue
                     ids = contract.get("requirement_ids", [])
+                    workers = [r["worker_record"] for r in failed]
                 if not set(ids) & set(task.get("requirement_ids", [])):
                     continue
-                records.append({"cycle": cycle, "task": tid, "signature": signature, "candidate": a.identity(target),
+                keys = sorted({key for worker in workers for key in failure_fingerprints(a, worker)})
+                records.append({"causal_keys": keys, "cycle": cycle, "task": tid, "signature": signature, "candidate": a.identity(target),
                                 "reason": reason, "requirements": sorted(set(ids) & set(task.get("requirement_ids", []))),
                                 "receipt": rejection.get("staged_candidate_sha256"),
                                 "causes": failure_fingerprint(a, folder)})

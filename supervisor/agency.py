@@ -502,9 +502,12 @@ def check_yield(cfg, state, current, root):
 
 
 def failure_count(state, task):
+    """Count engineering failures, excluding explicitly nonbehavioral rejections."""
     key = task.get("_agency_budget_key")
-    return sum(row.get("outcome") == "failed" and
-               (not key or row.get("budget_key") == key)
+    classifications = {r.get("cycle_id"): r.get("classification") for r in state.get("rejections", [])}
+    return sum(row.get("outcome") == "failed"
+               and classifications.get(row.get("cycle_id"), "behavioral") == "behavioral"
+               and (not key or row.get("budget_key") == key)
                for row in state["attempts"].get(task["id"], []))
 
 
@@ -845,11 +848,14 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             # than receiving a fresh repair budget merely because the ID changed.
             if task.get("lineage") or task.get("origin") or state["task_blocks"].get(task["id"]):
                 history = behavior_redesign.history(sys.modules[__name__], root, state, task)
-                if len(history) >= settings["repair_limit"] and task["id"] not in state["task_blocks"]:
+                causes = behavior_redesign.causal_summary(history)
+                if (causes["behavioral_failures"] >= settings["repair_limit"]
+                        and task["id"] not in state["task_blocks"]):
                     state["task_blocks"][task["id"]] = {
                         "reason": "Three unsuccessful fixes require fresh investigation",
                         "permanent": True, "owner": "departmental architecture",
-                        "budget_key": task.get("_agency_budget_key"), "behavioral_history": history}
+                        "budget_key": task.get("_agency_budget_key"), "behavioral_history": history,
+                        "causal_summary": causes}
             block = state.get("task_blocks", {}).get(task["id"])
             if block:
                 continuation = behavior_redesign.continuation(sys.modules[__name__], root, state, task, current, gate)
