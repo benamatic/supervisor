@@ -1343,6 +1343,9 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                 for group in attempt.get("observed_checks", {}).values():
                     references.extend(group.get("read_paths", []))
         if phase == "routed_qa":
+            if prior_files.get("refinement_only"):
+                for observation in prior_files.get("previous_insufficient_observations", {}).values():
+                    references.extend(observation[k] for k in ("plan", "worker_record", "log"))
             references.extend(g["path"] for g in prior_files.get("checks", {}).values())
             catalog = load_json(Path(prior_files["citation_index"]))
             for proofs in catalog.get("criterion_proofs", {}).values():
