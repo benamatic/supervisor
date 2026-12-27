@@ -16,6 +16,14 @@ import isolated_worker
 
 
 class ReleaseBoundaries(unittest.TestCase):
+    def test_engineering_dependencies_require_unchanged_unblocked_acceptance(self):
+        latest = {("S1", "same"): "cycle", ("S2", "old"): "cycle", ("S3", "same"): "cycle",
+                  ("S4", "same"): "cycle"}
+        result = agency.engineering_dependency_ids(
+            {"accepted"}, latest, {"S1": "same", "S2": "new", "S3": "same", "S4": "same"},
+            {"S1", "S2", "S3", "S4"}, {"S3"}, {"S4"})
+        self.assertEqual(result, {"accepted", "S1"})
+
     def test_reconcile_probe_requires_exact_trusted_content(self):
         with tempfile.TemporaryDirectory() as tmp:
             cycle = Path(tmp)
