@@ -198,6 +198,14 @@ def render(plan, fingerprint):
     permitted = canonical_scope(plan.get("editable_scope", ["."]))
     from onboarding_stages import EXTERNAL_CAPABILITIES
     for t in tasks:
+        maintenance = t.get("maintenance")
+        if maintenance is not None:
+            if (not isinstance(maintenance, dict) or set(maintenance) != {"kind", "rationale"}
+                    or maintenance["kind"] != "architecture"
+                    or not isinstance(maintenance["rationale"], str)
+                    or len(maintenance["rationale"].strip()) < 12
+                    or t.get("verification_only")):
+                raise ValueError("Invalid architectural maintenance assignment: " + t["id"])
         capabilities = t.get("required_capabilities", [])
         if (not isinstance(capabilities, list) or any(cap not in EXTERNAL_CAPABILITIES for cap in capabilities)
                 or len(set(capabilities)) != len(capabilities) or capabilities and not t.get("prerequisite")):
