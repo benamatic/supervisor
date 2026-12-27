@@ -69,6 +69,12 @@ class RefinementTests(unittest.TestCase):
             self.assertEqual(rows[1], old[1])
             self.assertTrue(rows[0]["request"]["fresh_execution"])
             document = agency.load_json(receipt)
+            if mode == "adjudicate":
+                self.assertEqual(document["probe_adjudications"][0]["id"], "R1")
+                self.assertEqual(document["probe_adjudications"][0]["source"], "product.py")
+                self.assertTrue(document["probe_adjudications"][0]["rationale"])
+            else:
+                self.assertEqual(document["probe_adjudications"], [])
             for key in ("before", "after", "fresh"):
                 self.assertEqual(agency.sha_file(Path(document[key]["path"])), document[key]["sha256"])
             self.assertEqual(agency.sha_file(Path(ref["path"])), ref["sha256"])
