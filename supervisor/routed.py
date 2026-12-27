@@ -1474,8 +1474,10 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
             "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
     if not valid:
         failures = [(group, row) for group, data in checks.items() for row in data["results"]
-                    if row.get("exit_code") or row.get("worker_error") or row.get("collection_error")]
-        if any(row.get("worker_error") or row.get("collection_error") for _, row in failures):
+                    if row.get("exit_code") or row.get("worker_error") or row.get("collection_error")
+                    or row.get("integrity_error")]
+        if any(row.get("worker_error") or row.get("collection_error") or row.get("integrity_error")
+               for _, row in failures):
             raise a.Rejected("Isolated check infrastructure failed; inspect check evidence", kind="infrastructure")
         # One bounded diagnostic review may classify the actual failed check.
         # A failing candidate can never enter the acceptance path.
@@ -1602,6 +1604,22 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                     or measured.get("plan_sha256") != gov.digest(prior["reviewed_redesign"])):
                 raise a.Rejected("Redesign measurement binding differs", kind="infrastructure")
             checks["redesign_metrics"] = {"path": str(metrics_path), "sha256": a.sha_file(metrics_path), "results": []}
+            # Only reviewed architectural work needs a delivered-design judgment.
+            # Ordinary engineering remains entirely on the deterministic path.
+            import behavior_redesign as redesign
+            review = a.invoke(cfg, state, root, cycle_dir, "routed_qa",
+                              envelope("routed_qa", target, prior), stage, should_stop,
+                              invocation_label="delivered_design_review")
+            verdict = review.get("redesign_review")
+            if not redesign.delivered_review([verdict], prior["reviewed_redesign"], str(metrics_path),
+                                             prior["changes"], allowed, proof_paths):
+                raise a.Rejected("Delivered architecture review incomplete", kind="infrastructure")
+            if any(a.sha_file(Path(path)) != digest for path, digest in allowed.items()):
+                raise a.Rejected("Delivered architecture evidence changed", kind="infrastructure")
+            a.check_unchanged(stage_cfg, target)
+            review_path = cycle_dir / "delivered_design_review.result.json"
+            checks["delivered_design_review"] = {"path": str(review_path), "sha256": a.sha_file(review_path),
+                                                "results": [], "review": verdict}
         # Deterministic checks are already measured by the protected runner.
         # Bind the engineering receipt to the exact candidate and task contract.
         a.check_unchanged(stage_cfg, target)
