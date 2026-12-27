@@ -2217,8 +2217,8 @@ def recover_committed_acceptance(cfg, root, state, current, active, directory):
         ledger_path = root / "requirements.json"
         ledger = load_json(ledger_path)
         if gov.digest(ledger) == intent["ledger_before"]:
-            routed.record_verification(root, ledger, checkpoint, intent["verification_hash"], True,
-                                       intent["ids"], intent["gate"], persist=False)
+            routed.record_promotion(cfg, root, ledger, checkpoint, intent["verification_hash"],
+                                    intent["ids"], intent["gate"], persist=False)
         if gov.digest(ledger) != intent["ledger_after"]:
             return False
         baseline_update = intent.get("baseline_update")
