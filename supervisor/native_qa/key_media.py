@@ -41,30 +41,79 @@ def regular(path):
     return info
 
 
+def windows_user_sid():
+    identity = subprocess.run([windows_system_executable("whoami.exe"), "/user", "/fo", "csv", "/nh"],
+                              capture_output=True, check=True, text=True, timeout=15,
+                              creationflags=subprocess.CREATE_NO_WINDOW).stdout
+    sid = next(csv.reader(identity.splitlines()))[1]
+    if not sid.startswith("S-1-") or any(ch not in "S-0123456789" for ch in sid):
+        raise ValueError("Cannot establish private archive key owner")
+    return sid
+
+
+def windows_private_permissions(path):
+    """Inspect the actual file DACL and fail closed on missing or unreadable ACLs."""
+    import ctypes
+    from ctypes import wintypes as w
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    pointer = ctypes.c_void_p
+    adv.GetNamedSecurityInfoW.argtypes = (w.LPWSTR, w.DWORD, w.DWORD, pointer, pointer,
+                                         ctypes.POINTER(pointer), pointer, ctypes.POINTER(pointer))
+    adv.GetNamedSecurityInfoW.restype = w.DWORD
+    adv.GetSecurityDescriptorControl.argtypes = (pointer, ctypes.POINTER(w.WORD), ctypes.POINTER(w.DWORD))
+    adv.GetSecurityDescriptorControl.restype = w.BOOL
+    adv.GetAclInformation.argtypes = (pointer, pointer, w.DWORD, ctypes.c_int)
+    adv.GetAclInformation.restype = w.BOOL
+    adv.GetAce.argtypes = (pointer, w.DWORD, ctypes.POINTER(pointer))
+    adv.GetAce.restype = w.BOOL
+    adv.ConvertSidToStringSidW.argtypes = (pointer, ctypes.POINTER(w.LPWSTR))
+    adv.ConvertSidToStringSidW.restype = w.BOOL
+    kernel.LocalFree.argtypes = (pointer,)
+    kernel.LocalFree.restype = pointer
+    dacl, descriptor = pointer(), pointer()
+    error = adv.GetNamedSecurityInfoW(str(path), 1, 4, None, None, ctypes.byref(dacl), None,
+                                      ctypes.byref(descriptor))
+    if error:
+        raise ctypes.WinError(error)
+    try:
+        control, revision = w.WORD(), w.DWORD()
+        if not adv.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not dacl or not control.value & 0x1000:
+            raise ValueError("Archive key DACL is absent or unprotected")
+        class AclSize(ctypes.Structure):
+            _fields_ = [("count", w.DWORD), ("used", w.DWORD), ("free", w.DWORD)]
+        info = AclSize()
+        if not adv.GetAclInformation(dacl, ctypes.byref(info), ctypes.sizeof(info), 2):
+            raise ctypes.WinError(ctypes.get_last_error())
+        allowed = {"S-1-5-18", "S-1-5-32-544", windows_user_sid()}
+        for index in range(info.count):
+            ace = pointer()
+            if not adv.GetAce(dacl, index, ctypes.byref(ace)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            kind = ctypes.cast(ace, ctypes.POINTER(ctypes.c_ubyte))[0]
+            if kind == 1:  # Deny ACE cannot broaden access.
+                continue
+            if kind != 0:  # Reject unsupported ACE formats.
+                raise ValueError("Unsupported archive key DACL entry")
+            sid = w.LPWSTR()
+            if not adv.ConvertSidToStringSidW(ace.value + 8, ctypes.byref(sid)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                if sid.value not in allowed:
+                    raise ValueError("Archive key permissions are too broad")
+            finally:
+                kernel.LocalFree(ctypes.cast(sid, pointer))
+    finally:
+        kernel.LocalFree(descriptor)
+
+
 def private_permissions(path):
-    if os.name != "nt":
-        if Path(path).stat().st_mode & 0o077:
-            raise ValueError("Archive key permissions are too broad")
-        return
-    import json
-    script = """$a=Get-Acl -LiteralPath $env:SQA_KEY_CHECK_PATH
-$rules=@($a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]) |
-    Where-Object {$_.AccessControlType -eq 'Allow'} |
-    ForEach-Object {$_.IdentityReference.Value})
-@{protected=$a.AreAccessRulesProtected; rules=$rules;
-  user=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value} | ConvertTo-Json -Compress
-"""
-    env = dict(os.environ, SQA_KEY_CHECK_PATH=str(path))
-    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                            capture_output=True, check=True, text=True, timeout=20, env=env,
-                            creationflags=subprocess.CREATE_NO_WINDOW)
-    acl = json.loads(result.stdout)
-    rules = set(acl["rules"])
-    unexpected = rules - {"S-1-5-18", "S-1-5-32-544", acl["user"]}
-    if not acl["protected"] or unexpected:
-        details = {"protected": acl["protected"], "rule_count": len(rules),
-                   "unexpected_count": len(unexpected), "current_user_present": acl["user"] in rules}
-        raise ValueError("Archive key permissions are too broad: " + json.dumps(details, sort_keys=True))
+    if os.name == "nt":
+        windows_private_permissions(path)
+    elif Path(path).stat().st_mode & 0o077:
+        raise ValueError("Archive key permissions are too broad")
 
 
 def private_file(path, data):
@@ -76,12 +125,7 @@ def private_file(path, data):
         import ctypes
         from ctypes import wintypes
         import msvcrt
-        identity = subprocess.run([windows_system_executable("whoami.exe"), "/user", "/fo", "csv", "/nh"], capture_output=True,
-                                  check=True, text=True, timeout=15,
-                                  creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        sid = next(csv.reader(identity.splitlines()))[1]
-        if not sid.startswith("S-1-") or any(ch not in "S-0123456789" for ch in sid):
-            raise ValueError("Cannot establish private archive key owner")
+        sid = windows_user_sid()
         advapi = ctypes.WinDLL("advapi32", use_last_error=True)
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW

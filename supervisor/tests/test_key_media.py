@@ -1,4 +1,5 @@
 import hashlib
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -9,6 +10,15 @@ from native_qa import key_media
 
 
 class KeyMediaTests(unittest.TestCase):
+    def test_unprotected_file_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "unprotected"
+            path.write_bytes(b"test")
+            if os.name != "nt":
+                path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                key_media.private_permissions(path)
+
     def test_private_stage_bind_and_remove(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
