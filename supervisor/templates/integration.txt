@@ -32,6 +32,10 @@ Do not weaken access controls or skip the production test.
 For delivered review gaps in desktop behavior, exercise the actual desktop
 adapter callbacks against a disposable repository and verify their service
 requests and displayed results. Native interactive acceptance remains separate.
+For the snapshot service, compare timeline and inspect results from the actual
+CLI, authenticated HTTP routes and desktop callbacks against the same captured
+repository. Assert rejection of unauthorized HTTP requests and writes, invalid
+queries and stale restore approval. Use named tests that exercise each caller.
 
 BEGIN_PACKET
 {packet}
