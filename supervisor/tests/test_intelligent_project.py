@@ -142,6 +142,13 @@ class ProjectIntelligenceTests(unittest.TestCase):
             local_observation.validate_entrypoint(dict(request, argv=[sys.executable, "-c", "print('ok')"]), target["files"])
 
     def test_routed_admission_reuse_shared_and_release(self):
+        # This scenario measures audio before the shared change. The scheduler
+        # otherwise prefers new engineering over an unverified shared criterion.
+        tasks = Path(json.loads(self.config.read_text())["tasks_file"])
+        plan = json.loads(tasks.read_text())
+        next(task for task in plan if task["id"] == "T-INIT")["priority"] = 2
+        next(task for task in plan if task["id"] == "T-AUDIO")["priority"] = 1
+        tasks.write_text(json.dumps(plan))
         state, output = self.run_cycles(2)
         self.assertEqual([d["task_id"] for d in state["decisions"]], ["T-INIT", "T-AUDIO"], output)
         reports = [json.loads(Path(d["validation"]["change_qa"]["path"]).read_text()) for d in state["decisions"]]
