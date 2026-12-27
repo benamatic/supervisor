@@ -270,7 +270,7 @@ def container(readonly, scratch, directory_metadata=(), fixture_root=None, bound
         gov.atomic(record_path, record)
 
 
-def project_plan_for_scratch(scratch, cycle, config):
+def project_plan_for_scratch(scratch, cycle, config, *, reconciliation_runner_hashes=None):
     """Resolve the single plan named by the owned scratch allocation."""
     import project_runner
     import project_scratch
@@ -297,9 +297,42 @@ def project_plan_for_scratch(scratch, cycle, config):
     plan = json.loads(path.read_text(encoding="utf-8"))
     if name != "readiness" and name not in plan.get("commands", {}):
         raise ValueError("Worker stem is absent from its owning plan")
-    if plan.get("configuration_sha256") != project_runner.check_configuration(config):
+    if plan.get("configuration_sha256") != project_runner.check_configuration(
+            config, reconciliation_runner_hashes=reconciliation_runner_hashes):
         raise ValueError("Current configuration differs from the recorded worker plan")
     return path, plan
+
+
+def approved_pytest_probe(scratch, cycle, plan):
+    """Recognize only the exact trusted probe generated for this pytest worker."""
+    import hashlib
+    import stat
+    from local_observation import pytest_args
+    name = scratch.name.removeprefix("project-worker-")
+    name = re.sub(r"-[a-f0-9]{32}$", "", name)
+    name = re.sub(r"-call-[0-9]+$", "", name)
+    if not re.fullmatch(r"local-observation-[0-9]+", name) or not plan.get("observation"):
+        return None
+    command = plan.get("commands", {}).get(name)
+    if not command or pytest_args(command) is None:
+        return None
+    root = cycle / "evidence" / (name + ".pytest-probe")
+    def ordinary(path):
+        info = path.lstat()
+        return not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
+    try:
+        if not ordinary(root) or not root.is_dir():
+            raise ValueError("Invalid trusted pytest probe directory")
+        files = list(root.iterdir())
+        if (len(files) != 1 or not re.fullmatch(r"_supervisor_pytest_[a-f0-9]{32}\.py", files[0].name)
+                or not ordinary(files[0]) or not files[0].is_file()):
+            raise ValueError("Invalid trusted pytest probe contents")
+        trusted = Path(__file__).with_name("pytest_case_probe.py")
+        if hashlib.sha256(files[0].read_bytes()).digest() != hashlib.sha256(trusted.read_bytes()).digest():
+            raise ValueError("Trusted pytest probe content differs")
+    except FileNotFoundError:
+        return None
+    return root
 
 
 def reconcile_record(path, state_root, toolchain_root=None, config=None):
@@ -338,10 +371,27 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
     if project_scratch:
         import project_runner
         from inventory import verify_inventory
-        project_plan_for_scratch(scratch, cycle, config)
+        # The prior worker implementation is pinned only for reconciliation
+        # of records created before probe-grant support. Other gate inputs
+        # must still match the recorded plan exactly.
+        previous_runner = {
+            "isolated_worker.py": "fbd761c3fd3d0e567ea0f2d8bf8630954650ee2f516723ba835e542e8bc05951",
+            "project_runner.py": "e5f2688668645e313e93076d6147bb838bf5f4b9aeef135a652f0fec4c6f7e7a",
+            "local_observation.py": "bc4be4c4bf5d55b44cbcd17250f676290746e9e14c8be0d2fae67cbcefba5e84",
+        }
+        try:
+            _, plan = project_plan_for_scratch(scratch, cycle, config)
+        except ValueError as exc:
+            if str(exc) != "Current configuration differs from the recorded worker plan":
+                raise
+            _, plan = project_plan_for_scratch(scratch, cycle, config,
+                                               reconciliation_runner_hashes=previous_runner)
         approved.add(project_runner.runtime(config))
         approved.update(Path(t["root"]).resolve() for t in config["execution_worker"].get("toolchains", []))
         approved.update(project_runner.verified_read_roots(config, verifier=verify_inventory))
+        probe = approved_pytest_probe(scratch, cycle, plan)
+        if probe and probe in grants:
+            approved.add(probe)
         if set(grants) != approved | {scratch}:
             raise ValueError("Recorded project grants differ from the approved configuration")
     for grant in grants:
