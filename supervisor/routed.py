@@ -698,6 +698,18 @@ def qa_budget(required_count, *, investigation=False, engineering=True, proposal
             "refinement_call_limit": refinement}
 
 
+def restore_candidate(a, cfg, root, state, base, task, stage):
+    """Preserve a successful restoration and seed only when neither reuse applies."""
+    import staged_candidate
+    gate = gate_identity(cfg)
+    result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate)
+    if result is None:
+        result = restore_guest_retry(a, cfg, root, state, base, task, stage)
+    if result is None:
+        staged_candidate.restore(a, cfg, root, state, base, task, stage, gate, seed=True)
+    return result
+
+
 def restore_guest_retry(a, cfg, root, state, base, task, stage):
     """Reuse an intact engineering candidate when only guest infrastructure failed."""
     for rejection in reversed(state.get("rejections", [])):
@@ -1038,16 +1050,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
             if feedback or task.get("_agency_evidence_repair"):
                 staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg), seed=True)
             else:
-                result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
-                if result is None:
-                    result = restore_guest_retry(a, cfg, root, state, base, task, stage)
-                if result is None:
-                    # A changed QA gate may invalidate result reuse. Restore only
-                    # the sealed engineering seed and run engineering and QA anew.
-                    staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg), seed=True)
-                result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
-                if result is None:
-                    result = restore_guest_retry(a, cfg, root, state, base, task, stage)
+                result = restore_candidate(a, cfg, root, state, base, task, stage)
     stage_cfg = a.stage_config(cfg, stage, base)
     origin = task.get("origin")
     replay = (origin or {}).get("diagnostic_replay")
