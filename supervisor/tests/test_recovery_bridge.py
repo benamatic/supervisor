@@ -1,10 +1,10 @@
-﻿import hashlib
+import hashlib
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from native_qa import contracts as c, recovery_bridge as bridge
@@ -83,6 +83,30 @@ class RecoveryBridgeTests(unittest.TestCase):
         check["guest_job"] = job
         with self.assertRaisesRegex(ValueError, "independent archive reader"):
             bridge.contract(check)
+
+    def test_host_proof_cannot_be_replaced_by_guest_claim(self):
+        manager, receipt, path = self.observer()
+        self.host["logical_sha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "host archive verification"):
+            bridge.archive_observation(manager, "evidence", self.seal, self.host)
+
+    def test_restore_observations_are_same_lease_and_distinct(self):
+        manager = MagicMock()
+        manager.describe.return_value = {"lease": "lease"}
+        manager.verify.return_value = True
+        observations = {"seed": "seed", "archive": "archive", "mutate": "mutate", "restore_trigger": "trigger"}
+        restore = {name + "_job": {} for name in ("seed", "archive", "mutate", "restore")}
+        args = (manager, observations, restore, "candidate", {}, "identity",
+                {"project": "project"}, {"platform": "linux"}, "lease")
+        with patch.object(bridge, "trigger_observation", return_value=True),              patch.object(bridge, "session_token", side_effect=["A" * 16, "B" * 16]):
+            bridge.verify_restore_observations(*args)
+        manager.describe.return_value = {"lease": "other"}
+        with self.assertRaisesRegex(ValueError, "another lease"):
+            bridge.verify_restore_observations(*args)
+        manager.describe.return_value = {"lease": "lease"}
+        with patch.object(bridge, "trigger_observation", return_value=True),              patch.object(bridge, "session_token", return_value="A" * 16):
+            with self.assertRaisesRegex(ValueError, "equals captured"):
+                bridge.verify_restore_observations(*args)
 
 
 if __name__ == "__main__":
