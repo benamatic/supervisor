@@ -1588,6 +1588,50 @@ def measured_request_hints(a, state, root, cycle, required):
     import local_observation
     runs = (Path(root) / "runs").resolve()
     result = {}
+    for decision in reversed(state.get("decisions", [])):
+        if decision.get("outcome") != "accepted":
+            continue
+        previous = (runs / decision["cycle_id"]).resolve()
+        if previous.parent != runs or previous.name >= cycle.name:
+            continue
+        try:
+            validation = decision["validation"]
+            documents = {}
+            for name, relative in (("local_verification", "evidence/local-verification.json"),
+                                   ("independent_qa", "evidence/qa-decision.json"),
+                                   ("qa_checkpoint", "qa-checkpoint.json")):
+                path = previous / relative
+                ref = validation[name]
+                if Path(ref["path"]).resolve() != path or a.sha_file(path) != ref["sha256"]:
+                    raise ValueError("Historical observation receipt changed")
+                documents[name] = a.load_json(path)
+            measured, reviewed, checkpoint = (documents[name] for name in
+                ("local_verification", "independent_qa", "qa_checkpoint"))
+            candidate = decision["checkpoint"]
+            receipt = validation["independent_qa"]
+            if (any(doc.get("candidate") != candidate for doc in documents.values())
+                    or reviewed.get("passed") is not True
+                    or gov.digest({"check_evidence_sha256": reviewed["evidence_sha256"],
+                                   "qa_sha256": receipt["sha256"]}) != receipt["evidence_sha256"]):
+                continue
+            definitions = a.load_json(previous / "evidence/requirements-index.json")
+            criteria = {item["id"]: item for item in reviewed["criteria"]}
+            for row in measured["rows"]:
+                rid, request = row["requirement_id"], row["request"]
+                criterion = criteria.get(rid, {})
+                if (rid in result or rid not in required or definitions.get(rid) != required[rid]
+                        or not row.get("passed") or "-c" not in request["argv"]
+                        or criterion.get("status") != "pass"
+                        or not {row["plan"], row["worker_record"]} <= set(criterion.get("evidence", []))):
+                    continue
+                try:
+                    local_observation.verify_row(a, row, previous, candidate, required, checkpoint.get("configuration"))
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+                result[rid] = {"request": request, "cycle_id": previous.name,
+                               "note": "Previously accepted probe only. Execute against the current candidate."}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
     for rejection in reversed(state.get("rejections", [])):
         previous = (runs / rejection["cycle_id"]).resolve()
         if previous.parent != runs or previous.name >= cycle.name or not rejection.get("local_verification_sha256"):

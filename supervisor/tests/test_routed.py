@@ -18,6 +18,37 @@ import governance as gov
 
 
 class RoutedTests(unittest.TestCase):
+    def test_accepted_probe_hint_requires_sealed_review(self):
+        cycle = self.root / "runs" / "cycle-000001"
+        evidence = cycle / "evidence"
+        evidence.mkdir(parents=True)
+        candidate = {"candidate_id": "c", "source_id": "s", "tree_id": "t"}
+        request = {"requirement_id": "R", "argv": ["python.exe", "-c", "assert True"]}
+        row = {"requirement_id": "R", "request": request, "passed": True,
+               "plan": "plan", "worker_record": "worker"}
+        files = {"local_verification": evidence / "local-verification.json",
+                 "independent_qa": evidence / "qa-decision.json",
+                 "qa_checkpoint": cycle / "qa-checkpoint.json"}
+        reviewed = {"candidate": candidate, "passed": True, "evidence_sha256": "check",
+                    "criteria": [{"id": "R", "status": "pass", "evidence": ["plan", "worker"]}]}
+        for path, doc in ((files["local_verification"], {"candidate": candidate, "rows": [row]}),
+                          (files["independent_qa"], reviewed),
+                          (files["qa_checkpoint"], {"candidate": candidate, "configuration": "gate"}),
+                          (evidence / "requirements-index.json", {"R": {"text": "same"}})):
+            path.write_text(json.dumps(doc))
+        validation = {name: {"path": str(path), "sha256": agency.sha_file(path)} for name, path in files.items()}
+        validation["independent_qa"]["evidence_sha256"] = gov.digest({
+            "check_evidence_sha256": "check", "qa_sha256": validation["independent_qa"]["sha256"]})
+        state = {"decisions": [{"outcome": "accepted", "cycle_id": cycle.name,
+                                "checkpoint": candidate, "validation": validation}]}
+        with patch("local_observation.verify_row"):
+            hints = routed.measured_request_hints(agency, state, self.root, cycle.parent / "cycle-000002",
+                                                  {"R": {"text": "same"}})
+            self.assertEqual(hints["R"]["request"], request)
+            files["independent_qa"].write_text("changed")
+            self.assertFalse(routed.measured_request_hints(agency, state, self.root, cycle.parent / "cycle-000002",
+                                                          {"R": {"text": "same"}}))
+
     def test_measured_request_hints_require_sealed_matching_definitions(self):
         cycle = self.root / "runs" / "cycle-000001"
         evidence = cycle / "evidence"
