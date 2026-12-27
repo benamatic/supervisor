@@ -665,7 +665,7 @@ class NativeTests(unittest.TestCase):
             self.assertTrue(n.release_ready(cfg, self.root, candidate, final, required))
         self.assertFalse(change_qa.initial_policy({"requirements": [{"id": "x"}],
             "native_checks": [{"requirements": ["x"], "paths": ["x.py"]}]})["requirements"]["x"].get("complete", False))
-        for name, commands in (("full", {"test_commands": [[str(runtime / "python.exe"), "-c", "pass"]],
+        for name, commands in (("full", {"test_commands": [[str((runtime / "python.exe").resolve()), "-c", "pass"]],
                                          "change_qa": {"mode": "full"}}), ("legacy", None)):
             other = self.root / name
             onboard.init(other)
