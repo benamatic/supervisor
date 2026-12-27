@@ -193,8 +193,17 @@ def triggers(cfg, q, current, *, complete=False, request=None, gate=None):
         return []
     if separated(cfg):
         last = q["last"]
-        return ["final"] if complete and not (last and last["checkpoint"] == current
-                                               and last.get("final") and last.get("gate") == gate) else []
+        if complete:
+            return ["final"] if not (last and last["checkpoint"] == current
+                                       and last.get("final") and last.get("gate") == gate) else []
+        # Only explicitly approved, coherent checkpoint milestones may run.
+        binding = cfg.get("approved_plan") or {}
+        plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
+        milestone = next((c for c in reversed(q["checkpoints"])
+                          if c["checkpoint"] == current and c["task"] in plan.get("qa_milestones", {})), None)
+        if not milestone or (last and last["checkpoint"] == current):
+            return []
+        return ["milestone"]
     last = q["last"]
     start = last["checkpoint_count"] if last else 0
     pending = q["checkpoints"][start:]
@@ -306,7 +315,7 @@ def _diagnostic_followup(a, cfg, active, root, cycle, envelope, stage, stop, ind
 def _worker(a, cfg, root, cycle, active, current, context, stop, available_definitions):
     """Write only audit artifacts. Never mutate coordinator state or canonical source."""
     started = time.time()
-    if separated(cfg) and "final" in active["reasons"]:
+    if separated(cfg) and set(active["reasons"]) & {"final", "milestone"}:
         return _functional_worker(a, cfg, root, cycle, active, current, context, stop, available_definitions)
     try:
         stage = cycle / "stage"
@@ -1000,6 +1009,17 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
     if not reasons:
         return
     context = _context(q, ledger, current, reasons, state, cfg)
+    if "milestone" in reasons and separated(cfg):
+        plan = json.loads(Path(cfg["approved_plan"]["path"]).read_text(encoding="utf-8-sig"))
+        milestone = next(c for c in reversed(q["checkpoints"])
+                         if c["checkpoint"] == a.identity(current) and c["task"] in plan["qa_milestones"])
+        refs = plan["qa_milestones"][milestone["task"]]
+        if not cfg.get("native_qa") or not all(
+                (ledger.get("implemented", {}).get(rid) or ledger.get("verification", {}).get(rid, {})).get("definition")
+                == gov.digest(ledger["active"][rid]) for rid in refs):
+            return
+        context["definitions"] = {rid: ledger["active"][rid] for rid in refs}
+        context["milestone"] = milestone["task"]
     if "final" in reasons:
         import routed
         try:

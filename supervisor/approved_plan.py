@@ -217,6 +217,14 @@ def render(plan, fingerprint):
             raise ValueError("Summary, scope and evidence required")
         if t.get("queue", "integration") not in ("integration", "break-fix") or type(t.get("priority", 0)) is not int:
             raise ValueError("Invalid queue or priority")
+    milestones = plan.get("qa_milestones", {})
+    if not isinstance(milestones, dict):
+        raise ValueError("Invalid approved QA milestones")
+    by_task = {task["id"]: task for task in tasks}
+    for tid, refs in milestones.items():
+        if (tid not in by_task or not isinstance(refs, list) or not refs
+                or len(set(refs)) != len(refs) or not set(refs) <= set(by_task[tid]["requirement_ids"])):
+            raise ValueError("Invalid approved QA milestone: " + tid)
     if covered != set(ids):
         raise ValueError("Orphan requirements: " + ", ".join(sorted(set(ids) - covered)))
     checks = plan["checks"]
