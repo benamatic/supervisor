@@ -203,7 +203,10 @@ def restore(a, cfg, root, state, base, task, stage, gate):
     result = a.load_json(result_path)
     if result.get("binding", {}).get("attempt_id") != origin.name or not result.get("tests"):
         raise a.Rejected("Retained engineering result changed", kind="infrastructure")
-    routed.reapply_inventory(a, cfg, stage, base, original, target, old_stage, task["scope"])
+    # A linked repair's retained target includes its admitted parent inventory.
+    # The saved task signature and target identity were checked above.
+    scope = task["lineage"]["parent_scope"] if task.get("lineage") else task["scope"]
+    routed.reapply_inventory(a, cfg, stage, base, original, target, old_stage, scope)
     gov.atomic(stage.parent / "staged-reuse.json", {"previous_cycle": cycle.name,
                "original_candidate": a.identity(target), "result_sha256": saved["result_sha256"]})
     return dict(result, discoveries=[])

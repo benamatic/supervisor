@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fixture import create_fixture
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -12,10 +13,28 @@ import project_runner
 import agency
 import agent_settings
 import routed
+import staged_candidate
 import governance as gov
 
 
 class RoutedTests(unittest.TestCase):
+    def test_retained_linked_target_uses_parent_scope(self):
+        cycle = self.root / "runs" / "old"
+        cycle.mkdir(parents=True)
+        result = cycle / "break-fix.result.json"
+        result.write_text(json.dumps({"binding": {"attempt_id": "old"}, "tests": ["check"]}))
+        target = {"files": {}}
+        saved = {"baseline": {}, "target": target, "result_sha256": agency.sha_file(result)}
+        task = {"queue": "break-fix", "scope": ["tests/test_recovery.py"],
+                "lineage": {"parent_scope": ["."]}}
+        with patch.object(staged_candidate, "find", return_value=(cycle, saved)), \
+             patch.object(agency, "snapshot", return_value=target), \
+             patch.object(agency, "stage_config", return_value={}), \
+             patch.object(agency, "identity", return_value={}), \
+             patch.object(routed, "reapply_inventory") as replay:
+            staged_candidate.restore(agency, {}, self.root, {}, {}, task, self.root / "stage", "gate")
+        self.assertEqual(replay.call_args.args[-1], ["."])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="routed test ")
         self.addCleanup(temp.cleanup)

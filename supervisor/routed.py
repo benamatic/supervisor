@@ -651,7 +651,10 @@ def restore_guest_retry(a, cfg, root, state, base, task, stage):
         result = a.load_json(result_path)
         if result.get("binding", {}).get("attempt_id") != origin.name or not result.get("tests"):
             raise a.Rejected("Retained engineering result changed", kind="infrastructure")
-        reapply_inventory(a, cfg, stage, base, base, candidate, parent_stage, task["scope"])
+        # The retained target includes the already-admitted parent changes.
+        # Its exact identity and contract were checked above.
+        scope = task["lineage"]["parent_scope"] if task.get("lineage") else task["scope"]
+        reapply_inventory(a, cfg, stage, base, base, candidate, parent_stage, scope)
         gov.atomic(stage.parent / "guest-retry.json", {"candidate": a.identity(candidate),
                    "previous_cycle": cycle.name, "result_sha256": a.sha_file(result_path)})
         return dict(result, discoveries=[])
@@ -977,7 +980,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     if cfg["mode"] == "project":
         import project_runner
         plan_config = project_runner.check_configuration(cfg)
-    initial_identity = base if result is not None else a.snapshot(stage_cfg)
+    # Bind read-only phases to the restored stage, independently of the canonical base.
+    initial_identity = a.snapshot(stage_cfg)
     prior = {"contract": bound, **requirement_packet}
     if cfg.get("native_qa"):
         prior["native_build_contracts"] = {platform: recipe["guest_build"]["contract"]
