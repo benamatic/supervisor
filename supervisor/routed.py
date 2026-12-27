@@ -1088,6 +1088,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     if prior.get("reviewed_redesign"):
         import behavior_redesign as redesign
         plan = prior["reviewed_redesign"]
+        if not a.snapshot_changes(initial_identity, target):
+            raise a.Rejected("Reviewed redesign made no scoped implementation changes", kind="infrastructure")
         metrics = {"baseline": a.identity(initial_identity), "candidate": a.identity(target),
                    "plan_sha256": gov.digest(plan), "scope": plan["scope"],
                    "before": prior["redesign_metrics_before"],
@@ -1493,6 +1495,13 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
           "blocked" if any(assessment["status"] == "blocked" for assessment in assessments) else "fail",
           "criteria": criteria, "findings": [finding for assessment in assessments for finding in assessment["findings"]],
           "evidence_sha256": evidence_hash}
+    if prior.get("reviewed_redesign"):
+        import behavior_redesign as redesign
+        design_reviews = [assessment.get("redesign_review") for assessment in assessments]
+        qa["redesign_reviews"] = design_reviews
+        if not redesign.delivered_review(design_reviews, prior["reviewed_redesign"], prior["redesign_metrics"],
+                                          prior["changes"], allowed, proof_paths):
+            qa["status"] = "blocked"
     a.check_reference_revisions(cfg, cycle_dir, should_stop, "after")
     if isolated:
         import isolated_worker
@@ -1560,6 +1569,8 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
     verification_hash = gov.digest({"check_evidence_sha256": evidence_hash, "qa_sha256": qa_hash})
     if not passed:
         record_verification(root, ledger, a.identity(target), verification_hash, False, ids, gate_identity(cfg))
+        if prior.get("reviewed_redesign") and qa["status"] == "blocked":
+            raise a.Rejected("Independent delivered-redesign verification incomplete", kind="infrastructure")
         # Only independently corroborated candidate failures may create repair tasks.
         # Canonical discoveries require a separate baseline reproduction.
         verified = {group["path"] for name, group in checks.items() if name in CHECK_GROUPS}
@@ -2343,7 +2354,7 @@ def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, s
                                  required, records, gate_identity(cfg))
         try:
             cached = redesign.load(a, root, bound, task, required, records,
-                                   lambda child, parent: within_scope(a, child, parent))
+                                   lambda child, parent: within_scope(a, child, parent), initial_identity["files"])
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise a.Rejected("Reviewed redesign requires renewed review: " + str(exc), kind="infrastructure") from exc
         if cached:
@@ -2401,7 +2412,7 @@ def investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stag
             raise a.Rejected("Redesign requires supported source findings", kind="infrastructure")
         try:
             plan = dict(synthesis["design"], binding=bound,
-                        structural_findings=sorted(f["id"] for f in findings if f.get("cause") == "structural"))
+                        structural_findings=redesign.structural_findings(findings, initial_identity["files"], task["scope"]))
             redesign.validate_plan(a, plan, bound, task, required,
                                    lambda child, parent: within_scope(a, child, parent))
             plan_hash = gov.digest(plan)

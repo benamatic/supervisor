@@ -1223,6 +1223,15 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
         findings = schema["properties"]["findings"]["items"]
         findings["properties"]["cause"] = {"type": "string", "enum": ["localized", "structural", "unknown"]}
         findings["required"].append("cause")
+    if phase == "routed_qa" and (envelope.get("prior") or {}).get("redesign_metrics"):
+        plan_hash = gov.digest(envelope["prior"]["reviewed_redesign"])
+        fields = {"status": {"type": "string", "enum": ["pass", "blocked", "fail"]},
+                  "plan_sha256": {"type": "string", "enum": [plan_hash]},
+                  "evidence": {"type": "array", "items": {"type": "string"}},
+                  "rationale": {"type": "string"}}
+        schema["properties"]["redesign_review"] = {"type": "object", "properties": fields,
+            "required": list(fields), "additionalProperties": False}
+        schema["required"].append("redesign_review")
     if guest_selection:
         fields = ("binding", "context_sha256", "status", "guest_requests")
         schema["properties"] = {name: schema["properties"][name] for name in fields}
@@ -2904,6 +2913,12 @@ def _run_agency(cfg, root, state, resume, limit, continuous, poll, monitor=None)
             result.update(retained_evidence(cycle_dir))
             finish_failed_cycle(cfg, root, state, cycle_dir, state["active"], result,
                                 "blocked" if exc.block else "failed", str(exc))
+            if tid and exc.kind == "behavioral" and tid in state["task_blocks"]:
+                import behavior_redesign
+                qualifying = behavior_redesign.history(sys.modules[__name__], root, state, task)
+                if len(qualifying) >= 3:
+                    state["task_blocks"][tid].update(category="behavior_redesign", owner="operator",
+                        retry="reviewed task or remaining-plan revision", behavioral_history=qualifying)
             print(f"Cycle {state['cycle']} rejected {tid}: {exc}", flush=True)
         except (Interrupted, KeyboardInterrupt) as exc:
             cancelled = assignment_cancelled()

@@ -98,6 +98,10 @@ such as conflicting ownership, duplicated decisions or intertwined state.
 
 
 When prior.reviewed_redesign is supplied, independently verify the delivered behavior, each mapped original criterion, preserved callers, legacy and failure behavior, and negative checks. Inspect prior.redesign_metrics and compare actual scoped decisions and repeated conditions with the approved structural rationale. A proposal or lower score alone is insufficient.
+Return redesign_review bound to the exact plan hash. Cite the metrics file, actual
+candidate changes and independently executed behavioral proof. Block the design
+review until that evidence establishes the implemented responsibilities and
+preserved behavior. Explain your decision concretely.
 
 BEGIN_PACKET
 {packet}

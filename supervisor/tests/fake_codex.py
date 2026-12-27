@@ -114,6 +114,9 @@ def main():
                    "actual": "incorrect result", "repro": "run targeted regression",
                    "scope": "reading_list.py" if reading_fixture else "calc.py"}]}
         result["discoveries"] = []
+        if packet.get("prior", {}).get("behavior_redesign"):
+            for finding in result["findings"]:
+                finding["cause"] = "localized"
     elif role == "synthesize":
         findings = packet.get("prior", {}).get("findings", [])
         result = {"task_id": task["id"], "action": "repair" if findings else "verify",

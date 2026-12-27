@@ -62,7 +62,13 @@ class BehaviorRedesignTests(unittest.TestCase):
         bound = redesign.binding(agency, {}, self.task, self.candidate, self.candidate, self.required, records, "gate")
         plan = {k: "Concrete verified behavior and responsibility" for k in
                 ("behavior", "cause", "responsibilities", "reuse", "compatibility", "failure_safety", "comparison", "risks", "negative_checks")}
-        plan.update(binding=bound, scope=["component/file.py"], dependencies=[], structural_findings=["F"],
+        files = {"component/file.py": "source-hash"}
+        finding = {"id": "F", "cause": "structural", "location": "component/file.py:12", "scope": "component/",
+                   "expected": "Preserve valid state", "actual": "Duplicate state decisions", "repro": "Run focused test"}
+        structural = redesign.structural_findings([finding], files, self.task["scope"])
+        self.assertEqual(len(structural), 1)
+        self.assertEqual(redesign.structural_findings([dict(finding, location="foreign.py")], files, self.task["scope"]), [])
+        plan.update(binding=bound, scope=["component/file.py"], dependencies=[], structural_findings=structural,
                     trace=[{"id": "R", "responsibility": "Handle valid state", "verification": "Check valid state"}],
                     criteria=[{"id": "0", "verification": "Check preserved behavior"}])
         within = lambda c, p: routed.within_scope(agency, c, p)
@@ -80,13 +86,15 @@ class BehaviorRedesignTests(unittest.TestCase):
         cycle.mkdir()
         agency.write_json(cycle / "synthesize.result.json", {"action": "redesign", "design": {
             k: v for k, v in plan.items() if k not in ("binding", "structural_findings")}, "binding": {"attempt_id": cycle.name}})
-        agency.write_json(cycle / "review.result.json", {"findings": [{"id": "F", "cause": "structural"}]})
+        agency.write_json(cycle / "review.result.json", {"findings": [finding]})
         agency.write_json(cycle / "design_review.result.json", dict(review, binding={"attempt_id": cycle.name}))
         receipt = redesign.save(agency, self.root, bound, plan, review, cycle)
-        self.assertEqual(redesign.load(agency, self.root, bound, self.task, self.required, records, within)[0], receipt)
+        self.assertEqual(redesign.load(agency, self.root, bound, self.task, self.required, records, within, files)[0], receipt)
+        with self.assertRaises(ValueError):
+            redesign.load(agency, self.root, bound, self.task, self.required, records, within, {"component/file.py": "changed"})
         (cycle / "design_review.result.json").write_text("{}")
         with self.assertRaises(ValueError):
-            redesign.load(agency, self.root, bound, self.task, self.required, records, within)
+            redesign.load(agency, self.root, bound, self.task, self.required, records, within, files)
         (folder / "evidence/log").write_text("changed")
         self.assertEqual(len(redesign.history(agency, self.root, self.state, self.task)), 1)
 
@@ -96,3 +104,13 @@ class BehaviorRedesignTests(unittest.TestCase):
         self.assertFalse(redesign.behavioral_output("ModuleNotFoundError: missing", 1))
         self.assertTrue(redesign.behavioral_output('File "C:/project/core.py", line 5\nValueError: source changed', 1))
         self.assertTrue(redesign.behavioral_output("AssertionError: incorrect bytes", 1))
+
+    def test_delivered_design_requires_independent_bound_proof(self):
+        plan = {"scope": ["component/"]}
+        review = {"status": "pass", "plan_sha256": gov.digest(plan), "evidence": ["metrics", "diff", "test"],
+                  "rationale": "Verified actual implementation and preserved behavior."}
+        allowed = {"metrics", "diff", "test"}
+        self.assertTrue(redesign.delivered_review([review], plan, "metrics", "diff", allowed, {"test"}))
+        for bad in (dict(review, plan_sha256="stale"), dict(review, evidence=["metrics", "diff"]),
+                    dict(review, status="blocked")):
+            self.assertFalse(redesign.delivered_review([bad], plan, "metrics", "diff", allowed, {"test"}))

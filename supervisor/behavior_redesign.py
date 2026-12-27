@@ -5,7 +5,7 @@ from collections import Counter
 import re
 
 import governance as gov
-from project_scope import canonical_scope, within
+from project_scope import canonical_scope, matches, within
 
 
 BEHAVIOR_REASONS = ("Deterministic validation failed", "Independent local observation measured an application mismatch",
@@ -157,6 +157,25 @@ def binding(a, cfg, task, base, stage, required, records, gate):
             "dependencies": sorted(task.get("dependencies", [])), "history": gov.digest(records), "gate": gate}
 
 
+def structural_findings(findings, files, scope):
+    """Bind structural findings to existing, authorized source and concrete observations."""
+    result = []
+    for finding in findings:
+        if finding.get("cause") != "structural" or any(
+                len(str(finding.get(key, "")).strip()) < 8 for key in ("expected", "actual", "repro")):
+            continue
+        name = re.sub(r":\d+(?::\d+)?$", "", finding.get("location", ""))
+        try:
+            declared = canonical_scope([finding["scope"]])
+            if (name not in files or not within(declared, canonical_scope(scope)) or not matches(name, declared)
+                    or not matches(name, canonical_scope(scope))):
+                continue
+        except (KeyError, ValueError, TypeError):
+            continue
+        result.append({"id": finding["id"], "path": name, "sha256": files[name]})
+    return sorted(result, key=lambda item: item["id"])
+
+
 def validate_plan(a, plan, bound, task, required, records, within_scope):
     """Validate authority and complete traceability before asking for independent review."""
     if not isinstance(plan, dict) or plan.get("binding") != bound:
@@ -202,7 +221,7 @@ def save(a, root, bound, plan, review, cycle, suffix=""):
     return path
 
 
-def load(a, root, bound, task, required, records, within_scope):
+def load(a, root, bound, task, required, records, within_scope, files):
     path = Path(root) / "reviewed-designs" / (gov.digest(bound) + ".json")
     if not path.exists():
         return None
@@ -221,7 +240,7 @@ def load(a, root, bound, task, required, records, within_scope):
             raise ValueError("Reviewed redesign role proof differs")
         documents[name] = a.load_json(source)
     reviewed = {k: v for k, v in documents["design_review"].items() if k != "binding"}
-    structural = sorted(f["id"] for f in documents["review"].get("findings", []) if f.get("cause") == "structural")
+    structural = structural_findings(documents["review"].get("findings", []), files, task["scope"])
     if (reviewed != record["review"] or documents["synthesize"].get("action") != "redesign"
             or record["plan"].get("structural_findings") != structural
             or documents["synthesize"].get("design") != {k: v for k, v in record["plan"].items() if k not in ("binding", "structural_findings")}):
@@ -237,6 +256,18 @@ def validate_review(review, plan, bound, task):
             or sorted(review.get("criteria", [])) != sorted(str(i) for i, _ in enumerate(task.get("criteria", [])))
             or sorted(review.get("scope", [])) != sorted(plan["scope"]) or len(review.get("rationale", "").strip()) < 12):
         raise ValueError("Independent redesign review is incomplete or differs")
+
+
+def delivered_review(reviews, plan, metrics_path, changes_path, allowed, proof_paths):
+    """Require independent assessment of the delivered architecture and behavior."""
+    for review in reviews:
+        if not review or review.get("status") != "pass" or review.get("plan_sha256") != gov.digest(plan):
+            return False
+        evidence = set(review.get("evidence", []))
+        if (not {str(metrics_path), str(changes_path)} <= evidence or not evidence <= set(allowed)
+                or not evidence & set(proof_paths) or len(review.get("rationale", "").strip()) < 20):
+            return False
+    return bool(reviews)
 
 
 def measure_scope(a, stage, files, scope):
