@@ -21,7 +21,7 @@ def receive(sock, size):
     return bytes(data)
 
 
-def logical_digest(image, executable, expected_tool_sha, expected_size, deadline, authorize):
+def logical_digest(image, executable, expected_tool_sha, expected_size, deadline, authorize, on_chunk=None):
     executable = Path(executable).resolve(strict=True)
     if sha(executable) != expected_tool_sha:
         raise ValueError("Logical verification tool checksum differs")
@@ -70,7 +70,10 @@ def logical_digest(image, executable, expected_tool_sha, expected_size, deadline
                 magic, error, handle = struct.unpack(">IIQ", receive(sock, 16))
                 if magic != 0x67446698 or error or handle != offset:
                     raise ValueError("Logical verification read failed")
-                digest.update(receive(sock, length))
+                chunk = receive(sock, length)
+                digest.update(chunk)
+                if on_chunk is not None:
+                    on_chunk(offset, chunk)
             sock.sendall(struct.pack(">IHHQQI", 0x25609513, 0, 2, 0, 0, 0))
             return digest.hexdigest()
     finally:
