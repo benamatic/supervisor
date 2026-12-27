@@ -53,14 +53,26 @@ def image_info(image, path):
 
 
 class RecoveryOperation:
-    def __init__(self, manager_root, provider, lease, approval_sha256, authorize):
+    def __init__(self, manager_root, provider, lease, approval_sha256, authorize, *, restore=False, restore_contract=None):
         self.root = Path(manager_root).resolve(strict=True)
         self.provider, self.lease = provider, lease
         self.authorize = authorize
         self.config = json.loads(lease["config"])
         self.vm = self.config["vm"]
-        self.contract = c.recovery_contract(self.config.get("recovery"))
         self.approval_sha256 = c.sha(approval_sha256)
+        self.restore = restore
+        if restore:
+            approval_path = self.root / "recovery-approvals" / (c.identifier(lease["id"]) + "-restore.json")
+            if restore_contract is None:
+                plain_file(approval_path)
+                if sha(approval_path) != self.approval_sha256:
+                    raise ValueError("Reviewed restore approval checksum differs")
+                restore_contract = json.loads(approval_path.read_text(encoding="utf-8"))["contract"]
+            self.contract = c.recovery_contract(restore_contract)
+            if self.contract["version"] != 2:
+                raise ValueError("Restore requires an explicit version 2 contract")
+        else:
+            self.contract = c.recovery_contract(self.config.get("recovery"))
         if provider.backend != "qemu" or not self.vm.get("qemu") or lease["platform"] not in ("windows", "linux"):
             raise ValueError("Recovery requires an owned pinned desktop QEMU lease")
         candidate = c.candidate_identity(json.loads(lease["candidate"]))
@@ -69,16 +81,19 @@ class RecoveryOperation:
         c.sha(self.config["artifact"]["sha256"])
         c.sha(self.vm["sha256"])
         self.binding = c.digest([lease["id"], lease["project"], lease["platform"], candidate,
-                                 lease["memory"], lease["expires"], self.config, self.approval_sha256])
+                                 lease["memory"], lease["expires"], self.config, self.approval_sha256]
+                                + ([self.contract] if restore else []))
         self.vm_directory = provider.directory(lease)
         self.target = self.vm_directory / "guest.qcow2"
         self.base = Path(self.vm["disk"]).resolve(strict=True)
         self.media = self.root / "recovery-media" / (self.contract["media_sha256"] + ".iso")
         self.workspace = self.root / "recovery-data" / c.identifier(lease["id"])
-        self.approval = self.root / "recovery-approvals" / (lease["id"] + ".json")
+        self.approval = self.root / "recovery-approvals" / (lease["id"] + ("-restore.json" if restore else ".json"))
+        self.capture_proof = self.root / "recovery-approvals" / (lease["id"] + "-capture.json")
+        self.capture_journal = self.workspace / "operation.json"
         self.plan = self.root / "recovery-approvals" / "plans" / (self.contract["plan_sha256"] + ".json")
         self.repository = self.workspace / "repository.qcow2"
-        self.journal = self.workspace / "operation.json"
+        self.journal = self.workspace / ("restore-operation.json" if restore else "operation.json")
         self.state_path = self.vm_directory / "vm.json"
         if (self.workspace.is_relative_to(self.vm_directory) or self.media.is_relative_to(self.vm_directory)
                 or self.base in (self.target, self.media, self.repository)):
@@ -117,7 +132,7 @@ class RecoveryOperation:
             raise ValueError("Reviewed recovery approval differs from the exact lease and resources")
 
     def approval_record(self):
-        return {"version": 1, "lease": self.lease["id"], "project": self.lease["project"],
+        record = {"version": 1, "lease": self.lease["id"], "project": self.lease["project"],
                     "platform": self.lease["platform"], "candidate": json.loads(self.lease["candidate"]),
                     "artifact_sha256": self.config["artifact"]["sha256"], "template_sha256": self.vm["sha256"],
                     "expires": self.lease["expires"], "contract": self.contract,
@@ -125,6 +140,37 @@ class RecoveryOperation:
                     "target": {"path": str(self.target), "identity": identity(self.target)},
                     "media": {"path": str(self.media), "sha256": self.contract["media_sha256"]},
                     "repository": {"path": str(self.repository), "virtual_bytes": self.contract["repository_bytes"]}}
+        if self.restore:
+            record.update(capture_proof_sha256=sha(self.capture_proof),
+                          capture_journal_sha256=sha(self.capture_journal),
+                          repository_identity=immutable_identity(self.repository))
+        return record
+
+    def verify_capture_provenance(self):
+        """Bind restore to the captured archive and original stopped-source seal."""
+        plain_file(self.capture_proof)
+        plain_file(self.capture_journal)
+        proof = json.loads(self.capture_proof.read_text(encoding="utf-8"))
+        captured = json.loads(self.capture_journal.read_text(encoding="utf-8"))
+        seal = captured["capture_seal"]
+        data = seal["data"]
+        if (captured["phase"] != "finished" or captured["lease"] != self.lease["id"]
+                or captured["candidate"] != json.loads(self.lease["candidate"])
+                or captured["target"] != identity(self.target)
+                or captured["repository"] != identity(self.repository)
+                or seal["sha256"] != c.digest(data) or data["binding"] != captured["binding"]
+                or data["lease"] != self.lease["id"] or data["candidate"] != captured["candidate"]
+                or data["machine_sha256"] != c.digest(captured["machine"])
+                or data["plan_sha256"] != self.contract["plan_sha256"]
+                or data["media_sha256"] != self.contract["media_sha256"]
+                or data["logical_sha256"] != self.contract["target_logical_sha256"]
+                or data["logical_bytes"] != self.contract["target_logical_bytes"]
+                or proof["journal_sha256"] != sha(self.capture_journal)
+                or proof["snapshot_sha256"] != self.contract["snapshot_sha256"]
+                or proof["repository_identity"] != immutable_identity(self.repository)
+                or proof["lease"] != self.lease["id"]):
+            raise ValueError("Restore lacks matching independently verified capture provenance")
+        return captured
 
     def record(self, current, phase, detail=None):
         current["phase"] = phase
@@ -154,8 +200,10 @@ class RecoveryOperation:
         directory(directory(self.root / "recovery-data") / self.workspace.name)
         if self.journal.exists():
             return self.load()
-        if self.repository.exists():
+        if self.repository.exists() and not self.restore:
             raise ValueError("Recovery repository exists without its operation journal")
+        if self.restore:
+            self.verify_capture_provenance()
         status = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-status")
         if status.get("running") is not True or qemu.exited(state.get("pid")):
             raise ValueError("Initial recovery lease must be observed running")
@@ -173,9 +221,10 @@ class RecoveryOperation:
         self.verify_approval()
         self.verify_media()
         self.authorize()
-        subprocess.run([str(image), "create", "-f", "qcow2", str(self.repository), str(self.contract["repository_bytes"])],
-                       capture_output=True, check=True, timeout=60,
-                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        if not self.restore:
+            subprocess.run([str(image), "create", "-f", "qcow2", str(self.repository), str(self.contract["repository_bytes"])],
+                           capture_output=True, check=True, timeout=60,
+                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         current["repository"] = identity(self.repository)
         self.check_repository(image)
         return self.record(current, "prepared")
@@ -219,6 +268,11 @@ class RecoveryOperation:
         if mode == "recovery":
             value.update(repository=str(self.repository), media=str(self.media),
                          serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
+            if self.restore:
+                value["repository_read_only"] = True
+        elif self.contract["version"] == 3:
+            value.update(repository=str(self.repository), repository_read_only=True,
+                         serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
         return value
 
     def boot(self, current, mode):
@@ -248,7 +302,9 @@ class RecoveryOperation:
                  if item.get("inserted", {}).get("file")}
         expected = {str(self.target): mode == "recovery" and self.contract["target_access"] == "read_only"}
         if mode == "recovery":
-            expected.update({str(self.repository): False, str(self.media): True})
+            expected.update({str(self.repository): self.restore, str(self.media): True})
+        elif self.contract["version"] == 3:
+            expected[str(self.repository)] = True
         if found != expected:
             raise ValueError("Recovery boot attachments differ from approved devices")
         status = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-status")
@@ -341,6 +397,8 @@ class RecoveryOperation:
         if current["phase"] != before:
             raise ValueError("Recovery step is out of order or requires reconciliation")
         if operation == "boot_system" and self.contract["version"] == 2:
+            if self.restore:
+                self.verify_capture_provenance()
             self.verify_restored_target(current)
         if operation == "boot_system" and self.contract["version"] == 3:
             self.verify_capture_seal(current)
