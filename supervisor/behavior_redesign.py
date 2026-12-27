@@ -11,7 +11,7 @@ from project_scope import canonical_scope, matches, within
 BEHAVIOR_REASONS = ("Deterministic validation failed", "Independent local observation measured an application mismatch",
                     "Independent QA or required checks failed", "Integration routed to FIX-")
 
-RECOVERY_PROTOCOL = 2
+RECOVERY_PROTOCOL = 3
 
 
 def investigation_key(a, task, current, gate, records):
@@ -40,6 +40,26 @@ def previous_investigation(a, root, state, task, bound):
         if artifact.is_file() and a.sha_file(artifact) == digest:
             result[name] = a.load_json(artifact)
     return result
+
+
+def previous_review(a, root, state, task, bound):
+    """Return advisory review feedback for the same verified assignment."""
+    for rejection in reversed(state.get("rejections", [])):
+        cycle = rejection.get("cycle_id", "")
+        if (rejection.get("task_id") != task["id"] or rejection.get("baseline") != bound["base"]["tree_id"]
+                or not re.fullmatch(r"cycle-\d+-[a-f0-9]+", cycle)):
+            continue
+        folder = Path(root) / "runs" / cycle
+        if not (folder / "task-contract.json").is_file():
+            continue
+        contract = a.load_json(folder / "task-contract.json")
+        if (contract.get("contract_hash") != gov.digest({k: v for k, v in contract.items() if k != "contract_hash"})
+                or contract.get("task_revision") != bound["task"]):
+            continue
+        return {name: a.load_json(folder / name) for name in
+                ("design_review.result.json", "design_review.correction.result.json",
+                 "synthesize.correction.result.json") if (folder / name).is_file()}
+    return {}
 
 
 def behavioral_output(text, exit_code):
@@ -339,7 +359,8 @@ def exhausted_investigation(a, root, state, task, current, gate):
     block = state.get("task_blocks", {}).get(task["id"], {})
     if (block.get("reason") not in ("Three unsuccessful fixes require fresh investigation",
                                     "Linked repair retry budget exhausted")
-            and block.get("category") != "behavior_redesign"):
+            and block.get("category") != "behavior_redesign"
+            and not block.get("reason", "").startswith("Redesign review rejected:")):
         return None
     records = history(a, root, state, task)
     if len(records) < 3:

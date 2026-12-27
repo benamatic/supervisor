@@ -24,6 +24,11 @@ its binding against source, approved requirements, all criterion mappings,
 scope, dependencies, legacy and failure behavior and recorded evidence. Check
 the claimed structural cause and comparison against actual code. Approve only
 a minimal feasible design preserving required behavior and negative checks.
+The coordinator supplies the accepted checkpoint inventory when available.
+Review an executable plan for an independently approved manifest and digest
+input, including how the trusted operator supplies them. A design review need
+not claim the future candidate has already been approved. Require actual proof
+of the new candidate during implementation and verification.
 Follow the actual production build and validation callers. Reject a design
 that only changes a test fixture while leaving authorized production inputs
 rejected, or that admits unauthorized or modified inputs. Require a credible

@@ -2867,10 +2867,18 @@ def run_exhausted_investigation(a, cfg, state, root, cycle, base, task, packet, 
                 "task": task, "prior": context,
                 "project": {"objective": packet["objective"], "references": packet["references"]}}
     bound = redesign.binding(a, cfg, task, base, initial, required, records, gate)
+    inventory = cycle / "evidence/authorized-checkpoint-inventory.json"
+    a.write_json(inventory, {"checkpoint": a.identity(base), "files": initial["files"],
+                             "task_signature": a.task_signature(task), "scope": task["scope"]})
+    packet = dict(packet, references=[*packet["references"], str(inventory)])
     context = {"attempts": task.get("_agency_history", []), "requirements_index": str(index),
                "behavior_redesign": {"binding": bound, "behavioral_failures": records, "eligible": True,
                                      "exhausted": True, "criteria": task["criteria"],
-                                     "previous_investigation": redesign.previous_investigation(a, root, state, task, bound)}}
+                                     "checkpoint_inventory": str(inventory), "inventory_sha256": a.sha_file(inventory),
+                                     "checkpoint_files": initial["files"],
+                                     "inventory_authority": "Accepted checkpoint only. New build inputs require independent approval.",
+                                     "previous_investigation": redesign.previous_investigation(a, root, state, task, bound),
+                                     "previous_review": redesign.previous_review(a, root, state, task, bound)}}
     disposition = "investigated"
     try:
         investigate_and_synthesize(a, cfg, state, root, cycle, task, stage, stage_cfg, stop, initial, prior,

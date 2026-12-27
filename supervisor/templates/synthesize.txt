@@ -42,6 +42,11 @@ derive trust from the unverified tree, or claim an existing authority that is
 absent. Describe how an authorized fixture can exercise the same production
 entry point, how bytes are verified before use and how unauthorized inputs fail.
 
+Use the coordinator's accepted checkpoint inventory as evidence of existing
+inputs. Specify a concrete production CLI or API that accepts the independently
+approved manifest and digest, and the operator approval boundary for a new
+candidate. The design itself does not authorize a future candidate.
+
 BEGIN_PACKET
 {packet}
 END_PACKET
