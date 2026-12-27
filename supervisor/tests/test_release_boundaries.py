@@ -109,6 +109,21 @@ class ReleaseBoundaries(unittest.TestCase):
             {"cwd": ".", "argv": ["python.exe", "-m", "unittest", "-v", "test_limits.ClampTests"]},
             {"test_limits.py": "hash"})
 
+    def test_unittest_literal_discovery_binds_candidate_inventory(self):
+        files = {"tests/test_preflight.py": "hash", "tests/test_repository.py": "hash"}
+        def request(code):
+            return {"cwd": ".", "argv": ["python.exe", "-B", "-c", code]}
+        discover = "import unittest; unittest.defaultTestLoader.discover('tests', pattern='test_preflight.py')"
+        named = "import unittest; unittest.defaultTestLoader.loadTestsFromName('test_repository.Cases.test_ok')"
+        local_observation.validate_entrypoint(request(discover), files)
+        local_observation.validate_entrypoint(request(named), files)
+        for code in (discover.replace("test_preflight.py", "test_missing.py"),
+                     named.replace("test_repository", "test_missing"),
+                     "import unittest; print('tests/test_preflight.py')",
+                     "import unittest; unittest.defaultTestLoader.discover('../tests')"):
+            with self.assertRaises(ValueError):
+                local_observation.validate_entrypoint(request(code), files)
+
     def test_verification_index_revalidates_seal(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

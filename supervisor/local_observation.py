@@ -288,6 +288,43 @@ def validate_entrypoint(request, files):
             return node.id if isinstance(node, ast.Name) else None
         modules.update(imported[root] for node in ast.walk(code) if isinstance(node, ast.Call)
                        and (root := call_root(node.func)) in imported)
+        # Literal unittest loader calls also execute inventoried tests. Resolve
+        # their selectors here; arbitrary strings in scripts are not evidence.
+        from fnmatch import fnmatchcase
+        for node in ast.walk(code):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            loader = node.func.value
+            if not (isinstance(loader, ast.Attribute) and loader.attr == "defaultTestLoader"
+                    and isinstance(loader.value, ast.Name)
+                    and imported.get(loader.value.id) == "unittest"):
+                continue
+            if node.func.attr == "discover":
+                options = dict(zip(("start_dir", "pattern"), node.args[:2]))
+                options.update({kw.arg: kw.value for kw in node.keywords if kw.arg in ("start_dir", "pattern")})
+                start = options.get("start_dir", ast.Constant("."))
+                pattern = options.get("pattern", ast.Constant("test*.py"))
+                if not (isinstance(start, ast.Constant) and isinstance(start.value, str)
+                        and isinstance(pattern, ast.Constant) and isinstance(pattern.value, str)):
+                    continue
+                directory = cwd / start.value
+                if directory.is_absolute() or ".." in directory.parts or "/" in pattern.value or "\\" in pattern.value:
+                    continue
+                if any((PurePosixPath(name).parent == directory and
+                        fnmatchcase(PurePosixPath(name).name, pattern.value) and name.endswith(".py"))
+                       for name in names):
+                    return
+            if node.func.attr == "loadTestsFromName" and node.args:
+                selector = node.args[0]
+                if not isinstance(selector, ast.Constant) or not isinstance(selector.value, str):
+                    continue
+                parts = selector.value.split(".")
+                if not all(part.isidentifier() for part in parts):
+                    continue
+                for length in range(1, len(parts) + 1):
+                    module_path = "/".join(parts[:length]) + ".py"
+                    if any((base / module_path).as_posix() in names for base in (cwd, cwd / "tests", cwd / "src")):
+                        return
     for module in modules:
         if not isinstance(module, str) or not all(part.isidentifier() for part in module.split(".")):
             continue
