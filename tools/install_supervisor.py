@@ -49,6 +49,7 @@ def inventory(source, *, use_manifest=True):
                    "documentation/technology-stack.md", "documentation/user-guide.md",
                    "docs/project-onboarding.md", "docs/native-qa.md", "mkdocs.yml",
                    "requirements-docs.txt", "requirements-native.txt", "RELEASE-NOTES.md"}
+    public_docs.add("documentation/core-continuity.md")
     names = set(public_docs)
     public_tools = {"adoption.py", "install_supervisor.py", "supervisor.py", "onboard.py", "onboarding_plan.py",
                     "product_discovery.py", "prepare.py", "native_companion.py", "native_node.py", "native_setup.py",

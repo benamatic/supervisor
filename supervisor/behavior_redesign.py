@@ -400,6 +400,24 @@ def validate_plan(a, plan, bound, task, required, records, within_scope):
     return plan
 
 
+def bind_trace(design, task):
+    """Bind trace labels to the approved assignment before independent review.
+
+    A single requirement or criterion has an unambiguous owner. For multiple
+    obligations require explicit matching labels and let validation reject gaps.
+    Findings may also appear in model output and are not requirement IDs.
+    """
+    result = dict(design)
+    for field, ids in (("trace", list(task.get("requirement_ids", []))),
+                       ("criteria", [str(i) for i, _ in enumerate(task.get("criteria", []))])):
+        rows = result.get(field) or []
+        by_id = {row.get("id"): row for row in rows}
+        if len(ids) == 1 and ids[0] not in by_id and len(rows) == 1:
+            by_id[ids[0]] = rows[0]
+        result[field] = [dict(by_id[rid], id=rid) for rid in ids if rid in by_id]
+    return result
+
+
 def save(a, root, bound, plan, review, cycle, suffix=""):
     """Store the reviewed decision atomically for exact-bound restart."""
     path = Path(root) / "reviewed-designs" / (gov.digest(bound) + ".json")
@@ -437,7 +455,7 @@ def load(a, root, bound, task, required, records, within_scope, files):
     structural = structural_findings(documents["review"].get("findings", []), files, task["scope"])
     if (reviewed != record["review"] or documents["synthesize"].get("action") != "redesign"
             or record["plan"].get("structural_findings") != structural
-            or documents["synthesize"].get("design") != {k: v for k, v in record["plan"].items() if k not in ("binding", "structural_findings")}):
+            or bind_trace(documents["synthesize"].get("design") or {}, task) != {k: v for k, v in record["plan"].items() if k not in ("binding", "structural_findings")}):
         raise ValueError("Reviewed redesign role output differs")
     validate_plan(a, record["plan"], bound, task, required, records, within_scope)
     validate_review(record["review"], record["plan"], bound, task)

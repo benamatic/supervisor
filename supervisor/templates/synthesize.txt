@@ -30,6 +30,11 @@ Explain the specific failing assertion and responsible code using the supplied
 causal evidence. Preserve original requirements and protected negative checks.
 Describe staged implementation, rollback and measurable structural changes.
 An ordinary localized repair is insufficient for an exhausted assignment.
+Trace the failing behavior through the actual production entry point and all
+callers. A fixture-only change cannot resolve a production failure. When source
+authentication is involved, distinguish the independently authorized build inputs
+from unrelated evolving application files. Preserve rejection of unauthorized
+or modified inputs and prove the authorized current build can advance.
 
 BEGIN_PACKET
 {packet}

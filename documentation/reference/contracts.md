@@ -1,5 +1,9 @@
 # Configuration and contracts
 
+An approved task can include `maintenance` with `kind` set to `architecture`
+and a substantive `rationale`. It uses the same task scope, dependencies,
+requirements and reviewed design controls as other architectural work.
+
 ## Operator profile
 
 `tools/prepare.py` creates a profile. `agency.config_from` resolves paths relative to the profile directory and validates the trust boundaries. The example at [project.example.json](../../supervisor/config/project.example.json) contains placeholders and is disabled. Provision a real runtime and manifests before use.

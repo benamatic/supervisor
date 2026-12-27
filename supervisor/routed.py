@@ -2969,7 +2969,7 @@ def investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stag
         if (not findings and not redesign.maintenance(task)) or not research["sources"]:
             raise a.Rejected("Redesign requires supported source findings", kind="infrastructure")
         try:
-            plan = dict(synthesis["design"], binding=bound,
+            plan = dict(redesign.bind_trace(synthesis["design"], task), binding=bound,
                         structural_findings=redesign.structural_findings(findings, initial_identity["files"], task["scope"]))
             redesign.validate_plan(a, plan, bound, task, required, records,
                                    lambda child, parent: within_scope(a, child, parent))

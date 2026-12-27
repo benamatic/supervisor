@@ -317,3 +317,11 @@ hash and source/tree checks. The admission result is reused only within that
 coverage build. Worker identities, protected assertions and native receipts
 are still independently checked under their respective contracts. A changed
 summary or a summary from another candidate blocks final coverage.
+# Continuation decisions
+
+The coordinator exposes `continuation_decisions` in `inspect` and records the
+same projection with its queue. A reviewed architectural strategy may continue
+an exhausted assignment within its approved scope. The strategy is bound to the
+current source, gate, task and verified failure history. The investigation itself
+does not count as implementation. See [core continuity](../core-continuity.md).
+

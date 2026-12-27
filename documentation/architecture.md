@@ -1,5 +1,8 @@
 # Architecture
 
+The [core continuity reference](core-continuity.md) describes the shared task
+disposition, reviewed architectural recovery and independent proof boundaries.
+
 ## Components and boundaries
 
 ```mermaid

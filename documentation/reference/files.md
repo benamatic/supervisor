@@ -314,3 +314,8 @@ covers reviewed policy and readiness boundaries.
 - `supervisor/check_execution.py` validates closed-input ordinary check reuse.
 
 - `supervisor/pytest_case_probe.py` records pytest phase outcomes for structured case verification in the restricted worker.
+# Core continuity
+
+See [core continuity](../core-continuity.md) for scheduling, architectural
+recovery and independent proof ownership.
+

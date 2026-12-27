@@ -24,6 +24,10 @@ its binding against source, approved requirements, all criterion mappings,
 scope, dependencies, legacy and failure behavior and recorded evidence. Check
 the claimed structural cause and comparison against actual code. Approve only
 a minimal feasible design preserving required behavior and negative checks.
+Follow the actual production build and validation callers. Reject a design
+that only changes a test fixture while leaving authorized production inputs
+rejected, or that admits unauthorized or modified inputs. Require a credible
+positive and negative proof of the real source-authentication boundary.
 Return the requested decision, plan hash, complete reviewed IDs and scope, and
 specific rationale. Request revision or defer if any obligation is unproven.
 
