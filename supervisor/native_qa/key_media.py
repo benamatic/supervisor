@@ -59,8 +59,12 @@ $rules=@($a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdenti
                             capture_output=True, check=True, text=True, timeout=20, env=env,
                             creationflags=subprocess.CREATE_NO_WINDOW)
     acl = json.loads(result.stdout)
-    if not acl["protected"] or not set(acl["rules"]) <= {"S-1-5-18", "S-1-5-32-544", acl["user"]}:
-        raise ValueError("Archive key permissions are too broad")
+    rules = set(acl["rules"])
+    unexpected = rules - {"S-1-5-18", "S-1-5-32-544", acl["user"]}
+    if not acl["protected"] or unexpected:
+        details = {"protected": acl["protected"], "rule_count": len(rules),
+                   "unexpected_count": len(unexpected), "current_user_present": acl["user"] in rules}
+        raise ValueError("Archive key permissions are too broad: " + json.dumps(details, sort_keys=True))
 
 
 def private_file(path, data):
