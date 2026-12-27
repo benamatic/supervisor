@@ -23,6 +23,16 @@ inventoried brief files.
 Historical direct observations may be offered as sealed hints for fresh independent execution. They carry no acceptance credit. Eligible same-priority engineering precedes standalone regression rechecks.
 
 
+The scoped architecture measurement at candidate e0565ec covers tracked production
+Python against the v0.3.10 starting checkpoint 6e656d7. Radon 6.0.1 reports 94
+to 93 functions above CC 30, 21 to 19 above CC 100, and maximum CC 240 to
+213. Total CC increased from 15591 to 15884 and production lines from 37721
+to 38453, including new redesign and native safeguards. These increases remain
+visible in the comparison. The approved-plan graph, QA evidence projection,
+KPI history fold, service validation, native readiness and workflow discovery
+have focused equivalence checks. The complete high-tail review and final
+compatible acceptance remain in progress.
+
 ## v0.3.11 scoped release
 
 Retained retries bind read-only validation to the restored stage. Linked repairs replay the admitted parent inventory before the repair, with the parent scope and exact candidate binding preserved. Focused checks cover linked replay and the compact local fixture covers ordinary and protected acceptance and safe isolated-check timeout recovery.
