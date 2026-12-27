@@ -293,3 +293,11 @@ of every material obligation, even when measurement work is shared.
 ## Retained evidence repair
 
 A verified retained candidate may seed fresh engineering after an independent evidence gap. The seed is checked against its saved identity and admitted scope. It does not carry forward a passing engineering or QA decision. New work can use unchanged accepted dependency contracts while current candidate QA still covers the regressed requirement floor.
+
+### Candidate-bound summary admission
+
+Final coverage admits each named command summary through the same path, byte
+hash and source/tree checks. The admission result is reused only within that
+coverage build. Worker identities, protected assertions and native receipts
+are still independently checked under their respective contracts. A changed
+summary or a summary from another candidate blocks final coverage.
