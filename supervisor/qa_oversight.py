@@ -90,9 +90,13 @@ def functional_ready(ledger, cfg):
     gate = routed.gate_identity(cfg)
     for rid, definition in ledger.get("active", {}).items():
         record = ledger.get("implemented", {}).get(rid) or ledger.get("verification", {}).get(rid, {})
-        if (record.get("definition") != gov.digest(definition) or record.get("gate_sha256") != gate
-                or not record.get("evidence_sha256")):
+        if (record.get("definition") != gov.digest(definition) or not record.get("evidence_sha256")):
             raise ValueError("Missing current implementation evidence: " + rid)
+        if record.get("gate_sha256") != gate:
+            import approved_plan
+            if (not cfg.get("state_dir") or not approved_plan.compatible_implementation_gate(
+                    cfg, record.get("gate_sha256"), gate)):
+                raise ValueError("Missing current implementation evidence: " + rid)
 
 
 def requires_criterion_review(cfg, task):
