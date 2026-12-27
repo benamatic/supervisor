@@ -62,7 +62,7 @@ def delivered_feedback(a, cycle, rejection):
     """Read a blocked delivered-design judgment for its exact retained candidate."""
     try:
         saved_path = cycle / "staged-candidate.json"
-        if a.sha_file(saved_path) != rejection.get("staged_candidate_sha256"):
+        if not (cycle / "delivered_design_review.result.json").is_file() or a.sha_file(saved_path) != rejection.get("staged_candidate_sha256"):
             return None
         saved = a.load_json(saved_path)
         review = a.load_json(cycle / "delivered_design_review.result.json")
@@ -82,6 +82,10 @@ def permission_feedback(a, root, state, task):
     """Identify one distinct Windows worker permission failure on a reviewed stage."""
     from codex_access import project_check_evidence
     rows = [r for r in state.get("rejections", []) if r.get("task_id") == task["id"]]
+    if rows and rows[-1].get("reason", "").startswith("Cannot read JSON ") and "delivered_design_review.result.json" in rows[-1]["reason"]:
+        retry = root / "runs" / rows[-1]["cycle_id"] / "staged-seed.json"
+        if retry.is_file() and len(rows) > 1 and a.load_json(retry).get("previous_cycle") == rows[-2]["cycle_id"]:
+            rows = rows[:-1]
     if not rows or rows[-1].get("reason") != "Deterministic validation failed":
         return None
     try:
