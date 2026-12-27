@@ -285,6 +285,13 @@ class Manager:
 
     def recovery_step(self, lease_id, approval_sha256, step):
         budget = 180 if step in ("boot_recovery", "boot_system") else 60
+        if step == "boot_system":
+            cfg = json.loads(self.lease(lease_id)["config"])
+            contract = cfg.get("recovery") or {}
+            if contract.get("version") == 2:
+                budget = max(budget, contract["target_logical_bytes"] / (32 * 1024**2) + 180)
+                if budget > 3600:
+                    raise ValueError("Logical verification exceeds supported operation budget")
         lease, operation = self.recovery_owner(lease_id, approval_sha256, begin=step == "finish", budget=budget)
         if lease["state"] == "ready" and operation.load()["phase"] != "finished":
             raise ValueError("Recovery completion must be reconciled by its owning lease")

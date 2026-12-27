@@ -53,7 +53,7 @@ def recovery_contract(value):
         raise ValueError("Invalid reviewed recovery contract")
     version = value["version"]
     if version == 2:
-        fields |= {"snapshot_sha256", "target_logical_sha256", "target_logical_bytes"}
+        fields |= {"snapshot_sha256", "target_logical_sha256", "target_logical_bytes", "nbd_sha256"}
     if set(value) != fields or version not in (1, 2):
         raise ValueError("Invalid reviewed recovery contract")
     identifier(value["operation_id"])
@@ -64,6 +64,7 @@ def recovery_contract(value):
     if version == 2:
         if value["target_access"] != "restore_write":
             raise ValueError("Version 2 requires explicit restore-only access")
+        sha(value["nbd_sha256"])
         sha(value["snapshot_sha256"])
         sha(value["target_logical_sha256"])
         size = value["target_logical_bytes"]

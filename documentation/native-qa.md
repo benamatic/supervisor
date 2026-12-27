@@ -497,6 +497,8 @@ target digest and sector-aligned logical size to an explicitly reviewed
 `restore_write` operation. The writable attachment is limited to the retained
 owned target during the recovery boot. The ordinary version 1 capture remains
 read-only. The exact operation approval binds the complete contract and lease.
-System boot remains blocked for version 2 until an independent full logical
-target verification is implemented and recorded. These transport checks do
-not establish a successful product restore.
+Before system boot, the pinned local read-only NBD tool streams and hashes
+the complete logical target while the owned machine is stopped. The journal
+records the matching size, digest and snapshot identity. The lease must cover
+the bounded verification budget. These transport checks do not establish a
+successful product restore.

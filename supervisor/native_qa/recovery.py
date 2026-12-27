@@ -240,6 +240,30 @@ class RecoveryOperation:
         current["launch"] = launch_identity(state)
         return self.record(current, mode + "_running", {"qmp": status, "attachments": found})
 
+    def verify_restored_target(self, current):
+        """Independently read every logical byte while the owned machine is stopped."""
+        from .logical import logical_digest
+        state = self.state()
+        if current["launch"] != launch_identity(state):
+            raise ValueError("Recorded recovery launch identity changed")
+        qemu.confirm_stopped(state)
+        qemu.verify_host_slot()
+        self.authorize()
+        target_before = immutable_identity(self.target)
+        tool = Path(self.vm["qemu"]["root"]) / ("qemu-nbd.exe" if os.name == "nt" else "qemu-nbd")
+        budget = self.contract["target_logical_bytes"] / (32 * 1024**2) + 120
+        if budget > 3400:
+            raise ValueError("Logical verification exceeds supported operation budget")
+        actual = logical_digest(self.target, tool, self.contract["nbd_sha256"],
+                                self.contract["target_logical_bytes"], time.monotonic() + budget,
+                                self.authorize)
+        qemu.confirm_stopped(state)
+        if immutable_identity(self.target) != target_before or actual != self.contract["target_logical_sha256"]:
+            raise ValueError("Restored logical target identity differs")
+        self.record(current, "recovery_stopped", {"logical_sha256": actual,
+                    "logical_bytes": self.contract["target_logical_bytes"],
+                    "snapshot_sha256": self.contract["snapshot_sha256"], "independently_read": True})
+
     def step(self, operation):
         expected = {"observe_system_stopped": ("prepared", "system_stopped"),
                     "boot_recovery": ("system_stopped", "recovery_booting"),
@@ -257,7 +281,7 @@ class RecoveryOperation:
         if current["phase"] != before:
             raise ValueError("Recovery step is out of order or requires reconciliation")
         if operation == "boot_system" and self.contract["version"] == 2:
-            raise ValueError("Restore requires independent full logical target verification before system boot")
+            self.verify_restored_target(current)
         if operation.startswith("boot_"):
             if current["launch"] != launch_identity(self.state()):
                 raise ValueError("Recorded recovery launch identity changed")

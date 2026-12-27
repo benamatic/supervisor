@@ -261,7 +261,7 @@ class NativeTests(unittest.TestCase):
         contract = {"version": 2, "operation_id": "restore", "plan_sha256": SHA,
                     "media_sha256": SHA, "repository_bytes": 1024**2,
                     "target_access": "restore_write", "snapshot_sha256": SHA,
-                    "target_logical_sha256": SHA, "target_logical_bytes": 1024**2}
+                    "target_logical_sha256": SHA, "target_logical_bytes": 1024**2, "nbd_sha256": SHA}
         self.assertEqual(c.recovery_contract(contract), contract)
         for change in ({"version": 1}, {"target_access": "writable"},
                        {"target_logical_bytes": 1025}, {"snapshot_sha256": "bad"}):
