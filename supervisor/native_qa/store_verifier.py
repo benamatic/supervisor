@@ -8,7 +8,11 @@ import zlib
 
 from . import archive_reader, contracts as c
 
-MAX_CATALOG = 128 * 1024**2
+# Two retained 64 GiB manifests can each contain 1,048,576 references.
+MAX_CATALOG = 512 * 1024**2
+MAX_CHECKPOINT = 160 * 1024**2
+READ_BLOCK = 1024**2
+MAX_WINDOW_READ = 16 * READ_BLOCK
 MAX_OBJECT = archive_reader.CHUNK + 29
 
 
@@ -32,7 +36,7 @@ class Window(io.RawIOBase):
 
     def read(self, size=-1):
         size = self.length - self.position if size < 0 else min(size, self.length - self.position)
-        if size > MAX_CATALOG:
+        if size > MAX_WINDOW_READ:
             raise ValueError("Repository filesystem read exceeds limit")
         data = self.reader.read_at(self.offset + self.position, size)
         self.position += size
@@ -43,7 +47,17 @@ def read_node(node, limit):
     if node.filetype != stat.S_IFREG or not 0 < node.size <= limit:
         raise ValueError("Invalid repository file")
     with node.open() as stream:
-        data = stream.read(node.size + 1)
+        output = io.BytesIO()
+        remaining = node.size
+        while remaining:
+            part = stream.read(min(READ_BLOCK, remaining))
+            if not part or len(part) > remaining:
+                raise ValueError("Truncated repository file")
+            output.write(part)
+            remaining -= len(part)
+        if stream.read(1):
+            raise ValueError("Repository file size changed")
+        data = output.getvalue()
     if len(data) != node.size:
         raise ValueError("Truncated repository file")
     return data
@@ -74,7 +88,8 @@ def catalog(fs, path, key, jobs):
         raise ValueError("Invalid repository SQLite header")
     # SQLite cannot deserialize a WAL-mode header into an in-memory database.
     # The sidecars were checked above, so read the checkpointed copy in rollback mode.
-    raw = raw[:18] + b"\x01\x01" + raw[20:]
+    raw = bytearray(raw)
+    raw[18:20] = b"\x01\x01"
     db = sqlite3.connect(":memory:")
     try:
         db.deserialize(raw)
@@ -84,7 +99,7 @@ def catalog(fs, path, key, jobs):
             row = db.execute("SELECT type,sql FROM sqlite_master WHERE name=?", (name,)).fetchone()
             if not row or row[0] != "table" or not row[1].upper().startswith("CREATE TABLE "):
                 raise ValueError("Unexpected repository catalog schema")
-        marker = db.execute("SELECT value FROM settings WHERE id=1").fetchone()
+        marker = db.execute("SELECT value FROM settings WHERE id=1 AND length(value)<=128").fetchone()
         if not marker or open_body(marker[0], key, b"repository-key") != b"snapshot-v1":
             raise ValueError("Repository key marker differs")
         result = []
@@ -94,7 +109,8 @@ def catalog(fs, path, key, jobs):
                 raise ValueError("Repository capture job is absent or ambiguous")
             ident = rows[0][0]
             c.identifier(ident)
-            rows = db.execute("SELECT payload FROM checkpoints WHERE id=?", (ident,)).fetchall()
+            rows = db.execute("SELECT payload FROM checkpoints WHERE id=? AND length(payload)<=?",
+                              (ident, MAX_CHECKPOINT + 28)).fetchall()
             if len(rows) != 1:
                 raise ValueError("Repository checkpoint is absent or ambiguous")
             manifest = json.loads(open_body(rows[0][0], key, b"manifest:" + ident.encode()),

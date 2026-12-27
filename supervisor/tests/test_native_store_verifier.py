@@ -9,6 +9,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -117,6 +118,22 @@ class PhysicalStoreTests(unittest.TestCase):
             self.fb.catalog.size = len(self.fb.catalog.data)
             self.assertEqual(self.fb.catalog.data[18:20], b"\x02\x02")
             self.assertEqual(self.verify()["new_objects"], 1)
+
+    def test_bounded_catalog_reads_and_checkpoint_limit(self):
+        class BoundedStream(io.BytesIO):
+            def read(self, size=-1):
+                if not 0 <= size <= verifier.READ_BLOCK:
+                    raise AssertionError("Unbounded filesystem read")
+                return super().read(size)
+
+        node = Node(bytes(verifier.READ_BLOCK + 7))
+        node.open = lambda: BoundedStream(node.data)
+        self.assertEqual(len(verifier.read_node(node, verifier.MAX_CATALOG)), node.size)
+        with self.assertRaises(ValueError):
+            verifier.read_node(node, node.size - 1)
+        with patch.object(verifier, "MAX_CHECKPOINT", 1):
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                self.verify()
 
 
 if __name__ == "__main__":
