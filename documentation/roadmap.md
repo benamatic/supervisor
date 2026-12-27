@@ -4,6 +4,15 @@ Supervisor's goal is to turn a project roadmap into completed, independently ver
 
 This roadmap is the product-level backlog. Each item has a stable ID and an observable completion condition. Current results and limitations are recorded in [implementation status](implementation-status.md). See the [capability status](public/capabilities.md) for the current supported release scope.
 
+## Core continuity and snapshot delivery
+
+The v0.3.13 scope covers CORE-01–06, including reviewed architectural recovery,
+functional QA boundaries and resumed snapshot engineering. The
+[core continuity](core-continuity.md) page describes the implementation.
+v0.3.14 retains the cumulative snapshot development acceptance and S315-19
+hotspot review. v0.3.15 requires the frozen end-to-end delivery and actual
+Windows and Linux disk and volatile-session rollback acceptance.
+
 ## v0.3.10 evidence
 
 A neutral VM-management milestone completed with Codex and Linux QEMU TCG. The corrected native-only rebind continuation reused local evidence without fresh local workers. Other accelerators and live execution engines remain outside this verification scope.

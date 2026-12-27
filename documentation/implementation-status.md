@@ -1,5 +1,15 @@
 # Implementation status
 
+## v0.3.13 development
+
+The coordinator projects continuation decisions from current task and evidence
+state. Reviewed architectural designs can authorize another bounded engineering
+attempt after repeated behavioral failures. Functional QA coverage and the
+requirement status projection share the existing release evidence boundary.
+See [core continuity](core-continuity.md) for ownership and the v0.3.13 proof
+ledger for the actual continuation and remaining acceptance. Full snapshot
+delivery and native rollback remain open through v0.3.15.
+
 ## Independent QA correction
 
 The reviewed `functional-v1` policy separates engineering promotion from

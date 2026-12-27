@@ -71,6 +71,32 @@ def previous_review(a, root, state, task, bound):
     return {}
 
 
+def obsolete_review_scope(a, root, state, task, block):
+    """Renew a verified legacy design whose prose scope could never authorize files."""
+    if block.get("reason") != "Change outside the authorized task scope":
+        return False
+    for rejection in reversed(state.get("rejections", [])):
+        cycle = rejection.get("cycle_id", "")
+        if (rejection.get("task_id") != task["id"] or rejection.get("reason") != block["reason"]
+                or not re.fullmatch(r"cycle-\d+-[a-f0-9]+", cycle)):
+            continue
+        path = Path(root) / "runs" / cycle / "evidence/reviewed-redesign.json"
+        if not path.is_file():
+            return False
+        origin = a.load_json(path).get("origin", {})
+        source = Path(origin.get("path") or "")
+        if not source.is_file() or a.sha_file(source) != origin.get("sha256"):
+            return False
+        record = a.load_json(source)
+        plan = record.get("plan", {})
+        return (record.get("sha256") == gov.digest({k: v for k, v in record.items() if k != "sha256"})
+                and plan.get("binding", {}).get("task") == a.task_signature(task)
+                and plan.get("binding", {}).get("base", {}).get("tree_id") == block.get("tree_id")
+                and record.get("review", {}).get("plan_sha256") == gov.digest(plan)
+                and any(isinstance(p, str) and any(c.isspace() for c in p) for p in plan.get("scope", [])))
+    return False
+
+
 def behavioral_output(text, exit_code):
     """Exclude collection, import, and harness failures from architectural escalation."""
     # Cleanup errors can follow a genuine assertion. Classify the first failure.

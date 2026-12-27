@@ -786,8 +786,11 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             if not block:
                 continue
             reason = block.get("reason", "")
+            import behavior_redesign
             # Legacy escalations also receive one new verification budget.
             released = (
+                behavior_redesign.obsolete_review_scope(sys.modules[__name__], Path(cfg["state_dir"]), state, task, block)
+                or
                 (reason.startswith(routed.GUEST_REGISTRATION_BLOCK)
                  and routed.available_guest_prerequisite(cfg, task, reason))
                 or (reason.startswith("Acceptance prerequisites remain:")
