@@ -3,6 +3,8 @@
 - Bind retained validation to the restored candidate and replay linked repairs within the previously admitted parent scope. Restore parent changes before applying a retained repair.
 - Route independently identified evidence gaps on a revalidated task back to scoped engineering. Preserve the independent acceptance gate.
 - Bind literal unittest selections to inventoried candidate tests and a recognized test runner.
+- Retain verified candidate work as a seed for fresh evidence repair. Reconcile only exact trusted generated pytest probe grants. Schedule eligible new work using unchanged accepted dependency contracts while retaining the regression floor.
+- Share canonical path and KPI filter validation across their callers.
 - Preserve browser setup during component preparation.
 - Consolidate trusted observations and reuse compatible readiness and QA evidence. Keep candidate, scope, and receipt checks in force.
 

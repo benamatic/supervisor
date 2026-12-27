@@ -289,3 +289,7 @@ and reviewed plan linked to the original measured worker. Separate fresh
 execution requests, changed inputs and artifact-transfer observations remain
 independent. Each criterion still requires independent semantic acceptance
 of every material obligation, even when measurement work is shared.
+
+## Retained evidence repair
+
+A verified retained candidate may seed fresh engineering after an independent evidence gap. The seed is checked against its saved identity and admitted scope. It does not carry forward a passing engineering or QA decision. New work can use unchanged accepted dependency contracts while current candidate QA still covers the regressed requirement floor.
