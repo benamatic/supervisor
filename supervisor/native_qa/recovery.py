@@ -112,7 +112,12 @@ class RecoveryOperation:
         plain_file(self.approval)
         if sha(self.approval) != self.approval_sha256:
             raise ValueError("Reviewed recovery operation approval checksum differs")
-        expected = {"version": 1, "lease": self.lease["id"], "project": self.lease["project"],
+        expected = self.approval_record()
+        if json.loads(self.approval.read_text(encoding="utf-8-sig")) != expected:
+            raise ValueError("Reviewed recovery approval differs from the exact lease and resources")
+
+    def approval_record(self):
+        return {"version": 1, "lease": self.lease["id"], "project": self.lease["project"],
                     "platform": self.lease["platform"], "candidate": json.loads(self.lease["candidate"]),
                     "artifact_sha256": self.config["artifact"]["sha256"], "template_sha256": self.vm["sha256"],
                     "expires": self.lease["expires"], "contract": self.contract,
@@ -120,8 +125,6 @@ class RecoveryOperation:
                     "target": {"path": str(self.target), "identity": identity(self.target)},
                     "media": {"path": str(self.media), "sha256": self.contract["media_sha256"]},
                     "repository": {"path": str(self.repository), "virtual_bytes": self.contract["repository_bytes"]}}
-        if json.loads(self.approval.read_text(encoding="utf-8-sig")) != expected:
-            raise ValueError("Reviewed recovery approval differs from the exact lease and resources")
 
     def record(self, current, phase, detail=None):
         current["phase"] = phase

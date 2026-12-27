@@ -649,7 +649,13 @@ class Manager:
 
     def cleanup(self, lease_id):
         lease = self.lease(lease_id)
+        request = self.root / "recovery-requests" / (c.identifier(lease_id) + ".json")
         journal = self.root / "recovery-data" / c.identifier(lease_id) / "operation.json"
+        if request.exists():
+            marker = json.loads(request.read_text(encoding="utf-8"))
+            if (marker.get("lease") != lease_id or marker.get("phase") not in ("observing", "completed")
+                    or not journal.exists()):
+                raise ValueError("Interrupted recovery trigger requires reviewed reconciliation")
         if journal.exists():
             record = json.loads(journal.read_text(encoding="utf-8"))
             if (record.get("phase") != "finished" or record.get("lease") != lease_id
@@ -722,6 +728,11 @@ class Manager:
                 lease = self.lease(row["id"])
                 if lease["state"] == "closed":
                     continue
+                if (self.root / "recovery-requests" / (c.identifier(row["id"]) + ".json")).exists():
+                    request = json.loads((self.root / "recovery-requests" / (row["id"] + ".json")).read_text(encoding="utf-8"))
+                    if request.get("phase") != "completed":
+                        errors.append({"lease": row["id"], "error": "Owned recovery requires reviewed reconciliation"})
+                        continue
                 if lease["state"] == "recovery":
                     errors.append({"lease": row["id"], "error": "Interrupted owned recovery requires reviewed continuation; target and repository retained"})
                     continue

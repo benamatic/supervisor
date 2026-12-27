@@ -56,7 +56,7 @@ def gate_identity(p):
     files = ("contracts.py", "manager.py", "build.py", "local_web.py", "guest_build.py", "mac_build.py", "locking.py", "web.py", "browser_runner.py", "vm.py", "remote.py",
              "mobile_node.py", "desktop_node.py", "node_server.py", "uia.ps1", "atspi.py",
              "setup.py", "enrollment.py", "Dockerfile.browser", "requirements-browser.txt", "appium/package-lock.json",
-             "manifest.json", "integration.py", "guest_jobs.py", "guest_test.py", "qemu.py", "recovery.py", "logical.py", "media.py", "coordinator.py", "extent_budget.py")
+             "manifest.json", "integration.py", "guest_jobs.py", "guest_test.py", "qemu.py", "recovery.py", "logical.py", "media.py", "coordinator.py", "extent_budget.py", "recovery_bridge.py")
     return c.digest([p, {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files}])
 
 

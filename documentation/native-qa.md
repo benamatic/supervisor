@@ -551,3 +551,29 @@ layouts, shared extents, internal snapshots, external data files and failed
 checks block the operation. When recovery can write both target and repository,
 their budgets are combined on the same host filesystem. This bound does not
 replace independent verification of captured archive contents.
+
+### Reviewed capture scheduling
+
+An approved desktop native check may include a `recovery` contract with
+`operation_id`, `media_build`, `nbd_sha256`, `target_logical_bytes`,
+`repository_bytes` and `capture_job`. The desktop policy must use one active
+lease. The media recipe builds the candidate-owned BIOS ISO. The capture job
+invokes the installed candidate and must arrange product-owned hibernation
+after the job returns. The product-owned recovery medium must then capture to
+the isolated repository and shut down. The scheduler observes the power
+transitions and retains interrupted resources for reviewed reconciliation.
+
+The check's independent guest observer must decode and hash the complete
+archive, attach `manifest.json` with its logical size and digest, and print a
+final JSON line containing `complete`, `logical_bytes`, `logical_sha256` and
+`snapshot_sha256`. The observer and installed candidate probe must also
+measure every behavior required by the approved check. The scheduler compares
+the manifest and reader results with the independently sealed stopped source.
+The reviewed observer implementation is responsible for decoding the actual
+product format. Its identity is bound by the approved plan and native gate.
+
+Capture transport does not authorize a writable restore. A separate reviewed
+version 2 operation must bind the verified archive manifest and logical digest
+to the exact owned target and lease. Independent restored-disk identity and
+volatile-session continuity observations remain necessary for product
+acceptance. An interrupted trigger is never silently repeated.
