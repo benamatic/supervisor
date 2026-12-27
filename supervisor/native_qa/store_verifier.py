@@ -70,6 +70,11 @@ def catalog(fs, path, key, jobs):
         if extra.size:
             raise ValueError("Repository catalog was not checkpointed")
     raw = read_node(node, MAX_CATALOG)
+    if len(raw) < 100 or raw[:16] != b"SQLite format 3\0" or raw[18:20] not in (b"\x01\x01", b"\x02\x02"):
+        raise ValueError("Invalid repository SQLite header")
+    # SQLite cannot deserialize a WAL-mode header into an in-memory database.
+    # The sidecars were checked above, so read the checkpointed copy in rollback mode.
+    raw = raw[:18] + b"\x01\x01" + raw[20:]
     db = sqlite3.connect(":memory:")
     try:
         db.deserialize(raw)

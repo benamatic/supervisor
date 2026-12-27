@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import sys
+import tempfile
 import unittest
 import zlib
 
@@ -98,12 +99,24 @@ class PhysicalStoreTests(unittest.TestCase):
     def test_corrupt_catalog_and_replaced_parent_are_rejected(self):
         self.fb.catalog.data = b"bad sqlite"
         self.fb.catalog.size = len(self.fb.catalog.data)
-        with self.assertRaises(sqlite3.DatabaseError):
+        with self.assertRaisesRegex(ValueError, "SQLite header"):
             self.verify()
         self.setUp()
         self.fb.entries[self.hx] = Node(self.seal(b"C"+zlib.compress(self.x), self.hx.encode()), 12)
         with self.assertRaisesRegex(ValueError, "replaced"):
             self.verify()
+
+    def test_checkpointed_wal_catalog_is_read_without_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "catalog.sqlite"
+            path.write_bytes(self.fb.catalog.data)
+            db = sqlite3.connect(path)
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            db.close()
+            self.fb.catalog.data = path.read_bytes()
+            self.fb.catalog.size = len(self.fb.catalog.data)
+            self.assertEqual(self.fb.catalog.data[18:20], b"\x02\x02")
+            self.assertEqual(self.verify()["new_objects"], 1)
 
 
 if __name__ == "__main__":
