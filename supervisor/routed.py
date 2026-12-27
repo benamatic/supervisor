@@ -283,6 +283,34 @@ def applicable(ledger, ids):
             (entry.get("invariant") is True and ledger["lifecycle"][rid] != "superseded")}
 
 
+def engineering_requirements(cfg, ledger, ids):
+    import qa_oversight
+    if qa_oversight.separated(cfg):
+        return {rid: ledger["active"][rid] for rid in ids}
+    return applicable(ledger, ids)
+
+
+def record_implementation(ledger, candidate, evidence, ids, gate):
+    """Record engineering results without claiming independent user acceptance."""
+    records = ledger.setdefault("implemented", {})
+    for rid in ids:
+        entry = ledger["active"][rid]
+        records[rid] = {"definition": gov.digest(entry), "candidate": candidate,
+                        "evidence_sha256": evidence, "gate_sha256": gate}
+        if ledger["lifecycle"][rid] == "planned":
+            ledger["lifecycle"][rid] = "open"
+
+
+def record_promotion(cfg, root, ledger, candidate, evidence, ids, gate, *, persist=True):
+    import qa_oversight
+    if qa_oversight.separated(cfg):
+        record_implementation(ledger, candidate, evidence, ids, gate)
+        if persist:
+            gov.atomic(root / "requirements.json", ledger)
+    else:
+        record_verification(root, ledger, candidate, evidence, True, ids, gate, persist=persist)
+
+
 def record_verification(root, ledger, candidate, evidence, passed, ids, gate=None, *, persist=True):
     for rid, entry in applicable(ledger, ids).items():
         if passed:
@@ -890,6 +918,11 @@ def available_guest_prerequisite(cfg, task, reason=""):
 
 def pending_prerequisites(cfg, task, applicable_ids=None):
     """Identify known acceptance blocks before dispatching any model phase."""
+    import qa_oversight
+    if qa_oversight.separated(cfg):
+        # Explicit task prerequisites are handled by prerequisites.disposition.
+        # Functional provider readiness belongs to the independent test service.
+        return {}
     binding = cfg.get("approved_plan") or {}
     from native_qa.integration import policy, check_capability
     from qa_coverage import provider_block
@@ -1022,8 +1055,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     investigate = not verify_existing and redesign.needs_investigation(a, root, state, task, failures)
     claim = state.get("engineering_claims", {}).get(task["id"])
     started = (claim or {}).get("active", {}).get("started_epoch", state["active"].get("started_epoch", time.time()))
-    preview_required = applicable(preview, preview_ids)
-    guest = bool(set(preview_required) & set((cfg.get("native_qa") or {}).get("guest_acceptance", {})))
+    preview_required = engineering_requirements(cfg, preview, preview_ids)
+    guest = not qa_oversight.separated(cfg) and bool(set(preview_required) & set((cfg.get("native_qa") or {}).get("guest_acceptance", {})))
     reserved = qa_budget(len(preview_required),
                          investigation=investigate,
                          engineering=not verify_existing, review=review_budget, guest=guest, deferred=deferred)["reserved_calls"]
@@ -1074,10 +1107,10 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     tasks_hash = frozen.get("tasks_file") or (a.sha_file(Path(cfg["tasks_file"])) if cfg.get("tasks_file") else None)
     specification = frozen.get("requirements_file") or (a.sha_file(Path(cfg["requirements_file"])) if cfg.get("requirements_file") else None)
     ledger, ids = requirements(cfg, root, task, current=a.identity(base))
-    required = applicable(ledger, ids)
+    required = engineering_requirements(cfg, ledger, ids)
     native_checks = (cfg.get("native_qa") or {}).get("checks", [])
     for rid, definition in required.items():
-        for platform in definition.get("native_platforms", []):
+        for platform in ([] if qa_oversight.separated(cfg) else definition.get("native_platforms", [])):
             if (not any(rid in c["requirements"] and c["platform"] == platform for c in native_checks)
                     and (cfg.get("native_qa") or {}).get("guest_acceptance", {}).get(rid) != platform):
                 raise a.Rejected("Required native acceptance has no approved check: " + rid, kind="infrastructure")
@@ -1185,7 +1218,9 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         required, ledger, ids, verify_existing, replay, plan_config)
     state["active"]["phase"] = "native_verification"
     a.write_json(root / "state.json", state)
-    guest_rows = verify_native(a, cfg, state, root, cycle_dir, stage, target, required, checks, valid, should_stop, result, task)
+    import qa_oversight
+    guest_rows = ([] if qa_oversight.separated(cfg) else
+                  verify_native(a, cfg, state, root, cycle_dir, stage, target, required, checks, valid, should_stop, result, task))
     passed, qa_path, qa_hash, impact_ref, qa_required, verification_hash = review_candidate(
         a, cfg, state, root, cycle_dir, stage, stage_cfg, target, base, task, should_stop,
         required, ledger, ids, verify_existing, replay, plan_config, isolated, checks, impact,
@@ -1537,6 +1572,21 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
         raise a.Rejected("Deterministic validation failed", attempt={
             "hypothesis": result["hypothesis"], "source_id": target["source_id"],
             "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+    if qa_oversight.separated(cfg):
+        if not valid:
+            raise a.Rejected("Deterministic validation failed", attempt={
+                "hypothesis": result["hypothesis"], "source_id": target["source_id"],
+                "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+        # Deterministic checks are already measured by the protected runner.
+        # Bind the engineering receipt to the exact candidate and task contract.
+        a.check_unchanged(stage_cfg, target)
+        a.check_reference_revisions(cfg, cycle_dir, should_stop, "after")
+        path = cycle_dir / "evidence/engineering-verification.json"
+        a.write_json(path, {"candidate": a.identity(target), "contract_hash": bound["contract_hash"],
+                            "checks": {name: {"path": row["path"], "sha256": row["sha256"]}
+                                       for name, row in checks.items()}, "passed": True})
+        digest = a.sha_file(path)
+        return True, path, digest, impact_ref, False, digest
     if qa_required:
         def invoke_review(prior, label):
             try:
@@ -2757,7 +2807,7 @@ def run_exhausted_investigation(a, cfg, state, root, cycle, base, task, packet, 
     if a.identity(initial) != a.identity(base):
         raise a.Rejected("Behavior investigation source changed", kind="infrastructure")
     ledger, ids = requirements(cfg, root, task, current=a.identity(base))
-    required = applicable(ledger, ids)
+    required = engineering_requirements(cfg, ledger, ids)
     active = state["active"]
     bound_contract = gov.contract(dict(task, task_revision=a.task_signature(task)), a.identity(base),
                                  active["run_id"], cycle.name, policy=active["policy"]["version"])
@@ -2978,7 +3028,7 @@ def execute_checks(a, cfg, state, root, cycle_dir, stage_cfg, target, base, task
         outstanding = {r for r, status in ledger["lifecycle"].items()
                        if status in ("planned", "open", "regressed")}
         force = None
-        if (task.get("milestone") or task["id"] in qa_oversight.policy(cfg)["milestone_tasks"]
+        if not qa_oversight.separated(cfg) and (task.get("milestone") or task["id"] in qa_oversight.policy(cfg)["milestone_tasks"]
                 or verify_existing or outstanding <= set(ids)
                 or qa_oversight.policy(cfg)["mode"] == "synchronous"
                 or task.get("origin") or task.get("lineage") or task.get("qa_finding_id")
@@ -3173,8 +3223,9 @@ def promote_verified(a, cfg, state, root, cycle_dir, base, target, stage, stage_
         import github_issues
         if not github_issues.eligible(cfg, task["id"], state):
             raise a.Rejected("Issue changed or became ineligible before promotion")
+    import qa_oversight
     binding = cfg.get("approved_plan") or {}
-    if binding:
+    if binding and not qa_oversight.separated(cfg):
         import qa_coverage
         try:
             plan = json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
@@ -3196,7 +3247,7 @@ def promote_verified(a, cfg, state, root, cycle_dir, base, target, stage, stage_
     if cfg["mode"] == "project":
         import copy
         predicted = copy.deepcopy(ledger)
-        record_verification(root, predicted, a.identity(target), verification_hash, True, ids, gate, persist=False)
+        record_promotion(cfg, root, predicted, a.identity(target), verification_hash, ids, gate, persist=False)
         intent = {"task": task, "baseline": a.identity(base),
                  "checkpoint": a.identity(target), "task_signature": a.task_signature(task),
                  "contract_hash": bound["contract_hash"], "gate": gate, "ids": ids,
@@ -3213,7 +3264,7 @@ def promote_verified(a, cfg, state, root, cycle_dir, base, target, stage, stage_
     if baseline_rows is not None:
         import baseline_observation
         baseline_observation.advance(root, checkpoint, baseline_rows, target["files"])
-    record_verification(root, ledger, checkpoint, verification_hash, True, ids, gate)
+    record_promotion(cfg, root, ledger, checkpoint, verification_hash, ids, gate)
     state["queue"]["requirements"] = lifecycle_summary(ledger)
     if qa_required:
         import qa_oversight

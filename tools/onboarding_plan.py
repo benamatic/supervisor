@@ -621,6 +621,7 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
                            "reason": r["text"], "refs": r["refs"], "disposition": "missing"}
                 for r in requirements}, "finish": state["objective"], "assumptions": result["assumptions"],
                 "blockers": [], "conflicts": []}}
+    plan["qa_policy"] = "functional-v1"
     obligations = expand_platform_obligations(plan, tasks, ids, platforms, blocked, explicit_external)
     if obligations:
         plan["live_requirements"] = {rid: [platform] for rid, platform in obligations.items()}

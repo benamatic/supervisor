@@ -682,7 +682,15 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
             ids = routed.requirement_ids(task)
             lifecycle = {ledger["lifecycle"].get(rid) for rid in ids}
             accepted_revision = (task["id"], signatures[task["id"]]) in latest_cycles
-            annotate_delivery(task, lifecycle, accepted_revision)
+            import qa_oversight
+            if qa_oversight.separated(cfg):
+                # Accepted engineering revisions satisfy ordinary dependencies
+                # even while functional acceptance is pending.
+                task["_agency_verified"] = accepted_revision
+                if accepted_revision:
+                    task.pop("_agency_revalidate", None)
+            else:
+                annotate_delivery(task, lifecycle, accepted_revision)
             if task.get("_agency_revalidate"):
                 task["_agency_budget_key"] = gov.digest([signatures[task["id"]], identity(current), gate])
         ledger_changed = False
@@ -742,7 +750,9 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 state.setdefault("historical_task_blocks", []).append({"task_id": task["id"], **block})
                 state["task_blocks"].pop(task["id"], None)
         revalidating = {task["id"] for task in tasks if task.get("_agency_revalidate")}
-        revalidating.update(tid for tid, repair in state.get("routed_tasks", {}).items()
+        import qa_oversight
+        if not qa_oversight.separated(cfg):
+            revalidating.update(tid for tid, repair in state.get("routed_tasks", {}).items()
                             if any(ledger["lifecycle"].get(rid) != "delivered" for rid in routed.requirement_ids(repair)))
         accepted = {tid for tid, signature in latest_cycles
                     if tid not in revalidating and (tid not in signatures or signature == signatures[tid])}
@@ -808,7 +818,7 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                 p.setdefault("blockers", []).append({"id": task["id"], "kind": "resource", "reason": resource_error})
                 continue
             ids = routed.requirement_ids(task)
-            required = routed.applicable(ledger, ids)
+            required = routed.engineering_requirements(cfg, ledger, ids)
             prerequisites = routed.pending_prerequisites(cfg, task, required)
             if prerequisites:
                 resources = routed.resource_prerequisites(cfg, prerequisites)

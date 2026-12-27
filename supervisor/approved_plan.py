@@ -155,6 +155,8 @@ def validate_task_traceability(plan, req, tasks, requirement_tasks, definitions,
 
 def render(plan, fingerprint):
     from desktop_scope import check_plan
+    if "qa_policy" in plan and (plan["qa_policy"] != "functional-v1" or plan.get("adoption", {}).get("version") != 3):
+        raise ValueError("Unsupported approved QA policy")
     check_plan(plan)
     req = plan["requirements"]
     ids = [r["id"] for r in req]
