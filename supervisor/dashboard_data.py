@@ -595,7 +595,7 @@ class SnapshotReader:
                             "cost": number(event.get("cost_usd")),
                         })
                         for key in usage_fields:
-                            value = number(obj(event.get("usage")).get(key))
+                            value = number(usage.get(key))
                             if value is not None:
                                 totals[key].append(value)
                         if role and phase in phases:
