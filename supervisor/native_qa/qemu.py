@@ -9,6 +9,13 @@ import time
 from . import contracts as c
 from .build import sha
 
+RECOVERY_TARGET_SERIAL = "sqa-system-target"
+ARCHIVE_KEY_SERIAL = "sqa-archive-key"
+
+
+def repository_serial(lease_id):
+    return "sqa-" + c.digest([c.identifier(lease_id), "repo"])[:12]
+
 
 def toolchain(root=None, accel=None):
     import shutil
@@ -197,7 +204,13 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
     if recovery is not None and recovery.get("bounded_transport") is not None:
         drive = recovery["bounded_transport"]["url"]
         target_format = "raw"
-    target_drive = f"file={drive},if={interface},index=0,format={target_format},id=systemdisk"
+    recovery_boot = recovery is not None and recovery["mode"] == "recovery"
+    if recovery_boot:
+        if recovery["target_access"] == "restore_write" and not recovery.get("bounded_transport"):
+            raise ValueError("Writable recovery requires the approved bounded target")
+        target_drive = f"file={drive},if=none,format={target_format},id=systemdisk"
+    else:
+        target_drive = f"file={drive},if={interface},index=0,format={target_format},id=systemdisk"
     if recovery is not None and recovery["mode"] == "recovery" and recovery["target_access"] == "read_only":
         target_drive += ",readonly=on"
     network = f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{guest_port}-:9443"
@@ -212,6 +225,11 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
             "-device", network_device + ",netdev=net0",
             "-device", "qemu-xhci", "-device", "usb-tablet",
             "-qmp", f"tcp:127.0.0.1:{control_port},server=on,wait=off"]
+    if recovery_boot:
+        # IDE hard disks reject read-only block nodes. The Linux recovery
+        # environment uses virtio for both platforms. Normal system boot
+        # retains the original interface needed for hibernation resume.
+        argv += ["-device", "virtio-blk-pci,drive=systemdisk,serial=" + RECOVERY_TARGET_SERIAL]
     if platform in ("windows", "linux"):
         argv[1:1] = ["-chardev", "null,id=isolationsink"]
     if recovery is not None and "repository" in recovery:
@@ -219,10 +237,17 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         # attachment. System-mode observation can never write the repository.
         if recovery["mode"] == "system" and recovery.get("repository_read_only") is not True:
             raise ValueError("System repository observation must be read-only")
+        lease_id = state["name"].removeprefix("sqa-")
+        expected_repo = disk.parents[2] / "recovery-data" / lease_id / "repository.qcow2"
+        if (Path(recovery["repository"]) != expected_repo
+                or recovery.get("serial") != repository_serial(lease_id)
+                or (recovery["mode"] == "recovery" and recovery.get("repository_read_only", False)
+                    != (recovery["target_access"] == "restore_write"))):
+            raise ValueError("Recovery repository device differs from its owned lease")
         repository = recovery["repository"].replace(",", ",,")
         access = ",readonly=on" if recovery.get("repository_read_only") is True else ""
         argv += ["-drive", f"file={repository},if=none,id=recoveryrepo,format=qcow2{access}",
-                 "-device", f"virtio-blk-pci,drive=recoveryrepo,serial={recovery['serial']}"]
+                 "-device", f"virtio-blk-pci,drive=recoveryrepo,serial={repository_serial(lease_id)}"]
     if recovery is not None and ("key_media" in recovery or "key_sha256" in recovery):
         if recovery["mode"] != "recovery" or not {"key_media", "key_sha256"} <= set(recovery):
             raise ValueError("Archive key medium is restricted to recovery boot")
@@ -234,7 +259,7 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         key_media.verify(key_path, recovery["key_sha256"])
         key_drive = str(key_path).replace(",", ",,")
         argv += ["-drive", f"file={key_drive},if=none,id=archivekey,format=raw,readonly=on",
-                 "-device", "virtio-blk-pci,drive=archivekey,serial=sqa-archive-key"]
+                 "-device", f"virtio-blk-pci,drive=archivekey,serial={ARCHIVE_KEY_SERIAL}"]
     if recovery is not None and recovery["mode"] == "recovery":
         media = recovery["media"].replace(",", ",,")
         argv += ["-drive", f"file={media},if=ide,index=2,media=cdrom,readonly=on,format=raw,id=recoverymedia",
