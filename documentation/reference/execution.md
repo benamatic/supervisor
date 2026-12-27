@@ -36,6 +36,19 @@ Role output schemas constrain binding and context hashes to the coordinator's
 expected values. Final-review schemas also constrain proof keys to the current
 batch's approved index. The coordinator still validates the returned bindings.
 
+### Reviewed functional policy
+
+For `functional-v1`, the ledger's implementation records bind the requirement
+definition, candidate and engineering gate. They do not establish independent
+acceptance. Eligible dependencies use accepted engineering revisions and
+explicit prerequisites. Ordinary task promotion does not request independent
+semantic review. Protected checks and authority remain mandatory.
+
+Final functional QA starts from implementation readiness and approved scenario
+coverage. The coordinator validates the native receipts and current candidate
+binding before release. Missing or incompatible evidence leaves release
+blocked. Older plans retain their original policy until reviewed migration.
+
 ## Durable records
 
 Each native invocation uses a single event observation for tolerant thread identity,

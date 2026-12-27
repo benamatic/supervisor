@@ -1,5 +1,13 @@
 # Implementation status
 
+## Independent QA correction
+
+The reviewed `functional-v1` policy separates engineering promotion from
+independent functional acceptance. Focused live Windows and Linux desktop
+interaction was observed on managed neutral fixtures. This does not establish
+snapshot application acceptance or full-system rollback. Release and project
+continuation evidence are recorded in the v0.3.12 proof ledger.
+
 ## v0.3.12 development
 
 Behavior-first redesign is implemented in routed research, synthesis, independent

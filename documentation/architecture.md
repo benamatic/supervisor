@@ -54,6 +54,21 @@ This is a conceptual view of the routed flow. Lifecycle events use the transitio
 
 Native QA adds an owned lease and provider boundary. The coordinator selects an approved check, resolves the candidate build, acquires a compatible environment, observes behavior and records a candidate-bound receipt. Desktop nodes or disposable VMs, mobile emulators or simulators, and web providers have different prerequisites. [Native QA](native-qa.md) covers enrollment and failure handling.
 
+## Functional acceptance policy
+
+Approved version-3 plans may select `qa_policy: functional-v1`. Engineering
+promotion records implementation separately from independent functional
+acceptance. The coordinator still enforces scope, source integrity, protected
+commands and actual dependencies. Departments may delegate their own QA.
+
+The existing Independent QA service tests the exact usable milestone or final
+candidate against approved user outcomes. Implementation readiness permits
+testing to start. Current independently observed native receipts establish
+functional coverage. Release checks require complete current coverage and
+resolved blocking findings. Legacy approved plans retain their previous policy
+until a reviewed migration. See [execution](reference/execution.md) for the
+record boundaries.
+
 ## Ownership and recovery
 
 The source ownership lock prevents simultaneous coordinators for the same source. The state directory holds checkpoints, cycle evidence, lifecycle storage and promotion journals. A crash can leave external effects uncertain. Inspect the journal and worker or lease records before acknowledging reconciliation. The dashboard reads a bounded projection and never authorizes promotion or release.
