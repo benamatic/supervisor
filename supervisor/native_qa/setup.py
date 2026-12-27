@@ -831,7 +831,7 @@ def setup_input_data(component, args):
     return inputs
 
 
-def legacy_input_data(component, inputs, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False):
+def legacy_input_data(component, inputs, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False, legacy_observer=False):
     """Derive only explicitly reviewed historical fingerprints from one observation."""
     files = inputs["files"]
     if legacy_linux and component == "linux":
@@ -840,6 +840,18 @@ def legacy_input_data(component, inputs, *, legacy_linux=False, legacy_coordinat
         uia = HERE / "uia.ps1"
         files = sorted(files[:size] + [("uia.ps1", sha(uia) if uia.is_file() else None)]) + files[size:]
     observed = dict(files)
+    if legacy_observer:
+        # The registered desktop node used the previous equivalent job validator.
+        # Host-only assertion and diagnostic replay changes are independently tested.
+        transitions = {
+            "manager.py": ("ae1d53b210c2f34d92381c633039eb2864bc4928ee925242f55e56b5e5a1dc27",
+                           "9388bdff7b4d495de1ca98ee6fc00354a35b9445a5b8323b6a531bbc34fc569b"),
+            "guest_jobs.py": ("9c767aac4430f1dc0b33d80894a375789e9fb80f901e92196cafe07664e6b0f9",
+                              "c3a8847126eb358a2899c6321de31bb77445a1d46577e23cc4c030c9b4509bc3"),
+        }
+        if component not in ("windows", "linux") or any(observed.get(n) != pair[0] for n, pair in transitions.items()):
+            return None
+        observed.update({n: pair[1] for n, pair in transitions.items()})
     if legacy_prepared_visual:
         transitions = {
             "manager.py": ("4a1535329876d8f3ce908f89f2b960c2ee99ed8e0001a656fbc688d6890abf72",
@@ -1018,7 +1030,7 @@ def compatible_registration(root, component, registration, args, *, observed=Non
             variants += [dict(observed, browser=value) for value in (None, browser)]
         if component == "linux":
             variants.append(legacy_input_data(component, observed, legacy_linux=True))
-        for flags in ({"legacy_coordinator": True}, {"legacy_prepared_visual": True}):
+        for flags in ({"legacy_coordinator": True}, {"legacy_prepared_visual": True}, {"legacy_observer": True}):
             variants += [variant for data in variants if (variant := legacy_input_data(component, data, **flags)) is not None]
         if not any(digest(data) == expected for data in variants):
             legacy = (legacy_windows_inputs(root, args, registration) if component == "windows"
