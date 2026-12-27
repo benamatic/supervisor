@@ -1,5 +1,5 @@
 {
-  "version": "f8171c80d583339e102d08e596e6e604543f86a60ca6620901fb64119ea5384a",
+  "version": "4c8e73d2996e03652d5e25a4c141547c3968ebf7746faceaae75aad03fbef8bd",
   "files": {
     "AGENTS.md": "98ee8b9bfceb81bfa70c388e50d07f92a1e81bf5554814d9415e3019e6f50bcb",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -9,10 +9,10 @@
     "docs/native-qa.md": "297643d952f9a3961d5f4632b5a03723590a1eb8fba2ffaf35d29359f7f6d401",
     "docs/project-onboarding.md": "9587432c2164d063d1ac1d847fa08f0a33322468fe128175eb9ec5fd03897f2d",
     "documentation/README.md": "bfbb9e6e5d27b7dbc78a8fe29e9f1d72f3f11122bc6c1fc5910eba5c379730dc",
-    "documentation/architecture.md": "16c67c3f98c45c2630db8bf69092379e1eda68fefa9acac54953f057bf6e969c",
+    "documentation/architecture.md": "c773ae7f74efdfb281ef4d2039204080c7343ae26334e47fef104206624cbecb",
     "documentation/development.md": "f0c6c84e87f8955a822f02079e8550049e0099f53cf56ba1169c34bc63321520",
     "documentation/getting-started.md": "555389532be731258685d29c167a6a84229ce1e05d5ed6e7e1cd0fbfaa7fd64d",
-    "documentation/implementation-status.md": "bd9b97b5bbf101d1344fce5128711ad34504b676e4d26c9cd305ae75351b336b",
+    "documentation/implementation-status.md": "00f2dbbf3c3376a4718bc6d067cfb8ab4d4578e6001e26073a4cdefeb56e45f5",
     "documentation/native-qa.md": "8217e0f853da196b303431cb9aa2ec50f69716b0a093aa122094ee2cfa71d5f2",
     "documentation/operations.md": "ed03b89702e1e5d3f78d2c06e280df1eebb2fa9a445047e4bf7e8f47c6657bb3",
     "documentation/product-goals.md": "13f85df65615b33e952e3e2b29af83241232c4f34c40402a62ce890fd85d78fb",
@@ -25,7 +25,7 @@
     "documentation/public/index.md": "1d08973877fea39cd95700f9c8cb537e78d5326c08dc8c68d3176998419791c0",
     "documentation/public/operations.md": "d748715ee107c9d2c2ec694ec6955d094127f1c53a16a3a5b543769aaeeaa547",
     "documentation/public/quickstart.md": "55994c3b757182d4f7065f90afef5c8564cbddf84874bdb89d34d3fa7aa5bf16",
-    "documentation/reference/agents.md": "4cbdcade8e78e886ec5b72d2d549ed6b5755ce9e831f6e6c1c5633dc8196d438",
+    "documentation/reference/agents.md": "b10ccfa9a131e7c10e6358ce051eb7eb41c3a46627ed4a694a497c7e86b89c85",
     "documentation/reference/cli.md": "8f3c25e64014f71a2b899d6e95d54935702b584ff712d2335a72e7e64de13969",
     "documentation/reference/contracts.md": "ee3b8a85243a287e9d2e1a49b43f99c346b77a5f61885249e5b9fecfc2900453",
     "documentation/reference/core-modules.md": "1f1a3e67be8197ada70f815b719ced508ec117027cb44c70cf188df801b8c738",
