@@ -45,6 +45,7 @@ def record(a, root, cycle, base, target, task, gate, cfg):
 
 
 QA_RECOVERY_PREFIXES = ("Independent QA omitted required local observations",
+                        "Independent probe adjudication remains unresolved",
                         "Independent QA observation selection:", "Independent QA did not select the required guest observations",
                         "Independent local observation",
                         "Independent QA evidence insufficient:", "Independent QA sufficiency review differs",

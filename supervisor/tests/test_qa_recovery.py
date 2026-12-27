@@ -102,6 +102,8 @@ class QARecoveryTests(unittest.TestCase):
 
     def test_protocol_coverage_mismatch_is_recoverable(self):
         self.assertTrue(staged_candidate.qa_recoverable("Independent QA evidence or coverage differs"))
+        self.assertTrue(staged_candidate.qa_recoverable("Independent probe adjudication remains unresolved"))
+        self.assertFalse(staged_candidate.qa_recoverable("Independent probe adjudication source differs"))
         self.assertFalse(staged_candidate.qa_recoverable("Product failed behavioral assertion"))
         self.assertFalse(staged_candidate.qa_recoverable("Worker ownership uncertain"))
 
