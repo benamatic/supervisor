@@ -646,7 +646,8 @@ operations and uncertain cleanup require reviewed reconciliation.
 
 A check covering SNAP-12 requires a reviewed `recovery.secondary` contract.
 The secondary contract supplies distinct capture and restore operation IDs
-and candidate-bound capture, seed, archive, mutation, restore and reuse jobs.
+and candidate-bound capture, seed, archive, mutation and restore jobs. Its
+`store` layout binds the ext4 window, repository path and capture job IDs.
 The same owned machine captures A and B, restores A and then restores B.
 Independent live observations must match each restored volatile token to its
 original and distinguish A from B. Each stopped disk and restored disk is
@@ -657,13 +658,16 @@ sealed primary repository. Its exact parent path, file identity and capture
 proof are bound to the approval. The parent remains read-only. The product
 must maintain its actual persistent incremental store on the external
 repository and expose the authenticated SQA-SNAPSHOT-1 export at offset zero.
-The reviewed reuse job runs its own observer script under the separate
-principal and reads the persisted objects and references. Its output must
-contain `verified_objects`, `parent_snapshot_sha256`,
-`snapshot_sha256`, `reused_chunks`, `new_chunks` and
-`new_stored_bytes`. Counts describe B's 64 KiB chunk occurrences whose
-hashes do or do not occur in A. Supervisor independently decodes both exports
-and compares their authenticated chunk indexes to those counts. A COW
-attachment or candidate-reported counters alone cannot establish reuse.
-The observer must verify actual product-format object storage and references
-under the approved policy. Unknown formats or missing observations fail closed.
+The reviewed ext4 window must start after both exports end. Supervisor checks
+the independently measured export lengths against the window before reading it.
+Supervisor's pinned host verifier reads both ext4 volumes over read-only NBD,
+authenticates the SQLite catalog and AES-GCM object files using the external
+key, and checks every reference against the independently decoded export
+indexes. It verifies the parent relationship, unchanged retained ciphertext
+and file extents, and the actual new object bytes. This establishes product
+object reuse, not host QCOW cluster allocation reuse. The product must checkpoint
+its SQLite WAL and cleanly unmount the filesystem before shutdown. The
+`native_qa.store_reader` toolchain must match a pinned execution-worker
+toolchain inventory. Unknown formats, changed objects and missing observations
+fail closed. A COW attachment or candidate-reported counters alone cannot
+establish reuse.

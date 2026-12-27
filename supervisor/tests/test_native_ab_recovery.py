@@ -25,35 +25,6 @@ class NativeABTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "both retained captures"):
             bridge.contract({"requirements": ["SNAP-12:platform:windows"], "recovery": {}})
 
-    def test_reference_counts_bind_authenticated_indexes_and_independent_observer(self):
-        a, b = self.root / "a", self.root / "b"
-        a.mkdir()
-        b.mkdir()
-        x, y, z = (hashlib.sha256(v).digest() for v in (b"x", b"y", b"z"))
-        (a / "archive-chunks.bin").write_bytes(x + y + x)
-        (b / "archive-chunks.bin").write_bytes(x + z + y)
-        def host(folder, name):
-            return {"logical_bytes": 3 * 65536, "snapshot_sha256": name * 64,
-                    "chunk_index_sha256": hashlib.sha256((folder / "archive-chunks.bin").read_bytes()).hexdigest()}
-        ha, hb = host(a, "a"), host(b, "b")
-        receipt = {"verified_objects": True, "parent_snapshot_sha256": "a" * 64,
-                   "snapshot_sha256": "b" * 64, "reused_chunks": 2, "new_chunks": 1, "new_stored_bytes": 123}
-        path = self.root / "observer.json"
-        manager = MagicMock()
-        manager.describe.return_value = {"artifact": str(path)}
-        def write():
-            path.write_text(json.dumps({"results": [{"receipt": {"observer_isolation": "separate_principal",
-                "stdout": json.dumps(receipt), "probe": {"stdout": "untrusted candidate output"}}}]}))
-        write()
-        self.assertEqual(bridge.reuse_observation(manager, "evidence", a, b, ha, hb), receipt)
-        receipt["reused_chunks"] = 3
-        write()
-        with self.assertRaisesRegex(ValueError, "stored-reference"):
-            bridge.reuse_observation(manager, "evidence", a, b, ha, hb)
-        (b / "archive-chunks.bin").write_bytes(x + y + z)
-        with self.assertRaisesRegex(ValueError, "chunk index"):
-            bridge.reuse_observation(manager, "evidence", a, b, ha, hb)
-
     def test_secondary_approval_bindings_match_real_operation(self):
         base = self.root / "base.qcow2"
         base.touch()

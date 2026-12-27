@@ -55,16 +55,24 @@ def contract(check):
     if "secondary" in r:
         b = r["secondary"]
         if (not r.get("restore") or not isinstance(b, dict) or set(b) !=
-                {"operation_id", "restore_operation_id", "capture_job", "seed_job", "archive_job", "mutate_job", "restore_job", "reuse_job"}):
+                {"operation_id", "restore_operation_id", "capture_job", "seed_job", "archive_job", "mutate_job", "restore_job", "store"}):
             raise ValueError("Secondary capture requires complete A/B restore contracts")
         ids = [r["operation_id"], r["restore"]["operation_id"], b["operation_id"], b["restore_operation_id"]]
         if len({c.identifier(x) for x in ids}) != 4:
             raise ValueError("A/B operations require distinct identities")
-        for name in ("capture_job", "seed_job", "archive_job", "mutate_job", "restore_job", "reuse_job"):
+        for name in ("capture_job", "seed_job", "archive_job", "mutate_job", "restore_job"):
             guest_jobs.session_job(check["platform"], b[name])
-        if (not any("{job}" in arg for arg in b["reuse_job"]["argv"])
-                or any("{app}" in arg for arg in b["reuse_job"]["argv"])):
-            raise ValueError("Stored-reference evidence requires a separately reviewed observer script")
+        layout = b["store"]
+        from .build import relative
+        from pathlib import PurePosixPath
+        if (not isinstance(layout, dict) or set(layout) != {"path", "offset", "length", "parent_job", "child_job"}
+                or relative(layout["path"]) == "." or PurePosixPath(layout["path"]).as_posix() != layout["path"]
+                or type(layout["offset"]) is not int
+                or type(layout["length"]) is not int or layout["offset"] < 0 or layout["offset"] % 512
+                or layout["length"] < 4096 or layout["length"] % 512
+                or layout["offset"] + layout["length"] > r["repository_bytes"]
+                or c.identifier(layout["parent_job"]) == c.identifier(layout["child_job"])):
+            raise ValueError("A bounded, distinct persistent repository layout is required")
         if (not any("{app}" in arg for arg in b["capture_job"]["argv"] + b["capture_job"].get("probe", []))
                 or not b["restore_job"].get("probe")
                 or any(b[name]["mode"] != "background" for name in ("seed_job", "mutate_job"))):
@@ -294,33 +302,108 @@ def secondary_capture(manager, lease_id, candidate, cfg, p, r, plan_sha, identit
     return operation, current, host, approval, trigger
 
 
-def reuse_observation(manager, evidence, primary_folder, secondary_folder, host_a, host_b):
-    """Compare authenticated logical chunks with independently verified stored references."""
-    from .archive_reader import CHUNK
+def store_reader(cfg, p):
+    reader = p.get("store_reader")
+    if not isinstance(reader, dict) or set(reader) != {"root", "manifest", "manifest_sha256"}:
+        raise ValueError("A pinned independent filesystem reader is required")
+    if reader not in (cfg.get("execution_worker") or {}).get("toolchains", []):
+        raise ValueError("Repository reader must be an owned pinned toolchain")
+    from inventory import verify_inventory
+    verify_inventory(reader["root"], reader["manifest"], reader["manifest_sha256"])
+    return reader
+
+
+def host_store(manager, cfg, p, operation, host_a, host_b, layout, stop):
+    """Read actual encrypted catalogs and object files without exposing keys to guests."""
+    import project_runner
+    runtime = project_runner.runtime(cfg)
+    python = runtime / ("python.exe" if os.name == "nt" else "bin/python")
+    reader = store_reader(cfg, p)
+    lease = manager.lease(operation.lease["id"])
+    if not 0 < max(host_a["archive_bytes"], host_b["archive_bytes"]) <= layout["offset"]:
+        raise ValueError("Archive export overlaps the repository filesystem")
+    size = host_b["logical_bytes"]
+    budget = int(size / (32 * 1024**2) + 120)
+    if budget > 3400 or lease["expires"] - time.time() < budget + 120:
+        raise ValueError("Physical repository verification exceeds the lease budget")
+    folders = (operation.workspace.parent, operation.workspace)
+    tool = Path(operation.vm["qemu"]["root"]) / ("qemu-nbd.exe" if os.name == "nt" else "qemu-nbd")
+    hosts = (host_a, host_b)
+    spec = {"manager_root": str(manager.root), "lease": lease["id"],
+        "lease_binding": c.digest([lease["config"], lease["candidate"], lease["expires"]]),
+        "journal_sha256": [sha(folder / "operation.json") for folder in folders],
+        "repository_identity": [immutable_identity(folder / "repository.qcow2") for folder in folders],
+        "tool": str(tool), "tool_sha256": operation.contract["nbd_sha256"],
+        "size": operation.contract["repository_bytes"], "reader": reader, "layout": layout,
+        "key_path": operation.contract["archive_key_path"], "key_sha256": operation.contract["archive_key_sha256"],
+        "budget_seconds": budget, "expected": [{"logical_bytes": h["logical_bytes"],
+        "logical_sha256": h["logical_sha256"]} for h in hosts],
+        "indexes": [{"path": str(folder / "archive-chunks.bin"), "sha256": h["chunk_index_sha256"],
+                     "logical_bytes": h["logical_bytes"]} for folder, h in zip(folders, hosts)]}
+    path = operation.workspace / "store-verifications" / (uuid.uuid4().hex + ".json")
+    write_once(path, json.dumps(spec, sort_keys=True).encode())
+    bootstrap = ("import sys;sys.path.insert(0,sys.argv.pop(1));"
+                 "from native_qa.store_worker import run;import json;"
+                 "print(json.dumps(run(sys.argv[1],sys.argv[2]),sort_keys=True))")
+    process = subprocess.Popen([str(python), "-I", "-B", "-c", bootstrap,
+                               str(Path(__file__).resolve().parents[1]), str(path), sha(path)],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    deadline = time.monotonic() + budget + 30
+    while True:
+        try:
+            out, _ = process.communicate(timeout=1)
+            break
+        except subprocess.TimeoutExpired:
+            if stop():
+                path.with_suffix(".cancel").touch(exist_ok=True)
+            if time.monotonic() >= deadline:
+                path.with_suffix(".cancel").touch(exist_ok=True)
+                process.kill()
+                process.communicate(timeout=10)
+                raise ValueError("Independent physical repository verification timed out")
+    if process.returncode:
+        raise ValueError("Independent physical repository verification failed")
+    result = json.loads(out)
+    if (result["request_sha256"] != sha(path) or result["layout"] != layout
+            or result["key_sha256"] != operation.contract["archive_key_sha256"]):
+        raise ValueError("Independent physical repository proof differs")
+    proof = operation.workspace / "store-proof.json"
+    write_once(proof, json.dumps({"request": str(path), "result": result}, sort_keys=True).encode())
+    return {"path": str(proof), "sha256": sha(proof)}
+
+
+def verify_store(cfg, p, record, folder, layout, host_a, host_b, lease):
     from .recovery import plain_file
-    indexes = []
-    for folder, host in ((primary_folder, host_a), (secondary_folder, host_b)):
-        index = folder / "archive-chunks.bin"
-        plain_file(index)
-        if sha(index) != host["chunk_index_sha256"] or index.stat().st_size != host["logical_bytes"] // CHUNK * 32:
-            raise ValueError("Authenticated archive chunk index differs")
-        indexes.append(index.read_bytes())
-    old = {indexes[0][i:i+32] for i in range(0, len(indexes[0]), 32)}
-    new = indexes[1]
-    reused = sum(new[i:i+32] in old for i in range(0, len(new), 32))
-    fresh = len(new) // 32 - reused
-    detail = json.loads(Path(manager.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
-    receipt = detail["results"][0]["receipt"]
-    if receipt.get("observer_isolation") != "separate_principal":
-        raise ValueError("Stored reference verification requires an independent observer")
-    observed = json.loads(receipt["stdout"].splitlines()[-1])
-    if (not reused or not fresh or observed.get("verified_objects") is not True
-            or observed.get("parent_snapshot_sha256") != host_a["snapshot_sha256"]
-            or observed.get("snapshot_sha256") != host_b["snapshot_sha256"]
-            or observed.get("reused_chunks") != reused or observed.get("new_chunks") != fresh
-            or type(observed.get("new_stored_bytes")) is not int or observed["new_stored_bytes"] <= 0):
-        raise ValueError("Independent stored-reference reuse differs from authenticated archive chunks")
-    return observed
+    proof = folder / "store-proof.json"
+    ref = record["store_proof"]
+    plain_file(proof)
+    if str(proof) != ref["path"] or sha(proof) != ref["sha256"]:
+        return False
+    data = json.loads(proof.read_text(encoding="utf-8"))
+    request = Path(data["request"]).resolve(strict=True)
+    if request.parent != folder / "store-verifications":
+        return False
+    plain_file(request)
+    spec = json.loads(request.read_text(encoding="utf-8"))
+    result = data["result"]
+    roots = (folder.parent, folder)
+    if (not 0 < max(host_a["archive_bytes"], host_b["archive_bytes"]) <= layout["offset"]
+            or result["request_sha256"] != sha(request) or spec["layout"] != layout or result["layout"] != layout
+            or spec["reader"] != store_reader(cfg, p) or len(spec["indexes"]) != 2 or len(spec["expected"]) != 2
+            or result["lease_binding"] != c.digest([lease["config"], lease["candidate"], lease["expires"]])
+            or result["repository_identity"] != [immutable_identity(x / "repository.qcow2") for x in roots]
+            or result["journal_sha256"] != [sha(x / "operation.json") for x in roots]
+            or result["key_sha256"] != host_b["key_sha256"] or spec["size"] != json.loads(lease["config"])["recovery"]["repository_bytes"]):
+        return False
+    for item, expected, root, host in zip(spec["indexes"], spec["expected"], roots, (host_a, host_b)):
+        path = root / "archive-chunks.bin"
+        plain_file(path)
+        if (str(path) != item["path"] or sha(path) != item["sha256"] or item["sha256"] != host["chunk_index_sha256"]
+                or item["logical_bytes"] != host["logical_bytes"]
+                or expected != {k: host[k] for k in ("logical_bytes", "logical_sha256")}):
+            return False
+    return (result["reused_objects"] > 0 and result["new_objects"] > 0 and result["new_stored_bytes"] > 0)
 
 
 def restore_operation(manager, operation, current, host, archive, observations, r, candidate,
@@ -538,11 +621,9 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
                 bobs["archive"] = observation(m, lease_id, candidate, config, c.digest(["archive", bid]),
                     br["restore"]["archive_job"], stop, source, files)
                 barchive = archive_observation(m, bobs["archive"], bcurrent["capture_seal"], bhost)
-                bobs["reuse"] = observation(m, lease_id, candidate, config, c.digest(["reuse", bid]),
-                    r["secondary"]["reuse_job"], stop, source, files)
-                reuse_observation(m, bobs["reuse"], op.workspace, bop.workspace, host, bhost)
+                store_proof = host_store(m, cfg, p, bop, host, bhost, r["secondary"]["store"], stop)
                 capture_proof(bop, bhost, barchive, bobs)
-                secondary_state = (br, bid, bobs, bop, bcurrent, bhost, barchive, bapproval, btrigger)
+                secondary_state = (br, bid, bobs, bop, bcurrent, bhost, barchive, bapproval, btrigger, store_proof)
             gov.atomic(marker, {"lease": lease_id, "phase": "restoring", "candidate": candidate,
                                 "trigger": trigger, "observations": observations})
             restore_trigger = m.execute(lease_id, c.digest(["restore-trigger", identity]), restore["restore_job"],
@@ -570,7 +651,7 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
             archive = archive_observation(m, evidence, current["capture_seal"], host)
         secondary_row = None
         if restore and "secondary" in r:
-            br, bid, bobs, bop, bcurrent, bhost, barchive, bapproval, btrigger = secondary_state
+            br, bid, bobs, bop, bcurrent, bhost, barchive, bapproval, btrigger, store_proof = secondary_state
             bobs["mutate"] = observation(m, lease_id, candidate, config, c.digest(["mutate", bid]),
                 br["restore"]["mutate_job"], stop, source, files)
             if session_token(m, bobs["mutate"]) != seed_token:
@@ -590,7 +671,7 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
             brecord = {"candidate": candidate, "check": check["id"], "plan": binding["sha256"],
                 "lease": lease_id, "approval_sha256": bapproval, "journal": str(bop.journal),
                 "journal_sha256": sha(bop.journal), "observer": bevidence, "archive": barchive,
-                "host_archive": bhost, "parent_host_archive": host, "trigger": btrigger, "observations": bobs, "restore": brestore,
+                "host_archive": bhost, "parent_host_archive": host, "store_proof": store_proof, "trigger": btrigger, "observations": bobs, "restore": brestore,
                 "config_sha256": c.digest(config)}
             if not m.verify(evidence, project=p["project"], platform=check["platform"], candidate=candidate,
                             config=config, test_id=identity, actions=actions):
@@ -738,13 +819,9 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, se
             if session_token(m, row["evidence"]) != session_token(m, record["observations"]["seed"]):
                 return False
             archive_evidence = record["observations"]["archive"]
-            if secondary:
-                reuse_id = c.digest(["reuse", identity])
-                if not m.verify(record["observations"]["reuse"], project=p["project"], platform=check["platform"],
-                        candidate=candidate, config=actual, test_id=reuse_id, actions=original["secondary"]["reuse_job"]):
-                    return False
-                reuse_observation(m, record["observations"]["reuse"], folder.parent, folder,
-                                  record["parent_host_archive"], host)
+            if secondary and not verify_store(cfg, p, record, folder, original["secondary"]["store"],
+                                              record["parent_host_archive"], host, lease):
+                return False
             if "secondary" in original and not secondary:
                 brow = record.get("secondary")
                 bid = c.digest([identity, "secondary"])
