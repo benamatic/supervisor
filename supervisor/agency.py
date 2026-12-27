@@ -940,7 +940,8 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
     if routed.enabled(cfg):
         for task in p["ready_tasks"]:
             block = state["task_blocks"].get(task["id"], {})
-            if block and not (task.get("_agency_redesign_investigation") or task.get("_agency_design_continuation")) and block_applies(block, task, current["tree_id"]):
+            decision = p["continuation_decisions"].get(task["id"], {})
+            if block and decision.get("action") == "wait" and decision.get("reason") == block.get("reason"):
                 p.setdefault("blockers", []).append({"id": task["id"], "reason": block["reason"],
                     "kind": "resource" if block["reason"].startswith(routed.GUEST_REGISTRATION_BLOCK)
                     or block.get("guest_retry_revision") else "operator"})
