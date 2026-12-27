@@ -189,14 +189,24 @@ class RecoveryOperation:
         target = image_info(image, self.target)
         repo = self.check_repository(image)
         if (target.get("format") != "qcow2" or
-                (self.contract["version"] == 2 and target.get("virtual-size") != self.contract["target_logical_bytes"])):
+                (self.contract["version"] in (2, 3) and target.get("virtual-size") != self.contract["target_logical_bytes"])):
             raise ValueError("Recovery target is not the retained QCOW2 overlay")
-        # Recovery exposes only the repository as writable. Normal boot
-        # detaches it and exposes the original target as writable instead.
-        path, info = (self.repository, repo) if mode == "recovery" else (self.target, target)
-        growth = max(0, info["virtual-size"] - info["actual-size"]) + max(8 * 1024**2, info["virtual-size"] // 128)
-        if shutil.disk_usage(path.parent).free < growth:
-            raise ValueError("Insufficient host space for approved recovery attachments")
+        # Recovery restore may write both devices. Combine budgets on the
+        # same host filesystem before admitting the boot.
+        from .extent_budget import allocation_bound
+        paths = [(self.target, target)] if mode == "system" else [(self.repository, repo)]
+        if mode == "recovery" and self.contract["target_access"] == "restore_write":
+            paths.append((self.target, target))
+        volumes = {}
+        for path, info in paths:
+            bound = allocation_bound(image, path, info)
+            volume = path.stat().st_dev
+            entry = volumes.setdefault(volume, {"path": path, "required": 0})
+            entry["required"] += bound["additional_bytes"]
+        for entry in volumes.values():
+            if shutil.disk_usage(entry["path"].parent).free < entry["required"]:
+                raise ValueError("Insufficient host space for approved recovery attachments")
+        return volumes
 
     def boot_description(self, mode):
         access = self.contract["target_access"] if mode == "recovery" else "read_only"

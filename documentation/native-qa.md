@@ -542,3 +542,12 @@ source identity only. A separate independent archive reader must establish
 that the product's captured manifest and all its chunks reconstruct that exact
 logical digest before a restore can be authorized. The seal alone does not
 certify product capture or restoration.
+
+The native recovery capacity gate measures standard QCOW2 top-layer allocation
+with the pinned image tool. It credits only distinct uncompressed, cluster-aligned
+data extents after a clean image check. It reserves the complete format metadata
+estimate and 64 MiB of additional host headroom per writable image. Unsupported
+layouts, shared extents, internal snapshots, external data files and failed
+checks block the operation. When recovery can write both target and repository,
+their budgets are combined on the same host filesystem. This bound does not
+replace independent verification of captured archive contents.
