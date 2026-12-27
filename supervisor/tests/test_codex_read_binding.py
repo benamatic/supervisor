@@ -8,6 +8,29 @@ spec.loader.exec_module(binding)
 
 
 class CodexReadBindingTests(unittest.TestCase):
+    def test_only_exact_pinned_brief_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            tool = root / "tool"
+            tool.mkdir()
+            for name in ("brief.md", "contract.json", "binary.exe"):
+                (tool / name).write_bytes(name.encode())
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                                            for p in tool.iterdir()}))
+            cfg = {"mode": "project", "codex_read_roots": [], "execution_worker": {"toolchains": [
+                {"root": str(tool), "manifest": str(manifest),
+                 "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()}]}}
+            updated = {}
+            binding.bind_codex_read_roots(cfg, {}, updated, [str(tool / "brief.md"), str(tool / "contract.json")])
+            self.assertEqual(updated["codex_read_roots"], [str(tool / "brief.md"), str(tool / "contract.json")])
+            for path in (tool / "binary.exe", tool / ".." / "tool" / "brief.md", root / "manifest.json"):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    binding.bind_codex_read_roots(cfg, {}, {}, [str(path)])
+            (tool / "brief.md").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "inventory differs"):
+                binding.bind_codex_read_roots(cfg, {}, {}, [str(tool / "brief.md")])
+
     def test_only_append_exact_verified_toolchain(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()

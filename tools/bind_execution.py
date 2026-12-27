@@ -98,7 +98,7 @@ def bind_native_metadata(cfg, updated, specifications):
 
 
 def bind_codex_read_roots(cfg, previous, updated, additions):
-    """Append only exact, inventoried execution toolchains to the Codex read boundary."""
+    """Append verified toolchains or their exact pinned Markdown/JSON brief files."""
     if cfg.get("mode") != "project" or not isinstance(additions, list) or not additions:
         raise ValueError("Supply a nonempty list of approved toolchain roots")
     tools = {Path(item["root"]).resolve(strict=True): item
@@ -106,17 +106,27 @@ def bind_codex_read_roots(cfg, previous, updated, additions):
     existing = list(previous.get("codex_read_roots", []))
     seen = {Path(p).resolve() for p in cfg.get("codex_read_roots", [])}
     approved = []
+    verified_roots = set()
     for value in additions:
         if not isinstance(value, str) or not Path(value).is_absolute():
             raise ValueError("Codex read additions must be absolute toolchain roots")
         path = Path(value)
         resolved = path.resolve(strict=True)
-        if path != resolved or resolved not in tools or resolved in seen:
+        root = next((root for root in tools if resolved == root or root in resolved.parents), None)
+        if path != resolved or root is None or resolved in seen:
             raise ValueError("Codex read addition is linked, duplicate or outside the pinned toolchains")
-        item = tools[resolved]
-        verified = project_runner.verify_inventory(resolved, item["manifest"], item["manifest_sha256"])
-        if verified != resolved:
-            raise ValueError("Codex read toolchain identity differs")
+        item = tools[root]
+        if root not in verified_roots:
+            verified = project_runner.verify_inventory(root, item["manifest"], item["manifest_sha256"])
+            if verified != root:
+                raise ValueError("Codex read toolchain identity differs")
+            verified_roots.add(root)
+        if resolved != root:
+            from inventory import read
+            if not resolved.is_file() or resolved.suffix.lower() not in (".md", ".json"):
+                raise ValueError("Codex read addition must be a pinned Markdown or JSON brief")
+            if resolved.relative_to(root).as_posix() not in read(Path(item["manifest"])):
+                raise ValueError("Codex read brief is absent from the pinned inventory")
         seen.add(resolved)
         approved.append(str(resolved))
     updated["codex_read_roots"] = existing + approved
