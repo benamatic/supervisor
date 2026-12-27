@@ -1577,6 +1577,24 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
             raise a.Rejected("Deterministic validation failed", attempt={
                 "hypothesis": result["hypothesis"], "source_id": target["source_id"],
                 "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
+        if not task.get("qa_finding_id") and qa_oversight.blocked_paths(
+                state.get("independent_qa", {}), a.snapshot_changes(base, target),
+                base["files"], ledger.get("active", {})):
+            raise a.Rejected("An independently verified critical finding blocks this scope", kind="scheduling")
+        if isolated:
+            import isolated_worker
+            import codex_access
+            if isolated_worker.pending(cycle_dir):
+                raise a.Rejected("Unreleased worker boundary", block=True)
+            fresh = a.config_from(cfg["_config_path"])
+            if project_runner.check_configuration(fresh) != plan_config:
+                raise a.Rejected("Protected worker configuration changed", block=True)
+            project_runner.runtime(fresh)
+            for name, group in checks.items():
+                if a.sha_file(Path(group["path"])) != group["sha256"]:
+                    raise a.Rejected("Engineering check summary changed", block=True)
+                if name in CHECK_GROUPS and group.get("status") != "unexecuted":
+                    codex_access.project_check_evidence(Path(group["path"]), cycle_dir)
         # Deterministic checks are already measured by the protected runner.
         # Bind the engineering receipt to the exact candidate and task contract.
         a.check_unchanged(stage_cfg, target)
