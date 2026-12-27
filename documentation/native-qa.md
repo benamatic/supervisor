@@ -697,3 +697,19 @@ evidence remains mandatory. A standalone product may use its normal
 OS-authorized hibernation path when no broker is present. New node source and
 setup fingerprints require reviewed owned registration provisioning before
 this capability can be used. Interrupted or expired leases fail closed.
+
+### Pinned native media inputs
+
+A reviewed recovery `media_build` may specify `pinned_inputs` alongside its
+desktop `guest_build`. Each entry maps a canonical relative destination to
+an absolute host file path and SHA-256. The coordinator validates and stages
+these files under `__sqa_pinned/` in the build transport. The existing
+restricted guest builder verifies the combined file inventory before executing
+the approved build command. Host paths remain in the coordinator's reviewed
+recipe and are not passed to the guest build command.
+
+Pinned inputs are limited to 2,048 files and 128 MiB of uncompressed data.
+The normal artifact transfer limit also applies. Candidate files cannot use
+the reserved namespace. Changed, missing, conflicting or noncanonical inputs
+fail closed. The product's media builder remains responsible for verifying its
+own input manifest and producing the approved candidate-bound output.

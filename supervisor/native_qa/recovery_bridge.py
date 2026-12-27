@@ -16,6 +16,7 @@ import approved_plan
 import governance as gov
 from . import contracts as c, guest_jobs, media, archive_reader, capacity
 from .build import Builds, sha
+from .pinned_media import resolve as resolve_media
 from .recovery import RecoveryOperation, immutable_identity
 
 
@@ -528,7 +529,7 @@ def reusable(cfg, p, root, candidate, check, config, identity, actions, exclude)
     r = contract(check)
     binding = approved(cfg, check)
     try:
-        built = Builds(root).resolve(candidate, r["media_build"])
+        built = resolve_media(Builds(root), candidate, r["media_build"])
     except (OSError, ValueError, RuntimeError):
         return None
     if built["candidate"] != candidate:
@@ -557,7 +558,7 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
         raise ValueError("Recovery requires an exclusive desktop lease")
     from .integration import manager
     m = manager(root, p)
-    built = Builds(root).resolve(candidate, r["media_build"], source, files, stop)
+    built = resolve_media(Builds(root), candidate, r["media_build"], source, files, stop)
     artifact = built["artifact"]
     media_path = Path(artifact["path"])
     media_sha = c.sha(artifact["sha256"])
@@ -821,7 +822,7 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, se
                 or actual["recovery"]["archive_key_path"] != str(archive_reader.key_path(
                     p["archive_keys"], r["archive_key_sha256"]))):
             return False
-        built = Builds(root).resolve(candidate, r["media_build"])
+        built = resolve_media(Builds(root), candidate, r["media_build"])
         if built["candidate"] != candidate or built["artifact"]["sha256"] != actual["recovery"]["media_sha256"]:
             return False
         if not trigger_observation(m, record["trigger"], lease["id"], candidate, actual, identity, r["capture_job"]):

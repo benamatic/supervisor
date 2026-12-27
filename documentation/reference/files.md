@@ -91,6 +91,7 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`supervisor/native_qa/media.py`](../../supervisor/native_qa/media.py)
 - [`supervisor/native_qa/mobile_node.py`](../../supervisor/native_qa/mobile_node.py)
 - [`supervisor/native_qa/node_server.py`](../../supervisor/native_qa/node_server.py)
+- [`supervisor/native_qa/pinned_media.py`](../../supervisor/native_qa/pinned_media.py)
 - [`supervisor/native_qa/qemu.py`](../../supervisor/native_qa/qemu.py)
 - [`supervisor/native_qa/qemu_manual.py`](../../supervisor/native_qa/qemu_manual.py)
 - [`supervisor/native_qa/recovery.py`](../../supervisor/native_qa/recovery.py)
