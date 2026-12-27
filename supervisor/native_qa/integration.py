@@ -51,13 +51,19 @@ def check_plan(check):
 
 
 def gate_identity(p):
+    """Bind all installed native implementation and resource inputs."""
     import hashlib
     root = Path(__file__).resolve().parent
-    files = ("contracts.py", "manager.py", "build.py", "local_web.py", "guest_build.py", "mac_build.py", "locking.py", "web.py", "browser_runner.py", "vm.py", "remote.py",
-             "mobile_node.py", "desktop_node.py", "node_server.py", "uia.ps1", "atspi.py",
-             "setup.py", "enrollment.py", "Dockerfile.browser", "requirements-browser.txt", "appium/package-lock.json",
-             "manifest.json", "integration.py", "guest_jobs.py", "guest_test.py", "qemu.py", "recovery.py", "logical.py", "media.py", "coordinator.py", "recovery_bridge.py", "archive_reader.py", "archive_worker.py", "filter_service.py", "bounded_nbd.py", "extent_budget.py", "write_quota.py", "key_media.py", "lease_budget.py")
-    return c.digest([p, {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files}])
+    files = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        if any(part in ("__pycache__", "node_modules", ".git") for part in relative.parts):
+            continue
+        if path.is_symlink():
+            raise ValueError("Native implementation contains a link")
+        if path.is_file():
+            files[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return c.digest([p, files])
 
 
 def policy(cfg):
