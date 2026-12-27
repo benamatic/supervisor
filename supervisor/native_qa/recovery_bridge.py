@@ -96,6 +96,16 @@ def approved(cfg, check):
     return binding
 
 
+def operation_binding(lease, approval, contract=None, *, secondary=False):
+    parts = [lease["id"], lease["project"], lease["platform"], json.loads(lease["candidate"]),
+             lease["memory"], lease["expires"], json.loads(lease["config"]), approval]
+    if contract is not None:
+        parts.append(contract)
+    if secondary:
+        parts.append("secondary")
+    return c.digest(parts)
+
+
 def secondary_contract(r):
     b = r["secondary"]
     return dict(r, operation_id=b["operation_id"], capture_job=b["capture_job"],
@@ -623,9 +633,7 @@ def verify_restore_record(manager, record, journal, seal, r, candidate, config, 
     plan = json.loads((folder / "restore-plan.json").read_text(encoding="utf-8"))
     contract = data["contract"]
     lease = manager.lease(record["lease"])
-    expected_binding = c.digest([lease["id"], lease["project"], lease["platform"], candidate,
-        lease["memory"], lease["expires"], json.loads(lease["config"]), restored["approval_sha256"], contract]
-        + (["secondary"] if secondary else []))
+    expected_binding = operation_binding(lease, restored["approval_sha256"], contract, secondary=secondary)
     if (data["phase"] != "finished" or data["binding"] != expected_binding or data["lease"] != lease["id"]
             or data["candidate"] != candidate or data["approval_sha256"] != restored["approval_sha256"]
             or contract["version"] != 2 or contract["operation_id"] != r["restore"]["operation_id"]
@@ -682,9 +690,7 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, se
         if sha(approval_path) != record["approval_sha256"] or data["approval_sha256"] != record["approval_sha256"]:
             return False
         approval = json.loads(approval_path.read_text(encoding="utf-8"))
-        expected_binding = c.digest([lease["id"], lease["project"], lease["platform"], candidate,
-                                     lease["memory"], lease["expires"], json.loads(lease["config"]),
-                                     record["approval_sha256"]] + (["secondary"] if secondary else []))
+        expected_binding = operation_binding(lease, record["approval_sha256"], secondary=secondary)
         if (data["binding"] != expected_binding or approval["lease"] != lease["id"]
                 or approval["candidate"] != candidate or approval["contract"] != data["contract"]
                 or approval["machine_sha256"] != c.digest(data["machine"])):
