@@ -185,6 +185,8 @@ class RecoveryOperation:
         return info
 
     def check_offline_capacity(self, mode):
+        if mode not in ("system", "recovery"):
+            raise ValueError("Invalid recovery attachment mode")
         _, image = qemu.tools(self.vm["qemu"])
         target = image_info(image, self.target)
         repo = self.check_repository(image)

@@ -12,11 +12,12 @@ def image_command(tool, args):
 
 
 def allocation_bound(tool, path, info):
-    """Credit only distinct, uncompressed, fully allocated top-layer clusters.
+    """Bound growth without assuming QCOW allocation is host allocation.
 
     The supported format has no internal snapshots, external data file, shared
-    data clusters or extended L2. Reserve complete format metadata and a
-    separate host headroom margin even when those bytes already exist.
+    data clusters or extended L2. QCOW map offsets do not prove host filesystem
+    allocation. A sparse host hole can back an allocated QCOW data cluster.
+    Reserve the complete image and metadata, plus separate host headroom.
     """
     if info.get("format") != "qcow2":
         raise ValueError("Allocation bound requires QCOW2")
@@ -25,7 +26,8 @@ def allocation_bound(tool, path, info):
     size = info.get("virtual-size")
     if (cluster != 65536 or type(size) is not int or size <= 0 or size % cluster
             or info.get("snapshots") or info.get("encrypted") or details.get("data-file")
-            or details.get("extended-l2") or details.get("lazy-refcounts")
+            or details.get("extended-l2") or details.get("lazy-refcounts") or details.get("bitmaps")
+            or details.get("corrupt") or info.get("dirty-flag")
             or details.get("compat") != "1.1" or details.get("refcount-bits") != 16):
         raise ValueError("Unsupported QCOW2 allocation layout")
     check = image_command(tool, ["check", "--output=json", "-f", "qcow2", path])
@@ -55,6 +57,6 @@ def allocation_bound(tool, path, info):
     full = measure.get("fully-allocated")
     if type(full) is not int or full < size:
         raise ValueError("QCOW2 full allocation bound unavailable")
-    return {"virtual_bytes": size, "allocated_top_data_bytes": allocated,
+    return {"virtual_bytes": size, "mapped_top_data_bytes": allocated, "credited_host_bytes": 0,
             "format_metadata_bytes": full - size, "host_headroom_bytes": 64 * 1024**2,
-            "additional_bytes": full - allocated + 64 * 1024**2}
+            "additional_bytes": full + 64 * 1024**2}
