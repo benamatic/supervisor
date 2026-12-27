@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
+from contextlib import ExitStack
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from native_qa import contracts as c, recovery_bridge as bridge
@@ -107,6 +108,38 @@ class RecoveryBridgeTests(unittest.TestCase):
         with patch.object(bridge, "trigger_observation", return_value=True),              patch.object(bridge, "session_token", return_value="A" * 16):
             with self.assertRaisesRegex(ValueError, "equals captured"):
                 bridge.verify_restore_observations(*args)
+
+    def test_reuse_requires_exact_current_full_proof(self):
+        manager = MagicMock(root=self.root)
+        manager.has_candidate_test.return_value = True
+        manager.find_verified.return_value = "evidence"
+        r = {"operation_id": "capture", "media_build": {}, "repository_bytes": 64 * 1024**2,
+             "nbd_sha256": "a" * 64, "target_logical_bytes": 32 * 1024**2,
+             "system_write_quota_bytes": 64 * 1024**2, "archive_key_sha256": "b" * 64}
+        binding = {"sha256": "c" * 64}
+        candidate, check = {"id": "candidate"}, {"id": "native", "platform": "linux"}
+        path = self.root / "recovery-receipts" / (c.digest([candidate, "native", "evidence"]) + ".json")
+        path.parent.mkdir()
+        path.write_text("{}")
+        with ExitStack() as stack:
+            stack.enter_context(patch("native_qa.integration.manager", return_value=manager))
+            stack.enter_context(patch.object(bridge, "contract", return_value=r))
+            stack.enter_context(patch.object(bridge, "approved", return_value=binding))
+            stack.enter_context(patch.object(bridge.Builds, "resolve", return_value={
+                "candidate": candidate, "artifact": {"sha256": "d" * 64}}))
+            stack.enter_context(patch.object(bridge.archive_reader, "key_path", return_value=self.root / "key"))
+            verified = stack.enter_context(patch.object(bridge, "verify", return_value=True))
+            manager.latest_attempt.side_effect = [{"finished": 100}, {"finished": 101}]
+            self.assertIsNone(bridge.reusable({}, {"project": "project", "archive_keys": {}}, self.root,
+                candidate, check, {}, "identity", {}, 7))
+            verified.assert_not_called()
+            manager.latest_attempt.side_effect = [{"finished": 100}, {"finished": 99}]
+            row = bridge.reusable({}, {"project": "project", "archive_keys": {}}, self.root,
+                candidate, check, {}, "identity", {}, 8)
+            self.assertEqual(row["evidence"], "evidence")
+            actual = manager.find_verified.call_args.kwargs["config"]
+            self.assertEqual(actual["recovery"]["media_sha256"], "d" * 64)
+            self.assertEqual(actual["recovery"]["archive_key_sha256"], "b" * 64)
 
 
 if __name__ == "__main__":

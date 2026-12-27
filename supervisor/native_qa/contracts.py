@@ -53,7 +53,12 @@ def recovery_contract(value):
         raise ValueError("Invalid reviewed recovery contract")
     version = value["version"]
     if version in (2, 3):
-        fields.add("system_write_quota_bytes")
+        fields.update({"system_write_quota_bytes", "archive_key_sha256", "archive_key_path"})
+        sha(value["archive_key_sha256"])
+        from pathlib import Path
+        key_path = Path(value["archive_key_path"])
+        if not key_path.is_absolute() or str(key_path.resolve()) != str(key_path):
+            raise ValueError("Archive key must use a canonical absolute path")
     if version == 3:
         fields |= {"nbd_sha256", "target_logical_bytes"}
     if version == 2:

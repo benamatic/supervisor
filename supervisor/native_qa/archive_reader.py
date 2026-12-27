@@ -143,7 +143,7 @@ def cipher_for(master_key, salt):
     return AESGCM(key)
 
 
-def load_key(keys, expected):
+def key_path(keys, expected):
     from .recovery import plain_file
     from .key_media import private_permissions
     c.sha(expected)
@@ -152,12 +152,13 @@ def load_key(keys, expected):
         raise ValueError("Archive key path must be absolute")
     plain_file(path)
     private_permissions(path)
-    if path.stat().st_size != 32:
-        raise ValueError("Invalid external archive key")
-    key = path.read_bytes()
-    if hashlib.sha256(key).hexdigest() != expected:
+    if path.stat().st_size != 32 or sha(path) != expected:
         raise ValueError("External archive key identity differs")
-    return key
+    return path
+
+
+def load_key(keys, expected):
+    return key_path(keys, expected).read_bytes()
 
 
 def decode(reader, expected_bytes, expected_sha, master_key):

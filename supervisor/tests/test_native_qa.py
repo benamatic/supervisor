@@ -261,7 +261,7 @@ class NativeTests(unittest.TestCase):
         contract = {"version": 2, "operation_id": "restore", "plan_sha256": SHA,
                     "media_sha256": SHA, "repository_bytes": 1024**2,
                     "target_access": "restore_write", "snapshot_sha256": SHA,
-                    "target_logical_sha256": SHA, "target_logical_bytes": 1024**2, "nbd_sha256": SHA, "system_write_quota_bytes": 64 * 1024**2}
+                    "target_logical_sha256": SHA, "target_logical_bytes": 1024**2, "nbd_sha256": SHA, "system_write_quota_bytes": 64 * 1024**2, "archive_key_sha256": SHA, "archive_key_path": str(Path(__file__).resolve())}
         self.assertEqual(c.recovery_contract(contract), contract)
         for change in ({"version": 1}, {"target_access": "writable"},
                        {"target_logical_bytes": 1025}, {"snapshot_sha256": "bad"}):
@@ -270,6 +270,7 @@ class NativeTests(unittest.TestCase):
         operation = RecoveryOperation.__new__(RecoveryOperation)
         operation.contract = contract
         operation.restore = False
+        operation.workspace = Path("workspace")
         operation.repository = Path("repository")
         operation.media = Path("media")
         operation.lease = {"id": "lease"}

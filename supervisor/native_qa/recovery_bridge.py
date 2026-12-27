@@ -60,7 +60,8 @@ def contract(check):
     c.recovery_contract({"version": 3, "operation_id": r["operation_id"], "plan_sha256": "0"*64,
         "media_sha256": "0"*64, "target_access": "read_only", "nbd_sha256": r["nbd_sha256"],
         "target_logical_bytes": r["target_logical_bytes"], "repository_bytes": r["repository_bytes"],
-        "system_write_quota_bytes": r["system_write_quota_bytes"]})
+        "system_write_quota_bytes": r["system_write_quota_bytes"],
+        "archive_key_sha256": r["archive_key_sha256"], "archive_key_path": str(Path(__file__).resolve())})
     return r
 
 
@@ -86,22 +87,25 @@ def archive_observation(manager, evidence, seal, host):
     observed = json.loads(receipt["stdout"].splitlines()[-1])
     artifacts = receipt.get("artifacts", [])
     matches = [a for a in artifacts if a.get("path") == "manifest.enc"]
-    if len(matches) != 1:
-        raise ValueError("Independent archive manifest is missing")
-    a = matches[0]
-    path = manager.root / a["name"]
-    if path.parent != manager.root or sha(path) != a["sha256"]:
-        raise ValueError("Independent archive manifest changed")
+    if len(matches) > 1:
+        raise ValueError("Duplicate independent archive manifest")
+    manifest = matches[0] if matches else None
+    if manifest:
+        path = manager.root / manifest["name"]
+        if path.parent != manager.root or sha(path) != manifest["sha256"]:
+            raise ValueError("Independent archive manifest changed")
     data = seal["data"]
-    if (host.get("format") != "SQA-SNAPSHOT-1" or host.get("logical_bytes") != data["logical_bytes"]
-            or host.get("logical_sha256") != data["logical_sha256"]
-            or host.get("snapshot_sha256") != a["sha256"]):
+    digest = host.get("snapshot_sha256")
+    if (not isinstance(digest, str) or len(digest) != 64
+            or (manifest and manifest["sha256"] != digest)
+            or host.get("format") != "SQA-SNAPSHOT-1" or host.get("logical_bytes") != data["logical_bytes"]
+            or host.get("logical_sha256") != data["logical_sha256"]):
         raise ValueError("Independent host archive verification differs")
     if (observed.get("complete") is not True or observed.get("logical_bytes") != data["logical_bytes"]
             or observed.get("logical_sha256") != data["logical_sha256"]
-            or observed.get("snapshot_sha256") != a["sha256"]):
+            or observed.get("snapshot_sha256") != digest):
         raise ValueError("Independent archive bytes differ from the stopped source")
-    return {"manifest": a, "observation": observed}
+    return {"manifest": manifest, "observation": observed}
 
 
 def host_archive(manager, operation, current, cfg, p, r, stop):
@@ -263,7 +267,9 @@ def restore_operation(manager, operation, current, host, archive, observations, 
         "target_access": "restore_write", "nbd_sha256": r["nbd_sha256"],
         "snapshot_sha256": host["snapshot_sha256"], "target_logical_sha256": seal["data"]["logical_sha256"],
         "target_logical_bytes": r["target_logical_bytes"], "bounded_plan_sha256": c.digest(plan),
-        "system_write_quota_bytes": r["system_write_quota_bytes"]}
+        "system_write_quota_bytes": r["system_write_quota_bytes"],
+        "archive_key_sha256": operation.contract["archive_key_sha256"],
+        "archive_key_path": operation.contract["archive_key_path"]}
     provider = manager.providers[lease["platform"]]
     prepared = RecoveryOperation(manager.root, provider, lease, "0"*64, authorize,
                                  restore=True, restore_contract=contract)
@@ -306,6 +312,51 @@ def verify_restore_observations(manager, observations, restore, candidate, confi
     return seed
 
 
+def preflight_identity(identity):
+    return c.digest(["recovery-preflight", identity])
+
+
+def recovery_config(config, r, binding, media_sha, p):
+    return dict(config, recovery={"version": 3, "operation_id": r["operation_id"],
+        "plan_sha256": binding["sha256"], "media_sha256": media_sha, "repository_bytes": r["repository_bytes"],
+        "target_access": "read_only", "nbd_sha256": r["nbd_sha256"],
+        "target_logical_bytes": r["target_logical_bytes"],
+        "system_write_quota_bytes": r["system_write_quota_bytes"],
+        "archive_key_sha256": r["archive_key_sha256"],
+        "archive_key_path": str(archive_reader.key_path(p["archive_keys"], r["archive_key_sha256"]))})
+
+
+def reusable(cfg, p, root, candidate, check, config, identity, actions, exclude):
+    """Reuse only the latest exact candidate, runtime and authenticated full proof."""
+    from .integration import manager
+    m = manager(root, p)
+    if not m.has_candidate_test(p["project"], check["platform"], candidate, identity, actions):
+        return None
+    r = contract(check)
+    binding = approved(cfg, check)
+    try:
+        built = Builds(root).resolve(candidate, r["media_build"])
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if built["candidate"] != candidate:
+        return None
+    actual = recovery_config(config, r, binding, built["artifact"]["sha256"], p)
+    scope = dict(project=p["project"], platform=check["platform"], candidate=candidate,
+                 config=actual, test_id=identity, actions=actions)
+    evidence = m.find_verified(**scope)
+    if not evidence:
+        return None
+    last = m.latest_attempt(**scope)
+    preflight = m.latest_attempt(**dict(scope, test_id=preflight_identity(identity)), exclude=exclude)
+    if preflight and (preflight["finished"] is None or preflight["finished"] >= last["finished"]):
+        return None
+    path = m.root / "recovery-receipts" / (c.digest([candidate, check["id"], evidence]) + ".json")
+    if not path.is_file():
+        return None
+    row = {"evidence": evidence, "recovery": {"path": str(path), "sha256": sha(path)}}
+    return row if verify(cfg, p, root, candidate, check, config, row, identity, actions) else None
+
+
 def run(cfg, p, root, candidate, check, config, source, files, stop, identity, actions):
     r = contract(check)
     binding = approved(cfg, check)
@@ -320,12 +371,7 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
     if built["candidate"] != candidate or sha(media_path) != media_sha:
         raise ValueError("Recovery medium is not bound to this candidate build")
     staged = media.stage(m.root, media_path, media_sha)
-    recovery = {"version": 3, "operation_id": r["operation_id"], "plan_sha256": binding["sha256"],
-                "media_sha256": media_sha, "repository_bytes": r["repository_bytes"],
-                "target_access": "read_only", "nbd_sha256": r["nbd_sha256"],
-                "target_logical_bytes": r["target_logical_bytes"],
-                "system_write_quota_bytes": r["system_write_quota_bytes"]}
-    config = dict(config, recovery=recovery)
+    config = recovery_config(config, r, binding, media_sha, p)
     if stop():
         raise RuntimeError("Recovery cancelled before lease")
     lease_id = m.acquire(p["project"], check["platform"], candidate, config,
@@ -439,6 +485,8 @@ def verify_restore_record(manager, record, journal, seal, r, candidate, config, 
             or contract["plan_sha256"] != record["plan"] or contract["snapshot_sha256"] != record["host_archive"]["snapshot_sha256"]
             or contract["target_logical_sha256"] != seal["data"]["logical_sha256"]
             or contract["target_logical_bytes"] != seal["data"]["logical_bytes"]
+            or contract["archive_key_sha256"] != r["archive_key_sha256"]
+            or contract["archive_key_path"] != config["recovery"]["archive_key_path"]
             or contract["bounded_plan_sha256"] != c.digest(plan) or restored["plan_sha256"] != c.digest(plan)
             or plan["binding"] != c.digest([lease["id"], candidate, record["plan"], seal["sha256"], r["restore"]["operation_id"]])
             or sha(folder / "source-index.bin") != seal["data"]["index_sha256"]
@@ -505,7 +553,10 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions):
         if (not actual or c.digest(actual) != record["config_sha256"]
                 or {k:v for k,v in actual.items() if k != "recovery"} != config
                 or actual["recovery"] != data["contract"]
-                or actual["recovery"]["nbd_sha256"] != r["nbd_sha256"]):
+                or actual["recovery"]["nbd_sha256"] != r["nbd_sha256"]
+                or actual["recovery"]["archive_key_sha256"] != r["archive_key_sha256"]
+                or actual["recovery"]["archive_key_path"] != str(archive_reader.key_path(
+                    p["archive_keys"], r["archive_key_sha256"]))):
             return False
         built = Builds(root).resolve(candidate, r["media_build"])
         if built["candidate"] != candidate or built["artifact"]["sha256"] != actual["recovery"]["media_sha256"]:

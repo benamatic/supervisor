@@ -12,7 +12,7 @@ SHA = "a" * 64
 CANDIDATE = {"candidate_id": "candidate", "source_id": SHA, "tree_id": SHA}
 CONTRACT = {"version": 3, "operation_id": "capture", "plan_sha256": SHA,
             "media_sha256": SHA, "repository_bytes": 1024**2, "target_access": "read_only",
-            "nbd_sha256": SHA, "target_logical_bytes": 1024**2, "system_write_quota_bytes": 64 * 1024**2}
+            "nbd_sha256": SHA, "target_logical_bytes": 1024**2, "system_write_quota_bytes": 64 * 1024**2, "archive_key_sha256": SHA, "archive_key_path": str(Path(__file__).resolve())}
 
 
 class CaptureSealTests(unittest.TestCase):

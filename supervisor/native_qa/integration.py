@@ -56,7 +56,7 @@ def gate_identity(p):
     files = ("contracts.py", "manager.py", "build.py", "local_web.py", "guest_build.py", "mac_build.py", "locking.py", "web.py", "browser_runner.py", "vm.py", "remote.py",
              "mobile_node.py", "desktop_node.py", "node_server.py", "uia.ps1", "atspi.py",
              "setup.py", "enrollment.py", "Dockerfile.browser", "requirements-browser.txt", "appium/package-lock.json",
-              "manifest.json", "integration.py", "guest_jobs.py", "guest_test.py", "qemu.py", "recovery.py", "logical.py", "media.py", "coordinator.py", "extent_budget.py", "recovery_bridge.py", "bounded_nbd.py", "filter_service.py", "archive_reader.py", "archive_worker.py", "write_quota.py")
+             "manifest.json", "integration.py", "guest_jobs.py", "guest_test.py", "qemu.py", "recovery.py", "logical.py", "media.py", "coordinator.py", "recovery_bridge.py", "archive_reader.py", "archive_worker.py", "filter_service.py", "bounded_nbd.py", "extent_budget.py", "write_quota.py", "key_media.py")
     return c.digest([p, {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files}])
 
 
@@ -88,6 +88,9 @@ def policy(cfg):
         if not check.get("requirements") or not check.get("paths"):
             raise ValueError("Native checks require approved requirements and paths")
         guest_jobs.plan(check["platform"], check_plan(check))
+        if "recovery" in check:
+            from . import recovery_bridge
+            recovery_bridge.contract(check)
         fixture_contract(check)
         c.diagnostic_catalog(check)
         if check["platform"] not in p["builds"]:
@@ -1059,9 +1062,38 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
             try:
                 identity, actions = diagnostic or (test_identity(p, check), check_plan(check))
                 # An already attempted check needs attention even if normally deferred.
-                if ordinary and selection == "defer" and not m.has_candidate_test(
-                        p["project"], check["platform"], candidate, identity, actions):
-                    row.update(status="deferred", purpose="acceptance", reused=False)
+                if ordinary and selection == "defer":
+                    prior = m.has_candidate_test(p["project"], check["platform"], candidate, identity, actions)
+                    if "recovery" in check:
+                        from . import recovery_bridge
+                        prior = prior or m.has_candidate_test(p["project"], check["platform"], candidate,
+                                                               recovery_bridge.preflight_identity(identity), actions)
+                    if not prior:
+                        row.update(status="deferred", purpose="acceptance", reused=False)
+                        continue
+                if "recovery" in check and purpose == "verification" and not diagnostic:
+                    from . import recovery_bridge
+                    attempt = m.begin_attempt(p["project"], check["platform"], candidate,
+                        recovery_bridge.preflight_identity(identity), actions, purpose=purpose)
+                    if stop():
+                        row["status"] = "cancelled"
+                        m.attempt_error(attempt, "Native recovery cancelled")
+                        continue
+                    config = environment(p, check, candidate, root, source, files, stop)
+                    if expected_config is not None and config != expected_config:
+                        raise ValueError("Native runtime differs from the original observation")
+                    cached = (recovery_bridge.reusable(cfg, p, root, candidate, check, config,
+                              identity, actions, attempt[0]) if only is None else None)
+                    if cached:
+                        m.reuse_attempt(attempt)
+                        attempt = None
+                        row.update(cached, status="passed", reused=True)
+                        continue
+                    row.update(recovery_bridge.run(cfg, p, root, candidate, check, config,
+                                                   source, files, stop, identity, actions))
+                    m.reuse_attempt(attempt)
+                    attempt = None
+                    row.update(status="passed", reused=False)
                     continue
                 attempt = m.begin_attempt(p["project"], check["platform"], candidate, identity,
                                           actions, config=expected_config, purpose=purpose)
@@ -1170,7 +1202,7 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                         row.update(status="inconclusive", cleanup_error=str(exc)[:1000])
     elapsed = round(__import__("time").monotonic() - started, 3)
     for row in results:
-        if row.get("evidence") and not row.get("retained_lease"):
+        if row.get("evidence") and not row.get("retained_lease") and not row.get("recovery"):
             try:
                 row["observation"] = m.describe(row["evidence"])
                 if row["status"] == "passed" and purpose in ("verification", "repair") and not m.verify(
@@ -1293,6 +1325,13 @@ def release_ready(cfg, root, candidate, rows, definitions=None):
         for check in eligible:
             row = by_id.get(check["id"], {})
             config = environment(p, check, candidate, root)
+            if "recovery" in check:
+                from . import recovery_bridge
+                if (row.get("status") != "passed" or row.get("platform") != check["platform"]
+                        or not recovery_bridge.verify(cfg, p, root, candidate, check, config, row,
+                                                      test_identity(p, check), check_plan(check))):
+                    return False
+                continue
             if (row.get("status") != "passed" or row.get("platform") != check["platform"]
                     or not m.verify(row.get("evidence"), project=p["project"], platform=check["platform"],
                                     candidate=candidate, config=config, test_id=test_identity(p, check), actions=check_plan(check))):

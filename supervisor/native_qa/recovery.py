@@ -142,6 +142,12 @@ class RecoveryOperation:
                     "target": {"path": str(self.target), "identity": identity(self.target)},
                     "media": {"path": str(self.media), "sha256": self.contract["media_sha256"]},
                     "repository": {"path": str(self.repository), "virtual_bytes": self.contract["repository_bytes"]}}
+        if self.contract["version"] in (2, 3):
+            key = Path(self.contract["archive_key_path"])
+            plain_file(key)
+            if (key.is_relative_to(self.vm_directory) or key.is_relative_to(self.workspace)
+                    or key.stat().st_size != 32 or sha(key) != self.contract["archive_key_sha256"]):
+                raise ValueError("External recovery key identity differs")
         if self.restore:
             record.update(capture_proof_sha256=sha(self.capture_proof),
                           capture_journal_sha256=sha(self.capture_journal),
@@ -287,6 +293,9 @@ class RecoveryOperation:
         if mode == "recovery":
             value.update(repository=str(self.repository), media=str(self.media),
                          serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
+            if self.contract["version"] in (2, 3):
+                value["key_media"] = str(self.workspace / "archive-key.raw")
+                value["key_sha256"] = self.contract["archive_key_sha256"]
             if self.restore:
                 value["repository_read_only"] = True
                 if current and current.get("bounded_transport"):
@@ -342,14 +351,23 @@ class RecoveryOperation:
                 raise ValueError("Recovery repository identity changed before launch")
             self.authorize()
         try:
+            if mode == "recovery" and self.contract["version"] in (2, 3):
+                from . import key_media
+                key_media.stage(self.workspace, self.contract["archive_key_path"], self.contract["archive_key_sha256"])
             self.record(current, mode + "_booting", description)
             qemu.launch(self.vm_directory, state, self.vm, self.lease["memory"], self.state_path,
                         self.lease["platform"], retained=True, recovery=description, authorize=authorize_launch)
         except BaseException:
-            transport = current.get("bounded_transport") if mode == "recovery" else current.get("system_transport")
-            if transport:
-                from .filter_service import stop
-                stop(transport, self.authorize)
+            try:
+                if mode == "recovery" and self.contract["version"] in (2, 3):
+                    from . import key_media
+                    qemu.confirm_stopped(self.state())
+                    key_media.remove(self.workspace, self.contract["archive_key_sha256"])
+            finally:
+                transport = current.get("bounded_transport") if mode == "recovery" else current.get("system_transport")
+                if transport:
+                    from .filter_service import stop
+                    stop(transport, self.authorize)
             raise
         return current
 
@@ -369,6 +387,8 @@ class RecoveryOperation:
         expected = {target: mode == "recovery" and self.contract["target_access"] == "read_only"}
         if mode == "recovery":
             expected.update({str(self.repository): self.restore, str(self.media): True})
+            if self.contract["version"] in (2, 3):
+                expected[str(self.workspace / "archive-key.raw")] = True
         elif self.contract["version"] == 3:
             expected[str(self.repository)] = True
         if found != expected:
@@ -484,6 +504,9 @@ class RecoveryOperation:
             if current["launch"] != launch_identity(state):
                 raise ValueError("Recorded recovery launch identity changed")
             qemu.confirm_stopped(state)
+            if operation == "observe_recovery_stopped" and self.contract["version"] in (2, 3):
+                from . import key_media
+                key_media.remove(self.workspace, self.contract["archive_key_sha256"])
             if operation == "observe_system_stopped" and self.contract["version"] == 3:
                 self.seal_capture(current)
             if operation == "observe_recovery_stopped" and self.contract["version"] == 3:
