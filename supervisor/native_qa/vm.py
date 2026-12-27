@@ -232,7 +232,10 @@ class VM:
                     raise ValueError("QEMU ownership mismatch")
                 command("quit")
 
-    def destroy(self, lease):
+    def destroy_authorized(self, lease, authorize):
+        return self.destroy(lease, authorize=authorize)
+
+    def destroy(self, lease, *, authorize=None):
         directory = self.directory(lease)
         path = directory / "vm.json"
         if not path.exists():
@@ -243,7 +246,14 @@ class VM:
             if (state.get("name") != "sqa-" + lease["id"]
                     or Path(state["disk"]).resolve() != directory.resolve() / "guest.qcow2"):
                 raise ValueError("QEMU lease or overlay ownership mismatch")
+            transport = state.get("bounded_transport")
+            system_quota = (state.get("recovery") or {}).get("mode") == "system" and transport
+            if system_quota and not callable(authorize):
+                raise ValueError("Owned system quota cleanup requires manager authorization")
             qemu.stop(state)
+            if system_quota:
+                from .filter_service import stop
+                stop(transport, authorize)
         elif self.backend == "hyperv":
             self.ps("""
                 $vm = Get-VM -Name $env:SQA_NAME -ErrorAction SilentlyContinue

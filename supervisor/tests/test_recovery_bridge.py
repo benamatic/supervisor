@@ -73,7 +73,8 @@ class RecoveryBridgeTests(unittest.TestCase):
                "observation": {"stream": "stdout", "operator": "equal", "expected": "ok"}}
         recovery = {"operation_id": "capture", "media_build": {}, "nbd_sha256": "a" * 64,
                     "target_logical_bytes": 32 * 1024**2, "repository_bytes": 64 * 1024**2,
-                    "capture_job": job, "archive_key_sha256": "b" * 64}
+                    "capture_job": job, "archive_key_sha256": "b" * 64,
+                    "system_write_quota_bytes": 64 * 1024**2}
         check = {"platform": "linux", "recovery": recovery, "guest_job": dict(job, probe=["{app}"])}
         with self.assertRaisesRegex(ValueError, "installed candidate"):
             bridge.contract(check)

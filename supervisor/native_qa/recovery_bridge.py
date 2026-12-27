@@ -22,7 +22,7 @@ from .recovery import RecoveryOperation, immutable_identity
 def contract(check):
     r = check.get("recovery")
     fields = {"operation_id", "media_build", "nbd_sha256", "target_logical_bytes",
-              "repository_bytes", "capture_job", "archive_key_sha256"}
+              "repository_bytes", "capture_job", "archive_key_sha256", "system_write_quota_bytes"}
     if isinstance(r, dict) and "restore" in r:
         fields.add("restore")
     if not isinstance(r, dict) or set(r) != fields:
@@ -59,7 +59,8 @@ def contract(check):
         raise ValueError("Reviewed recovery media build is required")
     c.recovery_contract({"version": 3, "operation_id": r["operation_id"], "plan_sha256": "0"*64,
         "media_sha256": "0"*64, "target_access": "read_only", "nbd_sha256": r["nbd_sha256"],
-        "target_logical_bytes": r["target_logical_bytes"], "repository_bytes": r["repository_bytes"]})
+        "target_logical_bytes": r["target_logical_bytes"], "repository_bytes": r["repository_bytes"],
+        "system_write_quota_bytes": r["system_write_quota_bytes"]})
     return r
 
 
@@ -233,6 +234,11 @@ def restore_operation(manager, operation, current, host, archive, observations, 
                 or live["config"] != lease["config"] or live["expires"] != lease["expires"]
                 or time.time() >= live["expires"] - 180 or not capacity.exclusive(lease_id, manager.root)):
             raise ValueError("Restore planning authority changed")
+    from . import filter_service
+    system_transport = state.get("bounded_transport")
+    if not system_transport:
+        raise ValueError("Restored state B has no owned system quota transport")
+    filter_service.stop(system_transport, authorize)
     proof = {"lease": lease_id, "journal_sha256": sha(operation.journal),
              "snapshot_sha256": host["snapshot_sha256"], "repository_identity": host["repository_identity"],
              "archive_evidence": observations["archive"], "archive": archive,
@@ -256,7 +262,8 @@ def restore_operation(manager, operation, current, host, archive, observations, 
         "media_sha256": operation.contract["media_sha256"], "repository_bytes": r["repository_bytes"],
         "target_access": "restore_write", "nbd_sha256": r["nbd_sha256"],
         "snapshot_sha256": host["snapshot_sha256"], "target_logical_sha256": seal["data"]["logical_sha256"],
-        "target_logical_bytes": r["target_logical_bytes"], "bounded_plan_sha256": c.digest(plan)}
+        "target_logical_bytes": r["target_logical_bytes"], "bounded_plan_sha256": c.digest(plan),
+        "system_write_quota_bytes": r["system_write_quota_bytes"]}
     provider = manager.providers[lease["platform"]]
     prepared = RecoveryOperation(manager.root, provider, lease, "0"*64, authorize,
                                  restore=True, restore_contract=contract)
@@ -316,7 +323,8 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
     recovery = {"version": 3, "operation_id": r["operation_id"], "plan_sha256": binding["sha256"],
                 "media_sha256": media_sha, "repository_bytes": r["repository_bytes"],
                 "target_access": "read_only", "nbd_sha256": r["nbd_sha256"],
-                "target_logical_bytes": r["target_logical_bytes"]}
+                "target_logical_bytes": r["target_logical_bytes"],
+                "system_write_quota_bytes": r["system_write_quota_bytes"]}
     config = dict(config, recovery=recovery)
     if stop():
         raise RuntimeError("Recovery cancelled before lease")
@@ -440,6 +448,8 @@ def verify_restore_record(manager, record, journal, seal, r, candidate, config, 
             or proof["host_archive"] != record["host_archive"] or proof["archive"] != record["archive"]
             or proof["archive_evidence"] != record["observations"]["archive"]):
         return False
+    from .filter_service import verify_quota
+    verify_quota(data["system_transport"])
     measured = [h.get("observation") for h in data["history"]
                 if h["phase"] == "recovery_stopped" and (h.get("observation") or {}).get("independently_read") is True]
     if (len(measured) != 1 or measured[0]["logical_sha256"] != seal["data"]["logical_sha256"]
@@ -481,6 +491,8 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions):
                 or approval["machine_sha256"] != c.digest(data["machine"])):
             return False
         seal = data["capture_seal"]
+        from .filter_service import verify_quota
+        verify_quota(data["system_transport"])
         if (data["phase"] != "finished" or data["candidate"] != candidate or data["lease"] != record["lease"]
                 or seal["sha256"] != c.digest(seal["data"]) or seal["data"]["candidate"] != candidate
                 or seal["data"]["plan_sha256"] != binding["sha256"]

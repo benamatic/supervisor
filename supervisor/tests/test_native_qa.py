@@ -261,7 +261,7 @@ class NativeTests(unittest.TestCase):
         contract = {"version": 2, "operation_id": "restore", "plan_sha256": SHA,
                     "media_sha256": SHA, "repository_bytes": 1024**2,
                     "target_access": "restore_write", "snapshot_sha256": SHA,
-                    "target_logical_sha256": SHA, "target_logical_bytes": 1024**2, "nbd_sha256": SHA}
+                    "target_logical_sha256": SHA, "target_logical_bytes": 1024**2, "nbd_sha256": SHA, "system_write_quota_bytes": 64 * 1024**2}
         self.assertEqual(c.recovery_contract(contract), contract)
         for change in ({"version": 1}, {"target_access": "writable"},
                        {"target_logical_bytes": 1025}, {"snapshot_sha256": "bad"}):
@@ -269,11 +269,12 @@ class NativeTests(unittest.TestCase):
                 c.recovery_contract(dict(contract, **change))
         operation = RecoveryOperation.__new__(RecoveryOperation)
         operation.contract = contract
+        operation.restore = False
         operation.repository = Path("repository")
         operation.media = Path("media")
         operation.lease = {"id": "lease"}
         self.assertEqual(operation.boot_description("recovery")["target_access"], "restore_write")
-        self.assertEqual(operation.boot_description("system")["target_access"], "read_only")
+        self.assertEqual(operation.boot_description("system", {"system_transport": {"url": "nbd://127.0.0.1:1/test"}})["target_access"], "read_only")
 
     def test_build_receipt_and_recovery(self):
         source = self.root / "source"

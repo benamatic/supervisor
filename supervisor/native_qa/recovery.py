@@ -255,6 +255,9 @@ class RecoveryOperation:
         if (target.get("format") != "qcow2" or
                 (self.contract["version"] in (2, 3) and target.get("virtual-size") != self.contract["target_logical_bytes"])):
             raise ValueError("Recovery target is not the retained QCOW2 overlay")
+        if self.contract["version"] in (2, 3) and (self.restore or mode == "system"):
+            # Independently authorized filters check writable capacity before launch.
+            return
         if self.restore and mode == "recovery":
             # The approved bounded service checks target growth before launch.
             # The repository is attached read-only for this operation.
@@ -277,6 +280,7 @@ class RecoveryOperation:
         return volumes
 
 
+
     def boot_description(self, mode, current=None):
         access = self.contract["target_access"] if mode == "recovery" else "read_only"
         value = {"operation_id": self.contract["operation_id"], "mode": mode, "target_access": access}
@@ -287,9 +291,14 @@ class RecoveryOperation:
                 value["repository_read_only"] = True
                 if current and current.get("bounded_transport"):
                     value["bounded_transport"] = current["bounded_transport"]
-        elif self.contract["version"] == 3:
-            value.update(repository=str(self.repository), repository_read_only=True,
-                         serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
+        else:
+            if self.contract["version"] in (2, 3):
+                if not current or not current.get("system_transport"):
+                    raise ValueError("System boot requires an owned quota transport")
+                value["bounded_transport"] = current["system_transport"]
+            if self.contract["version"] == 3:
+                value.update(repository=str(self.repository), repository_read_only=True,
+                             serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
         return value
 
     def boot(self, current, mode):
@@ -313,8 +322,17 @@ class RecoveryOperation:
                 "image_tool": str(root / ("qemu-img" + suffix)), "image_sha256": self.vm["qemu"]["image_sha256"],
                 "deadline_seconds": min(3400, int(self.lease["expires"] - time.time() - 120))}, self.authorize)
             current["bounded_transport"] = descriptor
+        if mode == "system" and self.contract["version"] in (2, 3):
+            from . import filter_service
+            root = Path(self.vm["qemu"]["root"])
+            suffix = ".exe" if os.name == "nt" else ""
+            current["system_transport"] = filter_service.start_quota({"manager_root": str(self.root),
+                "lease_id": self.lease["id"], "approval_path": str(self.approval),
+                "approval_sha256": self.approval_sha256, "nbd_tool": str(root / ("qemu-nbd" + suffix)),
+                "nbd_sha256": self.contract["nbd_sha256"], "image_tool": str(root / ("qemu-img" + suffix)),
+                "image_sha256": self.vm["qemu"]["image_sha256"],
+                "deadline_seconds": min(3400, int(self.lease["expires"] - time.time() - 120))}, self.authorize)
         description = self.boot_description(mode, current)
-        self.record(current, mode + "_booting", description)
         def authorize_launch():
             self.verify_approval()
             self.verify_media()
@@ -322,12 +340,14 @@ class RecoveryOperation:
                 raise ValueError("Recovery repository identity changed before launch")
             self.authorize()
         try:
+            self.record(current, mode + "_booting", description)
             qemu.launch(self.vm_directory, state, self.vm, self.lease["memory"], self.state_path,
                         self.lease["platform"], retained=True, recovery=description, authorize=authorize_launch)
         except BaseException:
-            if self.restore and mode == "recovery" and current.get("bounded_transport"):
+            transport = current.get("bounded_transport") if mode == "recovery" else current.get("system_transport")
+            if transport:
                 from .filter_service import stop
-                stop(current["bounded_transport"], self.authorize)
+                stop(transport, self.authorize)
             raise
         return current
 
@@ -341,7 +361,9 @@ class RecoveryOperation:
             return path if path.startswith("nbd://") else str(Path(path).resolve())
         found = {attachment(item["inserted"]["file"]): item["inserted"].get("ro") for item in blocks
                  if item.get("inserted", {}).get("file")}
-        target = current["bounded_transport"]["url"] if self.restore and mode == "recovery" else str(self.target)
+        transport = (current.get("bounded_transport") if self.restore and mode == "recovery"
+                     else current.get("system_transport") if mode == "system" else None)
+        target = transport["url"] if transport else str(self.target)
         expected = {target: mode == "recovery" and self.contract["target_access"] == "read_only"}
         if mode == "recovery":
             expected.update({str(self.repository): self.restore, str(self.media): True})
@@ -473,6 +495,9 @@ class RecoveryOperation:
             if current["launch"] != launch_identity(state):
                 raise ValueError("Recorded recovery launch identity changed")
             qemu.verify_host_slot(state["pid"])
+            if self.contract["version"] in (2, 3):
+                from .filter_service import verify_quota
+                verify_quota(current["system_transport"])
             status = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-status")
             if status.get("running") is not True:
                 raise ValueError("Resumed guest power state is unverified")

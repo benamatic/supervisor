@@ -52,6 +52,8 @@ def recovery_contract(value):
     if not isinstance(value, dict) or type(value.get("version")) is not int:
         raise ValueError("Invalid reviewed recovery contract")
     version = value["version"]
+    if version in (2, 3):
+        fields.add("system_write_quota_bytes")
     if version == 3:
         fields |= {"nbd_sha256", "target_logical_bytes"}
     if version == 2:
@@ -80,6 +82,10 @@ def recovery_contract(value):
         size = value["target_logical_bytes"]
         if type(size) is not int or not 1024**2 <= size < 2**63 or size % 512:
             raise ValueError("Invalid approved logical target size")
+    if version in (2, 3):
+        quota = value["system_write_quota_bytes"]
+        if type(quota) is not int or not 64 * 1024**2 <= quota <= 2 * 1024**3 or quota % 65536:
+            raise ValueError("Invalid approved system write quota")
     size = value["repository_bytes"]
     if type(size) is not int or not 1024**2 <= size < 2**63:
         raise ValueError("Invalid approved recovery repository size")

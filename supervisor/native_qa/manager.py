@@ -680,7 +680,16 @@ class Manager:
         # Claim cleanup so two recovery processes cannot destroy the same resource.
         self.transition(lease_id, "cleanup", "destroying")
         try:
-            self.providers[lease["platform"]].destroy(lease)
+            provider = self.providers[lease["platform"]]
+            def authorize_cleanup():
+                live = self.lease(lease_id)
+                if (lease_id not in self._locks or live["state"] != "destroying"
+                        or any(live[k] != lease[k] for k in ("config", "candidate", "expires"))):
+                    raise ValueError("Native cleanup ownership changed")
+            if hasattr(provider, "destroy_authorized"):
+                provider.destroy_authorized(lease, authorize_cleanup)
+            else:
+                provider.destroy(lease)
         except BaseException:
             self.timing(lease_id, cleanup={"status": "failed"})
             self.transition(lease_id, "destroying", "cleanup")
