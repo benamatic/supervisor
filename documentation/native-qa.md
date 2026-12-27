@@ -14,7 +14,7 @@ the captured guest. The host verifies the archive independently before restore.
 The bounded NBD transport checks approved changed ranges and enforces a durable
 unique-cluster write quota for the system boot. Interrupted ownership or quota
 failures require reconciliation. A quota is an upper bound, and exhaustion
-fails closed.
+fails closed. Full-disk recovery uses a geometry-bound immutable lease of at most 12 hours when the enrolled node explicitly supports it. Ordinary leases retain their one-hour limit.
 
 The registered 64 GiB logical geometry permits up to 1,048,576 fixed-size
 chunks and a 128 MiB manifest. Resource capacity and remaining lease time are
