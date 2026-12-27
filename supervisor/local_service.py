@@ -171,25 +171,30 @@ def detached(argv, output):
         return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **opts)
 
 
+SUBMISSION_FLAGS = ("delegate", "prepare_only", "plan_only", "readiness_only",
+                    "opaque_tracked_secrets", "continue_onboarding")
+SUBMISSION_STAGES = {"prepare_only", "plan_only", "readiness_only"}
+SUBMISSION_PATHS = ("spec", "handoff", "acceptance_matrix", "commands_file", "runtime", "native_qa_root")
+
+
 def validate(data):
-    allowed = {"objective", "delegate", "prepare_only", "plan_only", "readiness_only", "opaque_tracked_secrets", "mode", "spec", "handoff",
-               "references", "acceptance_matrix", "native_qa_root", "runtime", "commands_file",
-               "target_platform", "allowed_platforms", "continue_onboarding"}
+    allowed = set(SUBMISSION_FLAGS) | set(SUBMISSION_PATHS) | {
+        "objective", "mode", "references", "target_platform", "allowed_platforms"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("Unknown submission fields")
     if not isinstance(data.get("objective"), str) or not 0 < len(data["objective"]) <= 32000:
         raise ValueError("A nonempty objective is required")
-    for k in ("delegate", "prepare_only", "plan_only", "readiness_only", "opaque_tracked_secrets", "continue_onboarding"):
-        if k in data and type(data[k]) is not bool:
-            raise ValueError("Expected boolean: " + k)
+    for key in SUBMISSION_FLAGS:
+        if key in data and type(data[key]) is not bool:
+            raise ValueError("Expected boolean: " + key)
     if data.get("mode", "adopt") not in ("adopt", "brief", "guided"):
         raise ValueError("Invalid mode")
-    bounded = [k for k in ("prepare_only", "plan_only", "readiness_only") if data.get(k)]
-    if len(bounded) > 1:
+    stages = {key for key in SUBMISSION_STAGES if data.get(key)}
+    if len(stages) > 1:
         raise ValueError("Choose one bounded onboarding stage")
-    if data.get("continue_onboarding") and not (data.get("prepare_only") or data.get("readiness_only")):
+    if data.get("continue_onboarding") and stages.isdisjoint({"prepare_only", "readiness_only"}):
         raise ValueError("Saved onboarding continuation requires preparation or readiness")
-    if bounded and not data.get("delegate"):
+    if stages and not data.get("delegate"):
         raise ValueError("Bounded delegated onboarding requires explicit delegation")
     if data.get("target_platform") not in (None, "windows", "linux"):
         raise ValueError("Invalid desktop target")
@@ -197,7 +202,7 @@ def validate(data):
             not data["allowed_platforms"] or set(data["allowed_platforms"]) - {"windows", "linux"} or
             data.get("target_platform") not in data["allowed_platforms"]):
         raise ValueError("Invalid allowed desktop platforms")
-    for k in ("spec", "handoff", "acceptance_matrix", "commands_file", "runtime", "native_qa_root"):
+    for k in SUBMISSION_PATHS:
         if k in data and (not isinstance(data[k], str) or not Path(data[k]).exists()):
             raise ValueError("Missing path: " + k)
     if not isinstance(data.get("references", []), list) or any(not isinstance(p, str) or not Path(p).is_file() for p in data.get("references", [])):
