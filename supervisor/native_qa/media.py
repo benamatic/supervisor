@@ -55,8 +55,6 @@ def stage(root, source, expected_sha256):
     if not source.is_file():
         raise ValueError("Recovery medium must be a regular file")
     inspect_iso(source)
-    if shutil.disk_usage(root).free < source.stat().st_size + 16 * 1024**2:
-        raise ValueError("Insufficient space to stage recovery medium")
     folder = root / "recovery-media"
     folder.mkdir(exist_ok=True)
     if folder.resolve(strict=True) != folder:
