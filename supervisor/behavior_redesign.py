@@ -44,6 +44,15 @@ def previous_investigation(a, root, state, task, bound):
 
 def previous_review(a, root, state, task, bound):
     """Return advisory review feedback for the same verified assignment."""
+    for path in sorted((Path(root) / "reviewed-designs").glob("*.json")):
+        record = a.load_json(path)
+        old = record.get("binding", {})
+        if (record.get("sha256") == gov.digest({k: v for k, v in record.items() if k != "sha256"})
+                and {k: v for k, v in old.items() if k != "protocol"} ==
+                    {k: v for k, v in bound.items() if k != "protocol"}
+                and record.get("review", {}).get("plan_sha256") == gov.digest(record.get("plan"))):
+            return {"previous_reviewed_plan": record["plan"], "previous_review": record["review"],
+                    "renewal_reason": "Executable file scope must be independently reviewed"}
     for rejection in reversed(state.get("rejections", [])):
         cycle = rejection.get("cycle_id", "")
         if (rejection.get("task_id") != task["id"] or rejection.get("baseline") != bound["base"]["tree_id"]
@@ -349,7 +358,7 @@ def structural_lineage(a, task, records):
 
 
 def binding(a, cfg, task, base, stage, required, records, gate):
-    return {"task": a.task_signature(task), "base": a.identity(base), "source": a.identity(stage),
+    return {"protocol": RECOVERY_PROTOCOL, "task": a.task_signature(task), "base": a.identity(base), "source": a.identity(stage),
             "requirements": gov.digest(required), "scope": canonical_scope(task["scope"]),
             "dependencies": sorted(task.get("dependencies", [])), "history": gov.digest(records), "gate": gate}
 
