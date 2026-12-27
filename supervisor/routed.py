@@ -876,6 +876,38 @@ def require_guest_registration(a, root, cycle_dir, native, guest_required, targe
     raise a.Rejected(GUEST_REGISTRATION_BLOCK + ", ".join(missing), block=True, kind="infrastructure")
 
 
+def measured_failure_feedback(a, root, state, task, base):
+    """Read sealed failed observations for a fresh, scoped engineering retry."""
+    rejection = next((r for r in reversed(state.get("rejections", []))
+                      if r.get("task_id") == task["id"] and r.get("baseline") == base["tree_id"]), {})
+    if rejection.get("reason") != "Independent local observation measured an application mismatch":
+        return None
+    cycle = (Path(root) / "runs" / rejection["cycle_id"]).resolve()
+    if cycle.parent != (Path(root) / "runs").resolve():
+        raise a.Rejected("Invalid observation feedback location", kind="infrastructure")
+    evidence = cycle / "evidence"
+    summary, checkpoint = evidence / "local-verification.json", cycle / "staged-candidate.json"
+    if (not rejection.get("local_verification_sha256") or not rejection.get("staged_candidate_sha256")
+            or a.sha_file(summary) != rejection["local_verification_sha256"]
+            or a.sha_file(checkpoint) != rejection["staged_candidate_sha256"]):
+        raise a.Rejected("Observation feedback checkpoint changed", kind="infrastructure")
+    saved, document = a.load_json(checkpoint), a.load_json(summary)
+    if saved["task_signature"] != a.task_signature(task) or document["candidate"] != a.identity(saved["target"]):
+        return None
+    failures = []
+    for row in document["rows"]:
+        if row.get("passed"):
+            continue
+        log = Path(row["log"]).resolve()
+        if log.parent != evidence or not log.is_file() or a.sha_file(log) != row["log_sha256"]:
+            raise a.Rejected("Observation feedback log changed", kind="infrastructure")
+        failures.append({"requirement_id": row["requirement_id"], "status": row["status"],
+                         "request": row["request"], "log": str(log),
+                         "log_sha256": row["log_sha256"],
+                         "excerpt": log.read_text(encoding="utf-8", errors="replace")[:4000]})
+    return {"cycle": cycle.name, "candidate": document["candidate"], "failures": failures} if failures else None
+
+
 def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     import qa_oversight
     task = packet["ready_tasks"][0]
@@ -907,13 +939,14 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         concurrent_engineers.clear_claim(a, root, state, task["id"], "Issue changed during proposal")
         raise a.Rejected("Issue changed during proposal", kind="cancelled")
     import staged_candidate
+    feedback = measured_failure_feedback(a, root, state, task, base) if not verify_existing else None
     result = None if verify_existing else concurrent_engineers.consume(a, cfg, state, root, base, task, stage, should_stop)
     if result is None:
         a.make_stage(cfg, base, stage, cycle_dir, should_stop)
         if not verify_existing:
             # Restore the admitted parent before applying any retained repair.
             restore_lineage(a, cfg, root, stage, base, task)
-            if task.get("_agency_evidence_repair"):
+            if feedback or task.get("_agency_evidence_repair"):
                 staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg), seed=True)
             else:
                 result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
@@ -990,6 +1023,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     # Bind read-only phases to the restored stage, independently of the canonical base.
     initial_identity = a.snapshot(stage_cfg)
     prior = {"contract": bound, **requirement_packet}
+    if feedback:
+        prior["independent_observation_failure"] = feedback
     if task.get("_agency_evidence_repair"):
         prior["independent_evidence_gap"] = task["_agency_evidence_repair"]
     if cfg.get("native_qa"):

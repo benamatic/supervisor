@@ -18,6 +18,30 @@ import governance as gov
 
 
 class RoutedTests(unittest.TestCase):
+    def test_measured_failure_feedback_requires_sealed_evidence(self):
+        cycle = self.root / "runs" / "old"
+        evidence = cycle / "evidence"
+        evidence.mkdir(parents=True)
+        task = {"id": "S4", "scope": ["."]}
+        candidate = {"candidate_id": "c", "source_id": "s", "tree_id": "t"}
+        log = evidence / "failed.log"
+        log.write_text("AssertionError: changed source accepted")
+        checkpoint = cycle / "staged-candidate.json"
+        checkpoint.write_text(json.dumps({"task_signature": agency.task_signature(task), "target": candidate}))
+        summary = evidence / "local-verification.json"
+        summary.write_text(json.dumps({"candidate": candidate, "rows": [
+            {"requirement_id": "S4:engineering", "status": "assertion_mismatch", "passed": False,
+             "request": {"argv": ["test"]}, "log": str(log), "log_sha256": agency.sha_file(log)}]}))
+        state = {"rejections": [{"task_id": "S4", "baseline": "base", "cycle_id": "old",
+                  "reason": "Independent local observation measured an application mismatch",
+                  "staged_candidate_sha256": agency.sha_file(checkpoint),
+                  "local_verification_sha256": agency.sha_file(summary)}]}
+        result = routed.measured_failure_feedback(agency, self.root, state, task, {"tree_id": "base"})
+        self.assertIn("changed source", result["failures"][0]["excerpt"])
+        log.write_text("tampered")
+        with self.assertRaisesRegex(agency.Rejected, "log changed"):
+            routed.measured_failure_feedback(agency, self.root, state, task, {"tree_id": "base"})
+
     def test_evidence_seed_does_not_reuse_engineering_result(self):
         cycle = self.root / "runs" / "old"
         cycle.mkdir(parents=True)

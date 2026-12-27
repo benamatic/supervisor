@@ -139,7 +139,8 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
     for rejection in reversed(state.get("rejections", [])):
         if rejection.get("task_id") != task["id"]:
             continue
-        if rejection.get("classification") == "behavioral":
+        if rejection.get("classification") == "behavioral" and not (
+                seed and rejection.get("reason") == "Independent local observation measured an application mismatch"):
             break
         infrastructure = rejection.get("classification") == "infrastructure"
         resource_failure = infrastructure and rejection.get("reason") == "Isolated check infrastructure failed; inspect check evidence"
@@ -164,7 +165,8 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
             continue
         if seed and (not rejection.get("staged_candidate_sha256") or
                      not rejection.get("reason", "").startswith(
-                         ("Independent QA evidence insufficient:", "Independent QA observation selection:"))):
+                         ("Independent QA evidence insufficient:", "Independent QA observation selection:",
+                          "Independent local observation measured an application mismatch"))):
             continue
         if not seed and saved["gate"] != gate and not (
                 saved.get("version") == 2 and
