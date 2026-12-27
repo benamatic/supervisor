@@ -1,5 +1,10 @@
 # Native QA
 
+## v0.3.12 development boundaries
+
+Recovery media must be an explicitly authorized, content-addressed BIOS ISO. The logical target and stopped-source observations are bound to the candidate and owned lease. Product artifact verification, reviewed operation approval, and independent resume observations remain necessary for acceptance.
+
+
 ## Local infrastructure console
 
 Open Infrastructure in the unified service and select an existing managed

@@ -1,3 +1,12 @@
+# Supervisor v0.3.12 development
+
+- Preserve exact prior candidate work and offer sealed historical direct probes for fresh independent execution.
+- Schedule eligible engineering ahead of standalone equal-priority regression rechecks.
+- Validate pinned recovery media and complete logical targets, and bind stopped-source observations to the exact owned native lease.
+- Coordinate reviewed recovery phases with durable ownership and fail-closed checks.
+
+Neutral Windows and Linux dynamic interactive fixtures and same-machine hibernation feasibility have passed on the recorded owned configurations. Product-owned boot, independently observed full disk/session rollback, and complete snapshot delivery remain pending.
+
 # Supervisor v0.3.11
 
 - Bind retained validation to the restored candidate and replay linked repairs within the previously admitted parent scope. Restore parent changes before applying a retained repair.

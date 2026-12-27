@@ -1,5 +1,12 @@
 # Implementation status
 
+## v0.3.12 development
+
+The reviewed native transport validates content-addressed BIOS media and complete logical target identity. Recovery operations bind the candidate, plan, lease and stopped source. A product-owned executable, verified artifact, operation approval, and independent full native restoration are still required before product acceptance.
+
+Historical direct observations may be offered as sealed hints for fresh independent execution. They carry no acceptance credit. Eligible same-priority engineering precedes standalone regression rechecks.
+
+
 ## v0.3.11 scoped release
 
 Retained retries bind read-only validation to the restored stage. Linked repairs replay the admitted parent inventory before the repair, with the parent scope and exact candidate binding preserved. Focused checks cover linked replay and the compact local fixture covers ordinary and protected acceptance and safe isolated-check timeout recovery.

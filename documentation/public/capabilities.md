@@ -1,5 +1,10 @@
 # Capability status
 
+## v0.3.12 development
+
+Pinned BIOS recovery-media staging and full logical target validation are available in the owned native recovery path. Product-owned boot and complete snapshot rollback remain subject to independent native acceptance.
+
+
 ## v0.3.11 scoped verification
 
 Local retained-candidate validation and linked repair replay support exact admitted ancestry and scope. Compact local acceptance covers ordinary and protected checks and safe isolated-check timeout continuation. Compatible Windows and Linux full-session hibernation feasibility has been observed. Neutral Windows and Linux dynamic interactive fixtures passed with negative controls. Product-owned recovery boot and full snapshot native acceptance remain pending. See implementation status for verification boundaries.
