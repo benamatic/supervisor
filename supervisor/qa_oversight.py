@@ -1207,8 +1207,7 @@ def release_check(a, cfg, root, state):
         context = json.loads(context_path.read_text(encoding="utf-8"))
         if cfg.get("native_qa"):
             from native_qa.integration import release_ready
-            native_definitions = (qa_coverage.user_definitions(cfg, ledger["active"]) if separated(cfg)
-                                  else __import__("routed").applicable(ledger, []))
+            native_definitions = acceptance if separated(cfg) else routed.applicable(ledger, [])
             if not release_ready(cfg, root, checkpoint, context.get("native_qa", []), native_definitions):
                 return False, "Required native platform verification is missing or stale"
         if separated(cfg):
