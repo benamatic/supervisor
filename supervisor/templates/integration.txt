@@ -21,6 +21,10 @@ When prior.previous_delivered_review is supplied, the stage contains the retaine
 unapproved implementation. Correct the specific deficiencies in that review.
 Add executable positive and negative tests of the actual production entry point,
 including authorization, modified inputs and fail-closed behavior when relevant.
+For a build launcher, exercise the actual production recipe through that launcher
+with independently bound disposable runtime fixtures. Assert produced artifacts
+and their identities, rejection of tampered inputs, and exclusive publication.
+Never provision or claim an operator approval for the current real candidate.
 
 BEGIN_PACKET
 {packet}

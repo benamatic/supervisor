@@ -140,6 +140,13 @@ Return redesign_review bound to the exact plan hash. Cite the metrics file, actu
 candidate changes and independently executed behavioral proof. Block the design
 review until that evidence establishes the implemented responsibilities and
 preserved behavior. Explain your decision concretely.
+For a feature-bearing design, evaluate the removed duplicate decisions in the
+owning callers as well as newly required behavior. Aggregate growth alone
+cannot establish either simplification or failure. Inspect the actual test
+assertions and their named successful executions. Distinguish disposable
+authorized build fixtures from real operator provisioning. Keep native user
+acceptance at its separate gate. Require production-recipe execution when the
+approved engineering criterion calls for it.
 
 BEGIN_PACKET
 {packet}
