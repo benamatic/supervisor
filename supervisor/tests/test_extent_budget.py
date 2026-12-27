@@ -18,6 +18,7 @@ class ExtentBudgetTests(unittest.TestCase):
     def test_combines_writable_target_and_repository_on_same_volume(self):
         with tempfile.TemporaryDirectory() as tmp:
             op = RecoveryOperation.__new__(RecoveryOperation)
+            op.restore = False
             op.target, op.repository = Path(tmp) / "target", Path(tmp) / "repo"
             op.target.touch()
             op.repository.touch()
