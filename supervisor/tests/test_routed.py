@@ -644,6 +644,15 @@ print('verified')
                 proc.kill()
                 proc.communicate()
 
+    def test_correction_coverage_requires_requested_ids(self):
+        def response(ids, digest="hash"):
+            return {"evidence_sha256": digest, "criteria": [{"id": x} for x in ids]}
+        batch, wanted = ["a", "b"], ["b"]
+        self.assertTrue(routed.correction_coverage_matches(response(["b"]), "hash", batch, wanted))
+        self.assertTrue(routed.correction_coverage_matches(response(batch), "hash", batch, wanted))
+        for ids, digest in ((["a"], "hash"), (["b", "b"], "hash"), (["b", "c"], "hash"), (["b"], "other")):
+            self.assertFalse(routed.correction_coverage_matches(response(ids, digest), "hash", batch, wanted))
+
     def test_routing_dependency_and_stale_lineage(self):
         tasks = [{"id": "a", "queue": "integration"}, {"id": "b", "dependencies": ["a"]}]
         self.assertEqual([t["id"] for t in routed.offered({}, {"decisions": []}, tasks)], ["a"])

@@ -11,6 +11,13 @@ import governance as gov
 GUEST_REGISTRATION_BLOCK = "Guest provider registration unavailable: "
 
 
+def correction_coverage_matches(response, evidence_hash, batch, wanted):
+    """A correction may cover the requested criteria or the entire reviewed batch."""
+    ids = [c["id"] for c in response["criteria"]]
+    return (response["evidence_sha256"] == evidence_hash and len(ids) == len(set(ids))
+            and bool(wanted) and set(wanted) <= set(ids) <= set(batch))
+
+
 def enabled(cfg):
     return cfg.get("workflow", "routed" if cfg["mode"] == "project" else "legacy") == "routed"
 
@@ -1897,11 +1904,11 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                 a.write_json(diagnostics, {"invalid": invalid, "omitted": sorted(missing)})
                 wanted = needs - selected.keys()
                 correction = dict(batch_prior, retained_local_requests=list(selected.values()), required_local_observations=sorted(wanted),
+                                  correction_criterion_ids=sorted(wanted),
                                   missing_local_observations=sorted(missing), invalid_local_observations=invalid)
                 correction_label = f"routed_qa.observations{number}"
                 corrected = invoke_review(correction, correction_label)
-                if (corrected["evidence_sha256"] != evidence_hash or len(corrected["criteria"]) != len(batch)
-                        or {c["id"] for c in corrected["criteria"]} != set(batch)):
+                if not correction_coverage_matches(corrected, evidence_hash, batch, wanted):
                     raise a.Rejected("Independent QA correction evidence or coverage differs", kind="infrastructure")
                 replacement, errors = selected_requests(corrected, wanted)
                 selected.update(replacement)
