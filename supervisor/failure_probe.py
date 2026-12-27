@@ -47,7 +47,7 @@ def validate_program(argv, files):
 
 def main():
     code = sys.argv[1]
-    sys.path.insert(0, os.getcwd())
+    sys.path[:0] = [str(Path.cwd() / "src"), str(Path.cwd())]
     path = Path(os.environ["SUPERVISOR_WORKER_SCRATCH"]) / "supervisor-failure-probe.json"
     # Open before candidate execution so an interrupted probe leaves an invalid report.
     with path.open("x", encoding="utf-8") as stream:

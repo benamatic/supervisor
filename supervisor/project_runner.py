@@ -663,7 +663,7 @@ def _run(config, stem, timeout, *, observation=False):
             probe.write_bytes(Path(failure_probe.__file__).read_bytes())
             probe_hash = sha(probe)
             readonly.append(probe_root)
-            actual = [str(program), "-B", str(probe), program_text]
+            actual = [str(program), "-I", "-B", str(probe), program_text]
         try:
             code = isolated_worker.run(actual, cwd=cwd, scratch=scratch,
                                        readonly=readonly, env=env, log=log, timeout=timeout,

@@ -64,7 +64,7 @@ class CandidateFailureTests(unittest.TestCase):
         failure_probe.validate_program(self.request["argv"], files)
         with tempfile.TemporaryDirectory(dir=self.root) as scratch:
             env = dict(os.environ, SUPERVISOR_WORKER_SCRATCH=scratch)
-            process = subprocess.run([sys.executable, "-B", failure_probe.__file__, self.request["argv"][-1]],
+            process = subprocess.run([sys.executable, "-I", "-B", failure_probe.__file__, self.request["argv"][-1]],
                 cwd=self.project, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
             sealed = failure_probe.seal_report(Path(scratch), self.project, files, candidate,
                                                sha(plan), self.request["argv"])
@@ -104,6 +104,13 @@ class CandidateFailureTests(unittest.TestCase):
         (self.cycle / "stage" / self.name).write_text("changed", encoding="utf-8")
         with self.assertRaises(ValueError):
             failure.verify_probe(*args, self.scope)
+
+    def test_trusted_wrapper_does_not_import_candidate_standard_library_shadows(self):
+        for name in ("json.py", "traceback.py"):
+            (self.project / name).write_text("raise RuntimeError('shadow imported')", encoding="utf-8")
+        row = self.run_probe()
+        self.assertEqual(failure.verify_probe(agency, row, self.cycle, self.candidate, self.files,
+                                               self.required, "gate", self.scope), self.name)
 
     def test_history_requires_child_bound_authenticated_probe(self):
         row = self.run_probe()
