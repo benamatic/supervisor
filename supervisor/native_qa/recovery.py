@@ -302,6 +302,8 @@ class RecoveryOperation:
         return value
 
     def boot(self, current, mode):
+        if mode == "recovery" and self.contract["version"] == 2 and not self.restore:
+            raise ValueError("Writable recovery requires a separately bound bounded restore")
         state = self.state()
         qemu.confirm_stopped(state)
         qemu.verify_host_slot()
