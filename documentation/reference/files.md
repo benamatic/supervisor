@@ -106,6 +106,7 @@ Public source paths by component. Generated state and credentials belong in oper
 - [`supervisor/native_qa/windows_session.py`](../../supervisor/native_qa/windows_session.py)
 - [`supervisor/native_qa/windows_session_worker.py`](../../supervisor/native_qa/windows_session_worker.py)
 - [`supervisor/native_qa/windows_setup.ps1`](../../supervisor/native_qa/windows_setup.ps1)
+- [`supervisor/native_qa/write_quota.py`](../../supervisor/native_qa/write_quota.py)
 - [`supervisor/native_selection.py`](../../supervisor/native_selection.py)
 - [`supervisor/onboarding_stages.py`](../../supervisor/onboarding_stages.py)
 - [`supervisor/optional_policy.py`](../../supervisor/optional_policy.py)
