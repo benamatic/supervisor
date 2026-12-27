@@ -163,10 +163,12 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
             raise ValueError("Retained QEMU base identity changed")
         bounded = (recovery or {}).get("bounded_transport")
         if bounded is not None:
-            if recovery["mode"] != "recovery" or recovery["target_access"] != "restore_write":
-                raise ValueError("Bounded transport is restricted to approved restore")
             from .filter_service import validate_receipt
-            validate_receipt(bounded, disk)
+            receipt = validate_receipt(bounded, disk)
+            if not ((recovery["mode"] == "recovery" and recovery["target_access"] == "restore_write"
+                     and receipt.get("kind") == "bounded_restore")
+                    or (recovery["mode"] == "system" and receipt.get("kind") == "system_quota")):
+                raise ValueError("Bounded transport differs from approved boot mode")
         info_args = [str(image), "info", "--output=json"]
         if bounded is not None:
             info_args.append("-U")  # read-only metadata while the owned NBD service holds the image

@@ -167,13 +167,13 @@ class Backend:
 
 class WriteFilter:
     """One authenticated QEMU client; lifetime is owned by its coordinator."""
-    def __init__(self, tool, tool_sha, image, size, allowed, authorize):
+    def __init__(self, tool, tool_sha, image, size, allowed, authorize, quota=None):
         if size <= 0 or size % CLUSTER:
             raise ValueError("Invalid bounded target size")
         self.allowed = frozenset(allowed)
         if any(type(i) is not int or i < 0 or i >= size // CLUSTER for i in self.allowed):
             raise ValueError("Invalid bounded target ranges")
-        self.size, self.authorize = size, authorize
+        self.size, self.authorize, self.quota = size, authorize, quota
         self.backend = Backend(tool, tool_sha, image, size, authorize)
         self.name = secrets.token_hex(24)
         self.listener = socket.socket()
@@ -236,7 +236,12 @@ class WriteFilter:
                         self.backend.request(3, 0, 0)
                     elif command == 0 and valid_range:
                         response = self.backend.request(0, offset, length)
-                    elif command == 1 and permitted(offset, length, self.size, self.allowed):
+                    elif command == 1 and valid_range and self.quota is not None:
+                        if self.quota.reserve(offset, length):
+                            self.backend.request(1, offset, length, data)
+                        else:
+                            error = 28
+                    elif command == 1 and self.quota is None and permitted(offset, length, self.size, self.allowed):
                         self.backend.request(1, offset, length, data)
                     else:
                         error = 22
@@ -254,6 +259,8 @@ class WriteFilter:
         self.listener.close()
         self.backend.close()
         self.thread.join(timeout=2)
+        if self.quota:
+            self.quota.close()
 
 def scan_index(image, tool, tool_sha, size, deadline, authorize):
     """Independently index full logical clusters from a stopped target."""
@@ -347,4 +354,41 @@ def open_reviewed_filter(plan, expected_plan_sha, binding, tool, tool_sha, image
         return service
     except BaseException:
         service.close()
+        raise
+
+
+def open_system_quota(plan, expected_plan_sha, tool, tool_sha, image_tool, image_tool_sha, authorize, ledger):
+    """Open a reviewed system overlay with a durable unique-cluster quota."""
+    import shutil
+    from pathlib import Path
+    from . import contracts as c
+    from .recovery import immutable_identity, image_info
+    from .extent_budget import allocation_bound
+    from .write_quota import WriteQuota, CLUSTER, MAX_BYTES
+    if (c.digest(plan) != c.sha(expected_plan_sha) or plan.get("kind") != "system_quota"
+            or sha(Path(image_tool)) != c.sha(image_tool_sha)):
+        raise ValueError("System quota plan or image tool differs")
+    image = Path(plan["target"]).resolve(strict=True)
+    if immutable_identity(image) != plan["target_identity"]:
+        raise ValueError("System quota target changed")
+    size, quota = plan["size"], plan["quota_bytes"]
+    if type(quota) is not int or not 64 * 1024**2 <= quota <= MAX_BYTES or quota % CLUSTER:
+        raise ValueError("System quota is outside policy")
+    bound = allocation_bound(image_tool, image, image_info(image_tool, image))
+    if bound["virtual_bytes"] != size or shutil.disk_usage(image.parent).free < (
+            quota + bound["format_metadata_bytes"] + bound["host_headroom_bytes"]):
+        raise ValueError("Insufficient host capacity for system write quota")
+    authorize()
+    q = WriteQuota(ledger, size, quota)
+    service = None
+    try:
+        service = WriteFilter(tool, tool_sha, image, size, (), authorize, quota=q)
+        if immutable_identity(image) != plan["target_identity"]:
+            raise ValueError("System quota target changed before backend lock")
+        authorize()
+        return service
+    except BaseException:
+        if service:
+            service.close()
+        q.close()
         raise

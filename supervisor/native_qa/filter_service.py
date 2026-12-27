@@ -32,7 +32,9 @@ def live_authority(spec):
     lease_id = c.identifier(spec["lease_id"])
     manager = Manager(root, {}, readonly=True)
     lease = manager.lease(lease_id)
-    if (lease["state"] != "recovery" or lease["cancelled"] or lease["expires"] <= time.time()
+    quota = spec.get("plan", {}).get("kind") == "system_quota"
+    states = ("recovery", "ready", "running") if quota else ("recovery",)
+    if (lease["state"] not in states or lease["cancelled"] or lease["expires"] <= time.time()
             or not capacity.exclusive(lease_id, root)
             or c.digest([lease["config"], lease["candidate"], lease["expires"]]) != spec["lease_binding"]):
         raise ValueError("Bounded recovery lease authority changed")
@@ -40,9 +42,18 @@ def live_authority(spec):
     if not approval.is_relative_to(root / "recovery-approvals") or sha(approval) != c.sha(spec["approval_sha256"]):
         raise ValueError("Bounded recovery approval differs")
     record = json.loads(approval.read_text(encoding="utf-8-sig"))
+    contract = record.get("contract") or {}
     if (record.get("lease") != lease_id or record.get("candidate") != json.loads(lease["candidate"])
-            or (record.get("contract") or {}).get("bounded_plan_sha256") != spec["plan_sha256"]):
+            or (not quota and contract.get("bounded_plan_sha256") != spec["plan_sha256"])):
         raise ValueError("Bounded plan is not approved for this lease")
+    if quota:
+        plan = spec["plan"]
+        if (c.digest(plan) != spec["plan_sha256"] or plan["quota_bytes"] != contract.get("system_write_quota_bytes")
+                or plan["size"] != contract.get("target_logical_bytes")
+                or record.get("target", {}).get("path") != plan["target"]
+                or record["target"]["identity"] != plan["target_identity"][:2]
+                or plan["target"] != str(root / "vms" / lease_id / "guest.qcow2")):
+            raise ValueError("System write quota differs from reviewed approval")
     lock = try_lock(root / "locks" / (lease_id + ".lock"))
     if lock is not None:
         lock.close()
@@ -93,6 +104,35 @@ def start(spec, authorize):
         raise
 
 
+def start_quota(spec, authorize):
+    """Derive a bounded system-boot plan from the exact reviewed approval."""
+    from .recovery import immutable_identity, image_info
+    from .extent_budget import allocation_bound
+    from .write_quota import CLUSTER, MAX_BYTES
+    import shutil
+    authorize()
+    root = Path(spec["manager_root"]).resolve(strict=True)
+    target = root / "vms" / c.identifier(spec["lease_id"]) / "guest.qcow2"
+    approval = Path(spec["approval_path"]).resolve(strict=True)
+    if sha(approval) != c.sha(spec["approval_sha256"]):
+        raise ValueError("System quota approval differs")
+    contract = json.loads(approval.read_text(encoding="utf-8-sig"))["contract"]
+    size, quota = contract["target_logical_bytes"], contract["system_write_quota_bytes"]
+    if (type(quota) is not int or not 64 * 1024**2 <= quota <= MAX_BYTES
+            or quota % CLUSTER or size % CLUSTER):
+        raise ValueError("Invalid reviewed system write quota")
+    image = Path(spec["image_tool"])
+    if sha(image) != c.sha(spec["image_sha256"]):
+        raise ValueError("System quota image tool differs")
+    bound = allocation_bound(image, target, image_info(image, target))
+    if bound["virtual_bytes"] != size or shutil.disk_usage(target.parent).free < (
+            quota + bound["format_metadata_bytes"] + bound["host_headroom_bytes"]):
+        raise ValueError("Insufficient host capacity for reviewed system quota")
+    plan = {"kind": "system_quota", "target": str(target), "target_identity": immutable_identity(target),
+            "size": size, "quota_bytes": quota}
+    return start(dict(spec, plan=plan, plan_sha256=c.digest(plan)), authorize)
+
+
 def validate_receipt(descriptor, target):
     if not isinstance(descriptor, dict) or set(descriptor) != {
             "url", "receipt_path", "receipt_sha256", "plan_sha256"}:
@@ -132,13 +172,14 @@ def stop(descriptor, authorize):
             or receipt.get("url") != descriptor["url"]):
         raise ValueError("Bounded stop ownership differs")
     from . import qemu
-    target = Path(receipt["target"]).resolve(strict=True)
-    if target != root / "vms" / spec["lease_id"] / "guest.qcow2":
+    target = root / "vms" / spec["lease_id"] / "guest.qcow2"
+    if receipt["target"] != str(target):
         raise ValueError("Bounded stop target differs")
-    state = json.loads((target.parent / "vm.json").read_text(encoding="utf-8"))
-    qemu.confirm_stopped(state)
     stop_path = config.with_name(config.stem + ".stop.json")
     done_path = config.with_name(config.stem + ".done.json")
+    if not done_path.exists():
+        state = json.loads((target.parent / "vm.json").read_text(encoding="utf-8"))
+        qemu.confirm_stopped(state)
     request = {"config_sha256": receipt["config_sha256"], "receipt_sha256": descriptor["receipt_sha256"],
                "pid": receipt["pid"]}
     if not done_path.exists() and not stop_path.exists():
@@ -150,9 +191,37 @@ def stop(descriptor, authorize):
             if (done.get("closed") is not True or done.get("config_sha256") != receipt["config_sha256"]
                     or done.get("pid") != receipt["pid"]):
                 raise ValueError("Bounded stop completion differs")
+            if done.get("quota_exceeded"):
+                raise ValueError("System write quota was exceeded")
             return done
         time.sleep(0.2)
     raise RuntimeError("Bounded service stop requires reconciliation")
+
+
+def verify_quota(descriptor):
+    """Reject a live system boot whose durable quota was exceeded."""
+    path = Path(descriptor["receipt_path"]).resolve(strict=True)
+    if sha(path) != c.sha(descriptor["receipt_sha256"]):
+        raise ValueError("System quota receipt checksum differs")
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    config = path.with_name(path.name.removesuffix(".ready.json") + ".json")
+    if (sha(config) != receipt["config_sha256"] or receipt.get("kind") != "system_quota"
+            or receipt.get("url") != descriptor["url"]
+            or receipt.get("plan_sha256") != descriptor["plan_sha256"]):
+        raise ValueError("System quota receipt differs")
+    done = config.with_name(config.stem + ".done.json")
+    if done.exists():
+        status = json.loads(done.read_text(encoding="utf-8"))
+        if (status.get("closed") is not True or status.get("config_sha256") != receipt["config_sha256"]
+                or status.get("pid") != receipt["pid"] or status.get("quota_exceeded")):
+            raise ValueError("System quota completion differs")
+    else:
+        validate_receipt(descriptor, receipt["target"])
+    ledger = config.with_name(config.stem + ".quota.bin")
+    with ledger.open("rb") as stream:
+        if stream.read(1) != b"\0":
+            raise ValueError("System write quota was exceeded")
+    return True
 
 
 def serve(path, expected_sha):
@@ -169,15 +238,23 @@ def serve(path, expected_sha):
     if target != root / "vms" / spec["lease_id"] / "guest.qcow2":
         raise ValueError("Bounded service target differs from the owned lease")
     service = None
+    quota = spec["plan"].get("kind") == "system_quota"
     try:
         def authorize():
             live_authority(spec)
-        service = open_reviewed_filter(spec["plan"], spec["plan_sha256"], spec["binding"],
-            spec["nbd_tool"], spec["nbd_sha256"], spec["image_tool"], spec["image_sha256"],
-            authorize, time.monotonic() + min(3400, max(30, spec["deadline_seconds"])))
+        if quota:
+            from .bounded_nbd import open_system_quota
+            service = open_system_quota(spec["plan"], spec["plan_sha256"], spec["nbd_tool"],
+                spec["nbd_sha256"], spec["image_tool"], spec["image_sha256"], authorize,
+                path.with_name(path.stem + ".quota.bin"))
+        else:
+            service = open_reviewed_filter(spec["plan"], spec["plan_sha256"], spec["binding"],
+                spec["nbd_tool"], spec["nbd_sha256"], spec["image_tool"], spec["image_sha256"],
+                authorize, time.monotonic() + min(3400, max(30, spec["deadline_seconds"])))
         write_new(receipt_path, {"pid": os.getpid(), "config_sha256": expected_sha,
                   "target": str(target), "target_identity": [target.stat().st_dev, target.stat().st_ino],
-                  "plan_sha256": spec["plan_sha256"], "url": f"nbd://127.0.0.1:{service.port}/{service.name}"})
+                  "plan_sha256": spec["plan_sha256"], "kind": "system_quota" if quota else "bounded_restore",
+                  "url": f"nbd://127.0.0.1:{service.port}/{service.name}"})
         # A quiet guest is legitimate. Monitor authority and the initial
         # connection separately rather than timing out an idle disk socket.
         started = time.monotonic()
@@ -208,7 +285,7 @@ def serve(path, expected_sha):
             if receipt_path.exists():
                 done_path = path.with_name(path.stem + ".done.json")
                 write_new(done_path, {"pid": os.getpid(), "config_sha256": expected_sha,
-                                      "closed": True})
+                                      "closed": True, "quota_exceeded": bool(quota and service.quota.exceeded)})
 
 
 if __name__ == "__main__":
