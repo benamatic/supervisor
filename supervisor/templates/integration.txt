@@ -25,10 +25,11 @@ For a build launcher, exercise the actual production recipe through that launche
 with independently bound disposable runtime fixtures. Assert produced artifacts
 and their identities, rejection of tampered inputs, and exclusive publication.
 Never provision or claim an operator approval for the current real candidate.
-When prior.previous_permission_failure is supplied, inspect the exact worker
-trace. Correct the retained implementation or test's Windows restricted-worker
-filesystem interaction while preserving private staging and fail-closed behavior.
-Do not weaken access controls or skip the production test.
+When prior.previous_reviewed_failure is supplied, inspect the exact worker
+trace and correct the distinct measured failure in the retained stage.
+Preserve private staging, authorization, and fail-closed behavior. Respect
+documented resource ownership and close writable repositories before opening
+quiescent read-only views. Do not skip or weaken the production tests.
 For delivered review gaps in desktop behavior, exercise the actual desktop
 adapter callbacks against a disposable repository and verify their service
 requests and displayed results. Native interactive acceptance remains separate.

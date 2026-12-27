@@ -112,8 +112,8 @@ def delivered_retry(a, root, state, task):
     return feedback
 
 
-def permission_feedback(a, root, state, task):
-    """Identify one distinct Windows worker permission failure on a reviewed stage."""
+def reviewed_failure_feedback(a, root, state, task):
+    """Read a distinct measured check failure on a reviewed engineering stage."""
     from codex_access import project_check_evidence
     rows = [r for r in state.get("rejections", []) if r.get("task_id") == task["id"]]
     if rows and rows[-1].get("reason", "").startswith("Cannot read JSON ") and "delivered_design_review.result.json" in rows[-1]["reason"]:
@@ -137,18 +137,28 @@ def permission_feedback(a, root, state, task):
         worker = a.load_json(cycle / "evidence/test_commands-0.worker.json")
         log = Path(worker["log"])
         if (worker["candidate"] != a.identity(saved["target"]) or a.sha_file(log) != worker["log_sha256"]
-                or not (worker.get("unittest_summary") or {}).get("failures")):
+                or not any((worker.get("unittest_summary") or {}).get(k, 0) for k in ("failures", "errors"))):
             return None
         text = log.read_text(encoding="utf-8", errors="replace")
-        if "PermissionError:" not in text or "WinError 5" not in text:
+        failures = [line for line in text.splitlines() if line.startswith(("FAIL: ", "ERROR: "))]
+        if not failures:
             return None
-        # One retry for this observed environment failure. Repetition needs a new disposition.
-        if len(rows) > 1 and rows[-2].get("reason") == "Deterministic validation failed":
-            prior = root / "runs" / rows[-2]["cycle_id"] / "evidence/test_commands-0.worker.log"
-            if prior.is_file() and "PermissionError:" in prior.read_text(encoding="utf-8", errors="replace"):
+        # Repeat observations of the same failed test require a new design disposition.
+        for previous in reversed(rows[:-1]):
+            prior = root / "runs" / previous["cycle_id"] / "evidence/test_commands-0.worker.log"
+            if previous.get("reason") == "Deterministic validation failed" and prior.is_file():
+                prior_failures = [line for line in prior.read_text(encoding="utf-8", errors="replace").splitlines()
+                                  if line.startswith(("FAIL: ", "ERROR: "))]
+                if prior_failures == failures:
+                    return None
+            if previous.get("reason") == "Behavior investigation recorded: reviewed_design":
+                break
+        reviewed_failures = sum(1 for row in rows if row.get("reason") == "Deterministic validation failed"
+            and (root / "runs" / row["cycle_id"] / "evidence/reviewed-redesign.json").is_file())
+        if reviewed_failures >= 3:
                 return None
         return {"cycle": cycle.name, "candidate": worker["candidate"],
-                "failed_tests": [line for line in text.splitlines() if line.startswith("FAIL: ")],
+                "failed_tests": failures,
                 "excerpt": text[-5000:]}
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -303,7 +313,7 @@ def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
 
 
 def find(a, cfg, root, state, base, task, gate, *, seed=False):
-    permission = permission_feedback(a, root, state, task) if seed else None
+    permission = reviewed_failure_feedback(a, root, state, task) if seed else None
     for rejection in reversed(state.get("rejections", [])):
         if rejection.get("task_id") != task["id"]:
             continue

@@ -1082,7 +1082,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
             restore_lineage(a, cfg, root, stage, base, task)
             delivered = any(r.get("task_id") == task["id"] and r.get("reason") == "Delivered architecture review incomplete"
                             for r in state.get("rejections", []))
-            permission = staged_candidate.permission_feedback(a, root, state, task)
+            permission = staged_candidate.reviewed_failure_feedback(a, root, state, task)
             if feedback or task.get("_agency_evidence_repair") or delivered or permission:
                 staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg), seed=True)
             else:
@@ -2959,9 +2959,9 @@ def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, s
             feedback = staged_candidate.delivered_feedback(a, origin, rejection)
             if feedback:
                 prior["previous_delivered_review"] = feedback
-            permission = staged_candidate.permission_feedback(a, root, state, task)
+            permission = staged_candidate.reviewed_failure_feedback(a, root, state, task)
             if permission:
-                prior["previous_permission_failure"] = permission
+                prior["previous_reviewed_failure"] = permission
         result = a.invoke(cfg, state, root, cycle_dir, queue,
                           envelope(queue, initial_identity, prior), stage, should_stop)
     return result
