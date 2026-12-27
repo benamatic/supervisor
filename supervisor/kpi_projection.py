@@ -208,6 +208,80 @@ def timing_metrics(selected, tasks, state, scope, dimensions, lo, hi, metric):
     queue_wait_metrics(tasks, state, scope, dimensions, lo, hi, metric)
 
 
+def revision_metrics(attempts, selected, selected_ids, metric, rate):
+    """Compute behavioral revision, delivery and linked-repair measures."""
+    # Keep only the earliest attempt and earliest acceptance for each revision.
+    # This preserves historical first-pass semantics without sorting every group.
+    groups = {}
+    for attempt in attempts:
+        key = (attempt.get("task"), attempt.get("revision"))
+        if not all(key) or attempt.get("status") not in ("accepted", "failed") or attempt.get("classification") in (
+                "infrastructure", "scheduling", "cancelled"):
+            continue
+        started = timestamp(attempt.get("started")) or 0
+        group = groups.setdefault(key, {"first": None, "accepted": None, "count": 0, "selected": False})
+        group["count"] += 1
+        group["selected"] |= attempt["id"] in selected_ids
+        if group["first"] is None or started < group["first"][0]:
+            group["first"] = (started, attempt)
+        if attempt["status"] == "accepted" and (group["accepted"] is None or started < group["accepted"][0]):
+            group["accepted"] = (started, attempt)
+    accepted, first, retried, eligible = [], [], [], []
+    durations = []
+    retry_base = 0
+    for group in groups.values():
+        if not group["selected"]:
+            continue
+        retry_base += 1
+        initial = group["first"][1]
+        first_accept = group["accepted"][1] if group["accepted"] else None
+        if first_accept and first_accept["id"] in selected_ids:
+            accepted.append(first_accept)
+            start, end = timestamp(initial.get("started")), timestamp(first_accept.get("finished"))
+            if start is not None and end is not None and end >= start:
+                durations.append((end - start, first_accept["id"]))
+        if initial["id"] in selected_ids:
+            eligible.append(initial)
+            if initial["status"] == "accepted":
+                first.append(initial)
+        if group["count"] > 1:
+            retried.append(initial)
+    metric("throughput", "Accepted task revisions", "Flow", "revisions", len(accepted),
+           len(accepted), None, len(accepted), [a["id"] for a in accepted])
+    deliveries = {}
+    for a in sorted((a for a in attempts if a.get("status") == "accepted"),
+                    key=lambda x: timestamp(x.get("finished")) or float("inf")):
+        for rid in a.get("verified_requirements", []):
+            deliveries.setdefault(rid, a)
+    delivered_in_window = {rid: a for rid, a in deliveries.items() if a["id"] in selected_ids}
+    metric("verified_deliveries", "Recorded first requirement deliveries", "Flow", "requirements",
+           len(delivered_in_window), len(delivered_in_window), None, len(delivered_in_window),
+           [a["id"] for a in delivered_in_window.values()], "partial")
+    rate("first_pass", "First attempt acceptance", "Quality", len(first), len(eligible), [a["id"] for a in eligible])
+    rate("retry_rate", "Behavioral retry rate", "Quality", len(retried), retry_base, [a["id"] for a in retried])
+    durations.sort()
+    for key, label, fraction in (("cycle_median", "Median cycle time", .5), ("cycle_p90", "P90 cycle time", .9)):
+        n = len(durations)
+        value = (round((durations[(n-1)//2][0] + durations[n//2][0]) / 2, 1) if fraction == .5 and n else
+                 round(durations[ceil(n*fraction)-1][0], 1) if n >= 10 else None)
+        metric(key, label, "Flow", "seconds", value, samples=n, records=[a for _, a in durations],
+               quality="observed" if n else "unavailable")
+    behavioral = [a for a in selected if a.get("classification") in ("infrastructure", "scheduling", "cancelled")]
+    metric("interruptions", "System and cancelled outcomes", "Quality", "attempts", len(behavioral),
+           len(behavioral), len(selected), len(selected), [a["id"] for a in behavioral])
+    repairs = [a for a in selected if a.get("queue") == "break-fix" and a.get("id") != a.get("proposal")]
+    metric("repair_activity", "Break-fix attempts", "Quality", "attempts", len(repairs),
+           len(repairs), len(selected), len(selected), [a["id"] for a in repairs])
+    changed = {(a.get("task"), a.get("revision")) for a in accepted}
+    repaired = {(a.get("lineage", {}).get("parent_task"), a.get("lineage", {}).get("parent_signature"))
+                for a in attempts if a.get("lineage", {}).get("parent_task") and
+                a.get("lineage", {}).get("parent_signature")}
+    rate("linked_rework", "Accepted revisions with linked repair", "Quality",
+         len(changed & repaired), len(changed), [a["id"] for a in accepted
+                                                if (a.get("task"), a.get("revision")) in repaired],
+         "partial")
+
+
 def project(attempts, requirements, tasks, evidence, *, state=None, now=None, since=None, until=None, matrix=(), dimensions=None, scope=None, contract=None):
     """Time filters apply to terminal observations. Current scope remains current."""
     state = state or {}
@@ -300,66 +374,7 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     metric("assignment_wait", "Recorded assignment wait", "Flow", "seconds",
            round(sum(v for v, _ in waits), 1) if waits else None, len(waits), len(selected), len(selected),
            [aid for _, aid in waits], measurement_coverage(len(waits), len(selected)))
-    groups = defaultdict(list)
-    for a in attempts:
-        if a.get("task") and a.get("revision") and a.get("status") in ("accepted", "failed"):
-            if a.get("classification") not in ("infrastructure", "scheduling", "cancelled"):
-                groups[(a["task"], a["revision"])].append(a)
-    accepted, first, retried, eligible = [], [], [], []
-    durations = []
-    retry_base = 0
-    for group in groups.values():
-        group.sort(key=lambda a: timestamp(a.get("started")) or 0)
-        if not any(a["id"] in selected_ids for a in group):
-            continue
-        retry_base += 1
-        first_accept = next((a for a in group if a["status"] == "accepted"), None)
-        if first_accept and first_accept["id"] in selected_ids:
-            accepted.append(first_accept)
-            start, end = timestamp(group[0].get("started")), timestamp(first_accept.get("finished"))
-            if start is not None and end is not None and end >= start:
-                durations.append((end - start, first_accept["id"]))
-        if group[0]["id"] in selected_ids:
-            eligible.append(group[0])
-            if group[0]["status"] == "accepted":
-                first.append(group[0])
-        # Retry rate uses revisions with a behavioral terminal observation in the window.
-        if len(group) > 1:
-            retried.append(group[0])
-    metric("throughput", "Accepted task revisions", "Flow", "revisions", len(accepted),
-           len(accepted), None, len(accepted), [a["id"] for a in accepted])
-    deliveries = {}
-    for a in sorted(attempts, key=lambda x: timestamp(x.get("finished")) or float("inf")):
-        if a.get("status") == "accepted":
-            for rid in a.get("verified_requirements", []):
-                deliveries.setdefault(rid, a)
-    delivered_in_window = {rid: a for rid, a in deliveries.items() if a["id"] in selected_ids}
-    metric("verified_deliveries", "Recorded first requirement deliveries", "Flow", "requirements",
-           len(delivered_in_window), len(delivered_in_window), None, len(delivered_in_window),
-           [a["id"] for a in delivered_in_window.values()], "partial")
-    rate("first_pass", "First attempt acceptance", "Quality", len(first), len(eligible), [a["id"] for a in eligible])
-    rate("retry_rate", "Behavioral retry rate", "Quality", len(retried), retry_base, [a["id"] for a in retried])
-    durations.sort()
-    for key, label, fraction in (("cycle_median", "Median cycle time", .5), ("cycle_p90", "P90 cycle time", .9)):
-        n = len(durations)
-        value = (round((durations[(n-1)//2][0] + durations[n//2][0]) / 2, 1) if fraction == .5 and n else
-                 round(durations[ceil(n*fraction)-1][0], 1) if n >= 10 else None)
-        metric(key, label, "Flow", "seconds", value, samples=n, records=[a for _, a in durations],
-               quality="observed" if n else "unavailable")
-    behavioral = [a for a in selected if a.get("classification") in ("infrastructure", "scheduling", "cancelled")]
-    metric("interruptions", "System and cancelled outcomes", "Quality", "attempts", len(behavioral),
-           len(behavioral), len(selected), len(selected), [a["id"] for a in behavioral])
-    repairs = [a for a in selected if a.get("queue") == "break-fix" and a.get("id") != a.get("proposal")]
-    metric("repair_activity", "Break-fix attempts", "Quality", "attempts", len(repairs),
-           len(repairs), len(selected), len(selected), [a["id"] for a in repairs])
-    changed = {(a.get("task"), a.get("revision")) for a in accepted}
-    repaired = {(a.get("lineage", {}).get("parent_task"), a.get("lineage", {}).get("parent_signature"))
-                for a in attempts if a.get("lineage", {}).get("parent_task") and
-                a.get("lineage", {}).get("parent_signature")}
-    rate("linked_rework", "Accepted revisions with linked repair", "Quality",
-         len(changed & repaired), len(changed), [a["id"] for a in accepted
-                                                if (a.get("task"), a.get("revision")) in repaired],
-         "partial")
+    revision_metrics(attempts, selected, selected_ids, metric, rate)
     receipts = [c for a in selected for c in evidence.get(a["id"], {}).get("checks", [])]
     checks = [c for c in receipts if c.get("status") in ("pass", "fail")]
     rate("command_pass", "Observed command pass rate", "QA", sum(c["status"] == "pass" for c in checks),
