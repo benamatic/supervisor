@@ -194,7 +194,8 @@ def triggers(cfg, q, current, *, complete=False, request=None, gate=None):
     if separated(cfg):
         last = q["last"]
         if complete:
-            return ["final"] if not (last and last["checkpoint"] == current
+            retry = bool(request and request != q["request_seen"])
+            return ["final"] if retry or not (last and last["checkpoint"] == current
                                        and last.get("final") and last.get("gate") == gate) else []
         # Only explicitly approved, coherent checkpoint milestones may run.
         binding = cfg.get("approved_plan") or {}
@@ -1041,7 +1042,7 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
         q.pop("coverage_recovery", None)
     target_key = gov.digest([a.identity(current), reasons, review_gate(cfg), binding,
                              context.get("coverage") if "final" in reasons else None,
-                             *([request_id] if "milestone" in reasons and request_id != q["request_seen"] else [])])
+                             *([request_id] if set(reasons) & {"milestone", "final"} and request_id != q["request_seen"] else [])])
     attempts = q["attempts"].get(target_key, 0)
     if attempts >= policy(cfg)["max_attempts"]:
         return
