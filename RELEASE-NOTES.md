@@ -1,6 +1,7 @@
 # Supervisor v0.3.11
 
 - Bind retained validation to the restored candidate and replay linked repairs within the previously admitted parent scope. Restore parent changes before applying a retained repair.
+- Route independently identified evidence gaps on a revalidated task back to scoped engineering. Preserve the independent acceptance gate.
 - Preserve browser setup during component preparation.
 - Consolidate trusted observations and reuse compatible readiness and QA evidence. Keep candidate, scope, and receipt checks in force.
 
