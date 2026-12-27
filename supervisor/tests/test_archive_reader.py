@@ -27,6 +27,14 @@ class BytesReader:
         return self.raw[offset:offset+length]
 
 
+class ArchiveGeometryTests(unittest.TestCase):
+    def test_registered_windows_geometry_fits_manifest_bound(self):
+        count = (64 * 1024**3) // reader.CHUNK
+        entry = json.dumps({"compressed_bytes": reader.CHUNK + 1040, "sha256": "f" * 64})
+        self.assertGreaterEqual(reader.MAX_CHUNKS, count)
+        self.assertGreater(reader.MAX_MANIFEST, count * (len(entry) + 2) + 1024)
+
+
 def fixture():
     key, salt = bytes(range(32)), bytes(reversed(range(32)))
     chunks = [bytes(reader.CHUNK), bytes(range(256)) * (reader.CHUNK // 256)]

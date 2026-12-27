@@ -17,8 +17,8 @@ from .logical import receive
 
 MAGIC = b"SQA-SNAPSHOT-1\0\0"
 CHUNK = 65536
-MAX_MANIFEST = 32 * 1024 * 1024
-MAX_CHUNKS = 262144
+MAX_MANIFEST = 128 * 1024 * 1024
+MAX_CHUNKS = 1048576  # 64 GiB at the fixed 64 KiB archive chunk size
 
 
 def unique_object(pairs):
