@@ -706,6 +706,7 @@ def commands_for(evidence, runtime=None):
     if result.get("prerequisites"):
         data["build_prerequisites"] = result["prerequisites"]
     directories = {key: [] for key in data}
+    seen_commands = set()
     for entry in result["entries"]:
         argv = entry["argv"]
         tool = Path(argv[0].replace("\\", "/")).name.lower()
@@ -734,7 +735,9 @@ def commands_for(evidence, runtime=None):
         else:
             continue  # Source wrappers and native platform commands need a bound executor.
         group = "test_commands" if entry["kind"] == "test" else "validation_commands"
-        if (argv, entry["cwd"]) not in zip(data[group], directories[group]):
+        key = (group, tuple(argv), entry["cwd"])
+        if key not in seen_commands:
+            seen_commands.add(key)
             data[group].append(argv)
             directories[group].append(entry["cwd"])
     if not data["test_commands"]:

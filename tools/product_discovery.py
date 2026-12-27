@@ -120,6 +120,7 @@ def discover(evidence):
     found = []
     excluded = []
     prerequisites = []
+    seen_commands = set()
     # CI often builds unrelated release utilities, documentation and web assets.
     # A root build system is stronger evidence of the product's entry point.
     root_system = ("cmake" if "CMakeLists.txt" in names else
@@ -140,7 +141,9 @@ def discover(evidence):
                    target=evidence.get("target_platform") or evidence.get("desktop_target"))
         def canonical(args):
             return [args[0], *args[2:]] if len(args) > 2 and args[0] in ("npm", "pnpm", "yarn") and args[1] == "run" else args
-        if not any((canonical(x["argv"]), x["cwd"]) == (canonical(argv), cwd) for x in found):
+        key = (tuple(canonical(argv)), cwd)
+        if key not in seen_commands:
+            seen_commands.add(key)
             found.append(row)
 
     workflow_entries(names, excerpts, root_system, add, excluded)
