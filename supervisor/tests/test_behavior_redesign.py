@@ -120,6 +120,13 @@ class BehaviorRedesignTests(unittest.TestCase):
         self.assertFalse(redesign.worker_behavior(agency, worker, agency.sha_file(worker)))
         write_worker()
         self.assertTrue(redesign.worker_behavior(agency, worker, agency.sha_file(worker)))
+        damaged = self.root / "damaged.log"
+        damaged.write_text("changed")
+        record = agency.load_json(worker)
+        record["candidate_calls"].append({"log": str(damaged), "log_sha256": "0" * 64,
+                                          "exit_code": 1, "status": "completed"})
+        agency.write_json(worker, record)
+        self.assertFalse(redesign.worker_behavior(agency, worker, agency.sha_file(worker)))
 
     def test_delivered_design_requires_independent_bound_proof(self):
         plan = {"scope": ["component/"]}
