@@ -10,6 +10,33 @@ VERSION = 10
 BATCH_SIZE = 50
 
 
+def internal_requirements(plan):
+    """Identify the compiler's paired engineering obligations in an approved plan.
+
+    An ID suffix alone never removes an outcome from independent acceptance.
+    Older compiled plans encode the split through the dependent user task.
+    """
+    live = set(plan.get("live_requirements", {})) | set(plan.get("guest_acceptance", {}))
+    provenance = plan.get("adoption", {}).get("requirements", {})
+    # Reviewed split plans may subsequently rename or split the engineering
+    # tasks. Their compiler provenance remains the authoritative classification.
+    result = {rid for rid, entry in provenance.items()
+              if rid.endswith(":engineering") and rid not in live
+              and entry.get("kind") == "inferred" and entry.get("derived_from")}
+    return result
+
+
+def user_definitions(cfg, definitions):
+    binding = cfg.get("approved_plan") or {}
+    if not binding:
+        return dict(definitions)
+    raw = Path(binding["path"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != binding.get("sha256"):
+        raise ValueError("Approved plan changed")
+    internal = internal_requirements(json.loads(raw.decode("utf-8-sig")))
+    return {rid: definition for rid, definition in definitions.items() if rid not in internal}
+
+
 def functional_index(cfg, checkpoint, definitions, root, gate, rows):
     """Build coverage only from independently observed current native scenarios.
 

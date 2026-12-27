@@ -1024,7 +1024,10 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
                 (ledger.get("implemented", {}).get(rid) or ledger.get("verification", {}).get(rid, {})).get("definition")
                 == gov.digest(ledger["active"][rid]) for rid in refs):
             return
-        context["definitions"] = {rid: ledger["active"][rid] for rid in refs}
+        context["definitions"] = qa_coverage.user_definitions(
+            cfg, {rid: ledger["active"][rid] for rid in refs})
+        if not context["definitions"]:
+            return
         context["milestone"] = milestone["task"]
     if "final" in reasons:
         import routed
@@ -1033,7 +1036,7 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
                 if not cfg.get("native_qa"):
                     raise ValueError("Approved independent user scenarios are unavailable")
                 functional_ready(ledger, cfg)
-                context["definitions"] = dict(ledger.get("active", {}))
+                context["definitions"] = qa_coverage.user_definitions(cfg, ledger.get("active", {}))
             else:
                 context["coverage"] = qa_coverage.build(a, cfg, root, state, ledger, a.identity(current),
                                                         routed.gate_identity(cfg), publish=True)
@@ -1151,7 +1154,9 @@ def release_check(a, cfg, root, state):
     binding = completion_binding(cfg, ledger, checkpoint)
     if not separated(cfg) and not routed.lifecycle_summary(ledger)["verified_current"]:
         return False, "Requirements remain unverified"
-    for rid, definition in ledger.get("active", {}).items():
+    acceptance = (qa_coverage.user_definitions(cfg, ledger.get("active", {}))
+                  if separated(cfg) else ledger.get("active", {}))
+    for rid, definition in acceptance.items():
         for platform in definition.get("native_platforms", []):
             if (not any(rid in check["requirements"] and check["platform"] == platform
                         for check in (cfg.get("native_qa") or {}).get("checks", []))
@@ -1202,12 +1207,13 @@ def release_check(a, cfg, root, state):
         context = json.loads(context_path.read_text(encoding="utf-8"))
         if cfg.get("native_qa"):
             from native_qa.integration import release_ready
-            native_definitions = ledger["active"] if separated(cfg) else __import__("routed").applicable(ledger, [])
+            native_definitions = (qa_coverage.user_definitions(cfg, ledger["active"]) if separated(cfg)
+                                  else __import__("routed").applicable(ledger, []))
             if not release_ready(cfg, root, checkpoint, context.get("native_qa", []), native_definitions):
                 return False, "Required native platform verification is missing or stale"
         if separated(cfg):
             functional_ready(ledger, cfg)
-            index = qa_coverage.functional_index(cfg, checkpoint, ledger["active"], root,
+            index = qa_coverage.functional_index(cfg, checkpoint, acceptance, root,
                                                  routed.gate_identity(cfg), context.get("native_qa", []))
         else:
             index = qa_coverage.build(a, cfg, root, state, ledger, checkpoint, routed.gate_identity(cfg))
@@ -1221,6 +1227,35 @@ def release_check(a, cfg, root, state):
     except (ValueError, KeyError, OSError, TypeError):
         return False, "Fresh criterion-level final review required"
     return True, "Final independent review covers the current candidate"
+
+
+def requirement_status(a, cfg, root, state, ledger):
+    """Project current independent results without creating another approval ledger.
+
+    Only the release gate's revalidated exact-candidate coverage can establish
+    final functional verification. Historical implementation is shown separately.
+    """
+    if not separated(cfg):
+        return {}
+    import routed
+    gate = routed.gate_identity(cfg)
+    checkpoint = state.get("checkpoint")
+    result = {}
+    for rid, definition in ledger.get("active", {}).items():
+        record = ledger.get("implemented", {}).get(rid) or ledger.get("verification", {}).get(rid, {})
+        valid = (record.get("definition") == gov.digest(definition) and bool(record.get("evidence_sha256"))
+                 and record.get("gate_sha256") == gate and bool(record.get("candidate")))
+        result[rid] = {"implemented": valid, "implementation_candidate": record.get("candidate") if valid else None,
+                       "independent_verified": False, "proofs": []}
+    ready, _ = release_check(a, cfg, root, state)
+    if not ready:
+        return result
+    last = state["independent_qa"]["last"]
+    context = json.loads((Path(last["directory"]) / "evidence/oversight-context.json").read_text(encoding="utf-8"))
+    for rid, entry in context["coverage"]["requirements"].items():
+        if rid in result:
+            result[rid].update(independent_verified=True, proofs=sorted(entry["proofs"]))
+    return result
 
 
 def view(state, now=None):
