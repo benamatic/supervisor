@@ -18,6 +18,29 @@ import governance as gov
 
 
 class RoutedTests(unittest.TestCase):
+    def test_measured_request_hints_require_sealed_matching_definitions(self):
+        cycle = self.root / "runs" / "cycle-000001"
+        evidence = cycle / "evidence"
+        evidence.mkdir(parents=True)
+        candidate = {"candidate_id": "c", "source_id": "s", "tree_id": "t"}
+        checkpoint = cycle / "staged-candidate.json"
+        checkpoint.write_text(json.dumps({"target": candidate}))
+        summary = evidence / "local-verification.json"
+        request = {"requirement_id": "R", "argv": ["python.exe", "-c", "assert True"]}
+        summary.write_text(json.dumps({"candidate": candidate, "rows": [
+            {"requirement_id": "R", "passed": True, "request": request}]}))
+        (evidence / "requirements-index.json").write_text(json.dumps({"R": {"text": "same"}}))
+        state = {"rejections": [{"cycle_id": cycle.name, "staged_candidate_sha256": agency.sha_file(checkpoint),
+                                 "local_verification_sha256": agency.sha_file(summary)}]}
+        required = {"R": {"text": "same"}}
+        with patch("local_observation.verify_row"):
+            hints = routed.measured_request_hints(agency, state, self.root, cycle.parent / "cycle-000002", required)
+            self.assertEqual(hints["R"]["request"], request)
+            self.assertFalse(routed.measured_request_hints(agency, state, self.root, cycle.parent / "cycle-000002",
+                                                          {"R": {"text": "changed"}}))
+            summary.write_text("changed")
+            self.assertFalse(routed.measured_request_hints(agency, state, self.root, cycle.parent / "cycle-000002", required))
+
     def test_measured_failure_feedback_requires_sealed_evidence(self):
         cycle = self.root / "runs" / "old"
         evidence = cycle / "evidence"

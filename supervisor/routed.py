@@ -1583,6 +1583,45 @@ def previous_insufficient_observations(a, state, root, cycle, candidate, require
     return result
 
 
+def measured_request_hints(a, state, root, cycle, required):
+    """Suggest sealed prior passing requests for fresh execution, never as proof."""
+    import local_observation
+    runs = (Path(root) / "runs").resolve()
+    result = {}
+    for rejection in reversed(state.get("rejections", [])):
+        previous = (runs / rejection["cycle_id"]).resolve()
+        if previous.parent != runs or previous.name >= cycle.name or not rejection.get("local_verification_sha256"):
+            continue
+        try:
+            path = previous / "evidence/local-verification.json"
+            checkpoint = previous / "staged-candidate.json"
+            if (a.sha_file(path) != rejection["local_verification_sha256"]
+                    or a.sha_file(checkpoint) != rejection.get("staged_candidate_sha256")):
+                continue
+            document, saved = a.load_json(path), a.load_json(checkpoint)
+            candidate = a.identity(saved["target"])
+            definitions = a.load_json(previous / "evidence/requirements-index.json")
+            if document.get("candidate") != candidate:
+                continue
+            for row in document["rows"]:
+                rid = row["requirement_id"]
+                request = row["request"]
+                # Direct behavioral probes are more informative than a bare
+                # pytest selection. They remain hints until newly executed.
+                if (rid in result or rid not in required or definitions.get(rid) != required[rid]
+                        or not row.get("passed") or "-c" not in request["argv"]):
+                    continue
+                try:
+                    local_observation.verify_row(a, row, previous, candidate, required)
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+                result[rid] = {"request": request, "cycle_id": previous.name,
+                               "note": "Historical passing probe only. Execute against the current candidate."}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return result
+
+
 def accepted_regression_requests(a, state, root, cycle, candidate, required, configuration):
     """Offer previously sufficient requests for fresh observation of a changed candidate."""
     import local_observation
@@ -1678,10 +1717,12 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
     saved_requests = {}
     insufficient = {}
     regression_requests = {}
+    measured_hints = {}
     if isolated and deferred and valid:
         import local_observation
         insufficient = previous_insufficient_observations(a, state, root, cycle_dir, a.identity(target), required, plan_config)
         regression_requests = accepted_regression_requests(a, state, root, cycle_dir, a.identity(target), required, plan_config)
+        measured_hints = measured_request_hints(a, state, root, cycle_dir, required)
         retained_selection = local_observation.retained_summary(a, state, root, cycle_dir,
             "local-request-selection.json", "local_request_selection_sha256")
         if retained_selection:
@@ -1747,6 +1788,8 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
         batch_prior["previous_insufficient_observations"] = {rid: item for rid, item in insufficient.items() if rid in wanted}
         batch_prior["previous_accepted_regression_requests"] = {
             rid: item for rid, item in regression_requests.items() if rid in wanted}
+        batch_prior["previous_measured_request_hints"] = {
+            rid: item for rid, item in measured_hints.items() if rid in wanted}
         if isolated and deferred and wanted:
             import local_observation
             batch_prior["candidate_pytest_inventory"] = local_observation.pytest_inventory(stage, target["files"])
