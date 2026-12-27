@@ -12,6 +12,25 @@ from . import contracts as c
 NAME = "archive-key.raw"
 
 
+def windows_system_executable(name):
+    """Resolve a fixed system utility without trusting PATH or environment overrides."""
+    if name not in {"whoami.exe", "icacls.exe", "shutdown.exe"} or os.name != "nt":
+        raise ValueError("Unsupported Windows system utility")
+    import ctypes
+    from ctypes import wintypes
+    get_directory = ctypes.WinDLL("kernel32", use_last_error=True).GetSystemDirectoryW
+    get_directory.argtypes = (wintypes.LPWSTR, wintypes.UINT)
+    get_directory.restype = wintypes.UINT
+    buffer = ctypes.create_unicode_buffer(32768)
+    size = get_directory(buffer, len(buffer))
+    if not 0 < size < len(buffer):
+        raise ctypes.WinError(ctypes.get_last_error())
+    path = Path(buffer.value) / name
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Windows system utility is unavailable")
+    return str(path)
+
+
 def regular(path):
     path = Path(path)
     if not path.is_absolute() or path.resolve(strict=True) != path:
@@ -53,7 +72,7 @@ def private_file(path, data):
         import ctypes
         from ctypes import wintypes
         import msvcrt
-        identity = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True,
+        identity = subprocess.run([windows_system_executable("whoami.exe"), "/user", "/fo", "csv", "/nh"], capture_output=True,
                                   check=True, text=True, timeout=15,
                                   creationflags=subprocess.CREATE_NO_WINDOW).stdout
         sid = next(csv.reader(identity.splitlines()))[1]

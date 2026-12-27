@@ -43,7 +43,7 @@ def validate_request(request, expected, nonces):
 
 
 def native_hibernate():
-    command = ([str(Path(os.environ["SystemRoot"]) / "System32" / "shutdown.exe"), "/h"]
+    command = ([key_media.windows_system_executable("shutdown.exe"), "/h"]
                if os.name == "nt" else ["/usr/bin/systemctl", "hibernate"])
     return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL, timeout=300,
@@ -83,7 +83,8 @@ class Broker:
         descriptor = dict(self.expected, **self.address, nonces=self.nonces)
         key_media.private_file(path, json.dumps(descriptor, sort_keys=True).encode())
         if os.name == "nt":
-            subprocess.run(["icacls", str(path), "/grant", self.account["name"] + ":R"],
+            icacls = key_media.windows_system_executable("icacls.exe")
+            subprocess.run([icacls, str(path), "/grant", self.account["name"] + ":R"],
                            check=True, capture_output=True, timeout=30)
         else:
             import pwd

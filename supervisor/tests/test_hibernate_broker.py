@@ -100,3 +100,9 @@ class HibernateBrokerTests(unittest.TestCase):
         self.assertRaises(ValueError, hb.verify_receipt, receipt, self.expected, "capture-a")
         receipt["exit_code"] = 0
         self.assertRaises(ValueError, hb.verify_receipt, receipt, dict(self.expected, lease="foreign"), "capture-a")
+
+    def test_system_utility_rejects_unapproved_names(self):
+        self.assertRaises(ValueError, key_media.windows_system_executable, "cmd.exe")
+        self.assertRaises(ValueError, key_media.windows_system_executable, "../icacls.exe")
+        if os.name == "nt":
+            self.assertTrue(Path(key_media.windows_system_executable("icacls.exe")).is_absolute())
