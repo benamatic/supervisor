@@ -21,6 +21,23 @@ PATTERNS = (
     r"composer\s+(?:run-script\s+)?test\b[^\n]*",
 )
 
+def workflow_defaults(lines):
+    """Index job-level working directories once for all commands in a workflow."""
+    result = []
+    pending = default = "."
+    for line in lines:
+        result.append(default)
+        if re.match(r"^  [\w-]+:\s*(?:#.*)?$", line) or re.match(r"^\s+defaults:\s*(?:#.*)?$", line):
+            pending = default = "."
+        elif re.match(r"^\s+steps:\s*(?:#.*)?$", line):
+            default = pending
+        else:
+            match = re.match(r"^\s+working-directory:\s*([^#]+)", line)
+            if match:
+                pending = match.group(1).strip().strip("'\x22")
+    return result
+
+
 def discover(evidence):
     names = set(evidence.get("files", []))
     excerpts = evidence.get("excerpts", {})
@@ -71,22 +88,7 @@ def discover(evidence):
             if re.match(r"^\s*-\s", following):
                 break
         if cwd == ".":
-            # Locate the enclosing job's run defaults without leaking
-            # working directories from preceding jobs.
-            for j in range(i - 1, -1, -1):
-                line = lines[j]
-                if re.match(r"^  [\w-]+:\s*(?:#.*)?$", line):
-                    break
-                if re.match(r"^\s+defaults:\s*(?:#.*)?$", line):
-                    break
-                if re.match(r"^\s+steps:\s*(?:#.*)?$", line):
-                    continue
-                m = re.match(r"^\s+working-directory:\s*([^#]+)", line)
-                if m:
-                    # Only defaults before the steps list apply here.
-                    if any(re.match(r"^\s+steps:\s*$", x) for x in lines[j:i]):
-                        cwd = m.group(1).strip().strip("'\x22")
-                        break
+            cwd = defaults[i]
         tool = P(argv[0].replace("\\", "/")).name.lower()
         args = " ".join(argv[1:]).lower()
         # A hybrid product can have independently configured components. A CI
@@ -120,6 +122,7 @@ def discover(evidence):
         if not (name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))):
             continue
         lines = excerpts.get(name, "").splitlines()
+        defaults = workflow_defaults(lines)
         for i, line in enumerate(lines):
             match = re.match(r"^(\s*)(?:-\s*)?run:\s*(.+?)\s*$", line)
             if not match:
