@@ -388,6 +388,34 @@ SPRINT_SCHEMA = obj(
     questions=STRINGS, assumptions=STRINGS)
 
 
+def expand_platform_obligations(plan, tasks, ids, platforms, blocked, explicit_external):
+    """Expand platform IDs and attach them to their existing task owners."""
+    definitions = {row["id"]: row for row in plan["requirements"]}
+    owners = {}
+    for task in tasks:
+        for rid in task["requirement_ids"]:
+            owners.setdefault(rid, []).append(task)
+    obligations = {}
+    for origin, platforms_for_origin in platforms.items():
+        values = sorted(platforms_for_origin, key=lambda p: (p not in ("linux", "windows"), p))
+        obligations[origin] = values[0]
+        for platform in values[1:]:
+            rid = origin + ":platform:" + platform
+            if rid in ids:
+                raise ValueError("Platform requirement ID collision: " + rid)
+            text = "Verify on " + platform + ": " + definitions[origin]["text"]
+            plan["requirements"].append({"id": rid, "text": text, "version": "1", "platform_origin": origin})
+            plan["adoption"]["requirements"][rid] = dict(plan["adoption"]["requirements"][origin])
+            obligations[rid] = platform
+            if origin in explicit_external:
+                explicit_external.add(rid)
+                blocked[rid] = blocked[origin]
+            for task in owners.get(origin, []):
+                task["requirement_ids"].append(rid)
+                task["criteria"].append(text)
+    return obligations
+
+
 def propose(state, evidence, runtime, request, progress_path, save, load):
     """Plan the full milestone in one conversation, retaining supplied acceptance IDs."""
     identity = {"source_id": evidence["source_id"], "objective": state["objective"],
@@ -587,29 +615,7 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
                            "reason": r["text"], "refs": r["refs"], "disposition": "missing"}
                 for r in requirements}, "finish": state["objective"], "assumptions": result["assumptions"],
                 "blockers": [], "conflicts": []}}
-    # Expand platform identities before evaluating readiness. A single policy
-    # applies to both the original requirement and each derived obligation.
-    obligations = {}
-    definitions = {row["id"]: row for row in plan["requirements"]}
-    for origin, platforms_for_origin in platforms.items():
-        values = sorted(platforms_for_origin, key=lambda p: (p not in ("linux", "windows"), p))
-        obligations[origin] = values[0]
-        definition = definitions[origin]
-        for platform in values[1:]:
-            rid = origin + ":platform:" + platform
-            if rid in ids:
-                raise ValueError("Platform requirement ID collision: " + rid)
-            text = "Verify on " + platform + ": " + definition["text"]
-            plan["requirements"].append({"id": rid, "text": text, "version": "1", "platform_origin": origin})
-            plan["adoption"]["requirements"][rid] = dict(plan["adoption"]["requirements"][origin])
-            obligations[rid] = platform
-            if origin in explicit_external:
-                explicit_external.add(rid)
-                blocked[rid] = blocked[origin]
-            for task in tasks:
-                if origin in task["requirement_ids"]:
-                    task["requirement_ids"].append(rid)
-                    task["criteria"].append(text)
+    obligations = expand_platform_obligations(plan, tasks, ids, platforms, blocked, explicit_external)
     if obligations:
         plan["live_requirements"] = {rid: [platform] for rid, platform in obligations.items()}
     live = {rid: platform for rid, platform in obligations.items() if platform in ("linux", "windows")}
