@@ -301,12 +301,9 @@ def bounded_allocation(tool, image, size, changed):
     bound = allocation_bound(tool, image, info)
     if bound["virtual_bytes"] != size:
         raise ValueError("Bounded image size differs")
-    rows = image_command(tool, ["map", "--output=json", "-f", "qcow2", image])
-    allocated = set()
-    for row in rows:
-        if row.get("depth") == 0 and row.get("data"):
-            allocated.update(range(row["start"] // CLUSTER, (row["start"] + row["length"]) // CLUSTER))
-    new = len(set(changed) - allocated) * CLUSTER
+    # A mapped QCOW cluster can still be a sparse host-file hole. Count
+    # every permitted cluster as new physical allocation, even when mapped.
+    new = len(set(changed)) * CLUSTER
     return {"new_data_bytes": new, "format_metadata_bytes": bound["format_metadata_bytes"],
             "host_headroom_bytes": bound["host_headroom_bytes"],
             "additional_bytes": new + bound["format_metadata_bytes"] + bound["host_headroom_bytes"]}
