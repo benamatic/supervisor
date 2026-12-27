@@ -1595,6 +1595,13 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                     raise a.Rejected("Engineering check summary changed", block=True)
                 if name in CHECK_GROUPS and group.get("status") != "unexecuted":
                     codex_access.project_check_evidence(Path(group["path"]), cycle_dir)
+        if prior.get("reviewed_redesign"):
+            metrics_path = Path(prior["redesign_metrics"])
+            measured = a.load_json(metrics_path)
+            if (measured.get("candidate") != a.identity(target)
+                    or measured.get("plan_sha256") != gov.digest(prior["reviewed_redesign"])):
+                raise a.Rejected("Redesign measurement binding differs", kind="infrastructure")
+            checks["redesign_metrics"] = {"path": str(metrics_path), "sha256": a.sha_file(metrics_path), "results": []}
         # Deterministic checks are already measured by the protected runner.
         # Bind the engineering receipt to the exact candidate and task contract.
         a.check_unchanged(stage_cfg, target)
