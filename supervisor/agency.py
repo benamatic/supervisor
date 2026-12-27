@@ -1283,6 +1283,19 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             array = schema["properties"][field]
             array.update(minItems=len(ids), maxItems=len(ids))
             array["items"]["properties"][id_field]["enum"] = ids
+    adjudication_ids = (envelope.get("prior") or {}).get("probe_adjudication_ids", [])
+    if phase == "routed_qa" and adjudication_ids:
+        schema["properties"]["probe_adjudications"] = {
+            "type": "array", "items": {"type": "object", "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "string", "enum": sorted(adjudication_ids)},
+                    "classification": {"type": "string", "enum": [
+                        "probe_error", "insufficient_evidence", "candidate_failure", "ambiguous"]},
+                    "source": {"type": "string"},
+                    "excerpt": {"type": "string"},
+                    "rationale": {"type": "string"}},
+                "required": ["id", "classification", "source", "excerpt", "rationale"]}}
+        schema["required"].append("probe_adjudications")
     # Bind exact identities in the output schema so the model need not
     # transcribe long hashes. The coordinator still verifies the binding.
     for key, expected in binding.items():

@@ -34,12 +34,25 @@ class RefinementTests(unittest.TestCase):
             old = [{"requirement_id": rid, "request": local.pin_python(request(rid, 1), cfg), "passed": True, "status": "passed",
                     "plan": rid+"-plan", "worker_record": rid+"-worker", "log": rid+"-log"}
                    for rid in required]
+            if mode.startswith("adjudicate"):
+                stage = cycle / "stage"
+                stage.mkdir()
+                source = stage / "product.py"
+                source.write_text("def check(): return 2", encoding="utf-8")
+                target["files"]["product.py"] = agency.sha_file(source)
+                old[0]["passed"] = False
+                old[0]["status"] = "harness_error"
             agency.write_json(evidence / "local-verification.json", {"candidate": agency.identity(target), "rows": old})
             def invoke(packet, label):
                 self.assertTrue(packet["refinement_only"])
                 return {"evidence_sha256": "wrong" if mode == "binding" else "digest",
                         "criteria": [{"id": "R1", "status": "blocked"}], "findings": [],
-                        "local_requests": [request("R1", 1 if mode == "repeat" else 2)]}
+                        "local_requests": [request("R1", 1 if mode == "repeat" else 2)],
+                        "probe_adjudications": ([{"id": "R1", "source": "product.py",
+                            "excerpt": "def check(): return 2",
+                            "classification": "ambiguous" if mode == "adjudicate_ambiguous" else "probe_error",
+                            "rationale": "The generated probe uses an incorrect fixture field."}]
+                            if mode.startswith("adjudicate") else [])}
             def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, stop, **kw):
                 self.assertEqual(kw["start_index"], 50)
                 self.assertTrue(requests[0]["fresh_execution"])
@@ -62,9 +75,10 @@ class RefinementTests(unittest.TestCase):
 
     def test_refinement_preserves_other_rows_and_binds_fresh_execution(self):
         self.exercise("ok")
+        self.exercise("adjudicate")
 
     def test_refinement_rejects_stale_repeated_unbudgeted_and_measured_mismatch(self):
-        for mode in ("binding", "repeat", "budget", "mismatch"):
+        for mode in ("binding", "repeat", "budget", "mismatch", "adjudicate_ambiguous"):
             with self.subTest(mode=mode), self.assertRaises(agency.Rejected) as error:
                 self.exercise(mode)
             if mode == "mismatch":

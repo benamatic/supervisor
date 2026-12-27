@@ -35,6 +35,12 @@ When correction_criterion_ids is supplied, return the requested criterion IDs an
 When refinement_only is true, inspect the exact previous probe, log and stated
 missing behavior. Select a genuinely different direct probe that asserts the
 missing behavior against the candidate. A harness exception is a probe error.
+For each probe_adjudication_ids entry, adjudicate the original failure using
+the actual traceback, exact candidate source and approved criterion. Supply a
+verbatim excerpt and its candidate-relative source path. Classify a candidate
+failure or ambiguity explicitly and leave it unresolved. A missing field in
+candidate output may itself be a real contract failure. Only a demonstrable
+probe construction error or insufficient measurement permits a new probe.
 Keep already verified requirements intact. Do not claim a result.
 When observation_selection_only is true, select one executable local_requests entry
 for EACH required_local_observations ID. Read that ID in requirements_index and

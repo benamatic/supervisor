@@ -1297,7 +1297,7 @@ def refine_local_observations(a, cfg, state, root, cycle, base, target, task, re
     groups = observation_selection_groups(bad)
     if not bad or len(groups) > limit or not set(bad) <= rows.keys():
         raise a.Rejected("Independent QA probe refinement budget exhausted", kind="infrastructure")
-    requests, indexes = [], {}
+    requests, indexes, adjudications_all = [], {}, []
     for number, group in enumerate(groups):
         packet, index = observation_correction_packet(
             a, cycle, f"refinement-{number}", 0, prior, required, set(group), {}, set(group), {})
@@ -1307,12 +1307,27 @@ def refine_local_observations(a, cfg, state, root, cycle, base, target, task, re
                           "reason": bad[rid], "request": rows[rid]["request"],
                           "plan": rows[rid]["plan"], "worker_record": rows[rid]["worker_record"],
                           "log": rows[rid]["log"]} for rid in group})
+        adjudication_ids = {rid for rid in group if not rows[rid]["passed"]}
+        packet["probe_adjudication_ids"] = sorted(adjudication_ids)
         indexes[index] = a.sha_file(index)
         response = invoke_review(packet, f"routed_qa.refinement{number}")
         if not correction_coverage_matches(response, prior["evidence_sha256"], set(group), set(group)):
             raise a.Rejected("Independent QA probe refinement binding differs", kind="infrastructure")
         if response.get("findings") or any(c["status"] == "fail" for c in response["criteria"]):
             raise a.Rejected("Independent QA probe refinement reported an unresolved finding", kind="infrastructure")
+        adjudications = response.get("probe_adjudications", [])
+        if (len(adjudications) != len(adjudication_ids)
+                or {entry["id"] for entry in adjudications} != adjudication_ids):
+            raise a.Rejected("Independent probe adjudication is incomplete", kind="infrastructure")
+        for entry in adjudications:
+            name = entry["source"]
+            if (entry["classification"] not in ("probe_error", "insufficient_evidence")
+                    or name not in target["files"] or not entry["excerpt"].strip()
+                    or len(entry["rationale"].strip()) < 20):
+                raise a.Rejected("Independent probe adjudication remains unresolved", kind="infrastructure")
+            source = a.safe_path(cycle / "stage", name)
+            if a.sha_file(source) != target["files"][name] or entry["excerpt"] not in source.read_text(encoding="utf-8-sig"):
+                raise a.Rejected("Independent probe adjudication source differs", kind="infrastructure")
         chosen = {}
         for request in response.get("local_requests", []):
             try:
@@ -1350,6 +1365,7 @@ def refine_local_observations(a, cfg, state, root, cycle, base, target, task, re
     receipt = evidence / "local-refinement.json"
     a.write_json(receipt, {"candidate": a.identity(target), "before": {
         "path": str(archive), "sha256": original_hash}, "reasons": bad,
+        "probe_adjudications": adjudications_all,
         "selection_indexes": {str(p): h for p, h in indexes.items()},
         "after": {"path": str(original), "sha256": a.sha_file(original)},
         "fresh": {"path": str(evidence / "local-verification-refinement.json"),
