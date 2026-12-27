@@ -1,5 +1,11 @@
 # Implementation status
 
+## v0.3.11 scoped release
+
+Retained retries bind read-only validation to the restored stage. Linked repairs replay the admitted parent inventory before the repair, with the parent scope and exact candidate binding preserved. Focused checks cover linked replay and the compact local fixture covers ordinary and protected acceptance and safe isolated-check timeout recovery.
+
+The Windows Server 2022 and Debian 12 feasibility observations establish same-machine full hibernation and resume on the recorded owned configurations. They do not establish product-owned recovery boot, dynamic native QA, or full disk and session rollback. Those gates remain open. Additional live engines remain deferred to v0.4.0.
+
 ## v0.3.11 development checkpoint (core)
 
 The core implementation consolidates the Windows Git index observation, prevents
