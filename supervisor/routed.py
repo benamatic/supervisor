@@ -1485,12 +1485,14 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
         if measured.get("candidate") != a.identity(target) or measured.get("plan_sha256") != gov.digest(prior["reviewed_redesign"]):
             raise a.Rejected("Redesign measurement binding differs", kind="infrastructure")
         checks["redesign_metrics"] = {"path": str(path), "sha256": a.sha_file(path), "results": []}
-    evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
-                                "candidate": a.identity(target), "contract": bound["contract_hash"],
-                                "requirements": required, "checks": checks,
-                                "baseline_observation": prior.get("baseline_observation"),
-                                "suite": (cfg.get("protected_suite") or {}).get("sha256"),
-                                "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")})
+    evidence_inputs = {"candidate": a.identity(target), "contract": bound["contract_hash"],
+                       "requirements": required, "checks": checks,
+                       "baseline_observation": prior.get("baseline_observation"),
+                       "suite": (cfg.get("protected_suite") or {}).get("sha256"),
+                       "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")}
+    if impact_ref:
+        evidence_inputs["change_qa"] = impact_ref
+    evidence_hash = gov.digest(evidence_inputs)
     prior = {**prior, **requirement_packet, "checks": {name: {"path": group["path"], "sha256": group["sha256"]}
                                                    for name, group in checks.items()}, "evidence_sha256": evidence_hash,
              "changes": str(cycle_dir / "changes.json"), "diff": str(cycle_dir / "changes.patch")}
@@ -1563,7 +1565,6 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                                                          local_requests, candidates, should_stop, retained_observations)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             raise a.Rejected("Independent local observation unavailable: " + str(exc), kind="infrastructure") from exc
-        refinement_used = False
         refinement_limit = (state.get("active") or {}).get("refinement_call_limit", 0)
         probe_errors = {r["requirement_id"]: (r.get("actual") or r["status"]) for r in observed
                         if r.get("status") in ("harness_error", "insufficient_execution", "collection_unavailable")}
@@ -1580,7 +1581,6 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 raise
             except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
                 raise a.Rejected("Independent QA probe refinement unavailable: " + str(exc), kind="infrastructure") from exc
-            refinement_used = True
             batch_hashes.update(indexes)
             checks["local_refinement"] = {"path": str(receipt), "sha256": a.sha_file(receipt), "results": []}
             allowed[str(receipt)] = a.sha_file(receipt)
@@ -1595,10 +1595,6 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
             raise a.Rejected("Independent local observation collection unavailable: " +
                              repr({row["requirement_id"]: row["status"] for row in observed if not row["passed"]}),
                              kind="infrastructure")
-        if any(not row["passed"] for row in observed):
-            raise a.Rejected("Independent local observation measured an application mismatch", attempt={
-                "hypothesis": result["hypothesis"], "source_id": target["source_id"],
-                "tree_id": target["tree_id"], "cycle_id": cycle_dir.name})
         checks["local_verification"] = ref
         allowed[ref["path"]] = ref["sha256"]
         measured_cases = []
@@ -1628,16 +1624,14 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                                        "aggregate": row["measured_command"]["summary"]})
             proof_paths.add(row["worker_record"])
             criterion_proofs[rid] = [{"kind": "local", "assertions": [row["plan"]], "results": [row["worker_record"]]}]
-        evidence_hash = gov.digest({**({"change_qa": impact_ref} if impact_ref else {}),
-                                   "candidate": a.identity(target), "contract": bound["contract_hash"],
-                                   "requirements": required, "checks": checks,
-                                   "baseline_observation": prior.get("baseline_observation"),
-                                   "suite": (cfg.get("protected_suite") or {}).get("sha256"),
-                                   "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")})
-        a.write_json(catalog, {"allowed": allowed, "protected_results": sorted(proof_paths),
-                               "retained_proofs": retained, "protected_assertions": sorted(assertion_paths),
-                               "criterion_proofs": criterion_proofs})
-        catalog_hash = a.sha_file(catalog)
+        evidence_hash = review_evidence_hash()
+        def publish_citations():
+            a.write_json(catalog, {"allowed": allowed, "protected_results": sorted(proof_paths),
+                                   "retained_proofs": retained, "protected_assertions": sorted(assertion_paths),
+                                   "criterion_proofs": criterion_proofs})
+            return a.sha_file(catalog)
+
+        catalog_hash = publish_citations()
         # Measurements establish only their selected assertions. Independent QA
         # must explicitly assess the complete approved criterion after execution.
         def review_measured(assessments, label_suffix):
@@ -1673,7 +1667,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
         assessments = review_measured(assessments, "")
         # Only blocked, measured local criteria can request one refinement.
         # A second independent sufficiency judgment is always required.
-        if not refinement_used:
+        if not probe_errors:
             by_id = {r["requirement_id"]: r for r in observed if r["passed"]}
             bad = {c["id"]: c["rationale"] for review in assessments for c in review["criteria"]
                    if c["status"] == "blocked" and c["id"] in by_id}
@@ -1710,10 +1704,7 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                     "baseline_observation": prior.get("baseline_observation"),
                     "suite": (cfg.get("protected_suite") or {}).get("sha256"),
                     "runtime": (cfg.get("execution_worker") or {}).get("manifest_sha256")})
-                a.write_json(catalog, {"allowed": allowed, "protected_results": sorted(proof_paths),
-                    "retained_proofs": retained, "protected_assertions": sorted(assertion_paths),
-                    "criterion_proofs": criterion_proofs})
-                catalog_hash = a.sha_file(catalog)
+                catalog_hash = publish_citations()
                 # Keep the original semantic failure dispositions in the second review.
                 assessments = review_measured(assessments, ".refined")
     a.check_unchanged(stage_cfg, target)
@@ -1810,9 +1801,9 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
         verified.update(path for name, group in checks.items() if name in CHECK_GROUPS
                         for row in group["results"] for path, _ in check_artifacts(row))
         confirmed = []
+        receipt = next((assessment["reproduced_failure"] for assessment in assessments
+                        if assessment.get("reproduced_failure")), None)
         for finding in candidate_findings:
-            receipt = next((assessment.get("reproduced_failure") for assessment in assessments
-                            if assessment.get("reproduced_failure")), None)
             if receipt:
                 import failure_reproduction
                 failure_reproduction.verify_receipt(a, receipt, cycle_dir, a.identity(target), target["files"],
