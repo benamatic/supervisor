@@ -631,3 +631,35 @@ def measure_scope(a, stage, files, scope):
             "repeated_conditions": sum(n - 1 for n in conditions.values() if n > 1),
             "unmeasured": unmeasured, "files": per_file,
             "shared_conditions": [v for v in owners.values() if len(v["files"]) > 1]}
+
+
+def structure_delta(a, before_root, before_files, after_root, after_files, scope):
+    """Compare changed function responsibilities and call sites in the same scope."""
+    def functions(root, files):
+        result = {}
+        for name in sorted(files):
+            if not name.endswith(".py") or not a.scoped(name, scope):
+                continue
+            try:
+                tree = ast.parse(a.safe_path(Path(root), name).read_bytes())
+            except (OSError, SyntaxError, ValueError):
+                continue
+            def visit(node, prefix=""):
+                for child in ast.iter_child_nodes(node):
+                    if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                        qualified = prefix + child.name
+                        if not isinstance(child, ast.ClassDef):
+                            nodes = list(ast.walk(child))
+                            calls = Counter(ast.unparse(n.func) for n in nodes if isinstance(n, ast.Call))
+                            tests = [ast.unparse(n.test) for n in nodes if isinstance(n, (ast.If, ast.While, ast.IfExp))]
+                            result[name + "::" + qualified] = {"line": child.lineno, "calls": dict(calls),
+                                "conditions": tests, "body": gov.digest(ast.dump(child, include_attributes=False))}
+                        visit(child, qualified + ".")
+                    else:
+                        visit(child, prefix)
+            visit(tree)
+        return result
+    before, after = functions(before_root, before_files), functions(after_root, after_files)
+    return {key: {"before": before.get(key), "after": after.get(key)}
+            for key in sorted(before.keys() | after.keys())
+            if (before.get(key) or {}).get("body") != (after.get(key) or {}).get("body")}

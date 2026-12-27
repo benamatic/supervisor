@@ -151,6 +151,10 @@ The redesign metrics contain before/after per-file decisions and shared
 condition expressions with owning files. Compare the changed production
 owners and inspect the corresponding source to verify which decisions were
 removed or centralized. Cite concrete ownership changes in your rationale.
+The metrics also include a source-derived function and call-site comparison in
+structure. Use the changed validation and caller functions to distinguish
+removed duplicate gates from genuinely new behavior. Review that comparison
+alongside the actual diff and successful named tests.
 Assess the assigned local engineering criterion against named test executions
 and their actual assertions. For the snapshot service, inspect the CLI, HTTP
 and desktop comparison tests and the shared query implementation. An absent

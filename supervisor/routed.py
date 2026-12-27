@@ -1181,12 +1181,14 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     if prior.get("reviewed_redesign"):
         import behavior_redesign as redesign
         plan = prior["reviewed_redesign"]
-        if not a.snapshot_changes(initial_identity, target):
+        if not a.snapshot_changes(base, target):
             raise a.Rejected("Reviewed redesign made no scoped implementation changes", kind="infrastructure")
-        metrics = {"baseline": a.identity(initial_identity), "candidate": a.identity(target),
+        metrics = {"baseline": a.identity(base), "candidate": a.identity(target),
                    "plan_sha256": gov.digest(plan), "scope": plan["scope"],
                    "before": prior["redesign_metrics_before"],
-                   "after": redesign.measure_scope(a, stage, target["files"], plan["scope"])}
+                   "after": redesign.measure_scope(a, stage, target["files"], plan["scope"]),
+                   "structure": redesign.structure_delta(a, Path(cfg["source_root"]), base["files"],
+                                                          stage, target["files"], plan["scope"])}
         metrics_path = cycle_dir / "evidence/redesign-metrics.json"
         a.write_json(metrics_path, metrics)
         prior["redesign_metrics"] = str(metrics_path)
