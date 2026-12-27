@@ -135,7 +135,7 @@ def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
         return False
 
 
-def find(a, cfg, root, state, base, task, gate):
+def find(a, cfg, root, state, base, task, gate, *, seed=False):
     for rejection in reversed(state.get("rejections", [])):
         if rejection.get("task_id") != task["id"]:
             continue
@@ -162,7 +162,11 @@ def find(a, cfg, root, state, base, task, gate):
         saved = a.load_json(path)
         if saved["task_signature"] != a.task_signature(task):
             continue
-        if saved["gate"] != gate and not (
+        if seed and (not rejection.get("staged_candidate_sha256") or
+                     not rejection.get("reason", "").startswith(
+                         ("Independent QA evidence insufficient:", "Independent QA observation selection:"))):
+            continue
+        if not seed and saved["gate"] != gate and not (
                 saved.get("version") == 2 and
                 compatible(saved["engineering_binding"], engineering_binding(cfg))):
             continue
@@ -178,9 +182,9 @@ def find(a, cfg, root, state, base, task, gate):
     return None
 
 
-def restore(a, cfg, root, state, base, task, stage, gate):
+def restore(a, cfg, root, state, base, task, stage, gate, *, seed=False):
     import routed
-    found = find(a, cfg, root, state, base, task, gate)
+    found = find(a, cfg, root, state, base, task, gate, seed=seed)
     if not found:
         return None
     cycle, saved = found
@@ -204,9 +208,13 @@ def restore(a, cfg, root, state, base, task, stage, gate):
     if result.get("binding", {}).get("attempt_id") != origin.name or not result.get("tests"):
         raise a.Rejected("Retained engineering result changed", kind="infrastructure")
     # A linked repair's retained target includes its admitted parent inventory.
-    # The saved task signature and target identity were checked above.
     scope = task["lineage"]["parent_scope"] if task.get("lineage") else task["scope"]
     routed.reapply_inventory(a, cfg, stage, base, original, target, old_stage, scope)
+    if seed:
+        gov.atomic(stage.parent / "staged-seed.json", {"previous_cycle": cycle.name,
+                   "original_candidate": a.identity(target), "result_sha256": saved["result_sha256"],
+                   "checkpoint_sha256": a.sha_file(cycle / "staged-candidate.json")})
+        return None
     gov.atomic(stage.parent / "staged-reuse.json", {"previous_cycle": cycle.name,
                "original_candidate": a.identity(target), "result_sha256": saved["result_sha256"]})
     return dict(result, discoveries=[])
