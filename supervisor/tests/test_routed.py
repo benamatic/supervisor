@@ -189,9 +189,32 @@ print('verified')
             tasks[1] = {"id": "T-OTHER", "queue": "break-fix", "summary": "Correct other value",
                         "scope": ["other.py"], "criteria": ["value returns 2"], "evidence": ["other.py"]}
             check = self.root / "trusted.py"
-            check.write_text(check.read_text() + "\nif os.environ['AGENCY_TASK_ID'] == 'T-OTHER':\n"
+            # The independent proposal may be verified before T-ADD is promoted.
+            # Check each task and every already accepted regression on this stage.
+            source = check.read_text().replace(
+                "assert calc.add(7, 3) == 10",
+                "import json\nfrom pathlib import Path\n"
+                "state = Path(__file__).parent / 'state/state.json'\n"
+                "accepted = {d['task_id'] for d in json.loads(state.read_text())['decisions']} if state.exists() else set()\n"
+                "task = os.environ['AGENCY_TASK_ID']\n"
+                "if task == 'T-ADD' or 'T-ADD' in accepted:\n    assert calc.add(7, 3) == 10")
+            check.write_text(source + "\nif task == 'T-OTHER' or 'T-OTHER' in accepted:\n"
                              "    from other import value\n    assert value() == 2\n")
         (self.root / "tasks.json").write_text(json.dumps(tasks))
+
+    def test_independent_fixture_checks_current_and_accepted_tasks(self):
+        self.enable_parallel(independent=True)
+        source = self.root / "source"
+        check = self.root / "trusted.py"
+        def verify(task):
+            return subprocess.run([sys.executable, "-B", str(check)], cwd=source,
+                                  env=dict(self.env, AGENCY_TASK_ID=task), capture_output=True).returncode
+        self.assertNotEqual(verify("T-OTHER"), 0)
+        (source / "other.py").write_text("def value(): return 2")
+        self.assertEqual(verify("T-OTHER"), 0)
+        self.assertNotEqual(verify("T-ADD"), 0)
+        (source / "calc.py").write_text("def add(a, b): return a + b")
+        self.assertEqual(verify("T-ADD"), 0)
 
     def test_parallel_independent_assignments_and_serial_promotion(self):
         self.enable_parallel(independent=True)
@@ -199,7 +222,7 @@ print('verified')
         result = self.run_cli("run", "--cycles", "2")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         state = self.state()
-        self.assertEqual([d["task_id"] for d in state["decisions"]], ["T-ADD", "T-OTHER"])
+        self.assertCountEqual([d["task_id"] for d in state["decisions"]], ["T-ADD", "T-OTHER"])
         self.assertFalse(state["engineering_claims"])
         self.assertIn("return 2", (self.root / "source/other.py").read_text())
         events = gov.read_events(self.root / "state")
