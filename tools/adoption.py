@@ -84,13 +84,11 @@ def inventory(source, source_excludes=None, opaque_tracked=False, *, include_exc
     files = {}
     checked_parents = set()
     tracked = set(adapter.git_tracked_names(source)) if opaque_tracked and (source / ".git").exists() else set()
-    from pathlib import PurePosixPath
+    from project_scope import relative_path
     from concurrent.futures import ThreadPoolExecutor
     paths = []
     for name in names:
-        relative = PurePosixPath(name)
-        if not name or relative.is_absolute() or ".." in relative.parts or ":" in name or "\\" in name:
-            raise ValueError("Unsafe inventory path")
+        relative = relative_path(name)
         example_template = relative.name.lower() == ".env.example" and not sensitive(relative.parent.as_posix())
         if sensitive(name) and not example_template and not (opaque_tracked and name in tracked):
             raise ValueError("Source includes a sensitive file; exclude it from the selected source inventory: " + name)
@@ -309,6 +307,11 @@ def validate_provenance(plan, evidence):
             raise ValueError("Authoritative acceptance definitions changed: " + ", ".join(changed))
     if set(entries) != ids:
         raise ValueError("Every requirement needs evidence provenance")
+    known_refs = evidence_refs(evidence)
+    for rid, item in entries.items():
+        if (item.get("kind") not in ("confirmed", "inferred") or not item.get("reason")
+                or not item.get("refs") or not set(item["refs"]) <= known_refs):
+            raise ValueError("Invalid requirement provenance: " + rid)
     if provenance.get("version") == 3:
         if evidence.get("required_ids"):
             from onboarding_plan import matrix_platforms
@@ -323,9 +326,6 @@ def validate_provenance(plan, evidence):
         for rid, item in entries.items():
             if definitions[rid].get("derived_from") != item.get("derived_from"):
                 raise ValueError("Local engineering provenance differs: " + rid)
-            if (item.get("kind") not in ("confirmed", "inferred") or not item.get("reason")
-                    or not item.get("refs") or not set(item["refs"]) <= evidence_refs(evidence)):
-                raise ValueError("Invalid requirement provenance: " + rid)
         if not provenance.get("finish") or provenance.get("blockers"):
             raise ValueError("Missing finish condition or unresolved authority")
         for task in plan["tasks"]:
@@ -335,11 +335,6 @@ def validate_provenance(plan, evidence):
         approved_plan.render(plan, "unapproved")
         return
     for rid, item in entries.items():
-        if item.get("kind") not in ("confirmed", "inferred") or not item.get("reason"):
-            raise ValueError("Invalid requirement provenance: " + rid)
-        refs = item.get("refs", [])
-        if not refs or not set(refs) <= evidence_refs(evidence):
-            raise ValueError("Unknown evidence reference: " + rid)
         disposition = item.get("disposition")
         if disposition not in ("baseline", "defect", "missing"):
             raise ValueError("Invalid requirement disposition")
@@ -1064,14 +1059,14 @@ def _run(host, work, args):
             scope = {"target": args.target_platform, "allowed": args.allowed_platforms or [args.target_platform]}
             if scope != state.get("desktop_scope"):
                 raise ValueError("Desktop platform scope differs from saved onboarding")
-        if args.mode and args.mode != state["mode"]:
-            raise ValueError("Existing onboarding mode is preserved; use a separate revision workspace")
-        if args.source and str(args.source.resolve()) != state.get("source"):
-            raise ValueError("Source differs from saved onboarding")
-        if args.objective and args.objective != state["objective"]:
-            raise ValueError("Objective differs from saved onboarding")
-        if getattr(args, "editable_path", None) and args.editable_path != state.get("editable_scope"):
-            raise ValueError("Editable scope differs from saved onboarding")
+        for requested, saved, message in (
+            (args.mode, state["mode"], "Existing onboarding mode is preserved; use a separate revision workspace"),
+            (str(args.source.resolve()) if args.source else None, state.get("source"), "Source differs from saved onboarding"),
+            (args.objective, state["objective"], "Objective differs from saved onboarding"),
+            (getattr(args, "editable_path", None), state.get("editable_scope"), "Editable scope differs from saved onboarding"),
+        ):
+            if requested and requested != saved:
+                raise ValueError(message)
         for key in ("spec", "acceptance_matrix", "handoff"):
             if getattr(args, key, None) and input_record(getattr(args, key), None) != state.get(key):
                 raise ValueError("Intake document differs from saved onboarding: " + key)

@@ -8,6 +8,8 @@ Revalidation can return to scoped engineering when independent QA identifies mis
 
 Literal unittest discovery and named selections require a recognized runner and inventoried candidate test files.
 
+Retained evidence repair seeds fresh engineering from an identity-checked stage. Eligible new tasks may use unchanged accepted dependency contracts while the current candidate still requires the regressed acceptance floor. Interrupted generated pytest probe grants are reconciled only against the trusted probe and the bound historical configuration.
+
 The Windows Server 2022 and Debian 12 feasibility observations establish same-machine full hibernation and resume on the recorded owned configurations. They do not establish product-owned recovery boot, dynamic native QA, or full disk and session rollback. Those gates remain open. Additional live engines remain deferred to v0.4.0.
 
 ## v0.3.11 development checkpoint (core)

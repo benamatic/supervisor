@@ -579,6 +579,13 @@ def eligible(packet, state, tree_id, candidate_id, mode):
     return result
 
 
+def engineering_dependency_ids(accepted, latest_cycles, signatures, revalidating, blocks, pending_parents):
+    """Permit unchanged accepted dependencies while candidate regression QA is pending."""
+    return accepted | {tid for tid, signature in latest_cycles
+                       if tid in revalidating and signature == signatures.get(tid)
+                       and tid not in blocks and tid not in pending_parents}
+
+
 def packet_for(cfg, state, current, *, persist_requirements=True):
     import routed
     if routed.enabled(cfg):
@@ -710,16 +717,24 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
                             if any(ledger["lifecycle"].get(rid) != "delivered" for rid in routed.requirement_ids(repair)))
         accepted = {tid for tid, signature in latest_cycles
                     if tid not in revalidating and (tid not in signatures or signature == signatures[tid])}
+        # Candidate acceptance still includes the regressed requirement floor.
+        # Unchanged accepted dependencies can therefore feed new engineering.
+        pending_parents = {repair["lineage"]["parent_task"]
+                           for tid, repair in state.get("routed_tasks", {}).items()
+                           if repair.get("lineage") and tid not in accepted_ids
+                           and state.get("routed_task_status", {}).get(tid, {}).get("status") != "superseded"}
+        engineering_dependencies = engineering_dependency_ids(
+            accepted, latest_cycles, signatures, revalidating, state.get("task_blocks", {}), pending_parents)
         for task in tasks:
             if task.get("prerequisite") and not task.get("_agency_prerequisite_ready"):
                 bindings = (cfg.get("task_prerequisites") or {}).get(task["id"], [])
                 kind = "resource" if bindings and all(b["kind"] == "resource" for b in bindings) else "operator"
                 p.setdefault("blockers", []).append({"id": task["id"], "reason": task["prerequisite"], "kind": kind,
                     "disposition": task["_agency_prerequisite"]})
-            missing = set(task.get("dependencies", [])) - accepted
+            missing = set(task.get("dependencies", [])) - engineering_dependencies
             if missing:
                 p.setdefault("blockers", []).append({"id": task["id"], "kind": "dependency", "reason": "Unmet dependencies: " + ", ".join(sorted(missing))})
-        p["ready_tasks"] = routed.offered(cfg, state, tasks, accepted_dependencies=accepted)
+        p["ready_tasks"] = routed.offered(cfg, state, tasks, accepted_dependencies=engineering_dependencies)
         all_signatures = signatures | repair_signatures
         for task in p["ready_tasks"]:
             if task["id"] in state.get("routed_tasks", {}) and task["id"] in accepted_ids:
@@ -819,6 +834,9 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         ready.append(dict(task, _agency_history=policies.context_history(history, settings)))
     tasks = ready
     if routed.enabled(cfg):
+        tasks.sort(key=lambda task: (-int(task.get("priority", 0)),
+                   task.get("queue", "integration") != "break-fix",
+                   bool(task.get("_agency_revalidate"))))
         routed.fair_order(state, tasks)
     decisions = [{k: d.get(k) for k in ("task_id", "test_id", "outcome", "checkpoint", "proof_path", "cycle_id", "validation")}
                  for d in state["decisions"][-4:]]

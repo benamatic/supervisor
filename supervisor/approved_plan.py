@@ -1,7 +1,7 @@
 """Deterministic compilation and verification of operator-approved plans."""
 import hashlib
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from inventory import verify_plain_tree
 from protected_assertions import parse as parse_check
@@ -88,10 +88,7 @@ def render(plan, fingerprint):
         if t["criteria"] != [definitions[r]["text"] for r in refs]:
             raise ValueError("Criteria must match requirement text")
         covered.update(refs)
-        for name in t["scope"]:
-            p = PurePosixPath(name)
-            if not name or p.is_absolute() or ".." in p.parts or "\\" in name or ":" in name or ".git" in p.parts:
-                raise ValueError("Unsafe scope")
+        # Canonical scope validation rejects unsafe paths and checks authority.
         if not within(canonical_scope(t["scope"]), permitted):
             raise ValueError("Task exceeds the approved editable scope: " + t["id"])
         if not t["scope"] or not t.get("evidence") or not t.get("summary", "").strip():

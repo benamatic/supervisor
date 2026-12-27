@@ -97,15 +97,18 @@ def with_scorecard(view):
     return view
 
 
+def validate_filters(values, allowed, kind):
+    if set(values) - allowed or any(not isinstance(v, str) or not 1 <= len(v) <= 161 for v in values.values()):
+        raise ValueError("Invalid KPI " + kind)
+
+
 def project(attempts, requirements, tasks, evidence, *, state=None, now=None, since=None, until=None, matrix=(), dimensions=None, scope=None, contract=None):
     """Time filters apply to terminal observations. Current scope remains current."""
     state = state or {}
     dimensions = dimensions or {}
-    if set(dimensions) - set(DIMENSIONS) or any(not isinstance(v, str) or not 1 <= len(v) <= 161 for v in dimensions.values()):
-        raise ValueError("Invalid KPI dimension")
+    validate_filters(dimensions, set(DIMENSIONS), "dimension")
     scope = scope or {}
-    if set(scope) - {"task", "queue", "attempt", "outcome"} or any(not isinstance(v, str) or not 1 <= len(v) <= 161 for v in scope.values()):
-        raise ValueError("Invalid KPI scope")
+    validate_filters(scope, {"task", "queue", "attempt", "outcome"}, "scope")
     approval = approved_coverage(contract, matrix, requirements)
     task_filter = {key: scope[key] for key in ("task", "queue") if key in scope}
     if task_filter:

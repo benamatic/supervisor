@@ -2,13 +2,13 @@
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import stat
 import tempfile
 import shutil
 
 import engines
-from project_scope import canonical_scope, matches, reference_path
+from project_scope import canonical_scope, matches, reference_path, relative_path
 from runner import run_owned
 
 LIMIT = 128 * 1024
@@ -17,9 +17,13 @@ FORBIDDEN = {".git", ".codex", ".ssh", ".aws", ".azure", ".env", "credentials",
              "keys", "__pycache__", "node_modules", ".venv"}
 
 def safe_path(stage, name, scope):
-    if (not isinstance(name, str) or not name or "\\" in name or ":" in name
-            or PurePosixPath(name).is_absolute()
-            or any(p in ("", ".", "..") or p.lower() in FORBIDDEN or p.lower().startswith(".env.")
+    if not isinstance(name, str):
+        raise ValueError("Proposal path outside approved scope")
+    try:
+        relative_path(name)
+    except ValueError as exc:
+        raise ValueError("Proposal path outside approved scope") from exc
+    if (any(p in ("", ".", "..") or p.lower() in FORBIDDEN or p.lower().startswith(".env.")
                    for p in name.split("/"))
             or not matches(name, scope)):
         raise ValueError("Proposal path outside approved scope")
