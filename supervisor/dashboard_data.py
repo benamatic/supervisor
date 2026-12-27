@@ -14,6 +14,7 @@ import time
 
 import governance
 from agency import AgencyError, config_from, task_signature
+from kpi_projection import timestamp as stamp, percentage, union_time
 
 
 HISTORY_LIMIT = 200
@@ -73,38 +74,12 @@ def number(value):
     return value if type(value) in (int, float) and 0 <= value < 10**15 else None
 
 
-def stamp(value):
-    try:
-        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return result.timestamp() if result.tzinfo else None
-    except (AttributeError, TypeError, ValueError, OverflowError):
-        return None
-
-
 def elapsed(start, end):
     return round(end - start, 1) if start is not None and end is not None and end >= start else None
 
 
-def percentage(numerator, denominator):
-    return round(100 * numerator / denominator, 1) if denominator else None
-
-
 def iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat() if value is not None else None
-
-
-def union_time(intervals):
-    if not intervals:
-        return None
-    total = 0
-    start, end = sorted(intervals)[0]
-    for left, right in sorted(intervals)[1:]:
-        if left > end:
-            total += end - start
-            start, end = left, right
-        else:
-            end = max(end, right)
-    return round(total + end - start, 1)
 
 
 def phase_role(phase):

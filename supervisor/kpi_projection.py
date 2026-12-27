@@ -26,6 +26,25 @@ def timestamp(value):
         return None
 
 
+def percentage(numerator, denominator):
+    return round(100 * numerator / denominator, 1) if denominator else None
+
+
+def union_time(intervals):
+    """Elapsed time covered by any interval, counting overlaps once."""
+    if not intervals:
+        return None
+    ordered = sorted(intervals)
+    total = 0
+    start, end = ordered[0]
+    for left, right in ordered[1:]:
+        if left > end:
+            total += end - start
+            start, end = left, right
+        else:
+            end = max(end, right)
+    return round(total + end - start, 1)
+
 def matches(row, filters):
     return all(row.get(key) == value for key, value in filters.items())
 
@@ -102,6 +121,93 @@ def validate_filters(values, allowed, kind):
         raise ValueError("Invalid KPI " + kind)
 
 
+def invocation_metrics(selected, dimensions, metric, rate):
+    """Project recorded invocation cohorts and their resource measurements."""
+    calls = [c for a in selected for c in a.get("invocations", [])
+             if all((c.get(k) or "unknown") == v for k, v in dimensions.items())]
+    known = [c for c in calls if c.get("cost") is not None]
+    metric("cost", "Recorded cost", "Resources", "USD", sum(c["cost"] for c in known) if known else None,
+           len(known), len(calls), len(calls), [c["attempt"] for c in known],
+           quality=measurement_coverage(len(known), len(calls)))
+    rate("cost_coverage", "Cost coverage", "Resources", len(known), len(calls))
+    for field in ("input_tokens", "output_tokens", "cached_input_tokens"):
+        observed = [(value, c["attempt"]) for c in calls if (value := c.get("usage", {}).get(field)) is not None]
+        metric(field, field.replace("_", " ").title(), "Resources", "tokens",
+               sum(v for v, _ in observed) if observed else None, len(observed), len(calls), len(calls),
+               [aid for _, aid in observed], quality=measurement_coverage(len(observed), len(calls)))
+    cohort_rows = invocation_cohorts(calls)
+    metric("invocations", "Recorded model invocations", "Resources", "calls", len(calls),
+           len(calls), len(calls), len(calls), [c["attempt"] for c in calls])
+    starts = [a for a in selected if isinstance(a.get("model_calls"), int)]
+    metric("model_starts", "Recorded model starts", "Resources", "calls",
+           sum(a["model_calls"] for a in starts) if starts and not dimensions else None,
+           len(starts), len(selected), len(starts), [a["id"] for a in starts],
+           measurement_coverage(len(starts), len(selected)))
+    return cohort_rows
+
+
+def invocation_cohorts(calls):
+    """Group measured calls by their complete execution identity."""
+    cohorts = defaultdict(list)
+    for call in calls:
+        key = tuple(call.get(k) or "unknown" for k in DIMENSIONS)
+        cohorts[key].append(call)
+    cohort_rows = []
+    for key, rows in sorted(cohorts.items()):
+        known_costs = [r["cost"] for r in rows if r.get("cost") is not None]
+        cohort_rows.append(dict(zip(DIMENSIONS, key), calls=len(rows),
+                                known_cost=len(known_costs), cost_usd=sum(known_costs) if known_costs else None,
+                                known_usage={k: sum(r.get("usage", {}).get(k) is not None for r in rows)
+                                             for k in ("input_tokens", "output_tokens", "cached_input_tokens")},
+                                records=list(dict.fromkeys(r["attempt"] for r in rows))[:100]))
+    return cohort_rows
+
+
+def queue_wait_metrics(tasks, state, scope, dimensions, lo, hi, metric):
+    """Clip recorded queue waits to the requested window and scope."""
+    waits = state.get("queue_waits") or {}
+    intervals = defaultdict(list)
+    task_ids = {t["id"] for t in tasks}
+    for row in waits.get("closed", []):
+        if ("task" in scope and row.get("task") != scope["task"] or
+            "queue" in scope and row.get("task") not in task_ids or
+            "attempt" in scope or "outcome" in scope or dimensions):
+            continue
+        start, end = timestamp(row.get("started")), timestamp(row.get("ended"))
+        if start is None or end is None or end < start:
+            continue
+        left, right = max(start, lo) if lo is not None else start, min(end, hi) if hi is not None else end
+        if right >= left:
+            intervals[row.get("cause") or "unclassified"].append((right-left, row["task"]))
+    for cause, rows in sorted(intervals.items()):
+        metric("queue_" + cause, "Observed blocker wait · " + cause, "Flow", "seconds",
+               round(sum(v for v, _ in rows), 1), samples=len(rows),
+               records=[task for _, task in rows], quality="partial")
+
+
+def timing_metrics(selected, tasks, state, scope, dimensions, lo, hi, metric):
+    """Project observed work intervals and recorded blocker waits."""
+    worker = [(timestamp(a.get("started")), timestamp(a.get("finished")), a["id"]) for a in selected]
+    intervals = sorted((s, e) for s, e, _ in worker if s is not None and e is not None and e >= s)
+    interval_ids = [aid for _, _, aid in worker]
+    quality = measurement_coverage(len(intervals), len(worker))
+    metric("operational_wall", "Observed operational wall time", "Resources", "seconds",
+           union_time(intervals), samples=len(intervals),
+           records=interval_ids, quality=quality)
+    metric("worker_effort", "Aggregate attempt effort", "Resources", "seconds",
+           round(sum(e-s for s, e in intervals), 1) if intervals else None, samples=len(intervals),
+           records=interval_ids, quality=quality)
+    causes = defaultdict(list)
+    for a in selected:
+        for wait in a.get("waits", []):
+            if isinstance(wait.get("seconds"), (int, float)) and wait["seconds"] >= 0:
+                causes[wait.get("cause") or "unknown"].append((wait["seconds"], a["id"]))
+    for cause, rows in sorted(causes.items()):
+        metric("wait_" + cause, "Wait · " + cause, "Flow", "seconds", round(sum(v for v, _ in rows), 1),
+               samples=len(rows), records=[aid for _, aid in rows])
+    queue_wait_metrics(tasks, state, scope, dimensions, lo, hi, metric)
+
+
 def project(attempts, requirements, tasks, evidence, *, state=None, now=None, since=None, until=None, matrix=(), dimensions=None, scope=None, contract=None):
     """Time filters apply to terminal observations. Current scope remains current."""
     state = state or {}
@@ -134,7 +240,7 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
                         "window": {"since": since, "until": until, "end_exclusive": True},
                         "version": 1})
     def rate(key, label, family, good, total, records=(), quality="observed"):
-        metric(key, label, family, "%", round(100 * good / total, 1) if total else None,
+        metric(key, label, family, "%", percentage(good, total),
                good, total, total, records, quality)
     active = [r for r in requirements if r.get("status") != "superseded"]
     delivered = [r for r in active if r.get("status") == "delivered"]
@@ -270,79 +376,8 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
             ("fresh_host_batches", "Fresh host batches", "records")):
         metric(key, label, "Resources", unit, round(effort[key], 3) if observed else None,
                samples=len(receipts), quality="partial" if effort["unknown_check_measurements"] else "observed")
-    calls = [c for a in selected for c in a.get("invocations", [])
-             if all((c.get(k) or "unknown") == v for k, v in dimensions.items())]
-    known = [c for c in calls if c.get("cost") is not None]
-    metric("cost", "Recorded cost", "Resources", "USD", sum(c["cost"] for c in known) if known else None,
-           len(known), len(calls), len(calls), [c["attempt"] for c in known],
-           quality=measurement_coverage(len(known), len(calls)))
-    rate("cost_coverage", "Cost coverage", "Resources", len(known), len(calls))
-    for field in ("input_tokens", "output_tokens", "cached_input_tokens"):
-        observed = [(value, c["attempt"]) for c in calls if (value := c.get("usage", {}).get(field)) is not None]
-        metric(field, field.replace("_", " ").title(), "Resources", "tokens",
-               sum(v for v, _ in observed) if observed else None, len(observed), len(calls), len(calls),
-               [aid for _, aid in observed], quality=measurement_coverage(len(observed), len(calls)))
-    cohorts = defaultdict(list)
-    for call in calls:
-        key = tuple(call.get(k) or "unknown" for k in DIMENSIONS)
-        cohorts[key].append(call)
-    cohort_rows = []
-    for key, rows in sorted(cohorts.items()):
-        known_costs = [r["cost"] for r in rows if r.get("cost") is not None]
-        cohort_rows.append(dict(zip(DIMENSIONS, key), calls=len(rows),
-                                known_cost=len(known_costs), cost_usd=sum(known_costs) if known_costs else None,
-                                known_usage={k: sum(r.get("usage", {}).get(k) is not None for r in rows)
-                                             for k in ("input_tokens", "output_tokens", "cached_input_tokens")},
-                                records=list(dict.fromkeys(r["attempt"] for r in rows))[:100]))
-    metric("invocations", "Recorded model invocations", "Resources", "calls", len(calls),
-           len(calls), len(calls), len(calls), [c["attempt"] for c in calls])
-    starts = [a for a in selected if isinstance(a.get("model_calls"), int)]
-    metric("model_starts", "Recorded model starts", "Resources", "calls",
-           sum(a["model_calls"] for a in starts) if starts and not dimensions else None,
-           len(starts), len(selected), len(starts), [a["id"] for a in starts],
-           measurement_coverage(len(starts), len(selected)))
-    worker = [(timestamp(a.get("started")), timestamp(a.get("finished")), a["id"]) for a in selected]
-    intervals = sorted((s, e) for s, e, _ in worker if s is not None and e is not None and e >= s)
-    merged = []
-    for start, end in intervals:
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-        else:
-            merged.append((start, end))
-    interval_ids = [aid for _, _, aid in worker]
-    quality = measurement_coverage(len(intervals), len(worker))
-    metric("operational_wall", "Observed operational wall time", "Resources", "seconds",
-           round(sum(e-s for s, e in merged), 1) if intervals else None, samples=len(intervals),
-           records=interval_ids, quality=quality)
-    metric("worker_effort", "Aggregate attempt effort", "Resources", "seconds",
-           round(sum(e-s for s, e in intervals), 1) if intervals else None, samples=len(intervals),
-           records=interval_ids, quality=quality)
-    causes = defaultdict(list)
-    for a in selected:
-        for wait in a.get("waits", []):
-            if isinstance(wait.get("seconds"), (int, float)) and wait["seconds"] >= 0:
-                causes[wait.get("cause") or "unknown"].append((wait["seconds"], a["id"]))
-    for cause, rows in sorted(causes.items()):
-        metric("wait_" + cause, "Wait · " + cause, "Flow", "seconds", round(sum(v for v, _ in rows), 1),
-               samples=len(rows), records=[aid for _, aid in rows])
-    waits = state.get("queue_waits") or {}
-    intervals = defaultdict(list)
-    task_ids = {t["id"] for t in tasks}
-    for row in waits.get("closed", []):
-        if ("task" in scope and row.get("task") != scope["task"] or
-            "queue" in scope and row.get("task") not in task_ids or
-            "attempt" in scope or "outcome" in scope or dimensions):
-            continue
-        start, end = timestamp(row.get("started")), timestamp(row.get("ended"))
-        if start is None or end is None or end < start:
-            continue
-        left, right = max(start, lo) if lo is not None else start, min(end, hi) if hi is not None else end
-        if right >= left:
-            intervals[row.get("cause") or "unclassified"].append((right-left, row["task"]))
-    for cause, rows in sorted(intervals.items()):
-        metric("queue_" + cause, "Observed blocker wait · " + cause, "Flow", "seconds",
-               round(sum(v for v, _ in rows), 1), samples=len(rows),
-               records=[task for _, task in rows], quality="partial")
+    cohort_rows = invocation_metrics(selected, dimensions, metric, rate)
+    timing_metrics(selected, tasks, state, scope, dimensions, lo, hi, metric)
     series = defaultdict(lambda: {"accepted": 0, "failed": 0, "blocked": 0})
     for a in selected:
         day = datetime.fromtimestamp(timestamp(a["finished"]), timezone.utc).date().isoformat()
