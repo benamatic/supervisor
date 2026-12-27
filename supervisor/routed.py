@@ -680,7 +680,8 @@ def reapply_inventory(a, cfg, stage, base, original, parent, parent_stage, scope
 def qa_budget(required_count, *, investigation=False, engineering=True, proposal=False, review=True, guest=False, deferred=False):
     """Reserve bounded review, selection and retry calls within the hard task budget."""
     batches = (required_count + 49) // 50 if review else 0
-    calls = (3 if deferred else 1) * batches + (6 if investigation else 0) + int(engineering or proposal) + (2 if guest else 0) + 1
+    calls = ((3 if deferred else 1) * batches + (6 if investigation else 0) + int(engineering or proposal)
+             + (2 if guest else 0) + 1 + int(deferred and review))
     # Each 50-criterion review batch can require up to seventeen 3-ID
     # selection groups. Reserve one call per group, then as many retries as fit.
     full, remainder = divmod(required_count, 50)
@@ -1040,6 +1041,10 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
                 result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
                 if result is None:
                     result = restore_guest_retry(a, cfg, root, state, base, task, stage)
+                if result is None:
+                    # A changed QA gate may invalidate result reuse. Restore only
+                    # the sealed engineering seed and run engineering and QA anew.
+                    staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg), seed=True)
                 result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
                 if result is None:
                     result = restore_guest_retry(a, cfg, root, state, base, task, stage)
@@ -1652,10 +1657,20 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                                     initial_assessment=assessment["criteria"], observation_review=True)
                 label = f"routed_qa.measured{number}{label_suffix}"
                 review = invoke_review(review_prior, label)
-                if (review["evidence_sha256"] != evidence_hash or review.get("local_requests")
-                        or len(review["criteria"]) != len(review_ids)
-                        or {c["id"] for c in review["criteria"]} != set(review_ids)):
+                failed_ids = {c["id"] for c in review["criteria"] if c["status"] == "fail"}
+                candidate_failures = [f for f in review.get("findings", []) if f.get("basis") == "candidate"
+                                      and f.get("requirement_ids") and set(f["requirement_ids"]) <= failed_ids]
+                terminal_failure = (review.get("status") in ("fail", "blocked") and len(candidate_failures) == 1
+                    and len({c["id"] for c in review["criteria"]}) == len(review["criteria"])
+                    and {c["id"] for c in review["criteria"]} <= set(review_ids))
+                if (review["evidence_sha256"] != evidence_hash or (not terminal_failure and
+                        (review.get("local_requests") or len(review["criteria"]) != len(review_ids)
+                         or {c["id"] for c in review["criteria"]} != set(review_ids)))):
                     raise a.Rejected("Independent QA sufficiency review differs", kind="infrastructure")
+                if terminal_failure:
+                    # Partial failure can trigger rejection and reproduction only.
+                    # It cannot establish any missing criterion or authorize promotion.
+                    review = dict(review, status="fail", local_requests=[])
                 confirmed_failures = {c["id"]: c for c in assessment["criteria"] if c["status"] == "fail"}
                 if confirmed_failures:
                     review["criteria"] = [confirmed_failures.get(c["id"], c) for c in review["criteria"]]
@@ -1668,10 +1683,16 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 if output.is_file():
                     assessment_hashes[output] = a.sha_file(output)
             return reviewed
-        assessments = review_measured(assessments, "")
+        measured_suffix = ""
+        assessments = review_measured(assessments, measured_suffix)
+        reproduced = None
+        if base is not None and isolated and deferred and valid:
+            reproduced = reproduce_measured_failure(a, cfg, state, root, cycle_dir, base, target,
+                task, required, prior, assessments, measured_suffix, invoke_review, should_stop,
+                plan_config, evidence_hash)
         # Only blocked, measured local criteria can request one refinement.
         # A second independent sufficiency judgment is always required.
-        if not probe_errors:
+        if not probe_errors and not reproduced:
             by_id = {r["requirement_id"]: r for r in observed if r["passed"]}
             bad = {c["id"]: c["rationale"] for review in assessments for c in review["criteria"]
                    if c["status"] == "blocked" and c["id"] in by_id}
@@ -1705,7 +1726,17 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                 evidence_hash = gov.digest(evidence_inputs)
                 catalog_hash = publish_citations()
                 # Keep the original semantic failure dispositions in the second review.
-                assessments = review_measured(assessments, ".refined")
+                measured_suffix = ".refined"
+                assessments = review_measured(assessments, measured_suffix)
+                if base is not None and isolated and deferred and valid:
+                    reproduced = reproduce_measured_failure(a, cfg, state, root, cycle_dir, base, target,
+                        task, required, prior, assessments, measured_suffix, invoke_review, should_stop,
+                        plan_config, evidence_hash)
+        if reproduced:
+            assessment, receipt = reproduced
+            if receipt:
+                assessments = [dict(assessment, local_requests=[], reproduced_failure=str(receipt))]
+                allowed[str(receipt)] = a.sha_file(receipt)
     a.check_unchanged(stage_cfg, target)
     if prior.get("baseline_observation"):
         baseline_ref = prior["baseline_observation"]
@@ -2078,6 +2109,32 @@ def repeats_insufficient_observation(request, previous):
     before = local_observation.pytest_selections(prior)
     after = local_observation.pytest_selections(request)
     return bool(before and after and set(after) <= set(before))
+
+
+def reproduce_measured_failure(a, cfg, state, root, cycle, base, target, task, required, prior,
+                               assessments, suffix, invoke_review, stop, config, evidence_hash):
+    """Select one persisted, criterion-specific measured failure for bounded replay."""
+    candidates = []
+    for number, review in enumerate(assessments):
+        label = f"routed_qa.measured{number}{suffix}"
+        path = cycle / (label + ".result.json")
+        if not path.is_file():
+            continue
+        saved = a.load_json(path)
+        if saved.get("evidence_sha256") != evidence_hash:
+            continue
+        failed = {c["id"] for c in saved["criteria"] if c["status"] == "fail"}
+        for finding in saved.get("findings", []):
+            ids = set(finding.get("requirement_ids", []))
+            if (finding.get("basis") == "candidate" and ids and ids <= failed
+                    and any(finding == f for f in review.get("findings", []))):
+                candidates.append((saved, label, finding))
+    if len(candidates) != 1:
+        return None
+    saved, label, _ = candidates[0]
+    receipt = reproduce_candidate_finding(a, cfg, state, root, cycle, base, target, task, required,
+        dict(prior, evidence_sha256=evidence_hash), saved, label, invoke_review, stop, config, 90)
+    return saved, receipt
 
 
 def reproduce_candidate_finding(a, cfg, state, root, cycle, base, target, task, required, prior,

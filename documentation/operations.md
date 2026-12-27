@@ -33,6 +33,8 @@ Preserve the original approved artifacts. Prepare and review a separate revision
 
 Linked repairs can reuse a protected test identity across assertion-only revisions after the runner verifies the retained migration chain and both approved suites. The current suite must execute and pass the same named tests. Other plan changes require fresh review.
 
+Measured QA can route a criterion-specific candidate failure through bounded trusted reproduction even when the reviewer omits other criteria. Missing criteria cannot authorize acceptance. A retained engineering stage after this QA protocol failure is only a checked seed, and engineering and independent QA run again.
+
 ## Troubleshooting
 
 | Symptom | Inspect and act |

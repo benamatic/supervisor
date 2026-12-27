@@ -167,6 +167,7 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
         if seed and (not rejection.get("staged_candidate_sha256") or
                      not rejection.get("reason", "").startswith(
                          ("Independent QA evidence insufficient:", "Independent QA observation selection:",
+                          "Independent QA sufficiency review differs",
                           "Independent local observation measured an application mismatch"))):
             continue
         if not seed and saved["gate"] != gate and not (
