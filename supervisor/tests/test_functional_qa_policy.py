@@ -39,3 +39,23 @@ class FunctionalPolicyTests(unittest.TestCase):
     def test_no_native_proof_cannot_release(self):
         with self.assertRaises(ValueError):
             qa_coverage.functional_index({}, {}, {"R1": {}}, Path("."), "gate", [])
+
+    def test_only_approved_milestones_trigger_functional_qa(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "plan.json"
+            raw = json.dumps({"qa_policy": "functional-v1", "adoption": {"version": 3},
+                              "qa_milestones": {"READY": ["R1"]}}).encode()
+            path.write_bytes(raw)
+            cfg = {"mode": "project", "approved_plan": {"path": str(path),
+                   "sha256": hashlib.sha256(raw).hexdigest()}}
+            current = {"candidate_id": "current"}
+            q = {"active": None, "last": None, "request_seen": None,
+                 "checkpoints": [{"task": "ORDINARY", "checkpoint": current}]}
+            self.assertEqual(qa.triggers(cfg, q, current), [])
+            q["checkpoints"].append({"task": "READY", "checkpoint": current})
+            self.assertEqual(qa.triggers(cfg, q, current), ["milestone"])
+            self.assertEqual(qa.triggers(cfg, q, {"candidate_id": "other"}), [])
+            q["last"] = {"checkpoint": current, "final": True, "gate": "gate"}
+            self.assertEqual(qa.triggers(cfg, q, current), [])
+            self.assertEqual(qa.triggers(cfg, q, current, request="retry"), ["milestone"])
+            self.assertEqual(qa.triggers(cfg, q, current, complete=True, gate="gate", request="retry"), ["final"])
