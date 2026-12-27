@@ -45,6 +45,15 @@ Keep already verified requirements intact. Do not claim a result.
 When failure_reproduction_only is true, select one safe direct candidate call that
 reproduces the supplied candidate_failure_finding using valid disposable inputs.
 Assert the required successful behavior and return a zero-exit expected result.
+For a missing rejection use this exact restricted shape with a real candidate function:
+from package.module import function
+try:
+    function(literal_arguments)
+except ValueError:
+    pass
+print('verified')
+Use a supported built-in exception and expect the success marker only when the
+candidate actually raises it. The coordinator independently records missing exceptions.
 Do not synthesize exceptions or print tracebacks. Preserve the failed criterion.
 When observation_selection_only is true, select one executable local_requests entry
 for EACH required_local_observations ID. Read that ID in requirements_index and

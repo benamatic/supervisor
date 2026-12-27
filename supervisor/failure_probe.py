@@ -1,10 +1,15 @@
 """Constrained direct candidate probes with separately captured Python exceptions."""
 import ast
+import builtins
 import json
 import os
 from pathlib import Path
 import sys
 import traceback
+
+
+EXPECTED_EXCEPTIONS = {"ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError",
+                       "AssertionError", "PermissionError", "FileNotFoundError", "FileExistsError"}
 
 
 def validate_program(argv, files):
@@ -21,7 +26,16 @@ def validate_program(argv, files):
     if module + ".py" not in files and module + "/__init__.py" not in files:
         raise ValueError("Failure probe module is outside the candidate")
     name = body[0].names[0].name
-    call = body[1].value if isinstance(body[1], ast.Expr) else None
+    statement = body[1]
+    if isinstance(statement, ast.Try):
+        if (len(statement.body) != 1 or len(statement.handlers) != 1 or statement.orelse or statement.finalbody):
+            raise ValueError("Failure probe requires one expected exception")
+        handler = statement.handlers[0]
+        if (not isinstance(handler.type, ast.Name) or handler.type.id not in EXPECTED_EXCEPTIONS
+                or handler.name or len(handler.body) != 1 or not isinstance(handler.body[0], ast.Pass)):
+            raise ValueError("Failure probe exception is not supported")
+        statement = statement.body[0]
+    call = statement.value if isinstance(statement, ast.Expr) else None
     if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id != name
             or any(kw.arg is None for kw in call.keywords)):
         raise ValueError("Failure probe must call the imported candidate")
@@ -53,7 +67,28 @@ def main():
     with path.open("x", encoding="utf-8") as stream:
         report = {"status": "completed"}
         try:
-            exec(compile(code, "<supervisor-probe>", "exec"), {"__name__": "__main__"})
+            body = ast.parse(code).body
+            if isinstance(body[1], ast.Try):
+                # The host validated the restricted AST. Only the direct call runs.
+                namespace = {"__name__": "__main__"}
+                exec(compile(ast.Module(body=[body[0]], type_ignores=[]), "<supervisor-probe>", "exec"), namespace)
+                statement = body[1]
+                expected = getattr(builtins, statement.handlers[0].type.id)
+                call = statement.body[0].value
+                function = namespace[call.func.id]
+                try:
+                    eval(compile(ast.Expression(call), "<supervisor-probe>", "eval"), namespace)
+                except expected:
+                    if len(body) == 3:
+                        exec(compile(ast.Module(body=[body[2]], type_ignores=[]), "<supervisor-probe>", "exec"), namespace)
+                else:
+                    source = getattr(function, "__code__", None)
+                    if source is None:
+                        raise ValueError("Expected a candidate Python function")
+                    report = {"status": "missing_exception", "exception": expected.__name__,
+                              "frames": [{"file": source.co_filename, "line": source.co_firstlineno}]}
+            else:
+                exec(compile(code, "<supervisor-probe>", "exec"), {"__name__": "__main__"})
         except BaseException as exc:
             frames = [{"file": f.filename, "line": f.lineno} for f in traceback.extract_tb(exc.__traceback__)]
             report = {"status": "exception", "exception": type(exc).__name__, "frames": frames}
@@ -73,10 +108,10 @@ def seal_report(scratch, work, files, candidate, plan_hash, command):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
         raise ValueError("Trusted failure probe report is missing or invalid")
     raw = json.loads(path.read_text(encoding="utf-8"))
-    if raw.get("status") not in ("completed", "exception"):
+    if raw.get("status") not in ("completed", "exception", "missing_exception"):
         raise ValueError("Invalid trusted failure probe result")
     source = line = digest = None
-    if raw["status"] == "exception":
+    if raw["status"] in ("exception", "missing_exception"):
         frames = raw.get("frames") or []
         if not frames:
             raise ValueError("Trusted failure probe has no traceback")
@@ -118,6 +153,8 @@ def read_report(worker, worker_path, *, files=None, scope=None):
 
 
 def behavioral_report(report):
+    if report.get("status") == "missing_exception":
+        return bool(report.get("source")) and report.get("exception") in EXPECTED_EXCEPTIONS
     return (report.get("status") == "exception" and bool(report.get("source"))
             and report.get("exception") in {"NameError", "UnboundLocalError", "ImportError", "AttributeError",
                 "ValueError", "TypeError", "AssertionError", "KeyError", "IndexError", "RuntimeError"})

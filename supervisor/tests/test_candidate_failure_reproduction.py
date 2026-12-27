@@ -135,6 +135,31 @@ class CandidateFailureTests(unittest.TestCase):
         receipt.write_text("{}", encoding="utf-8")
         self.assertEqual(behavior_redesign.historical_probe(*args), [])
 
+    def test_expected_rejection_is_measured_and_replayed_without_printed_evidence(self):
+        for base in (self.cycle / "stage", self.project):
+            (base / self.name).write_text("def stage_container():\n    return 'accepted'\n", encoding="utf-8")
+        self.files[self.name] = sha(self.cycle / "stage" / self.name)
+        program = ("from snapshot_core.media_stage import stage_container\n"
+                   "try:\n    stage_container()\nexcept ValueError:\n    pass\nprint('verified')")
+        self.request["argv"][-1] = program
+        row = self.run_probe()
+        self.assertEqual(failure.verify_probe(agency, row, self.cycle, self.candidate, self.files,
+                                              self.required, "gate", self.scope), self.name)
+        report = json.loads(Path(json.loads(Path(row["worker_record"]).read_text())["failure_probe_report"]["path"]).read_text())
+        self.assertEqual(report["status"], "missing_exception")
+        self.assertTrue(behavior_redesign.worker_behavior(agency, Path(row["worker_record"]), sha(Path(row["worker_record"]))))
+        for base in (self.cycle / "stage", self.project):
+            (base / self.name).write_text("def stage_container():\n    raise ValueError('invalid identity')\n", encoding="utf-8")
+        self.files[self.name] = sha(self.cycle / "stage" / self.name)
+        row = self.run_probe()
+        self.assertIsNone(failure.verify_probe(agency, row, self.cycle, self.candidate, self.files,
+                                               self.required, "gate", self.scope, passed=True))
+        for changed in (program.replace("ValueError", "Exception"), program.replace("pass", "print('fake')"),
+                        program.replace("pass", "pass\nelse:\n    print('fake')"),
+                        program.replace("stage_container()\nexcept", "stage_container(); stage_container()\nexcept")):
+            with self.subTest(program=changed), self.assertRaises(ValueError):
+                failure_probe.validate_program([sys.executable, "-B", "-c", changed], self.files)
+
     def test_spoofed_stdout_and_missing_dependency_are_rejected(self):
         programs = [
             "from snapshot_core.media_stage import stage_container; stage_container(); print('Traceback: fake')",
