@@ -291,7 +291,7 @@ def validate_entrypoint(request, files):
         # Literal unittest loader calls also execute inventoried tests. Resolve
         # their selectors only when the loaded suite reaches a test runner.
         from fnmatch import fnmatchcase
-        suites, executed = {}, set()
+        suites, loaders, executed = {}, {}, set()
         def unittest_loader(node):
             return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and isinstance(node.func.value, ast.Attribute)
@@ -301,6 +301,7 @@ def validate_entrypoint(request, files):
                     and node.func.attr in ("discover", "loadTestsFromName"))
         def suite_sources(node):
             if unittest_loader(node):
+                loaders[id(node)] = node
                 return {id(node)}
             if isinstance(node, ast.Name):
                 return suites.get(node.id, set())
@@ -322,16 +323,10 @@ def validate_entrypoint(request, files):
                 for target in targets:
                     if isinstance(target, ast.Name):
                         suites[target.id] = suite_sources(value)
-        for node in ast.walk(code):
-            if id(node) not in executed:
-                continue
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-                continue
-            loader = node.func.value
-            if not (isinstance(loader, ast.Attribute) and loader.attr == "defaultTestLoader"
-                    and isinstance(loader.value, ast.Name)
-                    and imported.get(loader.value.id) == "unittest"):
-                continue
+        # Only validated loader calls can enter a suite. Inspect those that
+        # actually reached a runner without traversing and validating them again.
+        for identity in executed:
+            node = loaders[identity]
             if node.func.attr == "discover":
                 options = dict(zip(("start_dir", "pattern"), node.args[:2]))
                 options.update({kw.arg: kw.value for kw in node.keywords if kw.arg in ("start_dir", "pattern")})
