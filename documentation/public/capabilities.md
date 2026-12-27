@@ -2,7 +2,7 @@
 
 ## v0.3.11 scoped verification
 
-Local retained-candidate validation and linked repair replay support exact admitted ancestry and scope. Compact local acceptance covers ordinary and protected checks and safe isolated-check timeout continuation. Compatible Windows and Linux full-session hibernation feasibility has been observed. Product-owned recovery boot and full dynamic native acceptance remain pending. See implementation status for verification boundaries.
+Local retained-candidate validation and linked repair replay support exact admitted ancestry and scope. Compact local acceptance covers ordinary and protected checks and safe isolated-check timeout continuation. Compatible Windows and Linux full-session hibernation feasibility has been observed. Neutral Windows and Linux dynamic interactive fixtures passed with negative controls. Product-owned recovery boot and full snapshot native acceptance remain pending. See implementation status for verification boundaries.
 
 | Target | Status |
 | --- | --- |

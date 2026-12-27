@@ -8,7 +8,7 @@
 - Preserve browser setup during component preparation.
 - Consolidate trusted observations and reuse compatible readiness and QA evidence. Keep candidate, scope, and receipt checks in force.
 
-The scoped compact acceptance fixture exercised ordinary and protected checks with an automatically recovered isolated-check timeout. This scope does not establish full native snapshot or recovery acceptance. Windows and Linux full-session hibernation feasibility was observed on compatible owned machines. Product-owned recovery boot, dynamic native acceptance and complete project delivery remain pending.
+The scoped compact acceptance fixture exercised ordinary and protected checks with an automatically recovered isolated-check timeout. This scope does not establish full native snapshot or recovery acceptance. Windows and Linux full-session hibernation feasibility was observed on compatible owned machines. Neutral Windows and Linux dynamic interactive fixtures passed, including negative controls. Product-owned recovery boot, full snapshot native acceptance and complete project delivery remain pending.
 
 See the accompanying source and installation manifests for exact release identities and checksums. Codex is the verified engine. Additional live engines remain deferred to v0.4.0.
 
