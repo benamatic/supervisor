@@ -402,6 +402,10 @@ def validate_remaining_split(previous, incoming, task_id):
 
 def compatible_implementation_gate(cfg, old_gate, current_gate):
     """Accept only unchanged controls across committed, validated task splits."""
+    if not isinstance(old_gate, str) or len(old_gate) != 64 or any(c not in "0123456789abcdef" for c in old_gate):
+        return False
+    if old_gate == current_gate:
+        return True
     import routed
     root = Path(cfg["state_dir"]) / "plan-migrations"
     if not root.is_dir():
