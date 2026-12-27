@@ -45,6 +45,9 @@ class RoutedTests(unittest.TestCase):
         self.assertIn("catalog", agency.revalidation_evidence_gap(state, "S1", "tree"))
         self.assertIsNone(agency.revalidation_evidence_gap(state, "S2", "tree"))
         self.assertIsNone(agency.revalidation_evidence_gap(state, "S1", "other"))
+        state["rejections"].append({"task_id": "S1", "baseline": "tree",
+                                    "reason": "Independent QA observation selection: invalid selector"})
+        self.assertIn("selector", agency.revalidation_evidence_gap(state, "S1", "tree"))
         state["rejections"].append({"task_id": "S1", "baseline": "tree", "reason": "resource unavailable"})
         self.assertIsNone(agency.revalidation_evidence_gap(state, "S1", "tree"))
 
