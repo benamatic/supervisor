@@ -58,6 +58,26 @@ def qa_recoverable(reason):
     return reason.startswith(QA_RECOVERY_PREFIXES)
 
 
+def delivered_feedback(a, cycle, rejection):
+    """Read a blocked delivered-design judgment for its exact retained candidate."""
+    try:
+        saved_path = cycle / "staged-candidate.json"
+        if a.sha_file(saved_path) != rejection.get("staged_candidate_sha256"):
+            return None
+        saved = a.load_json(saved_path)
+        review = a.load_json(cycle / "delivered_design_review.result.json")
+        plan = a.load_json(cycle / "evidence/reviewed-redesign.json")["plan"]
+        binding = review["binding"]
+        if (binding.get("attempt_id") != cycle.name or
+                any(binding.get(k) != v for k, v in a.identity(saved["target"]).items()) or
+                review.get("redesign_review", {}).get("status") != "blocked" or
+                review["redesign_review"].get("plan_sha256") != gov.digest(plan)):
+            return None
+        return review["redesign_review"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 SELECTION_FAILURE = "Independent local observation unavailable: Invalid independently selected local observation"
 
 
@@ -218,9 +238,11 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
         selection_failure = (infrastructure and rejection.get("reason") == SELECTION_FAILURE
             and selection_failure_recoverable(a, root, state, task["id"],
                 {"reason": SELECTION_FAILURE, "tree_id": rejection.get("baseline")}))
+        delivered = (seed and infrastructure and rejection.get("reason") == "Delivered architecture review incomplete"
+                     and delivered_feedback(a, root / "runs" / rejection.get("cycle_id", ""), rejection))
         if (rejection.get("classification") != "staged"
                 and not (infrastructure and qa_recoverable(rejection.get("reason", "")))
-                and not resource_failure and not selection_failure):
+                and not resource_failure and not selection_failure and not delivered):
             continue
         name = rejection.get("cycle_id", "")
         cycle = root / "runs" / name
@@ -237,7 +259,7 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
         saved = a.load_json(path)
         if saved["task_signature"] != a.task_signature(task):
             continue
-        if seed and not selection_failure and (not rejection.get("staged_candidate_sha256") or
+        if seed and not selection_failure and not delivered and (not rejection.get("staged_candidate_sha256") or
                      not rejection.get("reason", "").startswith(
                          ("Independent QA evidence insufficient:", "Independent QA observation selection:",
                           "Independent QA sufficiency review differs",

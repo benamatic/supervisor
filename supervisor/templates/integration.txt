@@ -17,6 +17,10 @@ deploy, change host security or bypass Stop. The trusted runner executes accepta
 
 
 When prior.reviewed_redesign is supplied, implement that independently reviewed design within its exact scope. Preserve its mapped behaviors, state compatibility, failure safety and negative checks. Report actual verification. The host enforces the reviewed scope.
+When prior.previous_delivered_review is supplied, the stage contains the retained
+unapproved implementation. Correct the specific deficiencies in that review.
+Add executable positive and negative tests of the actual production entry point,
+including authorization, modified inputs and fail-closed behavior when relevant.
 
 BEGIN_PACKET
 {packet}

@@ -1080,7 +1080,9 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         if not verify_existing:
             # Restore the admitted parent before applying any retained repair.
             restore_lineage(a, cfg, root, stage, base, task)
-            if feedback or task.get("_agency_evidence_repair"):
+            delivered = any(r.get("task_id") == task["id"] and r.get("reason") == "Delivered architecture review incomplete"
+                            for r in state.get("rejections", []))
+            if feedback or task.get("_agency_evidence_repair") or delivered:
                 staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg), seed=True)
             else:
                 result = restore_candidate(a, cfg, root, state, base, task, stage)
@@ -1172,7 +1174,7 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
         a.write_json(frozen_baseline, record)
         prior["baseline_observation"] = {"path": str(frozen_baseline), "sha256": a.sha_file(frozen_baseline)}
     failures = a.failure_count(state, task)
-    result = engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
+    result = engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop, base,
                                 verify_existing, failures, initial_identity, prior, envelope, queue, result, packet)
     target = a.snapshot(stage_cfg)
     if prior.get("reviewed_redesign"):
@@ -2899,17 +2901,19 @@ def run_exhausted_investigation(a, cfg, state, root, cycle, base, task, packet, 
                      kind="blocked", block=True)
 
 
-def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
+def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop, base,
                        verify_existing, failures, initial_identity, prior, envelope, queue, result, packet):
     import behavior_redesign as redesign
     if not verify_existing and redesign.needs_investigation(a, root, state, task, failures):
         records = redesign.history(a, root, state, task)
         required = a.load_json(Path(prior["requirements_index"]))
-        bound = redesign.binding(a, cfg, task, prior["contract"]["baseline"], initial_identity,
+        seeded = (cycle_dir / "staged-seed.json").is_file()
+        design_source = base if seeded else initial_identity
+        bound = redesign.binding(a, cfg, task, prior["contract"]["baseline"], design_source,
                                  required, records, gate_identity(cfg))
         try:
             cached = redesign.load(a, root, bound, task, required, records,
-                                   lambda child, parent: within_scope(a, child, parent), initial_identity["files"])
+                                   lambda child, parent: within_scope(a, child, parent), design_source["files"])
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise a.Rejected("Reviewed redesign requires renewed review: " + str(exc), kind="infrastructure") from exc
         if cached:
@@ -2927,10 +2931,26 @@ def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, s
             result = None
             prior["redesign_metrics_before"] = redesign.measure_scope(a, stage, initial_identity["files"],
                                                                       prior["reviewed_redesign"]["scope"])
+            if seeded:
+                previous = a.load_json(cycle_dir / "staged-seed.json")["previous_cycle"]
+                measured = a.load_json(root / "runs" / previous / "evidence/redesign-metrics.json")
+                if measured["plan_sha256"] != gov.digest(prior["reviewed_redesign"]):
+                    raise a.Rejected("Retained design measurement differs", kind="infrastructure")
+                prior["redesign_metrics_before"] = measured["before"]
     if result is None and verify_existing:
         result = {"changes": [], "tests": ["Supervisor-owned deterministic verification and independent QA"],
                   "hypothesis": "Read-only verification of the current checkpoint", "discoveries": []}
     if result is None:
+        seed = cycle_dir / "staged-seed.json"
+        if seed.is_file():
+            import staged_candidate
+            previous = a.load_json(seed)["previous_cycle"]
+            origin = root / "runs" / previous
+            rejection = next((r for r in reversed(state.get("rejections", []))
+                              if r.get("cycle_id") == previous), {})
+            feedback = staged_candidate.delivered_feedback(a, origin, rejection)
+            if feedback:
+                prior["previous_delivered_review"] = feedback
         result = a.invoke(cfg, state, root, cycle_dir, queue,
                           envelope(queue, initial_identity, prior), stage, should_stop)
     return result
