@@ -289,9 +289,42 @@ def validate_entrypoint(request, files):
         modules.update(imported[root] for node in ast.walk(code) if isinstance(node, ast.Call)
                        and (root := call_root(node.func)) in imported)
         # Literal unittest loader calls also execute inventoried tests. Resolve
-        # their selectors here; arbitrary strings in scripts are not evidence.
+        # their selectors only when the loaded suite reaches a test runner.
         from fnmatch import fnmatchcase
+        suites, executed = {}, set()
+        def unittest_loader(node):
+            return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "defaultTestLoader"
+                    and isinstance(node.func.value.value, ast.Name)
+                    and imported.get(node.func.value.value.id) == "unittest"
+                    and node.func.attr in ("discover", "loadTestsFromName"))
+        def suite_sources(node):
+            if unittest_loader(node):
+                return {id(node)}
+            if isinstance(node, ast.Name):
+                return suites.get(node.id, set())
+            return set()
+        def unittest_runner(node):
+            return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "TextTestRunner" and isinstance(node.func.value, ast.Name)
+                    and imported.get(node.func.value.id) == "unittest")
+        for statement in code.body:
+            value = getattr(statement, "value", None)
+            if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
+                if value.func.attr == "addTests" and isinstance(value.func.value, ast.Name):
+                    name = value.func.value.id
+                    suites[name] = suites.get(name, set()) | (suite_sources(value.args[0]) if value.args else set())
+                if value.func.attr == "run" and unittest_runner(value.func.value) and value.args:
+                    executed.update(suite_sources(value.args[0]))
+            if isinstance(statement, (ast.Assign, ast.AnnAssign)):
+                targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        suites[target.id] = suite_sources(value)
         for node in ast.walk(code):
+            if id(node) not in executed:
+                continue
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue
             loader = node.func.value

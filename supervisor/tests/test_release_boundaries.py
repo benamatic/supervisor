@@ -113,14 +113,17 @@ class ReleaseBoundaries(unittest.TestCase):
         files = {"tests/test_preflight.py": "hash", "tests/test_repository.py": "hash"}
         def request(code):
             return {"cwd": ".", "argv": ["python.exe", "-B", "-c", code]}
-        discover = "import unittest; unittest.defaultTestLoader.discover('tests', pattern='test_preflight.py')"
-        named = "import unittest; unittest.defaultTestLoader.loadTestsFromName('test_repository.Cases.test_ok')"
+        discover = "import unittest; s=unittest.defaultTestLoader.discover('tests', pattern='test_preflight.py'); unittest.TextTestRunner().run(s)"
+        named = "import unittest; unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromName('test_repository.Cases.test_ok'))"
         local_observation.validate_entrypoint(request(discover), files)
         local_observation.validate_entrypoint(request(named), files)
         for code in (discover.replace("test_preflight.py", "test_missing.py"),
                      named.replace("test_repository", "test_missing"),
                      "import unittest; print('tests/test_preflight.py')",
-                     "import unittest; unittest.defaultTestLoader.discover('../tests')"):
+                     "import unittest; unittest.defaultTestLoader.discover('tests', pattern='test_preflight.py')",
+                     "import unittest; unittest.defaultTestLoader.loadTestsFromName('test_repository.Cases.test_ok')",
+                     "import unittest; unittest.TextTestRunner().run(unittest.defaultTestLoader.discover('../tests'))",
+                     "import unittest; s=unittest.defaultTestLoader.discover('tests'); s=[]; unittest.TextTestRunner().run(s)"):
             with self.assertRaises(ValueError):
                 local_observation.validate_entrypoint(request(code), files)
 
