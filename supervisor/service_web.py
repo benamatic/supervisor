@@ -249,16 +249,16 @@ def mutate(source, root, action, data):
         return engine_probe.start(settings_root(root), data["role"])
     if action == "agency-lease-cancel":
         return cancel_agency_lease(root, data)
-    if action == "settings":
-        if set(data) != {"settings", "revision"}:
-            raise ValueError("Settings and revision required")
+    settings_actions = {
+        "settings": ("settings", "update_settings", "Settings and revision required"),
+        "provider-connections": ("registry", "update_connections", "Connection registry and revision required"),
+    }
+    if action in settings_actions:
+        field, method, error = settings_actions[action]
+        if set(data) != {field, "revision"}:
+            raise ValueError(error)
         import engine_settings
-        return engine_settings.update_settings(settings_root(root), data["settings"], data["revision"])
-    if action == "provider-connections":
-        if set(data) != {"registry", "revision"}:
-            raise ValueError("Connection registry and revision required")
-        import engine_settings
-        return engine_settings.update_connections(settings_root(root), data["registry"], data["revision"])
+        return getattr(engine_settings, method)(settings_root(root), data[field], data["revision"])
     if action == "infrastructure-installation":
         from engine_settings import RevisionConflict
         from native_qa.locking import try_lock

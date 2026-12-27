@@ -1286,11 +1286,6 @@ def findings(cfg, root, candidate, rows, files, definitions, path, a, proposed=(
                 cfg, root, candidate, check["id"], row.get("reproduction")):
             continue
         f = raw or check["finding"]
-        if raw:
-            if (set(raw.get("requirement_ids", [])) != set(check["requirements"])
-                    or any(not any(c.path_matches(name, pattern) for pattern in check["paths"])
-                           for name in raw.get("files", []))):
-                continue
         if (f.get("severity") not in ("critical", "high", "medium") or not f.get("files")
                 or any(name not in files for name in f["files"])
                 or any(r not in definitions for r in check["requirements"])):
