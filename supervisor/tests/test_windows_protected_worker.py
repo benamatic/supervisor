@@ -113,7 +113,13 @@ class WindowsProtectedWorkerTests(unittest.TestCase):
                     if record_path:
                         break
                     time.sleep(.1)
-                self.assertIsNotNone(record_path, "AppContainer did not become active")
+                if record_path is None:
+                    if proc.poll() is None:
+                        proc.kill()
+                    stdout, stderr = proc.communicate(timeout=15)
+                    self.fail("AppContainer did not become active. Exit: " + str(proc.returncode)
+                              + " stdout: " + stdout.decode(errors="replace")[-2000:]
+                              + " stderr: " + stderr.decode(errors="replace")[-2000:])
                 proc.kill()
                 proc.communicate(timeout=15)
                 # Closing the owned job terminates the candidate on parent death.
