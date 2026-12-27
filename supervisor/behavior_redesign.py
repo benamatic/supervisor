@@ -66,7 +66,7 @@ def worker_behavior(a, path, expected_hash):
     return behavioral_output(log.read_text(encoding="utf-8", errors="replace"), worker.get("exit_code"))
 
 
-def historical_probe(a, folder, state, tid, signature, target, task):
+def historical_probe(a, folder, state, tid, signature, saved["target"], task):
     """Authenticate a routed failure through the child that owns its sealed receipt."""
     import failure_reproduction as reproduction
     receipt_path = folder / "evidence/candidate-failure-reproduction.json"
@@ -173,7 +173,7 @@ def history(a, root, state, task):
                         continue
                     ids = [r["requirement_id"] for r in failed]
                 elif reason.startswith("Integration routed to FIX-") and (folder / "evidence/candidate-failure-reproduction.json").is_file():
-                    ids = historical_probe(a, folder, state, tid, signature, target, task)
+                    ids = historical_probe(a, folder, state, tid, signature, saved["target"], task)
                     if not ids:
                         continue
                 else:
