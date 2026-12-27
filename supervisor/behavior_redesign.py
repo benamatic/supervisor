@@ -434,7 +434,8 @@ def continuation(a, root, state, task, current, gate):
             origin = a.load_json(used).get("origin", {})
             if origin.get("path") == str(reviewed):
                 import staged_candidate
-                if staged_candidate.permission_feedback(a, Path(root), state, task):
+                if (staged_candidate.permission_feedback(a, Path(root), state, task)
+                        or staged_candidate.delivered_retry(a, Path(root), state, task)):
                     return {"key": key, "receipt": str(path), "design": str(reviewed)}
                 return None
     return {"key": key, "receipt": str(path), "design": str(reviewed)}

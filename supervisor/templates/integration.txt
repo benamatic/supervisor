@@ -29,6 +29,9 @@ When prior.previous_permission_failure is supplied, inspect the exact worker
 trace. Correct the retained implementation or test's Windows restricted-worker
 filesystem interaction while preserving private staging and fail-closed behavior.
 Do not weaken access controls or skip the production test.
+For delivered review gaps in desktop behavior, exercise the actual desktop
+adapter callbacks against a disposable repository and verify their service
+requests and displayed results. Native interactive acceptance remains separate.
 
 BEGIN_PACKET
 {packet}

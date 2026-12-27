@@ -78,6 +78,31 @@ def delivered_feedback(a, cycle, rejection):
         return None
 
 
+def delivered_retry(a, root, state, task):
+    rows = [r for r in state.get("rejections", []) if r.get("task_id") == task["id"]]
+    if not rows or rows[-1].get("reason") != "Delivered architecture review incomplete":
+        return None
+    cycle = root / "runs" / rows[-1]["cycle_id"]
+    if cycle.resolve().parent != (root / "runs").resolve():
+        return None
+    feedback = delivered_feedback(a, cycle, rows[-1])
+    if not feedback:
+        return None
+    saved = a.load_json(cycle / "staged-candidate.json")
+    if saved["task_signature"] != a.task_signature(task):
+        return None
+    # Repeating the identical candidate cannot resolve an architectural judgment.
+    for previous in reversed(rows[:-1]):
+        if previous.get("reason") != "Delivered architecture review incomplete":
+            continue
+        path = root / "runs" / previous["cycle_id"] / "staged-candidate.json"
+        if path.is_file() and a.sha_file(path) == previous.get("staged_candidate_sha256"):
+            if a.identity(a.load_json(path)["target"]) == a.identity(saved["target"]):
+                return None
+            break
+    return feedback
+
+
 def permission_feedback(a, root, state, task):
     """Identify one distinct Windows worker permission failure on a reviewed stage."""
     from codex_access import project_check_evidence
