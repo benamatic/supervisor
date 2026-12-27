@@ -911,11 +911,12 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     if result is None:
         a.make_stage(cfg, base, stage, cycle_dir, should_stop)
         if not verify_existing:
+            # Restore the admitted parent before applying any retained repair.
+            restore_lineage(a, cfg, root, stage, base, task)
             result = staged_candidate.restore(a, cfg, root, state, base, task, stage, gate_identity(cfg))
             if result is None:
                 result = restore_guest_retry(a, cfg, root, state, base, task, stage)
     stage_cfg = a.stage_config(cfg, stage, base)
-    restore_lineage(a, cfg, root, stage, base, task)
     origin = task.get("origin")
     replay = (origin or {}).get("diagnostic_replay")
     if origin and origin.get("gate") and origin["gate"] != gate_identity(cfg):
