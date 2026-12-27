@@ -1288,6 +1288,23 @@ def build_citation_catalog(a, cfg, root, cycle_dir, checks, required, isolated, 
     return allowed, proof_paths, assertion_paths, criterion_proofs, catalog, catalog_hash, retained
 
 
+def validate_probe_adjudication(a, cycle, target, row, entry):
+    """Verify a finding against candidate source or its exact sealed harness log."""
+    if (entry["classification"] not in ("probe_error", "insufficient_evidence")
+            or not entry["excerpt"].strip() or len(entry["rationale"].strip()) < 20):
+        raise a.Rejected("Independent probe adjudication remains unresolved", kind="infrastructure")
+    name = entry["source"]
+    if name == row["log"] and entry["classification"] == "probe_error" and row["status"] in (
+            "harness_error", "insufficient_execution", "collection_unavailable"):
+        source, expected = Path(name), row["log_sha256"]
+    elif name in target["files"]:
+        source, expected = a.safe_path(cycle / "stage", name), target["files"][name]
+    else:
+        raise a.Rejected("Independent probe adjudication source differs", kind="infrastructure")
+    if a.sha_file(source) != expected or entry["excerpt"] not in source.read_text(encoding="utf-8-sig"):
+        raise a.Rejected("Independent probe adjudication source differs", kind="infrastructure")
+
+
 def refine_local_observations(a, cfg, state, root, cycle, base, target, task, required, observed,
                               bad, prior, invoke_review, stop, limit, hypothesis):
     """Select and execute one new probe per inconclusive criterion on this candidate."""
@@ -1320,14 +1337,7 @@ def refine_local_observations(a, cfg, state, root, cycle, base, target, task, re
                 or {entry["id"] for entry in adjudications} != adjudication_ids):
             raise a.Rejected("Independent probe adjudication is incomplete", kind="infrastructure")
         for entry in adjudications:
-            name = entry["source"]
-            if (entry["classification"] not in ("probe_error", "insufficient_evidence")
-                    or name not in target["files"] or not entry["excerpt"].strip()
-                    or len(entry["rationale"].strip()) < 20):
-                raise a.Rejected("Independent probe adjudication remains unresolved", kind="infrastructure")
-            source = a.safe_path(cycle / "stage", name)
-            if a.sha_file(source) != target["files"][name] or entry["excerpt"] not in source.read_text(encoding="utf-8-sig"):
-                raise a.Rejected("Independent probe adjudication source differs", kind="infrastructure")
+            validate_probe_adjudication(a, cycle, target, rows[entry["id"]], entry)
         adjudications_all.extend(adjudications)
         chosen = {}
         for request in response.get("local_requests", []):

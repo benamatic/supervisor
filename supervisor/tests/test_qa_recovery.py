@@ -7,6 +7,37 @@ import staged_candidate
 
 
 class QARecoveryTests(unittest.TestCase):
+    def test_probe_error_requires_exact_sealed_log(self):
+        import hashlib
+        import tempfile
+        import routed
+
+        class ProbeRejected(ValueError):
+            def __init__(self, message, **kwargs):
+                super().__init__(message)
+
+        class Files:
+            Rejected = ProbeRejected
+
+            @staticmethod
+            def sha_file(path):
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "worker.log"
+            log.write_text("FileNotFoundError: missing input", encoding="utf-8")
+            row = {"log": str(log), "log_sha256": Files.sha_file(log), "status": "harness_error"}
+            entry = {"classification": "probe_error", "source": str(log), "excerpt": "FileNotFoundError: missing input",
+                     "rationale": "The probe attempted to read an unavailable input before execution."}
+            routed.validate_probe_adjudication(Files, Path(tmp), {"files": {}}, row, entry)
+            for bad in (dict(row, status="assertion_mismatch"), dict(row, log_sha256="wrong"),
+                        dict(row, log=str(log.parent / "other.log"))):
+                with self.assertRaises((ValueError, TypeError)):
+                    routed.validate_probe_adjudication(Files, Path(tmp), {"files": {}}, bad, entry)
+            log.write_text("changed", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                routed.validate_probe_adjudication(Files, Path(tmp), {"files": {}}, row, entry)
+
     def test_insufficient_observation_requires_a_new_probe(self):
         from routed import repeats_insufficient_observation
         original = {"argv": ["python.exe", "-B", "-m", "pytest", "-q", "tests/a.py::test_a", "tests/b.py::test_b"],
