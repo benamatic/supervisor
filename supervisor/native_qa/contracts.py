@@ -52,15 +52,22 @@ def recovery_contract(value):
     if not isinstance(value, dict) or type(value.get("version")) is not int:
         raise ValueError("Invalid reviewed recovery contract")
     version = value["version"]
+    if version == 3:
+        fields |= {"nbd_sha256", "target_logical_bytes"}
     if version == 2:
         fields |= {"snapshot_sha256", "target_logical_sha256", "target_logical_bytes", "nbd_sha256"}
-    if set(value) != fields or version not in (1, 2):
+    if set(value) != fields or version not in (1, 2, 3):
         raise ValueError("Invalid reviewed recovery contract")
     identifier(value["operation_id"])
     sha(value["plan_sha256"])
     sha(value["media_sha256"])
-    if version == 1 and value["target_access"] != "read_only":
+    if version in (1, 3) and value["target_access"] != "read_only":
         raise ValueError("Writable recovery requires an approved restore contract and independent completion receipt")
+    if version == 3:
+        sha(value["nbd_sha256"])
+        size = value["target_logical_bytes"]
+        if type(size) is not int or not 1024**2 <= size < 2**63 or size % 512:
+            raise ValueError("Invalid approved logical target size")
     if version == 2:
         if value["target_access"] != "restore_write":
             raise ValueError("Version 2 requires explicit restore-only access")

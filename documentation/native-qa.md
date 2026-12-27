@@ -527,3 +527,13 @@ require reconciliation. A finished transport receipt has
 This entry point requires an already staged reviewed plan, operation approval,
 pinned bootable media, a live owned lease and sufficient resource budget. The
 ordinary QA scheduler does not infer those approvals from a model request.
+
+Version 3 capture contracts bind the expected logical size and pinned NBD tool
+without predicting the runtime hibernation bytes. After the owned guest stops,
+the coordinator independently reads the complete target and seals its digest
+against the lease, candidate, machine, target file identity, plan and medium.
+The seal is checked again before returning to system boot. This establishes
+source identity only. A separate independent archive reader must establish
+that the product's captured manifest and all its chunks reconstruct that exact
+logical digest before a restore can be authorized. The seal alone does not
+certify product capture or restoration.

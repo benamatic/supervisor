@@ -285,10 +285,10 @@ class Manager:
 
     def recovery_step(self, lease_id, approval_sha256, step):
         budget = 180 if step in ("boot_recovery", "boot_system") else 60
-        if step == "boot_system":
+        if step in ("boot_system", "observe_system_stopped"):
             cfg = json.loads(self.lease(lease_id)["config"])
             contract = cfg.get("recovery") or {}
-            if contract.get("version") == 2:
+            if contract.get("version") in (2, 3):
                 budget = max(budget, contract["target_logical_bytes"] / (32 * 1024**2) + 180)
                 if budget > 3600:
                     raise ValueError("Logical verification exceeds supported operation budget")

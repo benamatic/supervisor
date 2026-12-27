@@ -242,6 +242,49 @@ class RecoveryOperation:
         current["launch"] = launch_identity(state)
         return self.record(current, mode + "_running", {"qmp": status, "attachments": found})
 
+    def seal_capture(self, current):
+        """Measure the stopped original target before exposing it read-only.
+
+        This seal describes source bytes. It does not certify that the product
+        subsequently captured or authenticated those bytes in its repository.
+        """
+        from .logical import logical_digest
+        state = self.state()
+        if current["launch"] != launch_identity(state):
+            raise ValueError("Recorded recovery launch identity changed")
+        qemu.confirm_stopped(state)
+        qemu.verify_host_slot()
+        self.authorize()
+        before = immutable_identity(self.target)
+        size = self.contract["target_logical_bytes"]
+        budget = size / (32 * 1024**2) + 120
+        if budget > 3400:
+            raise ValueError("Logical verification exceeds supported operation budget")
+        tool = Path(self.vm["qemu"]["root"]) / ("qemu-nbd.exe" if os.name == "nt" else "qemu-nbd")
+        digest = logical_digest(self.target, tool, self.contract["nbd_sha256"], size,
+                                time.monotonic() + budget, self.authorize)
+        qemu.confirm_stopped(state)
+        if immutable_identity(self.target) != before:
+            raise ValueError("Stopped capture target changed during verification")
+        data = {"binding": self.binding, "lease": self.lease["id"], "candidate": current["candidate"],
+                "plan_sha256": self.contract["plan_sha256"], "media_sha256": self.contract["media_sha256"],
+                "machine_sha256": c.digest(current["machine"]), "target_identity": before,
+                "logical_bytes": size, "logical_sha256": digest}
+        current["capture_seal"] = {"data": data, "sha256": c.digest(data)}
+
+    def verify_capture_seal(self, current):
+        seal = current.get("capture_seal") or {}
+        data = seal.get("data") or {}
+        if (seal.get("sha256") != c.digest(data) or data.get("binding") != self.binding
+                or data.get("lease") != self.lease["id"] or data.get("candidate") != current["candidate"]
+                or data.get("plan_sha256") != self.contract["plan_sha256"]
+                or data.get("media_sha256") != self.contract["media_sha256"]
+                or data.get("machine_sha256") != c.digest(current["machine"])
+                or data.get("logical_bytes") != self.contract["target_logical_bytes"]
+                or data.get("target_identity") != immutable_identity(self.target)):
+            raise ValueError("Independent capture seal differs from the owned target")
+        c.sha(data.get("logical_sha256"))
+
     def verify_restored_target(self, current):
         """Independently read every logical byte while the owned machine is stopped."""
         from .logical import logical_digest
@@ -284,6 +327,8 @@ class RecoveryOperation:
             raise ValueError("Recovery step is out of order or requires reconciliation")
         if operation == "boot_system" and self.contract["version"] == 2:
             self.verify_restored_target(current)
+        if operation == "boot_system" and self.contract["version"] == 3:
+            self.verify_capture_seal(current)
         if operation.startswith("boot_"):
             if current["launch"] != launch_identity(self.state()):
                 raise ValueError("Recorded recovery launch identity changed")
@@ -293,6 +338,10 @@ class RecoveryOperation:
             if current["launch"] != launch_identity(state):
                 raise ValueError("Recorded recovery launch identity changed")
             qemu.confirm_stopped(state)
+            if operation == "observe_system_stopped" and self.contract["version"] == 3:
+                self.seal_capture(current)
+            if operation == "observe_recovery_stopped" and self.contract["version"] == 3:
+                self.verify_capture_seal(current)
             return self.record(current, after, {"process_exit_verified": True})
         if operation == "finish":
             state = self.state()
