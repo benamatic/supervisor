@@ -664,12 +664,20 @@ def reapply_inventory(a, cfg, stage, base, original, parent, parent_stage, scope
 
 
 def qa_budget(required_count, *, investigation=False, engineering=True, proposal=False, review=True, guest=False, deferred=False):
-    """Reserve one transient retry in addition to every mandatory review batch."""
+    """Reserve bounded review, selection and retry calls within the hard task budget."""
     batches = (required_count + 49) // 50 if review else 0
     calls = (3 if deferred else 1) * batches + (6 if investigation else 0) + int(engineering or proposal) + (2 if guest else 0) + 1
+    # Each 50-criterion review batch can require up to seventeen 3-ID
+    # selection groups. Reserve one call per group, then as many retries as fit.
+    full, remainder = divmod(required_count, 50)
+    groups = (full * 17 + (remainder + 2) // 3) if deferred and review else 0
     if calls > gov.LIMITS["model_calls"]:
         raise ValueError(f"Acceptance requires {calls} model calls; split the assignment before dispatch")
-    return {"qa_batches": batches, "reserved_calls": calls}
+    available = gov.LIMITS["model_calls"] - calls
+    retries = min(groups, max(0, available - groups))
+    selection_limit = min(available, groups + retries)
+    return {"qa_batches": batches, "reserved_calls": calls + selection_limit,
+            "selection_retries": retries, "selection_call_limit": selection_limit}
 
 
 def restore_guest_retry(a, cfg, root, state, base, task, stage):
@@ -1053,6 +1061,8 @@ def run(a, cfg, state, root, cycle_dir, base, packet, should_stop):
     budget = qa_budget(len(required), investigation=investigate, engineering=not verify_existing,
                         review=review_budget, guest=guest, deferred=deferred)
     state["active"]["planned_model_calls"] = budget["reserved_calls"]
+    state["active"]["selection_retries"] = budget["selection_retries"]
+    state["active"]["selection_call_limit"] = budget["selection_call_limit"]
     if claim:
         proposal_active = claim["active"]
         proposal_id = proposal_active["cycle_id"]
@@ -1906,6 +1916,8 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
         [*failed_requirements, *ids, *required]) if rid in required][:50]
     batches = [review_ids[i:i + 50] for i in range(0, len(review_ids), 50)]
     assessments = []
+    selection_calls = 0
+    selection_limit = (state.get("active") or {}).get("selection_call_limit", float("inf"))
     batch_hashes = {}
     assessment_hashes = {}
     retained_requests = {}
@@ -2094,9 +2106,17 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                 selection_failures, selection_findings = {}, []
                 for group_number, group in enumerate(observation_selection_groups(needs - selected.keys())):
                     pending = set(group)
-                    for round_number in range(2):
+                    # Reserve retries by batch position so one early group
+                    # cannot consume calls required by later review batches.
+                    retries = (state.get("active") or {}).get("selection_retries", 17 * len(batches))
+                    attempts = 2 if number * 17 + group_number < retries else 1
+                    for round_number in range(attempts):
                         if not pending:
                             break
+                        if selection_calls >= selection_limit:
+                            raise a.Rejected("Independent QA observation selection budget exhausted; "
+                                             "split the assignment or retain validated selections", kind="scheduling")
+                        selection_calls += 1
                         correction, correction_index = observation_correction_packet(
                             a, cycle_dir, f"{number}-{group_number}", round_number, batch_prior, required,
                             pending, {}, pending, {rid: invalid[rid] for rid in pending if rid in invalid})
@@ -2114,8 +2134,12 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                             raise a.Rejected("Independent QA correction evidence or coverage differs", kind="infrastructure")
                         # Preserve substantive independent failures discovered
                         # during selection. A selection cannot upgrade a review.
-                        selection_failures.update({c["id"]: c for c in corrected["criteria"]
-                                                   if c["id"] in pending and c["status"] == "fail"})
+                        for criterion in corrected["criteria"]:
+                            rid = criterion["id"]
+                            if rid in pending and criterion["status"] in ("fail", "blocked"):
+                                previous = selection_failures.get(rid)
+                                if not previous or previous["status"] != "fail":
+                                    selection_failures[rid] = criterion
                         for finding in corrected.get("findings", []):
                             if finding not in selection_findings:
                                 selection_findings.append(finding)
@@ -2134,7 +2158,9 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                         criteria=[selection_failures.get(c["id"], c) for c in assessment["criteria"]],
                         findings=[*assessment["findings"], *[f for f in selection_findings
                                                            if f not in assessment["findings"]]],
-                        status="fail" if selection_failures else assessment["status"])
+                        status=("fail" if assessment["status"] == "fail" or any(
+                            c["status"] == "fail" for c in selection_failures.values()) else
+                            "blocked" if selection_failures else assessment["status"]))
                 missing = needs - selected.keys()
                 if missing:
                     repeated = missing & insufficient.keys()

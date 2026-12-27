@@ -37,7 +37,12 @@ class SelectionTests(unittest.TestCase):
                 if mode == "bad_binding" and packet.get("observation_selection_only"):
                     return {"evidence_sha256": "wrong", "criteria": criteria, "status": "blocked",
                             "findings": [], "local_requests": requests}
-                return {"evidence_sha256": "hash", "criteria": criteria, "status": "blocked",
+                status = "blocked"
+                if mode in ("blocked", "fail"):
+                    status = mode if packet.get("observation_selection_only") else "pass"
+                    for criterion in criteria:
+                        criterion["status"] = status
+                return {"evidence_sha256": "hash", "criteria": criteria, "status": status,
                         "findings": [], "local_requests": requests}
 
             cfg = {"mode": "fixture", "execution_worker": {"root": str(Path(sys.executable).parent)}}
@@ -60,6 +65,24 @@ class SelectionTests(unittest.TestCase):
             ids = set(packet["required_local_observations"])
             self.assertEqual(set(packet["selection_criteria"]), ids)
             self.assertEqual(set(packet["criterion_proofs"]), ids)
+
+    def test_selection_cannot_discard_blocked_or_failed_criteria(self):
+        for mode in ("blocked", "fail"):
+            with self.subTest(mode=mode):
+                result, _ = self.exercise(mode)
+                self.assertEqual(result[0][0]["status"], mode)
+                self.assertTrue(all(c["status"] == mode for c in result[0][0]["criteria"]))
+
+    def test_budget_reserves_selection_and_limits_retries(self):
+        budget = routed.qa_budget(100, deferred=True)
+        self.assertEqual(budget["reserved_calls"], 64)
+        self.assertEqual(budget["selection_retries"], 22)
+        self.assertEqual(routed.qa_budget(7, deferred=True)["selection_retries"], 3)
+        self.assertEqual(routed.qa_budget(100, deferred=False)["selection_retries"], 0)
+        self.assertEqual(routed.qa_budget(500, deferred=True)["reserved_calls"], 64)
+        self.assertEqual(routed.qa_budget(500, deferred=True)["selection_retries"], 0)
+        with self.assertRaises(ValueError):
+            routed.qa_budget(1100, deferred=True)
 
     def test_missing_or_wrongly_bound_requests_never_pass(self):
         for mode in ("missing", "bad_binding"):
