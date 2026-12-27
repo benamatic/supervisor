@@ -1616,13 +1616,21 @@ def review_candidate(a, cfg, state, root, cycle_dir, stage, stage_cfg, target, b
                               envelope("routed_qa", target, prior), stage, should_stop,
                               invocation_label="delivered_design_review")
             verdict = review.get("redesign_review")
+            review_path = cycle_dir / "delivered_design_review.result.json"
+            if not redesign.delivered_review([verdict], prior["reviewed_redesign"], str(metrics_path),
+                                             prior["changes"], allowed, proof_paths):
+                correction = dict(prior, previous_delivered_assessment=review)
+                review = a.invoke(cfg, state, root, cycle_dir, "routed_qa",
+                                  envelope("routed_qa", target, correction), stage, should_stop,
+                                  invocation_label="delivered_design_review.correction")
+                verdict = review.get("redesign_review")
+                review_path = cycle_dir / "delivered_design_review.correction.result.json"
             if not redesign.delivered_review([verdict], prior["reviewed_redesign"], str(metrics_path),
                                              prior["changes"], allowed, proof_paths):
                 raise a.Rejected("Delivered architecture review incomplete", kind="infrastructure")
             if any(a.sha_file(Path(path)) != digest for path, digest in allowed.items()):
                 raise a.Rejected("Delivered architecture evidence changed", kind="infrastructure")
             a.check_unchanged(stage_cfg, target)
-            review_path = cycle_dir / "delivered_design_review.result.json"
             checks["delivered_design_review"] = {"path": str(review_path), "sha256": a.sha_file(review_path),
                                                 "results": [], "review": verdict}
         # Deterministic checks are already measured by the protected runner.

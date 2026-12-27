@@ -161,6 +161,10 @@ and desktop comparison tests and the shared query implementation. An absent
 real operator approval or native interactive run is a separate acceptance
 obligation and cannot establish a defect in a disposable authorized fixture.
 If blocking, identify the exact unproved caller, input and expected result.
+When previous_delivered_assessment is supplied, independently resolve its
+specific structural and behavioral concerns against the exact candidate.
+Check the actual call sites and named assertions. Preserve a block for any
+substantiated missing obligation and identify the concrete evidence needed.
 
 BEGIN_PACKET
 {packet}

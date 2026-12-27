@@ -65,7 +65,10 @@ def delivered_feedback(a, cycle, rejection):
         if not (cycle / "delivered_design_review.result.json").is_file() or a.sha_file(saved_path) != rejection.get("staged_candidate_sha256"):
             return None
         saved = a.load_json(saved_path)
-        review = a.load_json(cycle / "delivered_design_review.result.json")
+        review_path = cycle / "delivered_design_review.correction.result.json"
+        if not review_path.is_file():
+            review_path = cycle / "delivered_design_review.result.json"
+        review = a.load_json(review_path)
         plan = a.load_json(cycle / "evidence/reviewed-redesign.json")["plan"]
         binding = review["binding"]
         if (binding.get("attempt_id") != cycle.name or
