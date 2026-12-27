@@ -777,8 +777,11 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         all_signatures = signatures | repair_signatures
         for task in p["ready_tasks"]:
             if task["id"] in state.get("routed_tasks", {}) and task["id"] in accepted_ids:
-                ids = routed.requirement_ids(task)
-                annotate_delivery(task, {ledger["lifecycle"].get(rid) for rid in ids}, True)
+                if qa_oversight.separated(cfg):
+                    task["_agency_verified"] = (task["id"], repair_signatures[task["id"]]) in latest_cycles
+                else:
+                    ids = routed.requirement_ids(task)
+                    annotate_delivery(task, {ledger["lifecycle"].get(rid) for rid in ids}, True)
             if task.get("_agency_revalidate") or task.get("lineage") or task.get("origin"):
                 signature = all_signatures[task["id"]]
                 task["_agency_budget_key"] = gov.digest([signature, identity(current), gate])
