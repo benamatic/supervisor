@@ -3021,6 +3021,12 @@ def reconcile(cfg, root, state):
         if not release_leases(cfg, state, root, cycle_dir, env):
             raise AgencyError("Identity-checked lease cleanup failed; reconciliation remains required")
     current = snapshot(cfg)
+    # A completed background audit can outlive its coordinator. Apply it
+    # through the normal authenticated review path without scheduling new work.
+    if (state.get("independent_qa") or {}).get("active"):
+        qa_oversight.tick(sys.modules[__name__], cfg, root, state, current, lambda: True)
+        if state["independent_qa"].get("active"):
+            raise AgencyError("Independent QA remains unresolved; reconciliation required")
     current_id = identity(current)
     old = state.get("checkpoint")
     if active.get("journal") and current_id != old:
