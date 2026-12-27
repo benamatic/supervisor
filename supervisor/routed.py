@@ -423,7 +423,7 @@ def admit_repair(a, root, state, task, finding, cycle_dir, base, target, *, fixt
     receipt = cycle_dir / "evidence/candidate-failure-reproduction.json"
     if finding["evidence"] == [str(receipt)]:
         lineage["failed_probe"] = {"path": str(receipt), "sha256": a.sha_file(receipt)}
-    if finding.get("cause") == "structural" and failed:
+    if finding.get("cause") == "structural" and (failed or "failed_probe" in lineage):
         lineage["cause"] = "structural"
     parent_ids = task.get("requirement_ids") or [task["id"] + ":C" + str(i + 1) for i in range(len(task["criteria"]))]
     binding = approved_repair_binding(cfg or {}, task, finding)
@@ -2119,10 +2119,12 @@ def reproduce_candidate_finding(a, cfg, state, root, cycle, base, target, task, 
     if len(requests) != 1 or requests[0].get("requirement_id") != rid:
         return None
     try:
-        request = dict(local.pin_python(requests[0], cfg), fresh_execution=True)
+        request = dict(local.pin_python(requests[0], cfg), fresh_execution=True, failure_reproduction=True)
         local.validate(request, {rid: required[rid]})
         local.validate_entrypoint(request, target["files"])
-        if request["exit_code"] != 0 or "-c" not in request["argv"]:
+        import failure_probe
+        failure_probe.validate_program(request["argv"], target["files"])
+        if request["cwd"] != "." or request["exit_code"] != 0 or "-c" not in request["argv"]:
             return None
     except (ValueError, KeyError, TypeError):
         return None
@@ -2799,7 +2801,7 @@ def investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stag
         try:
             plan = dict(synthesis["design"], binding=bound,
                         structural_findings=redesign.structural_findings(findings, initial_identity["files"], task["scope"]))
-            redesign.validate_plan(a, plan, bound, task, required,
+            redesign.validate_plan(a, plan, bound, task, required, records,
                                    lambda child, parent: within_scope(a, child, parent))
             plan_hash = gov.digest(plan)
             design_review = a.invoke(cfg, state, root, cycle_dir, "design_review",

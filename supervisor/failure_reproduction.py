@@ -1,22 +1,8 @@
 """Verify a narrowly reproduced candidate failure before admitting linked repair."""
 from pathlib import Path
-import re
-
+import failure_probe
 import local_observation as local
 from project_scope import canonical_scope, within
-
-
-def scoped_trace(output, files, scope):
-    """Only a traceback ending in an inventoried, authorized candidate file qualifies."""
-    frames = re.findall(r'File "([^"]+)", line (\d+)[^\n]*\n[ \t]+([^\n]+)',
-                        output.split("During handling of the above exception", 1)[0])
-    if not frames or "Traceback (most recent call last):" not in output:
-        return None
-    last, line, excerpt = frames[-1]
-    last = last.replace("\\", "/")
-    name = next((name for name in files if last.endswith("/project/" + name)
-                 and within(canonical_scope([name]), canonical_scope(scope))), None)
-    return (name, int(line), excerpt.strip()) if name else None
 
 
 def verify_probe(a, row, cycle, candidate, files, required, configuration, scope, *, passed=False):
@@ -24,7 +10,8 @@ def verify_probe(a, row, cycle, candidate, files, required, configuration, scope
     evidence = cycle / "evidence"
     request = local.validate(row["request"], required)
     local.validate_entrypoint(request, files)
-    if (not request.get("fresh_execution") or "-c" not in request["argv"]
+    failure_probe.validate_program(request["argv"], files)
+    if (not request.get("fresh_execution") or not request.get("failure_reproduction") or request["cwd"] != "." or "-c" not in request["argv"]
             or row["requirement_id"] != request["requirement_id"]
             or row.get("passed") is not passed or row.get("status") != ("passed" if passed else "assertion_mismatch")
             or any(key in row for key in ("reused_from", "shared_observation", "measured_command"))):
@@ -42,17 +29,19 @@ def verify_probe(a, row, cycle, candidate, files, required, configuration, scope
                                               "configuration_sha256": configuration})
             or local.measurement_matches(output, request, worker["exit_code"], worker) is not passed):
         raise ValueError("Candidate reproduction worker binding differs")
+    report = failure_probe.read_report(worker, paths["worker_record"], files=files, scope=scope)
     if passed:
+        if report.get("status") != "completed":
+            raise ValueError("Candidate reproduction did not complete")
         return None
-    trace = scoped_trace(output, files, scope)
-    if not trace or not worker.get("exit_code"):
+    if not failure_probe.behavioral_report(report) or not worker.get("exit_code"):
         raise ValueError("Failure did not originate in scoped candidate code")
-    source, line, excerpt = trace
+    source, line = report["source"], report["line"]
     path = a.safe_path(cycle / "stage", source)
     if a.sha_file(path) != files[source]:
         raise ValueError("Candidate reproduction source changed")
     lines = path.read_text(encoding="utf-8-sig").splitlines()
-    if not 1 <= line <= len(lines) or lines[line - 1].strip() != excerpt:
+    if type(line) is not int or not 1 <= line <= len(lines):
         raise ValueError("Candidate reproduction traceback differs from source")
     return source
 
@@ -87,7 +76,7 @@ def verify_receipt(a, path, cycle, candidate, files, required, task, finding, cf
         raise ValueError("Candidate reproduction review binding differs")
     row = summary["rows"][0]
     selected = selection.get("local_requests", [])
-    if (len(selected) != 1 or dict(local.pin_python(selected[0], cfg), fresh_execution=True) != row["request"]
+    if (len(selected) != 1 or dict(local.pin_python(selected[0], cfg), fresh_execution=True, failure_reproduction=True) != row["request"]
             or row["requirement_id"] not in finding["requirement_ids"]
             or not any(c["id"] == row["requirement_id"] and c["status"] == "fail"
                        for c in assessment["criteria"])):

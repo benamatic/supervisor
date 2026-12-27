@@ -96,7 +96,7 @@ def check_configuration(config, *, reconciliation_runner_hashes=None):
                       "unittest_driver": gov.digest(UNITTEST_DRIVER),
                       "trusted_runner": {name: ((reconciliation_runner_hashes or {}).get(name)
                                                   or sha(Path(__file__).with_name(name))) for name in
-                                         ("project_runner.py", "inventory.py", "governance.py", "pytest_case_probe.py", "project_scratch.py", "execution_readiness.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "failure_reproduction.py", "execution_reuse.py", "project_commands.py", "project_scope.py")}})
+                                         ("project_runner.py", "inventory.py", "governance.py", "pytest_case_probe.py", "project_scratch.py", "execution_readiness.py", "protected_blackbox.py", "protected_assertions.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "failure_reproduction.py", "failure_probe.py", "execution_reuse.py", "project_commands.py", "project_scope.py")}})
     if config.get("change_qa"):
         import change_qa
         inputs = {key: sha(Path(config[key])) for key in ("tasks_file", "requirements_file") if config.get(key)}
@@ -493,6 +493,7 @@ def _run(config, stem, timeout, *, observation=False):
     log = evidence / (stem + ".worker.log")
     relative_cwd = None  # Protected host assertions have no candidate command directory.
     actual = [str(program), *argv[1:]]
+    failure_report = None
     calls = []
     worker_metrics = {}
     count = None
@@ -650,6 +651,19 @@ def _run(config, stem, timeout, *, observation=False):
                 env.pop("PYTEST_PLUGINS", None)
                 actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true"])
             actual.extend(["-p", "no:cacheprovider"])
+        failure_report = None
+        if observation and request.get("failure_reproduction"):
+            import failure_probe
+            if request["cwd"] != "." or not request.get("fresh_execution"):
+                raise ValueError("Failure reproduction must execute freshly at the candidate root")
+            program_text = failure_probe.validate_program(argv, plan["files"])
+            probe_root = evidence / (stem + ".failure-probe")
+            probe_root.mkdir(exist_ok=False)
+            probe = probe_root / "failure_probe.py"
+            probe.write_bytes(Path(failure_probe.__file__).read_bytes())
+            probe_hash = sha(probe)
+            readonly.append(probe_root)
+            actual = [str(program), "-B", str(probe), program_text]
         try:
             code = isolated_worker.run(actual, cwd=cwd, scratch=scratch,
                                        readonly=readonly, env=env, log=log, timeout=timeout,
@@ -716,6 +730,16 @@ def _run(config, stem, timeout, *, observation=False):
             check_files(stage, work, plan["files"], check_source=_batch_inventories is None)
         except (OSError, ValueError) as exc:
             integrity_error = str(exc)
+    if observation and request.get("failure_reproduction"):
+        import failure_probe
+        if sha(probe) != probe_hash:
+            raise ValueError("Trusted failure probe changed")
+        sealed = failure_probe.seal_report(scratch, work, plan["files"], target, sha(plan_path), argv)
+        if (sealed["status"] == "completed") != (code == 0):
+            raise ValueError("Trusted failure probe exit differs")
+        report_path = evidence / (stem + ".failure-probe.json")
+        gov.atomic(report_path, sealed)
+        failure_report = {"path": str(report_path), "sha256": sha(report_path)}
     command_exit_code = code
     if integrity_error:
         collection_error = True
@@ -728,6 +752,7 @@ def _run(config, stem, timeout, *, observation=False):
         "command": argv, "command_working_directory": relative_cwd, "executed_command": actual, "exit_code": code, "log": str(log),
         "log_sha256": sha(log), "worker_released": True, "test_count": count, "expected_tests": rule.get("expected_tests") if rule else None,
         "executed_test_identities": identities, "failed_test_identities": failed_identities,
+        **({"failure_probe_report": failure_report} if failure_report else {}),
         "candidate_calls": calls, "calls_by_test": calls_by_test,
         "assertion_observations": assertion_observations,
         "attempt": {"purpose": "diagnostic" if diagnostic else "corroboration" if selection is not None else "verification",

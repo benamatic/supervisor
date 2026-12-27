@@ -212,8 +212,9 @@ def measurement_matches(actual, request, exit_code, worker=None):
 
 def validate(request, allowed):
     fields = {"requirement_id", "argv", "cwd", "exit_code", "operator", "expected", "rationale"}
-    if (not isinstance(request, dict) or set(request) - {"fresh_execution"} != fields
-            or type(request.get("fresh_execution", False)) is not bool or request["requirement_id"] not in allowed
+    if (not isinstance(request, dict) or set(request) - {"fresh_execution", "failure_reproduction"} != fields
+            or type(request.get("fresh_execution", False)) is not bool
+            or type(request.get("failure_reproduction", False)) is not bool or request["requirement_id"] not in allowed
             or not isinstance(request["argv"], list) or not 2 <= len(request["argv"]) <= 32
             or any(not isinstance(x, str) or not x or len(x) > 8192 or "\0" in x for x in request["argv"])
             or type(request["exit_code"]) is not int or request["operator"] not in ("equal", "contains")

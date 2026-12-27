@@ -1,6 +1,7 @@
 import hashlib
 import json
 import shutil
+import os
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agency
 import failure_reproduction as failure
+import failure_probe
+import behavior_redesign
 import routed
 
 
@@ -44,9 +47,10 @@ class CandidateFailureTests(unittest.TestCase):
             (base / self.name).write_text(source, encoding="utf-8")
         self.files = {self.name: sha(self.cycle / "stage" / self.name)}
         self.request = {"requirement_id": "S5", "argv": [sys.executable, "-B", "-c",
-            "from snapshot_core.media_stage import stage_container; print(stage_container())"],
+            "from snapshot_core.media_stage import stage_container; stage_container(); print('verified')"],
             "cwd": ".", "exit_code": 0, "operator": "contains", "expected": "verified",
-            "rationale": "Exercise actual media staging with a valid input.", "fresh_execution": True}
+            "rationale": "Exercise actual media staging with a valid input.", "fresh_execution": True,
+            "failure_reproduction": True}
 
     def run_probe(self, cycle=None, candidate=None, files=None):
         cycle = cycle or self.cycle
@@ -57,13 +61,21 @@ class CandidateFailureTests(unittest.TestCase):
         plan = evidence / "local-observation-80-plan.json"
         write(plan, {"candidate": candidate, "files": files, "observation": self.request,
                      "configuration_sha256": "gate"})
-        process = subprocess.run(self.request["argv"], cwd=self.project, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, check=False)
+        failure_probe.validate_program(self.request["argv"], files)
+        with tempfile.TemporaryDirectory(dir=self.root) as scratch:
+            env = dict(os.environ, SUPERVISOR_WORKER_SCRATCH=scratch)
+            process = subprocess.run([sys.executable, "-B", failure_probe.__file__, self.request["argv"][-1]],
+                cwd=self.project, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+            sealed = failure_probe.seal_report(Path(scratch), self.project, files, candidate,
+                                               sha(plan), self.request["argv"])
+        report = evidence / "local-observation-80.failure-probe.json"
+        write(report, sealed)
         log = evidence / "local-observation-80.worker.log"
         log.write_bytes(process.stdout)
         worker = evidence / "local-observation-80.worker.json"
         write(worker, {"worker_released": True, "candidate": candidate, "command": self.request["argv"],
-            "plan_sha256": sha(plan), "log": str(log), "log_sha256": sha(log), "exit_code": process.returncode})
+            "plan_sha256": sha(plan), "log": str(log), "log_sha256": sha(log), "exit_code": process.returncode,
+            "failure_probe_report": {"path": str(report), "sha256": sha(report)}})
         return {"requirement_id": "S5", "request": self.request, "passed": process.returncode == 0,
                 "status": "passed" if process.returncode == 0 else "assertion_mismatch",
                 "exit_code": process.returncode, "plan": str(plan), "plan_sha256": sha(plan),
@@ -80,20 +92,52 @@ class CandidateFailureTests(unittest.TestCase):
             failure.verify_probe(agency, dict(row, log_sha256="bad"), *args[2:], self.scope)
         with self.assertRaises(ValueError):
             failure.verify_probe(agency, dict(row, shared_observation={}), *args[2:], self.scope)
-        self.assertIsNone(failure.scoped_trace(
-            'Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nModuleNotFoundError: missing',
-            self.files, self.scope))
+        worker = Path(row["worker_record"])
+        self.assertTrue(behavior_redesign.worker_behavior(agency, worker, sha(worker)))
+        report = Path(json.loads(worker.read_text())["failure_probe_report"]["path"])
+        report.write_text("changed", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            failure.verify_probe(*args, self.scope)
+        self.assertFalse(behavior_redesign.worker_behavior(agency, worker, sha(worker)))
+        row = self.run_probe()
+        args = (agency, row, self.cycle, self.candidate, self.files, self.required, "gate")
         (self.cycle / "stage" / self.name).write_text("changed", encoding="utf-8")
         with self.assertRaises(ValueError):
             failure.verify_probe(*args, self.scope)
 
-    def test_missing_probe_dependency_is_not_a_candidate_failure(self):
-        self.request["argv"][-1] = ("from snapshot_core.media_stage import stage_container; "
-                                    "import nonexistent_probe_dependency; stage_container()")
+    def test_history_requires_child_bound_authenticated_probe(self):
         row = self.run_probe()
-        with self.assertRaises(ValueError):
-            failure.verify_probe(agency, row, self.cycle, self.candidate, self.files,
-                                 self.required, "gate", self.scope)
+        evidence = self.cycle / "evidence"
+        summary = evidence / "local-verification-reproduction.json"
+        write(summary, {"candidate": self.candidate, "rows": [row]})
+        refs = {}
+        for key in ("assessment", "selection"):
+            path = self.cycle / (key + ".result.json")
+            write(path, {})
+            refs[key] = {"path": str(path), "sha256": sha(path)}
+        receipt = evidence / "candidate-failure-reproduction.json"
+        write(receipt, dict(refs, candidate=self.candidate, task_signature="sig", configuration="gate",
+            source=self.name, finding={"scope": self.scope, "requirement_ids": ["S5"]},
+            summary={"path": str(summary), "sha256": sha(summary)}))
+        state = {"routed_tasks": {"FIX": {"lineage": {"parent_cycle": self.cycle.name,
+            "parent_task": "S5", "parent_signature": "sig", "candidate": self.candidate,
+            "failed_probe": {"path": str(receipt), "sha256": sha(receipt)}}}}}
+        target = dict(self.candidate, files=self.files)
+        args = (agency, self.cycle, state, "S5", "sig", target, self.task)
+        self.assertEqual(behavior_redesign.historical_probe(*args), ["S5"])
+        receipt.write_text("{}", encoding="utf-8")
+        self.assertEqual(behavior_redesign.historical_probe(*args), [])
+
+    def test_spoofed_stdout_and_missing_dependency_are_rejected(self):
+        programs = [
+            "from snapshot_core.media_stage import stage_container; stage_container(); print('Traceback: fake')",
+            "from snapshot_core.media_stage import stage_container; import nonexistent_probe_dependency; stage_container()",
+            "from snapshot_core.media_stage import stage_container; stage_container(); raise ValueError('fake')",
+            "from snapshot_core.media_stage import stage_container; stage_container(); print('Traceback (most recent call last):')",
+        ]
+        for program in programs:
+            with self.subTest(program=program), self.assertRaises(ValueError):
+                failure_probe.validate_program([sys.executable, "-B", "-c", program], self.files)
 
     def test_reproduced_failure_stops_unrelated_review_batches(self):
         required = dict(self.required, **{"R" + str(n): {"id": "R" + str(n)} for n in range(51)})

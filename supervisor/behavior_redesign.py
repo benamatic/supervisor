@@ -37,6 +37,20 @@ def worker_behavior(a, path, expected_hash):
     if (not worker.get("worker_released") or worker.get("collection_error") or worker.get("integrity_error")
             or a.sha_file(log) != worker.get("log_sha256")):
         return False
+    if worker.get("failure_probe_report"):
+        import failure_probe
+        try:
+            plan_path = Path(path).with_name(Path(path).name.replace(".worker.json", "-plan.json"))
+            if a.sha_file(plan_path) != worker["plan_sha256"]:
+                return False
+            plan = a.load_json(plan_path)
+            if (plan.get("candidate") != worker.get("candidate") or
+                    not plan.get("observation", {}).get("failure_reproduction")):
+                return False
+            report = failure_probe.read_report(worker, path, files=plan["files"])
+            return failure_probe.behavioral_report(report)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
     calls = worker.get("candidate_calls")
     if calls or Path(path).name.startswith("protected_commands-"):
         observed = False
@@ -50,6 +64,43 @@ def worker_behavior(a, path, expected_hash):
                 observed = True
         return observed
     return behavioral_output(log.read_text(encoding="utf-8", errors="replace"), worker.get("exit_code"))
+
+
+def historical_probe(a, folder, state, tid, signature, target, task):
+    """Authenticate a routed failure through the child that owns its sealed receipt."""
+    import failure_reproduction as reproduction
+    receipt_path = folder / "evidence/candidate-failure-reproduction.json"
+    for child in state.get("routed_tasks", {}).values():
+        lineage = child.get("lineage") or {}
+        ref = lineage.get("failed_probe") or {}
+        if (lineage.get("parent_cycle") != folder.name or lineage.get("parent_task") != tid
+                or lineage.get("parent_signature") != signature or ref.get("path") != str(receipt_path)
+                or lineage.get("candidate") != a.identity(target) or not ref.get("sha256")):
+            continue
+        if a.sha_file(receipt_path) != ref["sha256"]:
+            continue
+        receipt = a.load_json(receipt_path)
+        finding = receipt["finding"]
+        if (receipt.get("candidate") != a.identity(target) or receipt.get("task_signature") != signature
+                or not within(canonical_scope(finding["scope"]), canonical_scope(task["scope"]))
+                or not set(finding["requirement_ids"]) & set(task.get("requirement_ids", []))):
+            continue
+        for key in ("assessment", "selection", "summary"):
+            artifact = receipt[key]
+            path = Path(artifact["path"]).resolve()
+            if path.parent != (folder / "evidence" if key == "summary" else folder) or a.sha_file(path) != artifact["sha256"]:
+                raise ValueError("Historical failure artifact changed")
+        summary = a.load_json(Path(receipt["summary"]["path"]))
+        rows = summary["rows"]
+        if summary.get("candidate") != a.identity(target) or len(rows) != 1:
+            continue
+        allowed = {rid: True for rid in task.get("requirement_ids", [])}
+        source = reproduction.verify_probe(a, rows[0], folder, a.identity(target), target["files"],
+                                           allowed, receipt["configuration"], finding["scope"])
+        if source != receipt.get("source"):
+            continue
+        return finding["requirement_ids"]
+    return []
 
 
 def history(a, root, state, task):
@@ -121,6 +172,10 @@ def history(a, root, state, task):
                     if not failed:
                         continue
                     ids = [r["requirement_id"] for r in failed]
+                elif reason.startswith("Integration routed to FIX-") and (folder / "evidence/candidate-failure-reproduction.json").is_file():
+                    ids = historical_probe(a, folder, state, tid, signature, target, task)
+                    if not ids:
+                        continue
                 else:
                     groups = []
                     for name in ("test_commands", "validation_commands", "protected_commands"):
