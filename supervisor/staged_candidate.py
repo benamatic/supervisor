@@ -80,6 +80,10 @@ def delivered_feedback(a, cycle, rejection):
 
 def delivered_retry(a, root, state, task):
     rows = [r for r in state.get("rejections", []) if r.get("task_id") == task["id"]]
+    if rows and rows[-1].get("reason") == "QA review interrupted":
+        seed = root / "runs" / rows[-1]["cycle_id"] / "staged-seed.json"
+        if seed.is_file() and len(rows) > 1 and a.load_json(seed).get("previous_cycle") == rows[-2]["cycle_id"]:
+            rows = rows[:-1]
     if not rows or rows[-1].get("reason") != "Delivered architecture review incomplete":
         return None
     cycle = root / "runs" / rows[-1]["cycle_id"]
