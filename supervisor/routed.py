@@ -25,6 +25,11 @@ def review_subset_matches(response, evidence_hash, wanted):
             and len(ids) == len(set(ids)) and set(ids) <= set(wanted))
 
 
+def empty_review_matches(response, evidence_hash):
+    """An empty response can be retried without granting any review credit."""
+    return response["evidence_sha256"] == evidence_hash and response["criteria"] == []
+
+
 def observation_correction_packet(a, cycle_dir, number, round_number, batch_prior, required, wanted, selected, missing, invalid):
     """Bind a correction to the outstanding criteria and their own index."""
     subset = {rid: required[rid] for rid in sorted(wanted)}
@@ -1985,12 +1990,13 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
             batch_prior["requirements"] = batch_requirements
         label = None if len(batches) == 1 else f"routed_qa.batch{number}"
         assessment = invoke_review(batch_prior, label)
-        if not review_subset_matches(assessment, evidence_hash, batch):
+        if not (review_subset_matches(assessment, evidence_hash, batch)
+                or empty_review_matches(assessment, evidence_hash)):
             raise a.Rejected("Independent QA evidence or coverage differs", kind="infrastructure")
         # Some reviewers return only the task-local criterion even though the
         # index also contains inherited requirements. Complete the missing
         # review against a narrowly bound index before any proof is credited.
-        reviews = [assessment]
+        reviews = [assessment] if assessment["criteria"] else []
         covered = {c["id"] for c in assessment["criteria"]}
         for review_round in range(2):
             outstanding = set(batch) - covered
@@ -2001,17 +2007,24 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                 {}, outstanding, {})
             correction.pop("correction_criterion_ids")
             correction["review_criterion_ids"] = sorted(outstanding)
+            correction["required_local_observations"] = []
+            correction["missing_local_observations"] = []
+            correction["invalid_local_observations"] = {}
+            correction["coverage_only"] = True
             correction["criterion_proofs"] = {rid: criterion_proofs.get(rid, []) for rid in outstanding}
             correction["retained_local_requests"] = [r for review in reviews for r in review.get("local_requests", [])]
             batch_hashes[review_index] = a.sha_file(review_index)
             partial_label = f"routed_qa.coverage{number}r{review_round}"
             partial = invoke_review(correction, partial_label)
+            if empty_review_matches(partial, evidence_hash):
+                continue
             if not review_subset_matches(partial, evidence_hash, outstanding):
                 raise a.Rejected("Independent QA evidence or coverage differs", kind="infrastructure")
             reviews.append(partial)
             covered.update(c["id"] for c in partial["criteria"])
         if covered != set(batch):
             raise a.Rejected("Independent QA evidence or coverage differs", kind="infrastructure")
+        assessment = reviews[0]
         if len(reviews) > 1:
             assessment = dict(assessment,
                 criteria=[c for review in reviews for c in review["criteria"]],
