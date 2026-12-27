@@ -245,7 +245,7 @@ class Manager:
         capacity.renew(lease_id, self.root, expires)
         return self.lease(lease_id)
 
-    def recovery_owner(self, lease_id, approval_sha256, *, begin=False, budget=60, restore=False):
+    def recovery_owner(self, lease_id, approval_sha256, *, begin=False, budget=60, restore=False, secondary=False):
         """Only the trusted coordinator can enter a reviewed recovery lifecycle."""
         from .recovery import RecoveryOperation
         from .vm import VM, BuildVM
@@ -257,7 +257,7 @@ class Manager:
                 or not capacity.exclusive(lease_id, self.root)):
             raise ValueError("Recovery requires a single active authorized lease with remaining operation budget")
         operation = RecoveryOperation(self.root, provider, lease, approval_sha256,
-                                      lambda: self.authorize_recovery_effect(lease_id, lease), restore=restore)
+                                      lambda: self.authorize_recovery_effect(lease_id, lease), restore=restore, secondary=secondary)
         claim = lease_id not in self._locks
         if claim:
             if lease["state"] != "recovery" or not self.lock(lease_id):
@@ -281,8 +281,8 @@ class Manager:
                 or not capacity.exclusive(lease_id, self.root)):
             raise ValueError("Recovery authority changed before operation")
 
-    def begin_recovery(self, lease_id, approval_sha256, *, restore=False):
-        lease, operation = self.recovery_owner(lease_id, approval_sha256, begin=True, budget=180, restore=restore)
+    def begin_recovery(self, lease_id, approval_sha256, *, restore=False, secondary=False):
+        lease, operation = self.recovery_owner(lease_id, approval_sha256, begin=True, budget=180, restore=restore, secondary=secondary)
         operation.verify_media()
         operation.state()
         if lease["state"] == "ready" and operation.journal.exists():
@@ -293,13 +293,13 @@ class Manager:
             self.transition(lease_id, "ready", "recovery")
         return operation.prepare()
 
-    def recovery_step(self, lease_id, approval_sha256, step, *, restore=False):
+    def recovery_step(self, lease_id, approval_sha256, step, *, restore=False, secondary=False):
         budget = 180 if step in ("boot_recovery", "boot_system") else 60
         if step in ("boot_system", "observe_system_stopped"):
             cfg = json.loads(self.lease(lease_id)["config"])
             if restore:
                 from .recovery import plain_file
-                path = self.root / "recovery-approvals" / (c.identifier(lease_id) + "-restore.json")
+                path = self.root / "recovery-approvals" / (c.identifier(lease_id) + ("-restore-b.json" if secondary else "-restore.json"))
                 plain_file(path)
                 if hashlib.sha256(path.read_bytes()).hexdigest() != approval_sha256:
                     raise ValueError("Restore approval changed")
@@ -310,7 +310,7 @@ class Manager:
                 budget = max(budget, contract["target_logical_bytes"] / (32 * 1024**2) + 180)
                 if budget > 3600:
                     raise ValueError("Logical verification exceeds supported operation budget")
-        lease, operation = self.recovery_owner(lease_id, approval_sha256, begin=step == "finish", budget=budget, restore=restore)
+        lease, operation = self.recovery_owner(lease_id, approval_sha256, begin=step == "finish", budget=budget, restore=restore, secondary=secondary)
         if lease["state"] == "ready" and operation.load()["phase"] != "finished":
             raise ValueError("Recovery completion must be reconciled by its owning lease")
         result = operation.step(step)
@@ -319,10 +319,10 @@ class Manager:
             self.transition(lease_id, "recovery", "ready")
         return result
 
-    def continue_recovery(self, lease_id, approval_sha256, candidate, plan_sha256, *, restore=False):
+    def continue_recovery(self, lease_id, approval_sha256, candidate, plan_sha256, *, restore=False, secondary=False):
         """Continue only an exact reviewed owned recovery operation."""
         from .coordinator import continue_operation
-        return continue_operation(self, lease_id, approval_sha256, candidate, plan_sha256, restore=restore)
+        return continue_operation(self, lease_id, approval_sha256, candidate, plan_sha256, restore=restore, secondary=secondary)
 
     def timing(self, lease_id, **values):
         with self.db() as db:

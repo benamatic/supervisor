@@ -161,7 +161,7 @@ def load_key(keys, expected):
     return key_path(keys, expected).read_bytes()
 
 
-def decode(reader, expected_bytes, expected_sha, master_key):
+def decode(reader, expected_bytes, expected_sha, master_key, *, chunk_index=None):
     """Authenticate and hash every decoded chunk and the complete disk."""
     from cryptography.exceptions import InvalidTag
     c.sha(expected_sha)
@@ -206,6 +206,8 @@ def decode(reader, expected_bytes, expected_sha, master_key):
                 or hashlib.sha256(chunk).hexdigest() != entry["sha256"]):
             raise ValueError("Archive chunk failed independent decoding")
         logical.update(chunk)
+        if chunk_index is not None:
+            chunk_index.extend(bytes.fromhex(entry["sha256"]))
     if logical.hexdigest() != expected_sha:
         raise ValueError("Decoded archive differs from the sealed source")
     return {"format": "SQA-SNAPSHOT-1", "logical_bytes": expected_bytes,
@@ -213,6 +215,6 @@ def decode(reader, expected_bytes, expected_sha, master_key):
             "archive_bytes": offset}
 
 
-def verify(image, tool, tool_sha, repository_bytes, logical_bytes, logical_sha, master_key, deadline, authorize):
+def verify(image, tool, tool_sha, repository_bytes, logical_bytes, logical_sha, master_key, deadline, authorize, *, chunk_index=None):
     with open_repository(image, tool, tool_sha, repository_bytes, deadline, authorize) as reader:
-        return decode(reader, logical_bytes, logical_sha, master_key)
+        return decode(reader, logical_bytes, logical_sha, master_key, chunk_index=chunk_index)

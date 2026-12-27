@@ -238,7 +238,10 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         if recovery["mode"] == "system" and recovery.get("repository_read_only") is not True:
             raise ValueError("System repository observation must be read-only")
         lease_id = state["name"].removeprefix("sqa-")
-        expected_repo = disk.parents[2] / "recovery-data" / lease_id / "repository.qcow2"
+        folder = disk.parents[2] / "recovery-data" / lease_id
+        if recovery.get("secondary") is True:
+            folder = folder / "secondary"
+        expected_repo = folder / "repository.qcow2"
         if (Path(recovery["repository"]) != expected_repo
                 or recovery.get("serial") != repository_serial(lease_id)
                 or (recovery["mode"] == "recovery" and recovery.get("repository_read_only", False)
@@ -253,7 +256,10 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
             raise ValueError("Archive key medium is restricted to recovery boot")
         from . import key_media
         key_path = Path(recovery["key_media"])
-        expected_key = disk.parents[2] / "recovery-data" / state["name"].removeprefix("sqa-") / key_media.NAME
+        folder = disk.parents[2] / "recovery-data" / state["name"].removeprefix("sqa-")
+        if recovery.get("secondary") is True:
+            folder = folder / "secondary"
+        expected_key = folder / key_media.NAME
         if key_path != expected_key:
             raise ValueError("Archive key medium is outside the owned lease")
         key_media.verify(key_path, recovery["key_sha256"])

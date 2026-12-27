@@ -53,7 +53,7 @@ def image_info(image, path):
 
 
 class RecoveryOperation:
-    def __init__(self, manager_root, provider, lease, approval_sha256, authorize, *, restore=False, restore_contract=None):
+    def __init__(self, manager_root, provider, lease, approval_sha256, authorize, *, restore=False, restore_contract=None, secondary=False):
         self.root = Path(manager_root).resolve(strict=True)
         self.provider, self.lease = provider, lease
         self.authorize = authorize
@@ -61,8 +61,12 @@ class RecoveryOperation:
         self.vm = self.config["vm"]
         self.approval_sha256 = c.sha(approval_sha256)
         self.restore = restore
+        self.secondary = secondary
+        capture_config = c.recovery_contract(self.config.get("recovery"))
+        if secondary and (capture_config["version"] != 3 or not capture_config.get("secondary_operation_id")):
+            raise ValueError("Secondary recovery requires an approved capture identity")
         if restore:
-            approval_path = self.root / "recovery-approvals" / (c.identifier(lease["id"]) + "-restore.json")
+            approval_path = self.root / "recovery-approvals" / (c.identifier(lease["id"]) + ("-restore-b.json" if secondary else "-restore.json"))
             if restore_contract is None:
                 plain_file(approval_path)
                 if sha(approval_path) != self.approval_sha256:
@@ -72,7 +76,10 @@ class RecoveryOperation:
             if self.contract["version"] != 2:
                 raise ValueError("Restore requires an explicit version 2 contract")
         else:
-            self.contract = c.recovery_contract(self.config.get("recovery"))
+            self.contract = capture_config
+            if secondary:
+                self.contract = dict(capture_config, operation_id=capture_config["secondary_operation_id"])
+                del self.contract["secondary_operation_id"]
         if provider.backend != "qemu" or not self.vm.get("qemu") or lease["platform"] not in ("windows", "linux"):
             raise ValueError("Recovery requires an owned pinned desktop QEMU lease")
         candidate = c.candidate_identity(json.loads(lease["candidate"]))
@@ -82,14 +89,16 @@ class RecoveryOperation:
         c.sha(self.vm["sha256"])
         self.binding = c.digest([lease["id"], lease["project"], lease["platform"], candidate,
                                  lease["memory"], lease["expires"], self.config, self.approval_sha256]
-                                + ([self.contract] if restore else []))
+                                + ([self.contract] if restore else []) + (["secondary"] if secondary else []))
         self.vm_directory = provider.directory(lease)
         self.target = self.vm_directory / "guest.qcow2"
         self.base = Path(self.vm["disk"]).resolve(strict=True)
         self.media = self.root / "recovery-media" / (self.contract["media_sha256"] + ".iso")
         self.workspace = self.root / "recovery-data" / c.identifier(lease["id"])
-        self.approval = self.root / "recovery-approvals" / (lease["id"] + ("-restore.json" if restore else ".json"))
-        self.capture_proof = self.root / "recovery-approvals" / (lease["id"] + "-capture.json")
+        if secondary:
+            self.workspace = self.workspace / "secondary"
+        self.approval = self.root / "recovery-approvals" / (lease["id"] + (("-restore-b.json" if secondary else "-restore.json") if restore else ("-capture-b.json" if secondary else ".json")))
+        self.capture_proof = self.root / "recovery-approvals" / (lease["id"] + ("-capture-proof-b.json" if secondary else "-capture.json"))
         self.capture_journal = self.workspace / "operation.json"
         self.source_index = self.workspace / "source-index.bin"
         self.bounded_plan = self.workspace / "restore-plan.json"
@@ -148,6 +157,12 @@ class RecoveryOperation:
             if (key.is_relative_to(self.vm_directory) or key.is_relative_to(self.workspace)
                     or key.stat().st_size != 32 or sha(key) != self.contract["archive_key_sha256"]):
                 raise ValueError("External recovery key identity differs")
+        if self.secondary:
+            parent = self.workspace.parent / "repository.qcow2"
+            proof = self.root / "recovery-approvals" / (self.lease["id"] + "-capture.json")
+            plain_file(proof)
+            record["parent_repository"] = {"path": str(parent), "identity": immutable_identity(parent),
+                                           "capture_proof_sha256": sha(proof)}
         if self.restore:
             record.update(capture_proof_sha256=sha(self.capture_proof),
                           capture_journal_sha256=sha(self.capture_journal),
@@ -181,6 +196,34 @@ class RecoveryOperation:
                 or data.get("index_sha256") != sha(self.source_index)
                 or self.contract["repository_bytes"] != captured["contract"]["repository_bytes"]):
             raise ValueError("Restore lacks matching independently verified capture provenance")
+        if self.secondary:
+            primary_restore = self.root / "recovery-data" / self.lease["id"] / "restore-operation.json"
+            plain_file(primary_restore)
+            prior = json.loads(primary_restore.read_text(encoding="utf-8"))
+            if (prior.get("phase") != "finished" or prior.get("lease") != self.lease["id"]
+                    or prior.get("candidate") != captured["candidate"] or prior.get("machine") != captured["machine"]
+                    or prior.get("contract", {}).get("target_logical_sha256") == self.contract["target_logical_sha256"]):
+                raise ValueError("Secondary restore requires a distinct completed primary restore")
+        elif self.config["recovery"].get("secondary_operation_id"):
+            folder = self.workspace / "secondary"
+            proof_path = self.root / "recovery-approvals" / (self.lease["id"] + "-capture-proof-b.json")
+            plain_file(proof_path)
+            plain_file(folder / "operation.json")
+            secondary = json.loads((folder / "operation.json").read_text(encoding="utf-8"))
+            proof_b = json.loads(proof_path.read_text(encoding="utf-8"))
+            seal_b = secondary.get("capture_seal") or {}
+            if (secondary.get("phase") != "finished" or secondary.get("lease") != self.lease["id"]
+                    or secondary.get("candidate") != captured["candidate"] or secondary.get("machine") != captured["machine"]
+                    or secondary.get("contract", {}).get("operation_id") != self.config["recovery"]["secondary_operation_id"]
+                    or seal_b.get("sha256") != c.digest(seal_b.get("data"))
+                    or seal_b["data"].get("lease") != self.lease["id"]
+                    or seal_b["data"].get("candidate") != captured["candidate"]
+                    or seal_b["data"].get("plan_sha256") != self.contract["plan_sha256"]
+                    or seal_b["data"]["logical_sha256"] == data["logical_sha256"]
+                    or proof_b.get("lease") != self.lease["id"]
+                    or proof_b.get("journal_sha256") != sha(folder / "operation.json")
+                    or proof_b.get("repository_identity") != immutable_identity(folder / "repository.qcow2")):
+                raise ValueError("Primary restore requires a distinct independently sealed secondary capture")
         return captured
 
     def record(self, current, phase, detail=None):
@@ -208,11 +251,23 @@ class RecoveryOperation:
     def prepare(self):
         self.verify_media()
         state = self.state()
-        directory(directory(self.root / "recovery-data") / self.workspace.name)
+        parent = directory(directory(self.root / "recovery-data") / self.lease["id"])
+        if self.secondary:
+            directory(parent / "secondary")
         if self.journal.exists():
             return self.load()
         if self.repository.exists() and not self.restore:
             raise ValueError("Recovery repository exists without its operation journal")
+        if self.secondary and not self.restore:
+            primary = self.root / "recovery-data" / self.lease["id"] / "operation.json"
+            plain_file(primary)
+            previous = json.loads(primary.read_text(encoding="utf-8"))
+            if (previous.get("phase") != "finished" or previous.get("lease") != self.lease["id"]
+                    or previous.get("candidate") != json.loads(self.lease["candidate"])
+                    or previous.get("contract") != self.config["recovery"]
+                    or previous.get("target") != identity(self.target)
+                    or previous.get("machine") != state["machine"]):
+                raise ValueError("Secondary capture requires the completed primary machine")
         if self.restore:
             self.verify_capture_provenance()
         if self.restore:
@@ -238,8 +293,12 @@ class RecoveryOperation:
         self.verify_media()
         self.authorize()
         if not self.restore:
-            subprocess.run([str(image), "create", "-f", "qcow2", str(self.repository), str(self.contract["repository_bytes"])],
-                           capture_output=True, check=True, timeout=60,
+            if self.secondary:
+                parent = self.workspace.parent / "repository.qcow2"
+                args = [str(image), "create", "-f", "qcow2", "-F", "qcow2", "-b", str(parent), str(self.repository)]
+            else:
+                args = [str(image), "create", "-f", "qcow2", str(self.repository), str(self.contract["repository_bytes"])]
+            subprocess.run(args, capture_output=True, check=True, timeout=60,
                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         current["repository"] = identity(self.repository)
         self.check_repository(image)
@@ -247,9 +306,16 @@ class RecoveryOperation:
 
     def check_repository(self, image):
         info = image_info(image, self.repository)
-        if (info.get("format") != "qcow2" or info.get("backing-filename") or info.get("full-backing-filename")
-                or info.get("virtual-size") != self.contract["repository_bytes"]):
-            raise ValueError("Recovery repository must be the approved standalone image")
+        backing = info.get("full-backing-filename") or info.get("backing-filename")
+        if self.secondary:
+            parent = self.workspace.parent / "repository.qcow2"
+            expected = self.approval_record()["parent_repository"]
+            if not backing or Path(backing).resolve() != parent or immutable_identity(parent) != expected["identity"]:
+                raise ValueError("Secondary repository backing differs from the approved immutable parent")
+        elif backing:
+            raise ValueError("Primary repository must be standalone")
+        if info.get("format") != "qcow2" or info.get("virtual-size") != self.contract["repository_bytes"]:
+            raise ValueError("Recovery repository geometry differs")
         return info
 
     def check_offline_capacity(self, mode):
@@ -290,6 +356,8 @@ class RecoveryOperation:
     def boot_description(self, mode, current=None):
         access = self.contract["target_access"] if mode == "recovery" else "read_only"
         value = {"operation_id": self.contract["operation_id"], "mode": mode, "target_access": access}
+        if self.secondary:
+            value["secondary"] = True
         if mode == "recovery":
             value.update(repository=str(self.repository), media=str(self.media),
                          serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
@@ -508,6 +576,13 @@ class RecoveryOperation:
                 from . import key_media
                 key_media.remove(self.workspace, self.contract["archive_key_sha256"])
             if operation == "observe_system_stopped" and self.contract["version"] == 3:
+                if self.secondary:
+                    # The prior system boot owns the quota transport until shutdown.
+                    transport = (state.get("recovery") or {}).get("bounded_transport")
+                    if not transport:
+                        raise ValueError("Secondary capture requires the owned prior system transport")
+                    from .filter_service import stop
+                    stop(transport, self.authorize)
                 self.seal_capture(current)
             if operation == "observe_recovery_stopped" and self.contract["version"] == 3:
                 self.verify_capture_seal(current)

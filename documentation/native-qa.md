@@ -641,3 +641,29 @@ after actual OS resume. These checks require a compatible product-owned
 recovery medium and real observed session behavior. A transport receipt or
 synthetic fixture alone cannot certify product acceptance. Interrupted
 operations and uncertain cleanup require reviewed reconciliation.
+
+### Retained A/B native recovery
+
+A check covering SNAP-12 requires a reviewed `recovery.secondary` contract.
+The secondary contract supplies distinct capture and restore operation IDs
+and candidate-bound capture, seed, archive, mutation, restore and reuse jobs.
+The same owned machine captures A and B, restores A and then restores B.
+Independent live observations must match each restored volatile token to its
+original and distinguish A from B. Each stopped disk and restored disk is
+independently measured.
+
+The secondary repository is a bounded QCOW2 copy-on-write child of the
+sealed primary repository. Its exact parent path, file identity and capture
+proof are bound to the approval. The parent remains read-only. The product
+must maintain its actual persistent incremental store on the external
+repository and expose the authenticated SQA-SNAPSHOT-1 export at offset zero.
+The reviewed reuse job runs its own observer script under the separate
+principal and reads the persisted objects and references. Its output must
+contain `verified_objects`, `parent_snapshot_sha256`,
+`snapshot_sha256`, `reused_chunks`, `new_chunks` and
+`new_stored_bytes`. Counts describe B's 64 KiB chunk occurrences whose
+hashes do or do not occur in A. Supervisor independently decodes both exports
+and compares their authenticated chunk indexes to those counts. A COW
+attachment or candidate-reported counters alone cannot establish reuse.
+The observer must verify actual product-format object storage and references
+under the approved policy. Unknown formats or missing observations fail closed.

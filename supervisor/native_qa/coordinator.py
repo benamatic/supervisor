@@ -7,7 +7,7 @@ from . import contracts as c, qemu
 from .recovery import launch_identity
 
 
-def continue_operation(manager, lease_id, approval_sha256, candidate, plan_sha256, *, restore=False):
+def continue_operation(manager, lease_id, approval_sha256, candidate, plan_sha256, *, restore=False, secondary=False):
     """Advance until a product-controlled power transition needs observation.
 
     The caller retains the lease and retries only after observing progress.
@@ -15,11 +15,11 @@ def continue_operation(manager, lease_id, approval_sha256, candidate, plan_sha25
     """
     c.candidate_identity(candidate)
     c.sha(plan_sha256)
-    lease, operation = manager.recovery_owner(lease_id, approval_sha256, begin=True, budget=180, **({"restore": True} if restore else {}))
+    lease, operation = manager.recovery_owner(lease_id, approval_sha256, begin=True, budget=180, **({"restore": True} if restore else {}), **({"secondary": True} if secondary else {}))
     if operation.config["candidate"] != candidate or operation.contract["plan_sha256"] != plan_sha256:
         raise ValueError("Recovery candidate or approved plan differs")
     if lease["state"] == "ready" and not operation.journal.exists():
-        current = manager.begin_recovery(lease_id, approval_sha256, **({"restore": True} if restore else {}))
+        current = manager.begin_recovery(lease_id, approval_sha256, **({"restore": True} if restore else {}), **({"secondary": True} if secondary else {}))
     else:
         current = operation.load()
         if lease["state"] == "ready" and current["phase"] != "finished":
@@ -37,7 +37,7 @@ def continue_operation(manager, lease_id, approval_sha256, candidate, plan_sha25
         phase = current["phase"]
         if phase == "finished":
             if manager.lease(lease_id)["state"] != "ready":
-                current = manager.recovery_step(lease_id, approval_sha256, "finish", **({"restore": True} if restore else {}))
+                current = manager.recovery_step(lease_id, approval_sha256, "finish", **({"restore": True} if restore else {}), **({"secondary": True} if secondary else {}))
             return {"status": "finished", "phase": phase, "product_verified": False}
         if phase not in next_step:
             raise ValueError("Recovery phase requires reconciliation")
@@ -49,5 +49,5 @@ def continue_operation(manager, lease_id, approval_sha256, candidate, plan_sha25
                 return {"status": "waiting_for_guest_powerdown", "phase": phase,
                         "product_verified": False}
             qemu.confirm_stopped(state)
-        current = manager.recovery_step(lease_id, approval_sha256, next_step[phase], **({"restore": True} if restore else {}))
+        current = manager.recovery_step(lease_id, approval_sha256, next_step[phase], **({"restore": True} if restore else {}), **({"secondary": True} if secondary else {}))
     raise ValueError("Recovery phase did not advance")

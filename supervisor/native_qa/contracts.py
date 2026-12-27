@@ -61,6 +61,11 @@ def recovery_contract(value):
             raise ValueError("Archive key must use a canonical absolute path")
     if version == 3:
         fields |= {"nbd_sha256", "target_logical_bytes"}
+        if "secondary_operation_id" in value:
+            fields.add("secondary_operation_id")
+            identifier(value["secondary_operation_id"])
+            if value["secondary_operation_id"] == value["operation_id"]:
+                raise ValueError("Recovery captures require distinct identities")
     if version == 2:
         fields |= {"snapshot_sha256", "target_logical_sha256", "target_logical_bytes", "nbd_sha256"}
         if "bounded_plan_sha256" in value:

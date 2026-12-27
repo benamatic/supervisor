@@ -831,7 +831,7 @@ def setup_input_data(component, args):
     return inputs
 
 
-def legacy_input_data(component, inputs, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False, legacy_observer=False, legacy_assertion=False):
+def legacy_input_data(component, inputs, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False, legacy_observer=False, legacy_assertion=False, legacy_ab=False):
     """Derive only explicitly reviewed historical fingerprints from one observation."""
     files = inputs["files"]
     if legacy_linux and component == "linux":
@@ -840,6 +840,21 @@ def legacy_input_data(component, inputs, *, legacy_linux=False, legacy_coordinat
         uia = HERE / "uia.ps1"
         files = sorted(files[:size] + [("uia.ps1", sha(uia) if uia.is_file() else None)]) + files[size:]
     observed = dict(files)
+    if legacy_ab:
+        transitions = {
+            "contracts.py": ("3ccd2ccdceccf87c72e5e5d2139faeda68e13f8a2129b0150a2b02b263fc61b5",
+                             "4cc69ab55734e41bd7083f81961e22bc106cd96d2408dcb8a2e14b39aadd7f76"),
+            "manager.py": ("4c109e5b196d46274bce425d263c3d43c1cc83453d62c15e400eca5610c27471",
+                           "34bd1e7d9c7cdf97eef2d656d348de0758727b811f31b5c22160982e334fd353")}
+        if component in ("windows", "linux"):
+            transitions.update({
+                "qemu.py": ("96fa18bbc92608aa5e06b2ac6e9ece54381926c16d4156ef1d57170e27b84bcb",
+                            "5fa9c26d2b1a680883a7ec2a0f0d09ef3d03ba44d21cb3e81c200085cd11da08"),
+                "recovery.py": ("b49da9b85e99736cb2353137f4dbb186c27cc5cdb1f5147b25cf63e89b084f25",
+                                "8076112dc68d2ab67000dbc22d5b283eb407f5fe69d11bf76253b2fcb7f85f4e")})
+        if any(observed.get(name) != pair[0] for name, pair in transitions.items()):
+            return None
+        observed.update({name: pair[1] for name, pair in transitions.items()})
     if legacy_assertion:
         # The host now records assertion identity on both passing and failing observations.
         current = "34bd1e7d9c7cdf97eef2d656d348de0758727b811f31b5c22160982e334fd353"
@@ -1037,7 +1052,7 @@ def compatible_registration(root, component, registration, args, *, observed=Non
             variants += [dict(observed, browser=value) for value in (None, browser)]
         if component == "linux":
             variants.append(legacy_input_data(component, observed, legacy_linux=True))
-        for flags in ({"legacy_assertion": True}, {"legacy_coordinator": True}, {"legacy_prepared_visual": True}, {"legacy_observer": True}):
+        for flags in ({"legacy_ab": True}, {"legacy_assertion": True}, {"legacy_coordinator": True}, {"legacy_prepared_visual": True}, {"legacy_observer": True}):
             variants += [variant for data in variants if (variant := legacy_input_data(component, data, **flags)) is not None]
         if not any(digest(data) == expected for data in variants):
             legacy = (legacy_windows_inputs(root, args, registration) if component == "windows"
