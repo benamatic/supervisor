@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agency
@@ -97,6 +98,40 @@ class BehaviorRedesignTests(unittest.TestCase):
             redesign.load(agency, self.root, bound, self.task, self.required, records, within, files)
         (folder / "evidence/log").write_text("changed")
         self.assertEqual(len(redesign.history(agency, self.root, self.state, self.task)), 1)
+
+    def test_coordinator_validates_and_reviews_bound_redesign(self):
+        # Contract fixture exercises coordinator plumbing without claiming live history.
+        records = [{"cycle": f"cycle-{i}"} for i in range(3)]
+        bound = {"dependencies": []}
+        plan = {key: "Concrete verified behavior and responsibility" for key in
+                ("behavior", "cause", "responsibilities", "reuse", "compatibility", "failure_safety",
+                 "comparison", "risks", "negative_checks")}
+        plan.update(scope=["component/file.py"], dependencies=[],
+                    trace=[{"id": "R", "responsibility": "Handle valid state", "verification": "Check valid state"}],
+                    criteria=[{"id": "0", "verification": "Check preserved behavior"}])
+        calls = []
+        def invoke(cfg, state, root, cycle, role, envelope, stage, stop, **kwargs):
+            calls.append(role)
+            if role == "research":
+                return {"sources": ["component/file.py"]}
+            if role == "review":
+                return {"findings": [{"id": "F", "cause": "localized"}]}
+            if role == "synthesize":
+                return {"task_id": "T", "finding_ids": ["F"], "action": "redesign", "design": plan}
+            if role == "design_review":
+                return {"decision": "approve", "plan_sha256": envelope["prior"]["plan_sha256"],
+                        "requirements": ["R"], "criteria": ["0"], "scope": ["component/file.py"],
+                        "rationale": "Reviewed actual behavior and scope"}
+            self.fail(role)
+        initial = dict(self.candidate, files={"component/file.py": "hash"})
+        envelope = lambda phase, target, context: {"phase": phase, "prior": context}
+        investigation = {"requirements_index": "index", "behavior_redesign": {"binding": bound}}
+        with patch.object(agency, "invoke", side_effect=invoke), patch.object(agency, "check_unchanged"),                 patch.object(agency, "record_research"), patch.object(redesign, "save", return_value=self.root / "receipt") as save,                 patch.object(routed, "attach_reviewed_redesign") as attach:
+            routed.investigate_and_synthesize(agency, {}, {}, self.root, self.root, self.task, self.root, {},
+                lambda: False, initial, {}, envelope, {"references": []}, investigation, bound, records, self.required)
+        self.assertEqual(calls, ["research", "review", "synthesize", "design_review"])
+        self.assertEqual(save.call_count, 1)
+        self.assertEqual(attach.call_count, 1)
 
     def test_harness_failure_is_not_behavioral(self):
         self.assertFalse(redesign.behavioral_output("", 0))
