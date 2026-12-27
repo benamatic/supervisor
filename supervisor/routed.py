@@ -2352,7 +2352,7 @@ def engineer_candidate(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, s
         else:
             investigation = {"attempts": task.get("_agency_history", []), "requirements_index": prior["requirements_index"], "behavior_redesign": {
                 "binding": bound, "behavioral_failures": records,
-                "eligible": len(records) >= 2 or redesign.structural_lineage(a, task, records),
+                "eligible": len(records) >= 3 or bool(records),
                 "requirements_index": prior["requirements_index"], "criteria": task["criteria"]}}
             investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stage_cfg, should_stop,
                                        initial_identity, prior, envelope, packet, investigation, bound, records, required)
@@ -2400,7 +2400,8 @@ def investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stag
         if not findings or not research["sources"]:
             raise a.Rejected("Redesign requires supported source findings", kind="infrastructure")
         try:
-            plan = dict(synthesis["design"], binding=bound)
+            plan = dict(synthesis["design"], binding=bound,
+                        structural_findings=sorted(f["id"] for f in findings if f.get("cause") == "structural"))
             redesign.validate_plan(a, plan, bound, task, required,
                                    lambda child, parent: within_scope(a, child, parent))
             plan_hash = gov.digest(plan)

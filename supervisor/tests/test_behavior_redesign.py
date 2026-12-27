@@ -62,12 +62,13 @@ class BehaviorRedesignTests(unittest.TestCase):
         bound = redesign.binding(agency, {}, self.task, self.candidate, self.candidate, self.required, records, "gate")
         plan = {k: "Concrete verified behavior and responsibility" for k in
                 ("behavior", "cause", "responsibilities", "reuse", "compatibility", "failure_safety", "comparison", "risks", "negative_checks")}
-        plan.update(binding=bound, scope=["component/file.py"], dependencies=[],
+        plan.update(binding=bound, scope=["component/file.py"], dependencies=[], structural_findings=["F"],
                     trace=[{"id": "R", "responsibility": "Handle valid state", "verification": "Check valid state"}],
                     criteria=[{"id": "0", "verification": "Check preserved behavior"}])
         within = lambda c, p: routed.within_scope(agency, c, p)
         redesign.validate_plan(agency, plan, bound, self.task, self.required, records, within)
-        for changed in (dict(plan, scope=["foreign.py"]), dict(plan, trace=[]), dict(plan, binding={})):
+        for changed in (dict(plan, scope=["foreign.py"]), dict(plan, trace=[]), dict(plan, binding={}),
+                        dict(plan, structural_findings=[])):
             with self.assertRaises(ValueError):
                 redesign.validate_plan(agency, changed, bound, self.task, self.required, records, within)
         review = {"decision": "approve", "plan_sha256": gov.digest(plan), "requirements": ["R"],
@@ -78,7 +79,8 @@ class BehaviorRedesignTests(unittest.TestCase):
         cycle = self.root / "runs/cycle-000004-abc12345"
         cycle.mkdir()
         agency.write_json(cycle / "synthesize.result.json", {"action": "redesign", "design": {
-            k: v for k, v in plan.items() if k != "binding"}, "binding": {"attempt_id": cycle.name}})
+            k: v for k, v in plan.items() if k not in ("binding", "structural_findings")}, "binding": {"attempt_id": cycle.name}})
+        agency.write_json(cycle / "review.result.json", {"findings": [{"id": "F", "cause": "structural"}]})
         agency.write_json(cycle / "design_review.result.json", dict(review, binding={"attempt_id": cycle.name}))
         receipt = redesign.save(agency, self.root, bound, plan, review, cycle)
         self.assertEqual(redesign.load(agency, self.root, bound, self.task, self.required, records, within)[0], receipt)
@@ -89,6 +91,7 @@ class BehaviorRedesignTests(unittest.TestCase):
         self.assertEqual(len(redesign.history(agency, self.root, self.state, self.task)), 1)
 
     def test_harness_failure_is_not_behavioral(self):
+        self.assertFalse(redesign.behavioral_output("", 0))
         self.assertFalse(redesign.behavioral_output("ERROR: test\nNameError: Repository is not defined", 1))
         self.assertFalse(redesign.behavioral_output("ModuleNotFoundError: missing", 1))
         self.assertTrue(redesign.behavioral_output('File "C:/project/core.py", line 5\nValueError: source changed', 1))

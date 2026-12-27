@@ -19,7 +19,7 @@ def behavioral_output(text, exit_code):
     if re.search(r"\b(?:NameError|ImportError|ModuleNotFoundError|SyntaxError|PermissionError|TimeoutError)\b", text):
         return False
     if exit_code == 0:
-        return True  # A measured, independently selected output assertion differed.
+        return False  # Missing expected output can be insufficient evidence.
     if "AssertionError" in text:
         return True
     frames = re.findall(r'File "([^"]+)", line \d+', text)
@@ -161,8 +161,8 @@ def validate_plan(a, plan, bound, task, required, records, within_scope):
     """Validate authority and complete traceability before asking for independent review."""
     if not isinstance(plan, dict) or plan.get("binding") != bound:
         raise ValueError("Redesign binding differs")
-    if len(records) < 2 and not structural_lineage(a, task, records):
-        raise ValueError("Redesign requires recurring behavioral failures or explicit investigation")
+    if len(records) < 3 and not (records and plan.get("structural_findings")):
+        raise ValueError("Redesign requires three behavioral failures or independently established structural cause")
     scope = plan.get("scope") or []
     if not scope or len(scope) != len(set(scope)) or not within_scope(scope, task["scope"]):
         raise ValueError("Redesign exceeds approved scope")
@@ -192,9 +192,10 @@ def save(a, root, bound, plan, review, cycle, suffix=""):
     path = Path(root) / "reviewed-designs" / (gov.digest(bound) + ".json")
     if suffix not in ("", ".correction"):
         raise ValueError("Invalid redesign review attempt")
-    proofs = {name: {"path": str(cycle / (name + suffix + ".result.json")),
-                     "sha256": a.sha_file(cycle / (name + suffix + ".result.json"))}
-              for name in ("synthesize", "design_review")}
+    proofs = {}
+    for name, ending in (("review", ""), ("synthesize", suffix), ("design_review", suffix)):
+        source = cycle / (name + ending + ".result.json")
+        proofs[name] = {"path": str(source), "sha256": a.sha_file(source)}
     record = {"binding": bound, "plan": plan, "review": review, "proofs": proofs}
     record["sha256"] = gov.digest(record)
     gov.atomic(path, record)
@@ -211,7 +212,7 @@ def load(a, root, bound, task, required, records, within_scope):
             or record["review"].get("plan_sha256") != gov.digest(record["plan"])):
         raise ValueError("Reviewed redesign receipt differs")
     documents = {}
-    for name in ("synthesize", "design_review"):
+    for name in ("review", "synthesize", "design_review"):
         ref = record["proofs"][name]
         source = Path(ref["path"]).resolve(strict=True)
         if (source.parent.parent != (Path(root) / "runs").resolve()
@@ -220,8 +221,10 @@ def load(a, root, bound, task, required, records, within_scope):
             raise ValueError("Reviewed redesign role proof differs")
         documents[name] = a.load_json(source)
     reviewed = {k: v for k, v in documents["design_review"].items() if k != "binding"}
+    structural = sorted(f["id"] for f in documents["review"].get("findings", []) if f.get("cause") == "structural")
     if (reviewed != record["review"] or documents["synthesize"].get("action") != "redesign"
-            or documents["synthesize"].get("design") != {k: v for k, v in record["plan"].items() if k != "binding"}):
+            or record["plan"].get("structural_findings") != structural
+            or documents["synthesize"].get("design") != {k: v for k, v in record["plan"].items() if k not in ("binding", "structural_findings")}):
         raise ValueError("Reviewed redesign role output differs")
     validate_plan(a, record["plan"], bound, task, required, records, within_scope)
     validate_review(record["review"], record["plan"], bound, task)

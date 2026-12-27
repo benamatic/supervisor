@@ -27,6 +27,10 @@ a minimal feasible design preserving required behavior and negative checks.
 Return the requested decision, plan hash, complete reviewed IDs and scope, and
 specific rationale. Request revision or defer if any obligation is unproven.
 
+During behavior_redesign investigation classify each finding as localized,
+structural, or unknown. Structural requires concrete source evidence of a shared
+architectural cause. A failing test alone does not establish that cause.
+
 BEGIN_PACKET
 {packet}
 END_PACKET

@@ -1219,6 +1219,10 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
                            "correction": prior.get("guest_selection_correction")}, separators=(",", ":"))
     prompt = template.replace("{packet}", body)
     schema = load_json(BASE / "schemas" / f"{schema_name}.json")
+    if phase == "review" and (envelope.get("prior") or {}).get("behavior_redesign"):
+        findings = schema["properties"]["findings"]["items"]
+        findings["properties"]["cause"] = {"type": "string", "enum": ["localized", "structural", "unknown"]}
+        findings["required"].append("cause")
     if guest_selection:
         fields = ("binding", "context_sha256", "status", "guest_requests")
         schema["properties"] = {name: schema["properties"][name] for name in fields}

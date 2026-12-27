@@ -10,6 +10,9 @@ references. Preserve privacy, target, confirmation and Stop authority.
 
 Choose redesign only when prior.behavior_redesign.eligible is true and a scoped
 structural change is better justified than a localized repair. Reconstruct the
+contract first. Before three qualifying failures, an independent review finding
+must explicitly establish a structural cause. Otherwise choose repair or defer.
+Reconstruct the
 required behavior and distinguish verified behavior, defects and inference.
 For redesign populate design with the smallest sufficient responsibilities,
 interfaces and invariants, actual structural cause, reused or replaced logic,
