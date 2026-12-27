@@ -1276,6 +1276,13 @@ def invoke(cfg, state, root, cycle_dir, phase, envelope, stage, should_stop, *, 
             ref_schema["items"]["enum"] = sorted(refs)
         else:
             ref_schema["maxItems"] = 0
+    if phase == "routed_qa" and (envelope.get("prior") or {}).get("observation_selection_only"):
+        ids = sorted(envelope["prior"]["required_local_observations"])
+        # The coordinator also checks uniqueness and full coverage after parsing.
+        for field, id_field in (("local_requests", "requirement_id"), ("criteria", "id")):
+            array = schema["properties"][field]
+            array.update(minItems=len(ids), maxItems=len(ids))
+            array["items"]["properties"][id_field]["enum"] = ids
     # Bind exact identities in the output schema so the model need not
     # transcribe long hashes. The coordinator still verifies the binding.
     for key, expected in binding.items():
