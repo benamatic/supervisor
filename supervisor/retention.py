@@ -15,9 +15,10 @@ def retain_rejection(rejection):
     # Retention is conservative; only staged_candidate validates eligibility to
     # restore engineering. Also retain a pre-execution check failure's stage
     # so a reviewed pinned-resource recovery can establish its provenance.
-    from staged_candidate import qa_recoverable
+    from staged_candidate import qa_recoverable, SELECTION_FAILURE
     reason = rejection.get("reason", "")
     return (rejection.get("classification") == "staged" or qa_recoverable(reason)
+            or (reason == SELECTION_FAILURE and rejection.get("staged_candidate_sha256"))
             or (reason == "Isolated check infrastructure failed; inspect check evidence"
                 and rejection.get("staged_candidate_sha256"))
             or reason in ("Required guest observations did not pass", "Required native verification did not pass")

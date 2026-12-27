@@ -3349,7 +3349,8 @@ def main(argv=None):
                 import staged_candidate
                 require_quiescent_recovery(root, state, "QA recovery")
                 block = state["task_blocks"].get(args.task)
-                if not block or not staged_candidate.qa_recoverable(block["reason"]):
+                if not block or not (staged_candidate.qa_recoverable(block["reason"]) or
+                        staged_candidate.selection_failure_recoverable(sys.modules[__name__], root, state, args.task, block)):
                     raise AgencyError("Task has no recoverable QA-only block")
                 state.setdefault("historical_task_blocks", []).append({"task_id": args.task, **block,
                                                                          "reopened_at": now()})

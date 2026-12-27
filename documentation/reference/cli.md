@@ -231,7 +231,7 @@ toolchain installations for discovery and manifest pinning.
 
 ## Reviewed QA recovery
 
-Use `python supervisor/agency.py --config PROFILE qa-recover --task ID --acknowledge` at a reconciled boundary. Inspect the saved rejection, candidate, worker evidence and task identity first. Historical omitted-local-observation failures are eligible; generic infrastructure, scope and behavioral blocks keep their existing recovery paths. The original block and rejection remain in history.
+Use `python supervisor/agency.py --config PROFILE qa-recover --task ID --acknowledge` at a reconciled boundary. Inspect the saved rejection, candidate, worker evidence and task identity first. Historical omitted-local-observation failures are eligible. A failed-criterion selection is eligible only when the saved rejection, stage, QA checkpoint and observation receipts match and the review records a candidate failure for the selected task. Normal resume repeats independent QA and can route a reproduced failure to scoped repair. Generic infrastructure, scope and behavioral blocks keep their existing recovery paths. The original block and rejection remain in history.
 
 ## Unified service and distribution
 

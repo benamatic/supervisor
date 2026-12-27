@@ -58,6 +58,76 @@ def qa_recoverable(reason):
     return reason.startswith(QA_RECOVERY_PREFIXES)
 
 
+SELECTION_FAILURE = "Independent local observation unavailable: Invalid independently selected local observation"
+
+
+def selection_failure_recoverable(a, root, state, task_id, block):
+    """Recognize the recorded failed-criterion selection bug without crediting its QA."""
+    from isolated_worker import pending
+    import json
+    try:
+        if block.get("reason") != SELECTION_FAILURE:
+            return False
+        matches = [r for r in state.get("rejections", []) if r.get("task_id") == task_id
+                   and r.get("reason") == SELECTION_FAILURE and r.get("classification") == "infrastructure"
+                   and r.get("baseline") == block.get("tree_id")]
+        if not matches:
+            return False
+        rejection = matches[-1]
+        cycle = root / "runs" / rejection["cycle_id"]
+        if cycle.resolve().parent != (root / "runs").resolve() or pending(cycle):
+            return False
+        if a.load_json(cycle / "result.json") != rejection or (cycle / "promotion.json").exists():
+            return False
+        bindings = {"staged-candidate.json": "staged_candidate_sha256",
+                    "qa-checkpoint.json": "qa_checkpoint_sha256",
+                    "evidence/local-request-selection.json": "local_request_selection_sha256",
+                    "evidence/local-verification.json": "local_verification_sha256"}
+        if any(a.sha_file(cycle / name) != rejection[key] for name, key in bindings.items()):
+            return False
+        saved = a.load_json(cycle / "staged-candidate.json")
+        checkpoint = a.load_json(cycle / "qa-checkpoint.json")
+        selection = a.load_json(cycle / "evidence/local-request-selection.json")
+        candidate = a.identity(saved["target"])
+        if (checkpoint["candidate"] != candidate or selection["candidate"] != candidate
+                or checkpoint["baseline"]["tree_id"] != rejection["baseline"]
+                or selection["configuration"] != checkpoint["local_gate"]):
+            return False
+        task = a.load_json(cycle / "task-contract.json")
+        if (task["task_id"] != task_id or saved["task_signature"] != task["task_revision"]
+                or gov.digest({k: v for k, v in task.items() if k != "contract_hash"}) != task["contract_hash"]):
+            return False
+        selected = {r["requirement_id"] for r in selection["requests"]}
+        for path in cycle.glob("routed_qa.observations*.result.json"):
+            review = a.load_json(path)
+            binding = review.get("binding", {})
+            if (binding.get("task_id") != task_id or binding.get("attempt_id") != cycle.name
+                    or any(binding.get(k) != candidate[k] for k in ("candidate_id", "source_id", "tree_id"))
+                    or binding.get("contract_hash") != task["contract_hash"]):
+                continue
+            events = path.with_name(path.name.replace(".result.json", ".events.jsonl"))
+            if events.stat().st_size > 32 * 1024 * 1024:
+                continue
+            messages = []
+            for line in events.read_text(encoding="utf-8").splitlines():
+                item = json.loads(line).get("item", {})
+                if item.get("type") == "agent_message":
+                    try:
+                        messages.append(json.loads(item["text"]))
+                    except (ValueError, KeyError, TypeError):
+                        continue
+            if review not in messages:
+                continue
+            failed = {c["id"] for c in review["criteria"] if c["status"] == "fail"}
+            if failed & selected & set(task["requirement_ids"]) and any(
+                    f.get("basis") == "candidate" and set(f.get("requirement_ids", [])) & failed & selected
+                    for f in review["findings"]):
+                return True
+        return False
+    except (OSError, ValueError, KeyError, TypeError, a.AgencyError):
+        return False
+
+
 def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
     """Recover a host-observed pre-execution pinned-runtime inventory failure.
 
@@ -145,9 +215,12 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
             break
         infrastructure = rejection.get("classification") == "infrastructure"
         resource_failure = infrastructure and rejection.get("reason") == "Isolated check infrastructure failed; inspect check evidence"
+        selection_failure = (infrastructure and rejection.get("reason") == SELECTION_FAILURE
+            and selection_failure_recoverable(a, root, state, task["id"],
+                {"reason": SELECTION_FAILURE, "tree_id": rejection.get("baseline")}))
         if (rejection.get("classification") != "staged"
                 and not (infrastructure and qa_recoverable(rejection.get("reason", "")))
-                and not resource_failure):
+                and not resource_failure and not selection_failure):
             continue
         name = rejection.get("cycle_id", "")
         cycle = root / "runs" / name
@@ -164,7 +237,7 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
         saved = a.load_json(path)
         if saved["task_signature"] != a.task_signature(task):
             continue
-        if seed and (not rejection.get("staged_candidate_sha256") or
+        if seed and not selection_failure and (not rejection.get("staged_candidate_sha256") or
                      not rejection.get("reason", "").startswith(
                          ("Independent QA evidence insufficient:", "Independent QA observation selection:",
                           "Independent QA sufficiency review differs",

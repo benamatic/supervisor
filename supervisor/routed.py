@@ -2438,6 +2438,16 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                         if not (correction_coverage_matches(corrected, evidence_hash, batch, pending)
                                 or empty_review_matches(corrected, evidence_hash)):
                             raise a.Rejected("Independent QA correction evidence or coverage differs", kind="infrastructure")
+                        if (base is not None and not reproduction_attempted and selection_calls < selection_limit
+                                and any(c["status"] == "fail" for c in corrected["criteria"])
+                                and any(f.get("basis") == "candidate" for f in corrected.get("findings", []))):
+                            reproduction_attempted = True
+                            selection_calls += 1
+                            receipt = reproduce_candidate_finding(a, cfg, state, root, cycle_dir, base, target, task,
+                                required, batch_prior, corrected, label, invoke_review, stop, plan_config, number)
+                            if receipt:
+                                return [dict(corrected, local_requests=[], reproduced_failure=str(receipt))], batch_hashes, {
+                                    p: a.sha_file(p) for p in cycle_dir.glob("routed_qa*.result.json")}, retained_observations
                         # Preserve substantive independent failures discovered
                         # during selection. A selection cannot upgrade a review.
                         for criterion in corrected["criteria"]:
@@ -2446,12 +2456,17 @@ def assess_criteria(a, cfg, state, root, cycle_dir, target, required, ids, valid
                                 previous = selection_failures.get(rid)
                                 if not previous or previous["status"] != "fail":
                                     selection_failures[rid] = criterion
+                                if criterion["status"] == "fail":
+                                    failed_review.add(rid)
+                                    needs.discard(rid)
+                                    pending.discard(rid)
+                                    selected.pop(rid, None)
+                                    saved_requests.pop(rid, None)
                         for finding in corrected.get("findings", []):
                             if finding not in selection_findings:
                                 selection_findings.append(finding)
                         requests = [r for r in corrected.get("local_requests", [])
-                                    if r.get("requirement_id") in pending
-                                    or r.get("requirement_id") not in batch]
+                                    if r.get("requirement_id") in pending]
                         replacement, errors = selected_requests({"local_requests": requests}, pending)
                         selected.update(replacement)
                         retain_selection()

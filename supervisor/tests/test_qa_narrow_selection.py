@@ -38,21 +38,28 @@ class SelectionTests(unittest.TestCase):
                     return {"evidence_sha256": "wrong", "criteria": criteria, "status": "blocked",
                             "findings": [], "local_requests": requests}
                 status = "blocked"
-                if mode in ("blocked", "fail"):
-                    status = mode if packet.get("observation_selection_only") else "pass"
+                if mode in ("blocked", "fail", "reproduce"):
+                    status = ("fail" if mode == "reproduce" else mode) if packet.get("observation_selection_only") else "pass"
                     for criterion in criteria:
                         criterion["status"] = status
+                findings = ([{"basis": "candidate", "requirement_ids": ids[:1]}]
+                            if mode == "reproduce" and packet.get("observation_selection_only") else [])
                 return {"evidence_sha256": "hash", "criteria": criteria, "status": status,
-                        "findings": [], "local_requests": requests}
+                        "findings": findings, "local_requests": requests}
 
             cfg = {"mode": "fixture", "execution_worker": {"root": str(Path(sys.executable).parent)}}
             with patch.object(routed, "previous_insufficient_observations", return_value={}), \
                  patch.object(routed, "accepted_regression_requests", return_value={}), \
                  patch.object(routed, "measured_request_hints", return_value={}), \
                  patch.object(routed, "exact_candidate_probe_requests", return_value={}), \
-                 patch.object(local_observation, "pytest_inventory", return_value=[]):
+                 patch.object(local_observation, "pytest_inventory", return_value=[]), \
+                 patch.object(routed, "reproduce_candidate_finding", return_value=None) as reproduction:
                 result = routed.assess_criteria(agency, cfg, {}, root, root, target, required, list(required),
-                    True, [], True, True, {}, index, {}, {}, invoke, False, {}, {}, root, "hash")
+                    True, [], True, True, {}, index, {}, {}, invoke, False, {}, {}, root, "hash",
+                    base={} if mode == "reproduce" else None)
+            if mode == "reproduce":
+                self.assertEqual(reproduction.call_count, 1)
+                self.assertEqual(reproduction.call_args.args[10]["findings"][0]["basis"], "candidate")
             return result, packets
 
     def test_selection_is_bounded_and_cannot_pass_original_review(self):
@@ -72,6 +79,8 @@ class SelectionTests(unittest.TestCase):
                 result, _ = self.exercise(mode)
                 self.assertEqual(result[0][0]["status"], mode)
                 self.assertTrue(all(c["status"] == mode for c in result[0][0]["criteria"]))
+                selected = {r["requirement_id"] for r in result[0][0]["local_requests"]}
+                self.assertEqual(len(selected), 0 if mode == "fail" else 7)
 
     def test_budget_reserves_selection_and_limits_retries(self):
         budget = routed.qa_budget(100, deferred=True)
@@ -84,6 +93,11 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(routed.qa_budget(500, deferred=True)["selection_retries"], 0)
         with self.assertRaises(ValueError):
             routed.qa_budget(1100, deferred=True)
+
+    def test_failed_selection_routes_to_bounded_reproduction(self):
+        result, _ = self.exercise("reproduce")
+        self.assertEqual(result[0][0]["status"], "fail")
+        self.assertEqual(result[0][0]["local_requests"], [])
 
     def test_missing_or_wrongly_bound_requests_never_pass(self):
         for mode in ("missing", "bad_binding"):
