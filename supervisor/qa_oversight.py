@@ -72,8 +72,33 @@ def high_risk(cfg, paths):
     return False
 
 
+def separated(cfg):
+    """Whether the operator approved independent functional acceptance policy."""
+    binding = cfg.get("approved_plan") or {}
+    if not binding:
+        return False
+    import hashlib
+    raw = Path(binding["path"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != binding.get("sha256"):
+        raise ValueError("Approved plan changed")
+    return json.loads(raw.decode("utf-8-sig")).get("qa_policy") == "functional-v1"
+
+
+def functional_ready(ledger, cfg):
+    """Require implementation evidence before testing, without requiring QA first."""
+    import routed
+    gate = routed.gate_identity(cfg)
+    for rid, definition in ledger.get("active", {}).items():
+        record = ledger.get("implemented", {}).get(rid) or ledger.get("verification", {}).get(rid, {})
+        if (record.get("definition") != gov.digest(definition) or record.get("gate_sha256") != gate
+                or not record.get("evidence_sha256")):
+            raise ValueError("Missing current implementation evidence: " + rid)
+
+
 def requires_criterion_review(cfg, task):
     """Deferred plans need independent criterion judgments before promotion."""
+    if separated(cfg):
+        return False
     binding = cfg.get("approved_plan") or {}
     if not binding:
         return False
@@ -82,6 +107,8 @@ def requires_criterion_review(cfg, task):
 
 
 def reserve_review(cfg, task):
+    if separated(cfg):
+        return False
     mode = policy(cfg)["mode"]
     return (requires_criterion_review(cfg, task) or mode == "synchronous" or mode == "asynchronous" and
             (bool(task.get("qa_finding_id")) or any(p == "." or p.endswith("/") for p in task["scope"])
@@ -164,6 +191,10 @@ def triggers(cfg, q, current, *, complete=False, request=None, gate=None):
     p = policy(cfg)
     if p["mode"] != "asynchronous" or q["active"]:
         return []
+    if separated(cfg):
+        last = q["last"]
+        return ["final"] if complete and not (last and last["checkpoint"] == current
+                                               and last.get("final") and last.get("gate") == gate) else []
     last = q["last"]
     start = last["checkpoint_count"] if last else 0
     pending = q["checkpoints"][start:]
@@ -275,6 +306,8 @@ def _diagnostic_followup(a, cfg, active, root, cycle, envelope, stage, stop, ind
 def _worker(a, cfg, root, cycle, active, current, context, stop, available_definitions):
     """Write only audit artifacts. Never mutate coordinator state or canonical source."""
     started = time.time()
+    if separated(cfg) and "final" in active["reasons"]:
+        return _functional_worker(a, cfg, root, cycle, active, current, context, stop, available_definitions)
     try:
         stage = cycle / "stage"
         stage_cfg = a.stage_config(cfg, stage, current)
@@ -596,6 +629,53 @@ def _worker(a, cfg, root, cycle, active, current, context, stop, available_defin
         record = {"status": "interrupted" if stop() else "failed", "error": str(exc),
                   "seconds": time.time() - started}
     gov.atomic(cycle / "evidence" / "oversight-result.json", record)
+
+
+def _functional_worker(a, cfg, root, cycle, active, current, context, stop, definitions):
+    """Run the approved user scenarios once, without a second semantic review."""
+    started = time.time()
+    try:
+        from native_qa.integration import run_review
+        import routed
+        stage = cycle / "stage"
+        stage_cfg = a.stage_config(cfg, stage, current)
+        a.check_unchanged(stage_cfg, current)
+        checkpoint = a.identity(current)
+        rows = run_review(cfg, root, checkpoint, stop=stop, final=True, source=stage,
+                          files=current["files"], definitions=definitions)
+        context["native_qa"] = rows
+        if any(row["status"] != "passed" for row in rows):
+            from native_qa.integration import corroborate, findings
+            corroborate(cfg, root, checkpoint, rows, [], stage, current["files"], stop)
+            proposals, records = findings(cfg, root, checkpoint, rows, current["files"], definitions,
+                cycle / "evidence/native-failures.json", a)
+            context_path = cycle / "evidence/oversight-context.json"
+            gov.atomic(context_path, context)
+            digest = a.sha_file(context_path)
+            result = {"status": "concerns" if proposals else "blocked", "context_sha256": digest,
+                      "criteria": [], "findings": proposals}
+            gov.atomic(cycle / "evidence/oversight-result.json", {"status": "completed", "result": result,
+                "result_sha256": gov.digest(result), "context_sha256": digest,
+                "reproduced": {"native_qa": records}, "seconds": time.time() - started})
+            return
+        context["coverage"] = qa_coverage.functional_index(cfg, checkpoint, definitions, root,
+                                                          routed.gate_identity(cfg), rows)
+        index = cycle / "evidence/oversight-context.json"
+        gov.atomic(index, context)
+        digest = a.sha_file(index)
+        criteria = []
+        for rid, entry in context["coverage"]["requirements"].items():
+            proofs = entry["proofs"]
+            criteria.append({"id": rid, "status": "pass", "rationale": "Approved native user scenario passed with current independent evidence.",
+                             "evidence": sorted(proofs), "assertions": sorted({p["assertion"] for p in proofs.values()})})
+        a.check_unchanged(stage_cfg, current)
+        result = {"status": "pass", "context_sha256": digest, "criteria": criteria, "findings": []}
+        record = {"status": "completed", "result": result, "result_sha256": gov.digest(result),
+                  "context_sha256": digest, "reproduced": {}, "seconds": time.time() - started}
+    except Exception as exc:
+        record = {"status": "interrupted" if stop() else "failed", "error": str(exc),
+                  "seconds": time.time() - started}
+    gov.atomic(cycle / "evidence/oversight-result.json", record)
 
 
 def _context(q, ledger, current, reasons, state, cfg):
@@ -923,8 +1003,14 @@ def tick(a, cfg, root, state, current, stop, *, complete=False):
     if "final" in reasons:
         import routed
         try:
-            context["coverage"] = qa_coverage.build(a, cfg, root, state, ledger, a.identity(current),
-                                                    routed.gate_identity(cfg), publish=True)
+            if separated(cfg):
+                if not cfg.get("native_qa"):
+                    raise ValueError("Approved independent user scenarios are unavailable")
+                functional_ready(ledger, cfg)
+                context["definitions"] = dict(ledger.get("active", {}))
+            else:
+                context["coverage"] = qa_coverage.build(a, cfg, root, state, ledger, a.identity(current),
+                                                        routed.gate_identity(cfg), publish=True)
         except (ValueError, KeyError, OSError) as exc:
             q["coverage_error"] = str(exc)
             q["coverage_recovery"] = "verification"
@@ -1037,7 +1123,7 @@ def release_check(a, cfg, root, state):
     if any((task["id"], a.task_signature(task)) not in accepted for task in tasks):
         return False, "Current task contracts require verification"
     binding = completion_binding(cfg, ledger, checkpoint)
-    if not routed.lifecycle_summary(ledger)["verified_current"]:
+    if not separated(cfg) and not routed.lifecycle_summary(ledger)["verified_current"]:
         return False, "Requirements remain unverified"
     for rid, definition in ledger.get("active", {}).items():
         for platform in definition.get("native_platforms", []):
@@ -1046,7 +1132,7 @@ def release_check(a, cfg, root, state):
                     and (cfg.get("native_qa") or {}).get("guest_acceptance", {}).get(rid) != platform):
                 return False, "Required native platform has no approved check: " + rid
     gate = routed.gate_identity(cfg)
-    for rid, status in ledger["lifecycle"].items():
+    for rid, status in ([] if separated(cfg) else ledger["lifecycle"].items()):
         if status == "delivered":
             proof = ledger["verification"].get(rid, {})
             if proof.get("candidate") != checkpoint or proof.get("gate_sha256") != gate:
@@ -1092,7 +1178,12 @@ def release_check(a, cfg, root, state):
             from native_qa.integration import release_ready
             if not release_ready(cfg, root, checkpoint, context.get("native_qa", []), __import__("routed").applicable(ledger, [])):
                 return False, "Required native platform verification is missing or stale"
-        index = qa_coverage.build(a, cfg, root, state, ledger, checkpoint, routed.gate_identity(cfg))
+        if separated(cfg):
+            functional_ready(ledger, cfg)
+            index = qa_coverage.functional_index(cfg, checkpoint, ledger["active"], root,
+                                                 routed.gate_identity(cfg), context.get("native_qa", []))
+        else:
+            index = qa_coverage.build(a, cfg, root, state, ledger, checkpoint, routed.gate_identity(cfg))
         if (context.get("coverage") != index or context.get("review_gate") != review_gate(cfg)
                 or context.get("completion_binding") != binding
                 or result["result"].get("context_sha256") != result["context_sha256"]

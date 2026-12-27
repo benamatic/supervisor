@@ -10,6 +10,29 @@ VERSION = 10
 BATCH_SIZE = 50
 
 
+def functional_index(cfg, checkpoint, definitions, root, gate, rows):
+    """Build coverage only from independently observed current native scenarios.
+
+    Implementation completion establishes readiness, never functional proof.
+    Native verification reopens the exact artifact, platform and action receipts.
+    """
+    if not definitions or not cfg.get("native_qa"):
+        raise ValueError("Approved independent functional scenarios are required")
+    from native_qa.integration import release_ready
+    if not release_ready(cfg, root, checkpoint, rows, definitions):
+        raise ValueError("Missing current independent native coverage")
+    digest = gov.digest(rows)
+    index = {"version": VERSION, "checkpoint": checkpoint, "gate": gate,
+             "summary_sha256": digest, "receipt_sha256": digest,
+             "requirements": {rid: {"definition": gov.digest(d), "proofs": {}}
+                              for rid, d in definitions.items()}}
+    add_native(cfg, root, checkpoint, index, rows)
+    for rid, entry in index["requirements"].items():
+        if not entry["proofs"]:
+            raise ValueError("Missing independent user scenario: " + rid)
+    return index
+
+
 @lru_cache(maxsize=128)
 def _decode_receipt(raw):
     return json.loads(raw)
