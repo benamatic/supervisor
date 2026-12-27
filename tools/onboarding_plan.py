@@ -176,9 +176,12 @@ def judgment_evidence(evidence, paths, batch):
 
 
 def valid_scope(name, evidence):
-    p = PurePosixPath(name)
-    if (not name or name in (".", "./") or p.is_absolute() or ".." in p.parts
-            or "\\" in name or ":" in name or ".git" in p.parts):
+    from project_scope import relative_path
+    try:
+        p = relative_path(name)
+    except (TypeError, ValueError):
+        return False
+    if name in (".", "./") or ".git" in p.parts:
         return False
     import adapter
     return not adapter.excluded_source_path(name, evidence.get("source_excludes", []))

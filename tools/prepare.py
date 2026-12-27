@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "supervisor"))
 from inventory import sha, verify_plain_tree
+from project_scope import relative_path
 import engine_settings
 
 
@@ -58,10 +59,8 @@ def npm_overlay(spec, workspace, source, toolchains):
     """Prepare a locked npm tree using an explicitly authorized offline cache."""
     if not spec:
         return None
-    from pathlib import PurePosixPath
     relative = spec.get("directory", ".")
-    if PurePosixPath(relative).is_absolute() or ".." in PurePosixPath(relative).parts or "\\" in relative:
-        raise ValueError("Unsafe npm project directory")
+    relative_path(relative)
     project = (source / relative).resolve(strict=True)
     if not project.is_relative_to(source.resolve()):
         raise ValueError("npm project escapes source")
@@ -99,16 +98,15 @@ def npm_overlay(spec, workspace, source, toolchains):
 def locked_dependencies(specs, source):
     """Bind operator-approved offline caches and exact project lock inputs."""
     from inventory import verify_inventory
-    from pathlib import PurePosixPath
     result = []
     required = {"cargo": ("Cargo.toml", "Cargo.lock"),
                 "dotnet": ("packages.lock.json",),
                 "gradle": ("gradle/verification-metadata.xml", "gradle/wrapper/gradle-wrapper.properties")}
     for spec in specs:
         kind, directory = spec["kind"], spec["directory"]
-        if (kind not in required or PurePosixPath(directory).is_absolute() or ".." in PurePosixPath(directory).parts
-                or "\\" in directory or ":" in directory):
+        if kind not in required:
             raise ValueError("Invalid locked dependency contract")
+        relative_path(directory)
         root = (source / directory).resolve(strict=True)
         if not root.is_relative_to(source):
             raise ValueError("Dependency project escapes source")

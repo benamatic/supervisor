@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 import shutil
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import stat
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -128,9 +128,8 @@ def verify_inventory(root, manifest, expected_sha256):
 
 
 def relative_file(root: Path, name: str) -> Path:
-    p = PurePosixPath(name)
-    if not name or p.is_absolute() or ".." in p.parts or "\\" in name or ":" in name:
-        raise ValueError(f"Unsafe path {name!r}")
+    from project_scope import relative_path
+    p = relative_path(name)
     target = root.joinpath(*p.parts)
     if target.is_symlink() or not target.resolve().is_relative_to(root.resolve()):
         raise ValueError(f"Path escapes root {name!r}")

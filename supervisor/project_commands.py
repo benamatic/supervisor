@@ -57,9 +57,13 @@ def working_directories(config):
         rows = selected.get(group, ["."] * len(config.get(group, [])))
         if not isinstance(rows, list) or len(rows) != len(config.get(group, [])):
             raise ValueError("Each project command needs one working directory")
-        for value in rows:
-            if (not isinstance(value, str) or not value or "\\" in value or ":" in value
-                    or PurePosixPath(value).is_absolute() or ".." in PurePosixPath(value).parts):
-                raise ValueError("Command working directory must be inside the product")
+        from project_scope import relative_path
+        try:
+            for value in rows:
+                if not isinstance(value, str):
+                    raise ValueError("Invalid directory")
+                relative_path(value)
+        except ValueError as exc:
+            raise ValueError("Command working directory must be inside the product") from exc
         result[group] = rows
     return result

@@ -1,9 +1,10 @@
 ﻿"""Declared build artifacts confined to one attempt and verified at transfer."""
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import shutil
 
 from inventory import relative_file, sha, verify_plain_tree
+from project_scope import relative_path
 
 
 def declarations(config):
@@ -22,8 +23,8 @@ def declarations(config):
                 or len(consumers) != len(set(consumers)) or not files or len(files) != len(set(files))):
             raise ValueError("Invalid artifact producer, consumers or files")
         for name in files:
-            path = PurePosixPath(name)
-            if not name or path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name or path.as_posix() != name:
+            path = relative_path(name)
+            if path.as_posix() != name:
                 raise ValueError("Invalid artifact path")
         seen.add(producer)
     return rows

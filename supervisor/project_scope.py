@@ -4,6 +4,14 @@ from pathlib import Path, PurePosixPath
 import stat
 
 
+def relative_path(name):
+    """Validate a forward-slash inventory path before filesystem checks."""
+    path = PurePosixPath(name)
+    if not name or path.is_absolute() or ".." in path.parts or ":" in name or "\\" in name:
+        raise ValueError(f"Unsafe inventory path: {name!r}")
+    return path
+
+
 def reference_path(value, origin):
     """Resolve a reference at its contract origin without following links."""
     if not isinstance(value, (str, Path)) or not str(value):
@@ -45,10 +53,11 @@ def canonical_scope(entries, files=()):
         if entry == ".":
             result.append(entry)
             continue
-        if not isinstance(entry, str) or not entry or "\\" in entry or ":" in entry:
+        if not isinstance(entry, str):
             raise ValueError("Unsafe scope path")
+        relative_path(entry)
         name = entry.rstrip("/")
-        if PurePosixPath(name).is_absolute() or any(p in ("", ".", "..", ".git") for p in name.split("/")):
+        if any(p in ("", ".", ".git") for p in name.split("/")):
             raise ValueError("Unsafe scope path")
         if entry.endswith("/") or any(_normal(f).startswith(_normal(name) + "/") for f in files):
             name += "/"

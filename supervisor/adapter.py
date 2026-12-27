@@ -99,9 +99,8 @@ def tree_identity(files, modes):
 def checked_file(root: Path, name: str) -> Path:
     # Git path names use forward slashes. Reject traversal and links, including
     # Windows junctions that resolve outside the working tree.
-    relative = PurePosixPath(name)
-    if not name or relative.is_absolute() or ".." in relative.parts or ":" in name or "\\" in name:
-        raise ValueError(f"Unsafe inventory path: {name!r}")
+    from project_scope import relative_path
+    relative = relative_path(name)
     path = root.joinpath(*relative.parts)
     resolved = path.resolve()
     if not resolved.is_relative_to(root.resolve()) or path.is_symlink():

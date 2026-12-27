@@ -84,13 +84,11 @@ def inventory(source, source_excludes=None, opaque_tracked=False, *, include_exc
     files = {}
     checked_parents = set()
     tracked = set(adapter.git_tracked_names(source)) if opaque_tracked and (source / ".git").exists() else set()
-    from pathlib import PurePosixPath
+    from project_scope import relative_path
     from concurrent.futures import ThreadPoolExecutor
     paths = []
     for name in names:
-        relative = PurePosixPath(name)
-        if not name or relative.is_absolute() or ".." in relative.parts or ":" in name or "\\" in name:
-            raise ValueError("Unsafe inventory path")
+        relative = relative_path(name)
         example_template = relative.name.lower() == ".env.example" and not sensitive(relative.parent.as_posix())
         if sensitive(name) and not example_template and not (opaque_tracked and name in tracked):
             raise ValueError("Source includes a sensitive file; exclude it from the selected source inventory: " + name)
