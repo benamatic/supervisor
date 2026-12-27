@@ -540,6 +540,13 @@ def guest_retry_revision(cfg=None, task=None):
     return gov.digest(revision)
 
 
+def clear_scheduling_annotations(task):
+    """Discard derived scheduling flags before evaluating a durable task again."""
+    for key in ("_agency_verified", "_agency_revalidate", "_agency_verify_existing",
+                "_agency_evidence_repair", "_agency_history", "_agency_budget_key"):
+        task.pop(key, None)
+
+
 def eligible(packet, state, tree_id, candidate_id, mode):
     blocked = {b.get("id") for b in packet.get("blockers", []) if isinstance(b, dict)}
     # Scheduling deduplication only. Every decision remains bound to its
@@ -678,6 +685,9 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
         statuses = state.setdefault("routed_task_status", {}) if repairs else {}
         repair_signatures = {}
         for tid, repair in repairs.items():
+            # Routed repairs live in the durable state. Scheduling annotations
+            # from a previous packet must never survive into the next decision.
+            clear_scheduling_annotations(repair)
             signature = task_signature(repair)
             repair_signatures[tid] = signature
             repair_key = gov.digest([signature, identity(current), gate])
