@@ -2916,7 +2916,11 @@ def investigate_and_synthesize(a, cfg, state, root, cycle_dir, task, stage, stag
     review = a.invoke(cfg, state, root, cycle_dir, "review",
                       envelope("review", initial_identity, investigation), stage, should_stop)
     a.check_unchanged(stage_cfg, initial_identity)
-    a.record_research(research, stage, task, packet["references"], cycle_dir, cfg)
+    index = cycle_dir / "evidence" / "requirements-index.json"
+    if (Path(prior["requirements_index"]).resolve() != index.resolve()
+            or a.sha_file(index) != prior["requirements_sha256"]):
+        raise a.Rejected("Research requirements index changed", kind="infrastructure")
+    a.record_research(research, stage, task, [*packet["references"], str(index)], cycle_dir, cfg)
     findings = review["findings"]
     finding_ids = a.unique_ids(findings, "id")
     context = dict(investigation, research=research, findings=findings)
