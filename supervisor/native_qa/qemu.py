@@ -131,7 +131,9 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
     network_device = "virtio-net-pci" if platform == "linux" else "e1000e"
     if recovery is not None and (not retained or bootstrap_port is not None
                                 or recovery.get("mode") not in ("recovery", "system")
-                                or recovery.get("target_access") != "read_only" or not callable(authorize)):
+                                or recovery.get("target_access") not in ("read_only", "restore_write")
+                                or (recovery.get("target_access") == "restore_write" and recovery.get("mode") != "recovery")
+                                or not callable(authorize)):
         raise ValueError("Recovery boot requires a stopped retained QA overlay without bootstrap access")
     # These are the x86 BIOS and boot ROM families available to the existing
     # q35 firmware search path. Do not scan unrelated architecture firmware.
@@ -170,7 +172,7 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
     gov.atomic(state_path, state)
     drive = str(disk).replace(",", ",,")
     target_drive = f"file={drive},if={interface},index=0,format=qcow2,id=systemdisk"
-    if recovery is not None and recovery["mode"] == "recovery":
+    if recovery is not None and recovery["mode"] == "recovery" and recovery["target_access"] == "read_only":
         target_drive += ",readonly=on"
     network = f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{guest_port}-:9443"
     # A guest-external TCP sink exercises the restricted account's outbound

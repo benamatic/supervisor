@@ -186,7 +186,8 @@ class RecoveryOperation:
         _, image = qemu.tools(self.vm["qemu"])
         target = image_info(image, self.target)
         repo = self.check_repository(image)
-        if target.get("format") != "qcow2":
+        if (target.get("format") != "qcow2" or
+                (self.contract["version"] == 2 and target.get("virtual-size") != self.contract["target_logical_bytes"])):
             raise ValueError("Recovery target is not the retained QCOW2 overlay")
         # Recovery exposes only the repository as writable. Normal boot
         # detaches it and exposes the original target as writable instead.
@@ -196,7 +197,8 @@ class RecoveryOperation:
             raise ValueError("Insufficient host space for approved recovery attachments")
 
     def boot_description(self, mode):
-        value = {"operation_id": self.contract["operation_id"], "mode": mode, "target_access": "read_only"}
+        access = self.contract["target_access"] if mode == "recovery" else "read_only"
+        value = {"operation_id": self.contract["operation_id"], "mode": mode, "target_access": access}
         if mode == "recovery":
             value.update(repository=str(self.repository), media=str(self.media),
                          serial="sqa-" + c.digest([self.lease["id"], "repo"])[:12])
@@ -227,7 +229,7 @@ class RecoveryOperation:
         blocks = qemu.qmp(state["qmp_port"], state["name"], self.target, query="query-block")
         found = {str(Path(item["inserted"]["file"]).resolve()): item["inserted"].get("ro") for item in blocks
                  if item.get("inserted", {}).get("file")}
-        expected = {str(self.target): mode == "recovery"}
+        expected = {str(self.target): mode == "recovery" and self.contract["target_access"] == "read_only"}
         if mode == "recovery":
             expected.update({str(self.repository): False, str(self.media): True})
         if found != expected:
@@ -254,6 +256,8 @@ class RecoveryOperation:
             return current
         if current["phase"] != before:
             raise ValueError("Recovery step is out of order or requires reconciliation")
+        if operation == "boot_system" and self.contract["version"] == 2:
+            raise ValueError("Restore requires independent full logical target verification before system boot")
         if operation.startswith("boot_"):
             if current["launch"] != launch_identity(self.state()):
                 raise ValueError("Recorded recovery launch identity changed")

@@ -489,3 +489,14 @@ native behavior. Retain reviewed recovery and failed observation history.
 ## Shared observations
 
 Only identical approved jobs with matching current verified evidence may share a native observation. Distinct dynamic and declared actions retain separate execution.
+
+### Restore transport boundary
+
+Version 2 recovery contracts bind the snapshot digest, expected complete logical
+target digest and sector-aligned logical size to an explicitly reviewed
+`restore_write` operation. The writable attachment is limited to the retained
+owned target during the recovery boot. The ordinary version 1 capture remains
+read-only. The exact operation approval binds the complete contract and lease.
+System boot remains blocked for version 2 until an independent full logical
+target verification is implemented and recorded. These transport checks do
+not establish a successful product restore.

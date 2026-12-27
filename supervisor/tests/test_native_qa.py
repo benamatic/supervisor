@@ -255,6 +255,26 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(captured[0]["port"], 5554)
         self.assertEqual(captured[0]["memory"], 1024)
 
+    def test_restore_transport_requires_explicit_bound_contract(self):
+        from native_qa import contracts as c
+        from native_qa.recovery import RecoveryOperation
+        contract = {"version": 2, "operation_id": "restore", "plan_sha256": SHA,
+                    "media_sha256": SHA, "repository_bytes": 1024**2,
+                    "target_access": "restore_write", "snapshot_sha256": SHA,
+                    "target_logical_sha256": SHA, "target_logical_bytes": 1024**2}
+        self.assertEqual(c.recovery_contract(contract), contract)
+        for change in ({"version": 1}, {"target_access": "writable"},
+                       {"target_logical_bytes": 1025}, {"snapshot_sha256": "bad"}):
+            with self.assertRaises(ValueError):
+                c.recovery_contract(dict(contract, **change))
+        operation = RecoveryOperation.__new__(RecoveryOperation)
+        operation.contract = contract
+        operation.repository = Path("repository")
+        operation.media = Path("media")
+        operation.lease = {"id": "lease"}
+        self.assertEqual(operation.boot_description("recovery")["target_access"], "restore_write")
+        self.assertEqual(operation.boot_description("system")["target_access"], "read_only")
+
     def test_build_receipt_and_recovery(self):
         source = self.root / "source"
         source.mkdir()
