@@ -145,13 +145,13 @@ def cipher_for(master_key, salt):
 
 def load_key(keys, expected):
     from .recovery import plain_file
+    from .key_media import private_permissions
     c.sha(expected)
     path = Path(keys[expected])
     if not path.is_absolute():
         raise ValueError("Archive key path must be absolute")
     plain_file(path)
-    if os.name != "nt" and path.stat().st_mode & 0o077:
-        raise ValueError("Archive key permissions are too broad")
+    private_permissions(path)
     if path.stat().st_size != 32:
         raise ValueError("Invalid external archive key")
     key = path.read_bytes()

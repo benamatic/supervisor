@@ -223,6 +223,18 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         access = ",readonly=on" if recovery.get("repository_read_only") is True else ""
         argv += ["-drive", f"file={repository},if=none,id=recoveryrepo,format=qcow2{access}",
                  "-device", f"virtio-blk-pci,drive=recoveryrepo,serial={recovery['serial']}"]
+    if recovery is not None and ("key_media" in recovery or "key_sha256" in recovery):
+        if recovery["mode"] != "recovery" or not {"key_media", "key_sha256"} <= set(recovery):
+            raise ValueError("Archive key medium is restricted to recovery boot")
+        from . import key_media
+        key_path = Path(recovery["key_media"])
+        expected_key = disk.parents[2] / "recovery-data" / state["name"].removeprefix("sqa-") / key_media.NAME
+        if key_path != expected_key:
+            raise ValueError("Archive key medium is outside the owned lease")
+        key_media.verify(key_path, recovery["key_sha256"])
+        key_drive = str(key_path).replace(",", ",,")
+        argv += ["-drive", f"file={key_drive},if=none,id=archivekey,format=raw,readonly=on",
+                 "-device", "virtio-blk-pci,drive=archivekey,serial=sqa-archive-key"]
     if recovery is not None and recovery["mode"] == "recovery":
         media = recovery["media"].replace(",", ",,")
         argv += ["-drive", f"file={media},if=ide,index=2,media=cdrom,readonly=on,format=raw,id=recoverymedia",
