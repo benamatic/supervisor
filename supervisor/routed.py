@@ -27,7 +27,9 @@ def review_subset_matches(response, evidence_hash, wanted):
 
 def empty_review_matches(response, evidence_hash):
     """An empty response can be retried without granting any review credit."""
-    return response["evidence_sha256"] == evidence_hash and response["criteria"] == []
+    return (response["evidence_sha256"] == evidence_hash and response["criteria"] == []
+            and response["status"] != "fail" and not response.get("findings")
+            and not response.get("local_requests"))
 
 
 def observation_correction_packet(a, cycle_dir, number, round_number, batch_prior, required, wanted, selected, missing, invalid):

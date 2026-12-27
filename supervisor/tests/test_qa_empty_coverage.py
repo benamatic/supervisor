@@ -43,3 +43,12 @@ class EmptyCoverageTests(unittest.TestCase):
             self.run_reviews([([], "hash"), ([], "hash"), ([], "hash")])
         with self.assertRaises(agency.Rejected):
             self.run_reviews([([], "different")])
+
+
+    def test_empty_response_with_substantive_disposition_is_not_discarded(self):
+        reply = {"evidence_sha256": "hash", "criteria": [], "status": "blocked",
+                 "findings": [], "local_requests": []}
+        self.assertTrue(routed.empty_review_matches(reply, "hash"))
+        for update in ({"status": "fail"}, {"findings": [{"summary": "defect"}]},
+                       {"local_requests": [{"requirement_id": "a"}]}):
+            self.assertFalse(routed.empty_review_matches(dict(reply, **update), "hash"))
