@@ -23,15 +23,22 @@ inventoried brief files.
 Historical direct observations may be offered as sealed hints for fresh independent execution. They carry no acceptance credit. Eligible same-priority engineering precedes standalone regression rechecks.
 
 
-The scoped architecture measurement at candidate e0565ec covers tracked production
-Python against the v0.3.10 starting checkpoint 6e656d7. Radon 6.0.1 reports 94
-to 93 functions above CC 30, 21 to 19 above CC 100, and maximum CC 240 to
-213. Total CC increased from 15591 to 15884 and production lines from 37721
-to 38453, including new redesign and native safeguards. These increases remain
-visible in the comparison. The approved-plan graph, QA evidence projection,
-KPI history fold, service validation, native readiness and workflow discovery
-have focused equivalence checks. The complete high-tail review and final
-compatible acceptance remain in progress.
+The tracked-production Radon 6.0.1 comparison from aa5ab81 to 4f59bd2
+reports 87 to 91 functions above CC 30, 20 to 19 above CC 100, p99 162 to
+118 and maximum 244 to 224. Summed excess complexity above CC 30 fell
+from 4090 to 3998 and above CC 100 from 1230 to 941. Total CC increased
+from 14264 to 16245 as the redesign, native recovery and evidence safeguards
+were added. The number of functions increased from 1073 to 1266. The
+100-token lexical duplicate groups increased from 36 to 75, covering 15
+and 49 lines respectively. The import-name fan-out proxy increased from 438
+to 534 edges. These measurements include the new functionality.
+
+Scoped changes remove repeated graph validation, evidence scans, command
+deduplication scans, dashboard metric work and redundant selector validation.
+Focused equivalence and negative checks cover the owning entry points.
+A source-bound inventory records dispositions for the baseline and introduced
+high-complexity functions. The separate real supervised redesign demonstration,
+full native product recovery and final compatible acceptance remain open.
 
 ## v0.3.11 scoped release
 
