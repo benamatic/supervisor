@@ -29,14 +29,16 @@ def offered(cfg, state, tasks, *, accepted_dependencies=None):
     pending = {tid: task for tid, task in state.get("routed_tasks", {}).items()
                if state.get("routed_task_status", {}).get(tid, {}).get("status") not in ("superseded", "needs_reproduction")}
     parents = {t["id"]: t for t in tasks}
+    suspended = set()
     for repair in pending.values():
         lineage = repair.get("lineage")
-        if lineage and repair["id"] not in accepted:
-            parent = parents.get(lineage["parent_task"])
-            if parent is None:
-                state.setdefault("task_blocks", {})[repair["id"]] = {"reason": "Parent contract removed", "permanent": True}
-    suspended = {t["lineage"]["parent_task"] for t in pending.values()
-                 if t.get("lineage") and t["id"] not in accepted and t["id"] not in state.get("task_blocks", {})}
+        if not lineage or repair["id"] in accepted:
+            continue
+        parent = lineage["parent_task"]
+        if parent not in parents:
+            state.setdefault("task_blocks", {})[repair["id"]] = {"reason": "Parent contract removed", "permanent": True}
+        elif repair["id"] not in state.get("task_blocks", {}):
+            suspended.add(parent)
     result = []
     seen = set()
     for task in [*tasks, *pending.values()]:
@@ -189,16 +191,16 @@ def requirements(cfg, root, task=None, *, current=None, persist=True, planned_ta
             entry = definitions.get(rid)
             if spec and assignment.get("requirement_ids") and not (assignment.get("lineage") and rid.startswith(assignment["id"] + ":C")) and (not entry or entry["text"] != text or lifecycle.get(rid) == "superseded"):
                 raise ValueError("Task requirement differs from operator specification: " + rid)
-            if entry and entry["text"] != text:
-                # Only the operator's implicit, task-owned criteria can be revised here.
+            if not entry:
+                definitions[rid] = {"id": rid, "text": text, "version": "1", "origin": "task"}
+            elif entry["text"] != text:
+                # Only implicit, task-owned criteria can be revised here.
                 # Shared and specification-owned IDs require explicit versioned definitions.
                 if (planned_tasks is None or assignment.get("requirement_ids") or
                         entry.get("origin") != "task"):
                     raise ValueError("Requirement ID reused with different text: " + rid)
                 definitions[rid] = dict(entry, text=text, version=str(int(entry["version"]) + 1))
                 lifecycle[rid] = "regressed" if lifecycle[rid] in ("delivered", "regressed") else "planned"
-            if not entry:
-                definitions[rid] = {"id": rid, "text": text, "version": "1", "origin": "task"}
             lifecycle.setdefault(rid, "planned")
             if lifecycle[rid] == "superseded" and definitions[rid].get("origin") == "task":
                 lifecycle[rid] = "planned"
