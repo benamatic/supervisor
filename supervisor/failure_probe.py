@@ -1,11 +1,13 @@
 """Constrained direct candidate probes with separately captured Python exceptions."""
 import ast
 import builtins
+import inspect
 import json
 import os
 from pathlib import Path
 import sys
 import traceback
+import types
 
 
 EXPECTED_EXCEPTIONS = {"ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError",
@@ -76,6 +78,9 @@ def main():
                 expected = getattr(builtins, statement.handlers[0].type.id)
                 call = statement.body[0].value
                 function = namespace[call.func.id]
+                if (not isinstance(function, types.FunctionType) or function.__code__.co_flags &
+                        (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR)):
+                    raise ValueError("Expected a synchronous candidate Python function")
                 try:
                     eval(compile(ast.Expression(call), "<supervisor-probe>", "eval"), namespace)
                 except expected:
