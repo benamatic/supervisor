@@ -26,6 +26,7 @@ pinned product executable or interpreter and the actual product entry point,
 project-relative cwd, expected exit code, expected output and rationale.
 Choose concrete inputs and outputs that distinguish the requested behavior.
 For Python use the supplied pinned_python path as argv[0].
+When review_criterion_ids is supplied, independently review every listed ID in the narrowed index.
 When correction_criterion_ids is supplied, return the requested criterion IDs and local requests for those IDs. The original complete review remains authoritative.
 When previous_measured_request_hints contains an ID, inspect its previously
 passing direct probe. It may cover behavior that a broad pytest selection misses.

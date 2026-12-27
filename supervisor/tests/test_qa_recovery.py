@@ -18,6 +18,16 @@ class QARecoveryTests(unittest.TestCase):
         new = dict(original, argv=["python.exe", "-B", "-c", "from product import run; assert run() == 1; print('verified')"])
         self.assertFalse(repeats_insufficient_observation(new, prior))
 
+    def test_partial_review_cannot_escape_assigned_criteria(self):
+        import routed
+
+        def response(ids, digest="hash"):
+            return {"evidence_sha256": digest, "criteria": [{"id": x} for x in ids]}
+
+        self.assertTrue(routed.review_subset_matches(response(["a"]), "hash", {"a", "b"}))
+        for ids, digest in (([], "hash"), (["a", "a"], "hash"), (["c"], "hash"), (["a"], "other")):
+            self.assertFalse(routed.review_subset_matches(response(ids, digest), "hash", {"a", "b"}))
+
     def test_correction_indexes_only_outstanding_criteria(self):
         import hashlib
         import json
