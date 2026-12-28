@@ -2,7 +2,7 @@
 
 ## Install or run the local service
 
-Install Git, Python and an authenticated Codex CLI on the Windows coordinator. Use a reviewed Supervisor v0.4.0 source checkout or extract its verified release-candidate archive. Product execution may require an operator-owned pinned runtime and resources. The dashboard itself needs no Docker or VM.
+Install Git, Python and an authenticated Codex CLI on the Windows coordinator. Use a reviewed Supervisor v0.4.2 source checkout or extract its verified release archive. Product execution may require an operator-owned pinned runtime and resources. The dashboard itself needs no Docker or VM.
 
 From the Supervisor checkout, choose an existing folder as a stable control anchor.
 
@@ -37,7 +37,7 @@ The service can be started without authorizing work. Select Codex in Settings an
 
 ## Install a versioned local copy
 
-After extracting the reviewed release-candidate archive, run the installer from that extraction.
+After extracting the reviewed release archive, run the installer from that extraction.
 
 ```powershell
 $Prefix = 'G:/Supervisor'

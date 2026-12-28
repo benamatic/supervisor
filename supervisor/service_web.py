@@ -83,6 +83,20 @@ def result_view(action, result):
     return clean(result)
 
 
+def onboarding_jobs(root, observed):
+    """Read the active job between monitor ticks without reconciling on GET."""
+    from local_service import read
+    jobs = observed.get("jobs", [])
+    jid = read(root / "local-service-active/job.json", {}).get("id")
+    if not jid and jobs and jobs[0].get("state") in ("starting", "running"):
+        jid = jobs[0]["id"]
+    if isinstance(jid, str) and len(jid) == 32 and all(c in "0123456789abcdef" for c in jid):
+        latest = read(root / "local-jobs" / jid / "state.json")
+        if latest:
+            jobs = [latest] + [j for j in jobs if j["id"] != jid]
+    return clean(jobs)
+
+
 def browser_status(source, root):
     from local_service import read, observation, profile_context, compatibility_status
     compatibility = compatibility_status(root)
@@ -101,7 +115,7 @@ def browser_status(source, root):
         return {"intake": project_intake.status(root), "progress": progress,
                 "status": progress["status"], "release_ready": progress["release_ready"],
                 "reason": progress["reason"], "completion": progress.get("completion"),
-                "jobs": clean(observed.get("jobs", [])), "observed_at": observed.get("observed")}
+                "jobs": onboarding_jobs(root, observed), "observed_at": observed.get("observed")}
     plan = agency / "plan.json"
     state = read(agency / "onboarding.json", {})
     progress = read((profile_path.parent / profile["state_dir"]).resolve() / "state.json", {}) if profile.get("state_dir") else {}
@@ -138,7 +152,7 @@ def browser_status(source, root):
                 profile.get("approved_plan", {}).get("sha256"),
             "plan": clean(read(plan, {})), "progress": clean({k: progress.get(k) for k in
                 ("status", "cycle", "active", "reconciliation_required", "last_result")}),
-            "jobs": clean(observed.get("jobs", [])), "observed_at": observed.get("observed")}
+            "jobs": onboarding_jobs(root, observed), "observed_at": observed.get("observed")}
 
 
 def agency_leases(root):
@@ -149,6 +163,8 @@ def agency_leases(root):
     profile_path = profile_for(root)
     profile = read(profile_path, {})
     project = (profile.get("native_qa") or {}).get("project")
+    if not project and profile.get("project_id"):
+        project = "p-" + profile["project_id"]
     state = profile.get("state_dir")
     if not project or not state:
         return {"leases": [], "revision": governance.digest([])}
@@ -161,6 +177,21 @@ def agency_leases(root):
             "SELECT id,platform,state,memory,expires,cancelled FROM leases WHERE project=? AND state!='closed' ORDER BY id",
             (project,))]
     return {"leases": leases, "revision": governance.digest(leases)}
+
+
+def console_request(root, request):
+    from native_qa import browser_console
+    if not request.get("agency"):
+        return browser_console.interact(native_root(root),request)
+    from local_service import read
+    identity = browser_console.console._identity(request["instance"])
+    if not any(
+            row["id"] == identity and row["platform"] in ("windows","linux") and not row["cancelled"]
+            for row in agency_leases(root)["leases"]):
+        raise ValueError("QA consoles permit observation of active project VMs only")
+    path = profile_for(root)
+    folder = (path.parent / read(path)["state_dir"]).resolve() / "native-qa"/"vms"/identity
+    return browser_console.agency_transport(folder,identity,request)
 
 
 def cancel_agency_lease(root, data):
@@ -179,7 +210,7 @@ def cancel_agency_lease(root, data):
         raise ValueError("Lease is not owned by this project")
     profile_path = profile_for(root)
     profile = read(profile_path)
-    project = profile["native_qa"]["project"]
+    project = (profile.get("native_qa") or {}).get("project") or "p-"+profile["project_id"]
     location = (profile_path.parent / profile["state_dir"] / "native-qa").resolve()
     manager = Manager(location, {})
     lease = manager.lease(data["lease"])
@@ -225,9 +256,17 @@ def get(source, root, path):
         else:
             native = None
         return operations(view, observation(root), native)
+    if route.path == "/api/qa-runs":
+        from supervisor import qa_activity
+        from local_service import read
+        profile = profile_for(root)
+        return qa_activity.history(projection(profile), read(profile, {}), parse_qs(route.query).get("run", [None])[0])
     if route.path == "/api/settings":
+        from supervisor import qa_activity
+        from local_service import read
         import engine_settings
-        return settings_view(settings_root(root), engine_settings)
+        return dict(settings_view(settings_root(root), engine_settings),
+                    qa_recovery=qa_activity.preference(read(profile_for(root), {}), root)[1])
     if route.path == "/api/catalog":
         import engine_settings
         return engine_settings.catalog(settings_root(root))
@@ -237,14 +276,18 @@ def get(source, root, path):
     if route.path == "/api/agency-leases":
         return agency_leases(root)
     if route.path == "/api/infrastructure":
-        from native_qa import console
+        from native_qa import console, readiness
+        host = readiness.host(root)
         try:
             installation = native_root(root)
         except ValueError:
-            return {"configured": False, "revision": installation_revision(root), "instances": [],
+            return {"host": host, "configured": False, "revision": installation_revision(root), "instances": [],
                     "images": [], "jobs": [], "sources": [], "recipes": {}}
         view = console.snapshot(installation)
-        view["jobs"] = [{k: clean(row.get(k)) for k in ("id", "action", "target", "state", "updated")}
+        view.update(host=host, installation=str(installation), inventory=readiness.inventory(installation))
+        from native_qa.setup import safe_detail
+        view["jobs"] = [dict({k: clean(row.get(k)) for k in ("id", "action", "target", "state", "updated")},
+                             error=clean(safe_detail(json.loads(row["result"]).get("error","Operation failed"))) if row["state"] == "failed" else None)
                         for row in view.get("jobs", [])]
         return {"configured": True, **view}
     if route.path == "/api/history" or route.path.startswith("/api/evidence/"):
@@ -267,9 +310,13 @@ def get(source, root, path):
 def mutate(source, root, action, data):
     from local_service import dispatch, require_current_profile
     if action in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
-                  "agency-lease-cancel", "settings", "provider-connections",
+                  "agency-lease-cancel", "qa-recovery", "settings", "provider-connections",
                   "connection-test", "catalog-refresh"):
         require_current_profile(root)
+    if action == "qa-recovery":
+        from supervisor import qa_activity
+        from local_service import read
+        return qa_activity.configure(read(profile_for(root), {}), root, data)
     if action == "catalog-refresh":
         if data:
             raise ValueError("Unexpected catalog request")
@@ -308,15 +355,28 @@ def mutate(source, root, action, data):
         try:
             if data["revision"] != installation_revision(root):
                 raise RevisionConflict("Installation selection changed")
-            path = Path(data["root"]).resolve(strict=True)
+            create = data["root"] == "@managed"
+            path = (directory / "managed-native").resolve() if create else Path(data["root"]).resolve(strict=True)
             from native_selection import selection_path
             current = selection_path(root)
             if current.exists() and json.loads(current.read_text(encoding="utf-8"))["root"] != str(path):
                 raise ValueError("Preserve the existing installation selection; use the reviewed onboarding workflow to change it")
+            if create:
+                if current != directory / "native-qa-install.json" or path != directory.resolve() / "managed-native":
+                    raise ValueError("Cannot change pinned installation")
+                path.mkdir(exist_ok=True)
+                marker = path / ".supervisor-native-qa"
+                if not marker.is_file():
+                    if any(path.iterdir()):
+                        raise ValueError("Managed directory already contains unrelated files")
+                    with marker.open("x", encoding="utf-8") as stream:
+                        stream.write("Supervisor native QA v1\n")
+                governance.atomic(current, {"root": str(path)})
+                return {"configured": True}
             registered = registered_capabilities(path)
             supported = [p for p in ("windows", "linux") if p in registered]
-            if not supported:
-                raise ValueError("No managed desktop registration found")
+            if not registered:
+                raise ValueError("No verified registration found")
             for platform in supported:
                 select_registration(path, platform)
             governance.atomic(current, {"root": str(path)})

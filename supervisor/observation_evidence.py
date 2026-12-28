@@ -32,7 +32,80 @@ def verify_receipt(ref, runtime):
         if worker.get("state") != "released" or worker.get("job_drained") is not True or worker.get("unsafe"):
             raise ValueError("Worker boundary was not released and drained")
     _verify_measurement(receipt, runtime)
+    contract = getattr(runtime, "contract", None)
+    if contract:
+        verify_plan(receipt, contract, runtime)
     return receipt
+
+
+def require_judgment(review, identity, ids):
+    matches = [r for r in review["judgments"] if r["measurement_id"] == identity]
+    if len(matches) != 1 or sorted(o["id"] for o in matches[0]["obligations"]) != sorted(ids):
+        raise ValueError("Missing independent assessment of measured obligations")
+    for item in matches[0]["obligations"]:
+        if not item["established"]:
+            raise ValueError("Independent QA could not establish " + item["id"] + ". " + item["reason"])
+
+
+def verify_plan(receipt, contract, runtime):
+    """Recheck measured requests and applicable QA decisions outside the original assignment."""
+    from supervisor import functional_qa as qa, project_contract as cc
+    ref = contract["project"].get("assurance", {}).get("oracle_ref")
+    if not ref:
+        return
+    if reference(ref["path"]) != ref:
+        raise ValueError("Approved observation plan changed")
+    plan = read_json(ref["path"])
+    if plan.get("schema_version") not in (2, 3):
+        return
+    from supervisor.intake_assurance import scope_digest
+    qa.validate_intake_oracle(contract, scope_digest(contract), plan)
+    keys = receipt["criterion_keys"]
+    rows = [r for r in cc.required_criteria(contract) if {"criterion_id": r["id"],
+            "target_key": r["target_key"], "definition_sha256": governance.digest(r)} in keys]
+    if (len(rows) != 1 or len(keys) != 1 or receipt["contract_sha256"] != cc.contract_sha256(contract)
+            or receipt.get("oracle_sha256") != ref["sha256"]):
+        raise ValueError("Protected evidence binding changed")
+    if plan["schema_version"] == 3 and receipt["status"] == "passed":
+        payload = dict(receipt)
+        payload.pop("observation_id")
+        decision = payload.pop("behavior_review", None)
+        if not decision or not runtime.verify_evidence(decision) or reference(decision["path"]) != decision:
+            raise ValueError("Missing or changed independent QA assessment")
+        review = validate_message("qa_behavior_review", read_json(decision["path"]))
+        require_judgment(review, governance.digest(payload), receipt.get("oracle_observation_ids", []))
+    assignment = {"criteria": rows, "test_scope": {"oracle_ref": ref}}
+    request = receipt["assertion_request"]
+    if "dynamic_desktop" in request:
+        from supervisor.final_qa import desktop_context
+        _, check = desktop_context(receipt, request["dynamic_desktop"], runtime.config, rows)
+        if receipt["status"] == "passed":
+            from supervisor.final_qa import screens
+            screens(receipt, next(p for p in plan["criteria"] if p["criterion_id"] == rows[0]["id"]))
+        binding = qa.approved_oracle_selection(assignment,check,rows)
+        if binding.get("oracle_observation_ids") != request["dynamic_desktop"]["oracle_observation_ids"]:
+            raise ValueError("Desktop obligations changed")
+    elif "approved_check_id" in request:
+        check = qa._approved_catalogue(runtime.config).get(request["approved_check_id"])
+        if not check or not receipt["native_refs"] or rows[0]["id"] not in check["requirements"]:
+            raise ValueError("Missing exact native measurement")
+        binding = qa.approved_oracle_selection(assignment, check, rows)
+    else:
+        scenario = request.get("dynamic_browser") or request["scenario"]
+        if scenario["method"] != receipt["method"] or qa._keys(scenario["criterion_keys"]) != qa._keys(keys):
+            raise ValueError("Measured scenario differs from approved target")
+        if "dynamic_browser" in request:
+            qa._validate_dynamic_browser(scenario, rows)
+            if not receipt["native_refs"]:
+                raise ValueError("Missing browser evidence")
+        elif (receipt["method"] not in ("local_command", "component")
+                or not qa._allowed_local(rows[0], receipt["method"]) or "actions" in scenario
+                or not scenario["steps"] or len(receipt["worker_refs"]) != len(scenario["steps"])
+                or len({r["path"] for r in receipt["worker_refs"]}) != len(scenario["steps"])):
+            raise ValueError("Missing independent local worker evidence")
+        binding = qa.oracle_selection(assignment, scenario)
+    if any(receipt.get(k) != v for k, v in binding.items()):
+        raise ValueError("Missing or changed protected observations")
 
 
 def _verify_measurement(receipt, runtime):
@@ -48,7 +121,7 @@ def _verify_measurement(receipt, runtime):
     if "approved_check_id" in request:
         _verify_approved(receipt, runtime, environment)
         return
-    if "dynamic_browser" in request:
+    if "dynamic_browser" in request or "dynamic_desktop" in request:
         _verify_dynamic_browser(receipt, runtime, environment)
         return
     scenario = request["scenario"]
@@ -140,6 +213,16 @@ def _verify_dynamic_browser(receipt, runtime, environment):
     rows = [row for row in required_criteria(contract) if (row["id"], row["target_key"]) in keys]
     if len(rows) != 1 or governance.digest(rows[0]) != keys[(rows[0]["id"], rows[0]["target_key"])]:
         raise ValueError("Dynamic browser criterion binding changed")
+    if "dynamic_desktop" in request:
+        from supervisor.final_qa import desktop_context
+        if not contract["project"].get("qa_policy") or receipt["sprint_id"] is not None:
+            raise ValueError("Final desktop observation not authorized")
+        config, check = desktop_context(receipt,request["dynamic_desktop"],runtime.config,rows)
+        if (request["definition_sha256"] != governance.digest(check["definition"])
+                or receipt["method"] != "native" or environment["platform"] != check["platform"]
+                or receipt["actions"] != check["definition"]["guest_job"]["visual_actions"]):
+            raise ValueError("Desktop test changed")
+        return _verify_native_report(receipt, config, check, request["diagnostic"], environment)
     scenario = request["dynamic_browser"]
     requested_keys = {(key["criterion_id"], key["target_key"]) for key in scenario["criterion_keys"]}
     if requested_keys != set(keys):
@@ -194,6 +277,12 @@ def admit(assignment, ref, runtime):
     from supervisor.functional_qa import oracle_selection
     oracle_ref = assignment.get("test_scope", {}).get("oracle_ref")
     if oracle_ref:
+        contract = getattr(runtime, "contract", None)
+        if not contract or contract["project"].get("assurance", {}).get("oracle_ref") != oracle_ref:
+            raise ValueError("Missing approved contract for protected evidence")
+        if read_json(oracle_ref["path"]).get("schema_version") in (2, 3):
+            # verify_receipt already replayed the exact plan, check and target.
+            return receipt
         request = receipt["assertion_request"]
         scenario = request.get("scenario") or request.get("dynamic_browser")
         if scenario:
@@ -220,6 +309,9 @@ def admit(assignment, ref, runtime):
             check = _approved_catalogue(runtime.config).get(approved)
             if not check or not _approved_target(criterion, check) or criterion["id"] not in check["requirements"]:
                 raise ValueError("Approved evidence target mismatch")
+        elif receipt["assertion_request"].get("dynamic_desktop"):
+            if receipt["method"] != "native" or not receipt["native_refs"]:
+                raise ValueError("Missing desktop evidence")
         elif receipt["assertion_request"].get("dynamic_browser"):
             from supervisor.functional_qa import _validate_dynamic_browser
             _validate_dynamic_browser(receipt["assertion_request"]["dynamic_browser"], [criterion])

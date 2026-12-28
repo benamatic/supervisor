@@ -81,11 +81,16 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
 
     # One outstanding batch. Whole-candidate compatibility is the conservative
     # default; a receipt from an earlier changed candidate is retained as history.
-    outstanding, accepted = [], []
+    outstanding, accepted, gaps = [], [], []
     for row in criteria:
         ledger = state["criteria"][project_contract.criterion_key(row)]
         ref = ledger["current_evidence"]
         if ledger["status"] == "blocked":
+            if contract["project"].get("qa_policy") and _current_gap(state, ledger, row, live_candidate, evidence_reader):
+                gaps.append({**_key(row), "status":"unverified", "target":row["target"],
+                             "expected":row["expected"], "reason":ledger["disposition_reason"],
+                             "report":ledger["records"][-1]})
+                continue
             return _decision("blocked", ledger["disposition_reason"], criterion_keys=[_key(row)])
         applicable = _applicable(state, ledger, row, live_candidate, evidence_reader)
         if not applicable:
@@ -116,13 +121,34 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
              "accepted_candidate": deepcopy(state["sprints"][sprint["id"]]["accepted_candidate"])}
             for sprint in contract["roadmap"]
         ],
-        "criteria": accepted, "integration": deepcopy(gates["integration"]),
+        "criteria": accepted + gaps, "integration": deepcopy(gates["integration"]),
         "release": deepcopy(gates["release"]), "blockers": [], "defects": [],
         "reconciliation_required": False,
         "completed_at": (state.get("last_transition") or {}).get("at", approval["approved_at"]),
     }
     project_contract.validate_message("completion", record)
+    if gaps:
+        return _decision("delivered", f"Delivered locally. {len(gaps)} criteria could not be independently tested.", record=record)
     return _decision("complete", "All approved obligations have current independent evidence", record=record)
+
+
+def _current_gap(state, ledger, row, candidate, reader):
+    """Only an admitted, candidate-bound unavailable test can authorize a disclosed gap."""
+    try:
+        result = reader.read_ref(ledger["records"][-1])
+        project_contract.validate_message("functional_qa_result", result)
+        if (result["project_id"] != state["project_id"] or result["contract_sha256"] != state["contract_sha256"]
+                or result["candidate_manifest_sha256"] != candidate["manifest_sha256"]
+                or ledger["candidate_manifest_sha256"] != candidate["manifest_sha256"]
+                or result["sprint_id"] is not None or result["status"] != "blocked"
+                or state["processed_results"][result["assignment_id"]]["digest"] != governance.digest(result)):
+            return False
+        return any(item["id"] == row["id"] and item["target_key"] == row["target_key"]
+                   and item["status"] == "blocked" and item["observed"] == ledger["disposition_reason"]
+                   and item["blocker"]["prerequisite"] == "QA capability unavailable"
+                   for item in result["results"])
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return False
 
 
 def _applicable(state, ledger, row, candidate, reader):
@@ -179,7 +205,8 @@ def _current_oracle(receipt, row, reader):
     entries = [entry for entry in oracle["criteria"]
                if (entry["criterion_id"], entry["target_key"]) == (row["id"], row["target_key"])
                and entry["expected_sha256"] == governance.digest(row)]
-    return (len(entries) == 1 and receipt["method"] in entries[0]["methods"]
+    # Version 3 verifies methods and measured QA judgment in verify_receipt.
+    return (len(entries) == 1 and (oracle.get("schema_version") == 3 or receipt["method"] in entries[0]["methods"])
             and compatibility(receipt, row, receipt["candidate"],
                               configuration_sha256=receipt["configuration_sha256"],
                               oracle_sha256=ref["sha256"],
@@ -191,7 +218,7 @@ def _key(row):
 
 
 def record_payload(decision):
-    if decision["status"] != "complete":
+    if decision["status"] not in ("complete", "delivered"):
         raise ValueError("Only a complete decision has a completion record")
     return deepcopy(project_contract.validate_message("completion", decision["record"]))
 
@@ -200,6 +227,11 @@ def render_delivery(record):
     record = project_contract.validate_message("completion", record)
     lines = ["# Delivery", "", f"Project {record['project_id']}", "",
              f"Candidate {record['candidate']['candidate_id']}", ""]
+    gaps = [r for r in record["criteria"] if r["status"] == "unverified"]
+    if gaps:
+        lines.extend(["## Independent testing incomplete", "", "Local delivery only. Release approval withheld.", ""])
+        lines.extend(f"- {r['criterion_id']} ({r['target']['platform']}) — {r['reason']}" for r in gaps)
+        lines.append("")
     for delivery in record["delivery"]:
         lines.extend([f"## {delivery['target']}", "", f"Location: {delivery['location']}", "",
                       delivery["instructions"], ""])
@@ -209,6 +241,8 @@ def render_delivery(record):
             lines.extend(["Installation:", "", delivery["install"], ""])
     lines.extend(["## Independently accepted criteria", ""])
     for criterion in record["criteria"]:
+        if criterion["status"] != "passed":
+            continue
         lines.append(f"- {criterion['criterion_id']} ({criterion['target']['platform']}): "
                      f"{criterion['expected']} — passed")
     return "\n".join(lines) + "\n"
@@ -344,6 +378,9 @@ class ProfileEvidenceReader:
                             break
                     except (ValueError, OSError, KeyError, TypeError):
                         continue
+                if (matched is None and ledger["status"] == "blocked" and contract["project"].get("qa_policy")
+                        and _current_gap(state, ledger, row, candidate, self)):
+                    continue  # This remains unverified and cannot yield a release record.
                 if matched is None:
                     return {"verified": False, "reason": "Required protected/native check lacks current independent evidence: " + check["id"]}
                 records.append({"check_id": check["id"], **_key(row), "evidence_ref": matched})
@@ -406,6 +443,26 @@ def inspect_profile(profile, state=None):
     return contract, approval, state, live_candidate, reader
 
 
+def unverified_delivery(state):
+    """Expose an inspectable staged handoff separately from accepted release artifacts."""
+    blocked = [r for r in state["criteria"].values() if r["status"] == "blocked"]
+    if not blocked or state.get("active") or state.get("reconciliation_required"):
+        return None
+    for sid, sprint in reversed(list(state["sprints"].items())):
+        staged = sprint.get("retained_candidate")
+        if not staged or not staged.get("delivery"):
+            continue
+        digest = staged["identity"]["manifest_sha256"]
+        gaps = [r for r in blocked if r["candidate_manifest_sha256"] == digest]
+        if gaps:
+            return {"status": "unverified", "sprint_id": sid, "candidate_manifest_sha256": digest,
+                    "warning": "Independent testing incomplete. This staged candidate has no release approval.",
+                    "location": staged["stage"], "instructions": staged["delivery"].get("instructions"),
+                    "missing": [{"criterion_id": r["criterion_id"], "target_key": r["target_key"],
+                                 "reason": r["disposition_reason"]} for r in gaps]}
+    return None
+
+
 def project_status(profile, state=None):
     """Read-only v2 status for both CLI and dashboard, with current readiness."""
     try:
@@ -416,8 +473,8 @@ def project_status(profile, state=None):
     status = state["status"]
     current_completion = None
     reason = decision["reason"]
-    if decision["status"] == "complete":
-        if state["completion"] and status == "completed":
+    if decision["status"] in ("complete", "delivered"):
+        if state["completion"] and status == ("completed" if decision["status"] == "complete" else "delivered"):
             try:
                 recorded = project_contract.validate_message("completion", reader.read_ref(state["completion"]))
                 expected = record_payload(decision)
@@ -431,7 +488,7 @@ def project_status(profile, state=None):
                 status, reason = "blocked", "Completion record no longer matches current evidence"
         else:
             status = "ready_to_record"
-    elif status == "completed":
+    elif status in ("completed", "delivered"):
         status = "blocked"
     rows = []
     for row in project_contract.required_criteria(contract):
@@ -442,7 +499,7 @@ def project_status(profile, state=None):
             ledger["disposition_reason"] = "Independent evidence is not currently applicable"
         rows.append({**row, "ledger": ledger})
     return {
-        "available": True, "status": status, "release_ready": current_completion is not None,
+        "available": True, "status": status, "release_ready": current_completion is not None and status == "completed",
         "reason": reason, "completion_decision": decision["status"],
         "completion": current_completion, "historical_completion": deepcopy(state["completion"]),
         "project": contract["project"]["name"], "objective": contract["objective"],
@@ -455,5 +512,6 @@ def project_status(profile, state=None):
         "usage": deepcopy(state.get("usage")),
         "execution_overlay": deepcopy(state.get("execution_overlay")),
         "required_external_delivery": external_delivery_requirements(contract),
+        "unverified_delivery": unverified_delivery(state) if not current_completion else None,
         "delivery": deepcopy(current_completion["delivery"]) if current_completion else None,
     }

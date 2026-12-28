@@ -1,6 +1,12 @@
 # Command reference
 
-## v0.4.0 entry points
+## 0.4.2
+
+The existing `qa-request` can retry disclosed gaps on an unchanged delivery. A local `delivered` result can return success from the coordinator while `release-check` remains false. See [Infrastructure and final testing](../infrastructure-042.md).
+
+## v0.4.1 entry points
+
+Direct and service submission share the same request validation. The service still accepts `--runtime` as an alias for `--runtime-profile`. Use an operator-owned runtime profile for resource selection. Retired `--mode`, delegation, planning-only, preparation, readiness, continuation, commands-file and native-root options are outside the current submit interface. Use the pinned legacy release with an existing legacy profile.
 
 Use the common entry point [tools/supervisor.py](../../tools/supervisor.py) from the source checkout, or the installed `supervisor.py` launcher from its installation directory. The user-facing coordinator is the local authenticated service. Commands operate on one existing workspace anchor (an existing directory); use the same anchor for intake, approval, lifecycle control and operator links. Project source can reside elsewhere. The service creates control state separately under the user data directory.
 

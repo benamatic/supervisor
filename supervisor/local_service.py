@@ -196,21 +196,22 @@ def process_identity(pid):
 
 def detached(argv, output):
     output.parent.mkdir(parents=True, exist_ok=True)
-    opts = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS} if os.name == "nt" else {"start_new_session": True}
+    # A detached worker has no console for Git and other CLI children to inherit.
+    # Give the process group a windowless console instead.
+    opts = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
     with output.open("ab") as log:
         return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **opts)
 
 
-SUBMISSION_FLAGS = ("delegate", "prepare_only", "plan_only", "readiness_only",
-                    "opaque_tracked_secrets", "continue_onboarding")
-SUBMISSION_STAGES = {"prepare_only", "plan_only", "readiness_only"}
-SUBMISSION_PATHS = ("spec", "handoff", "acceptance_matrix", "commands_file", "runtime", "native_qa_root")
+SUBMISSION_PATHS = ("spec", "handoff", "acceptance_matrix", "runtime")
 
 
 def validate(data):
-    allowed = set(SUBMISSION_FLAGS) | set(SUBMISSION_PATHS) | {
-        "objective", "mode", "references", "attachments", "location", "source", "repository_ref",
-        "session_handoff", "target_platform", "allowed_platforms", "editable_paths", "runtime_profile"}
+    """One submission boundary for the direct CLI, service and dashboard."""
+    allowed = set(SUBMISSION_PATHS) | {
+        "objective", "references", "attachments", "location", "source", "repository_ref",
+        "session_handoff", "target_platform", "allowed_platforms", "editable_paths",
+        "runtime_profile", "opaque_tracked_secrets", "intake_id"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("Unknown submission fields")
     if "runtime" in data:
@@ -220,8 +221,20 @@ def validate(data):
         del data["runtime"]
     if not isinstance(data.get("objective"), str) or not 0 < len(data["objective"].strip()) <= 32000:
         raise ValueError("A nonempty objective is required")
-    if any(data.get(key) for key in ("prepare_only", "readiness_only", "continue_onboarding")):
-        raise ValueError("Legacy preparation requires the compatible v0.3.x release")
+    if type(data.get("opaque_tracked_secrets", False)) is not bool:
+        raise ValueError("Tracked sensitive file authorization must be boolean")
+    target = data.get("target_platform")
+    platforms = data.get("allowed_platforms")
+    if target not in (None, "windows", "linux", "any"):
+        raise ValueError("Unsupported requested target")
+    if platforms is not None and (not isinstance(platforms, list) or target not in platforms
+                                  or any(v not in ("windows", "linux") for v in platforms)):
+        raise ValueError("Allowed platforms must include the requested target")
+    if "editable_paths" in data:
+        from supervisor.project_scope import canonical_scope
+        if not isinstance(data["editable_paths"], list) or not data["editable_paths"]:
+            raise ValueError("Explicit editable scope must contain a path")
+        data = {**data, "editable_paths": canonical_scope(data["editable_paths"])}
     for key in ("location", "source", "repository_ref", *SUBMISSION_PATHS, "session_handoff", "runtime_profile"):
         if key in data and (not isinstance(data[key], str) or not data[key]):
             raise ValueError("Invalid input: " + key)
@@ -259,8 +272,8 @@ def start_job(source, data, *, operation="submit"):
         lock.mkdir()
     jid = uuid.uuid4().hex
     folder = root / "local-jobs" / jid
-    record = {"id": jid, "operation": operation, "state": "starting", "created": time.time(), "source": str(source),
-              "control": str(root)}
+    record = {"id": jid, "operation": operation, "intake_id": data.get("intake_id"),
+              "state": "starting", "created": time.time(), "source": str(source), "control": str(root)}
     write(folder / "request.json", {"operation": operation, "data": data})
     write(folder / "state.json", record)
     write(lock / "job.json", {"id": jid})
@@ -615,7 +628,7 @@ def mutate_once(source, root, action, data, request_id):
     if action == "qa-request" and data:
         raise ValueError("Unexpected arguments")
     if action in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
-                  "agency-lease-cancel", "settings", "provider-connections",
+                  "agency-lease-cancel", "qa-recovery", "settings", "provider-connections",
                   "connection-test", "catalog-refresh"):
         require_current_profile(root)
     if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
@@ -756,7 +769,7 @@ def _serve(source, print_operator_link=True):
                 except (ValueError, KeyError, TypeError):
                     return self.send_error(400)
             machine = secrets.compare_digest(self.headers.get("Authorization", ""), "Bearer " + token)
-            browser = (self.path in ("/api/control", "/api/intake-attachment") and origin == "http://" + expected and
+            browser = (self.path in ("/api/control", "/api/intake-attachment", "/api/console") and origin == "http://" + expected and
                        secrets.compare_digest(self.headers.get("Cookie", ""), "supervisor_session=" + browser_token) and
                        secrets.compare_digest(self.headers.get("X-Supervisor-CSRF", ""), csrf_token))
             if host != expected or (origin is not None and origin != "http://" + expected) or not (machine or browser):
@@ -764,6 +777,17 @@ def _serve(source, print_operator_link=True):
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
+                if self.path == "/api/console":
+                    from supervisor import service_web
+                    if not browser or not 0 < size <= 1024:
+                        raise ValueError("Invalid console session")
+                    try:
+                        frame = service_web.console_request(root, json.loads(self.rfile.read(size)))
+                    except (RuntimeError, OSError) as exc:
+                        raise ValueError("VM unavailable. Check power and retry.") from exc
+                    if isinstance(frame,dict):
+                        return self.reply(200, "application/json",json.dumps(frame).encode())
+                    return self.reply(200, "image/png", frame) if frame else self.reply(204, "text/plain", b"")
                 if self.path == "/api/intake-attachment":
                     from supervisor import project_intake
                     from urllib.parse import unquote
@@ -856,16 +880,14 @@ def main(command, argv):
         p.add_argument("--no-operator-link", action="store_true", help=argparse.SUPPRESS)
     if command == "submit":
         p.add_argument("--objective", required=True)
-        p.add_argument("--mode", choices=("adopt", "brief", "guided"))
         p.add_argument("--location")
         p.add_argument("--source")
         p.add_argument("--repository-ref")
         p.add_argument("--editable-path", dest="editable_paths", action="append")
         p.add_argument("--attachment", action="append", default=[])
-        for flag in ("delegate", "prepare-only", "plan-only", "readiness-only", "opaque-tracked-secrets", "continue-onboarding"):
-            p.add_argument("--" + flag, action="store_true")
-        for flag in ("spec", "handoff", "acceptance-matrix", "native-qa-root", "runtime", "runtime-profile", "commands-file"):
-            p.add_argument("--" + flag, type=lambda v: str(Path(v).resolve()))
+        p.add_argument("--opaque-tracked-secrets", action="store_true")
+        for flag in ("spec", "handoff", "acceptance-matrix", "runtime", "runtime-profile"):
+            p.add_argument("--" + flag, type=lambda v: v if "://" in v else str(Path(v).resolve()))
         p.add_argument("--reference", action="append", default=[])
         p.add_argument("--target-platform", choices=("windows", "linux"))
         p.add_argument("--allowed-platforms", nargs="+", choices=("windows", "linux"))

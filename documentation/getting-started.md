@@ -1,6 +1,6 @@
 # Getting started
 
-Supervisor v0.4.0 provides a local browser dashboard and CLI for one conversational intake, exact approval and independent sprint delivery. The currently prepared core candidate is intended for owner-led manual testing. [Implementation status](implementation-status.md) records demonstrated behavior and remaining qualification.
+Supervisor v0.4.2 provides a local browser dashboard and CLI for one conversational intake, exact approval and independent sprint delivery. Use [Infrastructure and final testing](infrastructure-042.md) to prepare test resources and inspect QA results. [Implementation status](implementation-status.md) records demonstrated behavior and remaining qualification.
 
 ## Prerequisites
 

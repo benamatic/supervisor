@@ -20,7 +20,7 @@ class OnboardingTest(unittest.TestCase):
             work = Path(directory)
             plan = work / "agency/plan.json"
             plan.parent.mkdir()
-            shutil.copyfile(ROOT / "examples/onboarding/plan.json", plan)
+            shutil.copyfile(ROOT / "supervisor/tests/fixtures/legacy-plan.json", plan)
             digest = hashlib.sha256(plan.read_bytes()).hexdigest()
             compiled = work / "agency/compiled"
             # Historical compiled-plan byte verification remains an explicit
@@ -59,7 +59,7 @@ class OnboardingTest(unittest.TestCase):
                 approved_plan.verify(plan, digest, compiled)
 
     def test_invalid_assertion_identity_rejected(self):
-        plan = json.loads((ROOT / "examples/onboarding/plan.json").read_text(encoding="utf-8"))
+        plan = json.loads((ROOT / "supervisor/tests/fixtures/legacy-plan.json").read_text(encoding="utf-8"))
         check = plan["checks"]["TALLY-001"]
         check["test"] = "TallyTest::test_missing"
         with self.assertRaises(ValueError):
@@ -71,7 +71,7 @@ class OnboardingTest(unittest.TestCase):
             approved_plan.render(plan, "test")
 
     def test_generated_assertions_never_execute_host_python(self):
-        plan = json.loads((ROOT / "examples/onboarding/plan.json").read_text(encoding="utf-8"))
+        plan = json.loads((ROOT / "supervisor/tests/fixtures/legacy-plan.json").read_text(encoding="utf-8"))
         check = plan["checks"]["TALLY-001"]
         valid = check["python"]
         with tempfile.TemporaryDirectory() as directory:
@@ -115,7 +115,7 @@ class OnboardingTest(unittest.TestCase):
             subprocess.run(command, check=True, capture_output=True)
             self.assertIn("A tally", discovery.read_text(encoding="utf-8"))
             plan = work / "agency/plan.json"
-            shutil.copyfile(ROOT / "examples/onboarding/plan.json", plan)
+            shutil.copyfile(ROOT / "supervisor/tests/fixtures/legacy-plan.json", plan)
             bad = subprocess.run(command + ["--approve", "wrong"], capture_output=True)
             self.assertNotEqual(bad.returncode, 0)
             digest = hashlib.sha256(plan.read_bytes()).hexdigest()
@@ -144,7 +144,7 @@ class OnboardingTest(unittest.TestCase):
             work = Path(directory)
             command = [sys.executable, "-B", str(ROOT / "tools/onboard.py"), "--workspace", str(work)]
             subprocess.run(command, check=True, capture_output=True)
-            plan = json.loads((ROOT / "examples/onboarding/plan.json").read_text(encoding="utf-8"))
+            plan = json.loads((ROOT / "supervisor/tests/fixtures/legacy-plan.json").read_text(encoding="utf-8"))
             plan["tasks"][0]["dependencies"] = ["BUILD-001"]
             path = work / "agency/plan.json"
             path.write_text(json.dumps(plan), encoding="utf-8")

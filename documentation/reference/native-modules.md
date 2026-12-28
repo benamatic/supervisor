@@ -1,5 +1,9 @@
 # Native QA modules
 
+## 0.4.2
+
+[readiness.py](../../supervisor/native_qa/readiness.py) connects installation jobs to existing providers. [browser_console.py](../../supervisor/native_qa/browser_console.py) handles owned QMP frames, input, monitoring and timed visual-test handoff. See [Infrastructure and final testing](../infrastructure-042.md).
+
 The native QA package implements the optional infrastructure boundary behind the current v2 independent QA path. Windows/Linux application checks use only reviewed compatible resources. Provider experiments and recovery transports remain available in source or older compatible releases under their original reviewed scope. See [native QA](../native-qa.md) and [native contracts](native-contracts.md).
 
 | Component | Responsibility |

@@ -514,7 +514,10 @@ def _run(root, action, payload, job_id, expected_revision=None):
                 raise ValueError("Operation is not queued")
             db.execute("UPDATE operations SET state='running',updated=? WHERE id=?", (time.time(), job_id))
         try:
-            if action == "infra.start":
+            if action in ("infra.install_qemu", "infra.setup", "infra.check"):
+                from . import readiness
+                result = readiness.run(root, action, payload, job_id)
+            elif action == "infra.start":
                 result = _start(root, payload, job_id)
             elif action == "infra.image_select":
                 result = _select(root, payload)
@@ -555,7 +558,7 @@ def execute(root, action, payload, job_id, expected_revision=None):
         if not isinstance(expected_revision, str) or expected_revision != _revision(root):
             raise ValueError("Infrastructure revision changed; refresh before retrying")
         return _run(root, action, payload, job_id, expected_revision)
-    if action not in ("infra.start", "infra.stop", "infra.force_stop", "infra.restart",
+    if action not in ("infra.install_qemu", "infra.setup", "infra.check", "infra.start", "infra.stop", "infra.force_stop", "infra.restart",
                       "infra.image_select", "infra.image_repair", "infra.image_recipe",
                       "infra.image_import", "infra.cancel_lease"):
         raise ValueError("Unknown infrastructure operation")

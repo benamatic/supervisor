@@ -2,15 +2,7 @@
 
 ## Source fixtures
 
-| Path | Purpose |
-| --- | --- |
-| [examples/calculator/source](../../examples/calculator/source) | Small deliberately incorrect calculator used in historical disposable repair experiments. |
-| [examples/adoption/reading-list](../../examples/adoption/reading-list) | Existing Python library, test and intake brief. |
-| [examples/unified-qa](../../examples/unified-qa) | Neutral static browser playback fixture from earlier native experiments. |
-| [examples/native-qa/commands.json](../../examples/native-qa/commands.json) | Historical native configuration illustration with placeholder resource identities. |
-| [examples/calculator/tasks.json](../../examples/calculator/tasks.json) and [examples/onboarding/plan.json](../../examples/onboarding/plan.json) | Legacy task/plan-format fixtures. |
-
-For manual v0.4.0 adoption, use a **disposable copy** of a small fixture and provide a clear objective and relevant specification via the [current intake command](cli.md#direct-conversational-intake). For a new application provide a conversational objective with testable expected outcomes. Review and approve the generated contract. The historical tasks and plan JSON are examples of earlier formats, not the canonical v2 project contract.
+The source checkout keeps the reading list and legacy plan under `supervisor/tests/fixtures/`. These small inputs support automated tests and stay outside the installed release. For a new project use [conversational intake](cli.md#direct-conversational-intake) and review the generated contract before approving it.
 
 ## Generated project records
 

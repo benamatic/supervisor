@@ -171,6 +171,22 @@ class Builds:
         reused = self.reuse_guest_build(key, candidate, recipe, files, folder, stop)
         if reused is not None:
             return reused
+        if recipe.get("provider") == "delivered_package":
+            name = relative(recipe["output"])
+            artifact = Path(source) / name
+            if (artifact.is_symlink() or not artifact.resolve().is_relative_to(Path(source).resolve())
+                    or not files.get(name) or sha(artifact) != files[name] or stop()):
+                raise ValueError("Delivered application package is unavailable or changed")
+            folder.mkdir(exist_ok=True)
+            shutil.copyfile(artifact, folder / "artifact")
+            if sha(folder / "artifact") != files[name]:
+                raise ValueError("Application package changed during staging")
+            data = {"key":key, "candidate":candidate, "recipe":recipe, "inputs":c.digest(files),
+                    "sha256":files[name], "seconds":0}
+            pending = folder / "receipt.tmp"
+            pending.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            pending.replace(receipt)
+            return self.config(data, folder)
         if recipe.get("provider") == "static_web":
             return self.static_build(key, candidate, recipe, source, files, stop)
         remote = recipe.get("remote")

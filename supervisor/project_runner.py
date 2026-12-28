@@ -117,7 +117,7 @@ def check_configuration(config, *, reconciliation_runner_hashes=None):
         # V2 evidence depends on the independent selection contract and
         # measured receipt/admission implementation as well as worker code.
         directory = Path(__file__).resolve().parent
-        qa_files = ("functional_qa.py", "observation_evidence.py", "project_contract.py",
+        qa_files = ("final_qa.py", "functional_qa.py", "observation_evidence.py", "project_contract.py",
                     "templates/functional_qa.txt", "schemas/assignment_binding.json",
                     "schemas/functional_qa_assignment.json", "schemas/functional_qa_result.json",
                     "schemas/qa_observation_request.json", "schemas/qa_observation.json")

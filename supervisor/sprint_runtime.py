@@ -97,6 +97,9 @@ def profile_inputs(profile, *, verify_migration=True):
 
 def config(profile):
     result = dict(profile, mode="project")
+    if profile.get("approval") and profile.get("contract") and not profile.get("native_qa"):
+        from supervisor.final_qa import discover
+        discover(result)
     result["source_excludes"] = list(profile.get("source_exclusions", []))
     result.setdefault("codex", [__import__("shutil").which("codex")])
     return result
@@ -234,6 +237,10 @@ def bind_qa_request_schema(spec, assignment, cfg):
         return node
     spec = bind_keys(spec)
     return spec
+
+
+class ObserverUnavailable(RuntimeError):
+    """The agent could not produce a result. Independent evidence remains mandatory for a pass."""
 
 
 class Runtime:
@@ -479,7 +486,10 @@ class Runtime:
     def invoke(self, department, schema, prompt, assignment):
         import codex_access, engine_settings, engines
         from runner import run_owned
-        if department != self.binding["department"]:
+        if department != self.binding["department"] and not (
+                department == "recovery" and schema == "qa_script_repair"
+                and self.binding["department"] == "qa" and self.binding["purpose"] == "final"
+                and self.contract["project"].get("qa_policy")):
             raise ValueError("department mismatch")
         self.calls += 1
         label = f"{department}-{self.calls}"
@@ -582,7 +592,7 @@ class Runtime:
             if oracle != self.contract["project"].get("assurance", {}).get("oracle_ref"):
                 raise ValueError("QA oracle is not bound to the approved contract")
             invocation_cfg["codex_read_roots"].append(str(verified_ref(oracle, [Path(oracle["path"]).parent])))
-        if department == "recovery":
+        if department == "recovery" and schema != "qa_script_repair":
             if schema == "blocker_recovery_result":
                 prompt_file.write_text(prompt_file.read_text(encoding="utf-8") +
                     "\nPreserve the exact original method. Set method_override to null; "
@@ -643,6 +653,8 @@ class Runtime:
                 "event": "phase_finished", "role": department, "terminal": measured.get("terminal"),
                 "usage": measured.get("usage"), "evidence_path": str(self.cycle / (label + ".invocation.json"))})
         if code or not measured.get("terminal"):
+            if department == "qa" and self.binding["purpose"] == "final" and self.contract["project"].get("qa_policy"):
+                raise ObserverUnavailable("Independent QA agent failed to finish its assessment")
             raise RuntimeError(f"department invocation failed: {errors}")
         if read_json(self.cycle / (label + ".process.json"))["state"] != "released":
             raise ValueError("Engine process ownership remains unresolved")

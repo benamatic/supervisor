@@ -1,3 +1,25 @@
+# Supervisor v0.4.2
+
+- Follow Independent QA with live status, selectable runs, a progress bar and timestamped logs. Turn optional QA recovery on or off in Settings and choose a separate model if needed.
+- Browse testing providers, setup progress, recent tasks, guest consoles and resource counters in Infrastructure. Guided QEMU setup supports Windows ISO and prepared QCOW2 media. Desktop readiness verifies disposable controls.
+- Use browser keyboard and pointer input on manual VMs. Observe QA sessions and request a timed takeover at a visual action boundary. A touched run cannot establish a pass.
+- New owner reviews commission Independent QA on the final candidate. Discover compatible resources, generate bounded interaction scripts when needed and fall back to an adaptive guest walkthrough.
+- Keep product repairs, smaller tasks and mini-rearchitecture under Supervisor. Restrict Recovery to QA diagnostics, interaction program fixes and bounded reruns.
+- Deliver locally with explicit testing gaps after observer failure. Preserve independent evidence, stop on confirmed product failures and retain release gates. Retry outstanding testing without rebuilding unchanged work.
+- Keep test projects outside the installation and remove obsolete calculator and native configuration examples.
+- See [setup and limitations](documentation/infrastructure-042.md) and [qualification status](documentation/implementation-status.md).
+
+## Onboarding and review changes included from 0.4.1
+
+- A short objective and references can lead to a substantial inferred product. Drafting and independent review use the same verified evidence. Clarification is reserved for consequential choices or authority.
+- Reject duplicate matrix IDs, missing requested platforms and incompatible live targets. Direct and service submissions share validation. Retired planning switches are rejected.
+- Correct only affected outcomes, track prior decisions and stop stalled reviews within the three-pass ceiling. Keep exact owner approval.
+- New reviews specify observable behavior. Independent QA designs checks on the built candidate. Passing measurements also need a fresh QA assessment bound to the exact receipt and every approved obligation. Existing plan formats retain their evidence rules.
+- Engineering sees configured testing capabilities. Missing observers leave visible gaps while eligible checks proceed. A staged handoff labels unverified work separately from release-ready delivery.
+- Preserve full Git IDs, windowless Windows helpers and dashboard job selection, progress, pass count, elapsed time and stale-status handling.
+
+See [implementation status](documentation/implementation-status.md) for synthetic verification and limits.
+
 # Supervisor v0.4.0
 
 v0.4.0 reorganizes Supervisor around universal conversational intake, exact human approval and a small deterministic sprint coordinator.

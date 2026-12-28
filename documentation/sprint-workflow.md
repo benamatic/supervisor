@@ -1,4 +1,8 @@
-# Supervisor v0.4.0 sprint workflow
+# Supervisor v0.4.2 sprint workflow
+
+## 0.4.2 policy for new reviews
+
+[Final QA](infrastructure-042.md) follows integrated Engineering checkpoints. Supervisor owns the existing repair loop and its limits. Independent Recovery assists QA only. Existing sprint acceptance contracts keep their checkpoint requirements. The earlier workflow below describes those contracts.
 
 ## Start a project
 

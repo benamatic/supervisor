@@ -1,6 +1,10 @@
 # Repository file reference
 
-## Current v0.4.0 boundary
+## 0.4.2
+
+[qa_activity.py](../../supervisor/qa_activity.py) records QA activity and resolves the optional recovery setting. [final_qa.py](../../supervisor/final_qa.py) owns final test selection and interaction recovery. [readiness.py](../../supervisor/native_qa/readiness.py) owns setup and health checks. [browser_console.py](../../supervisor/native_qa/browser_console.py) owns QEMU console transport and operator handoff. See [Infrastructure and final testing](../infrastructure-042.md).
+
+## Current v2 boundary
 
 This is the current file ownership map for the deterministic v2 sprint workflow. Use the linked topical references for behavior and contracts. Product source, runtime assets and operator control files belong outside the Supervisor source tree. Prior v0.3.x files and generated plans are described by the [compatible historical reference](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/reference/files.md).
 
@@ -11,7 +15,7 @@ This is the current file ownership map for the deterministic v2 sprint workflow.
 | Deterministic one-sprint progression and state | [agency.py](../../supervisor/agency.py), [sprint_loop.py](../../supervisor/sprint_loop.py), [sprint_state.py](../../supervisor/sprint_state.py), [sprint_steering.py](../../supervisor/sprint_steering.py) | [Architecture](../architecture.md), [execution](execution.md) |
 | Exact runtime, role invocation and scope | [sprint_runtime.py](../../supervisor/sprint_runtime.py), [project_runner.py](../../supervisor/project_runner.py), [codex_access.py](../../supervisor/codex_access.py), [project_scope.py](../../supervisor/project_scope.py), [project_scratch.py](../../supervisor/project_scratch.py) | [Execution](execution.md), [engines](engines.md) |
 | Engineering and constitution | [engineering.py](../../supervisor/engineering.py), [engineering template](../../supervisor/templates/engineering.txt), [constitution](../../supervisor/templates/engineering_constitution.md) | [Agent roles](agents.md) |
-| Independent functional QA | [functional_qa.py](../../supervisor/functional_qa.py), [functional QA template](../../supervisor/templates/functional_qa.txt), [local_observation.py](../../supervisor/local_observation.py), [observation_evidence.py](../../supervisor/observation_evidence.py) | [Contracts](contracts.md), [execution](execution.md) |
+| Independent functional QA | [functional_qa.py](../../supervisor/functional_qa.py), [legacy observation plan](../../supervisor/legacy_intake_plan.py), [behavior assessment](../../supervisor/schemas/qa_behavior_review.json), [inspection fallback](../../supervisor/schemas/qa_gap_review.json), [functional QA template](../../supervisor/templates/functional_qa.txt), [local_observation.py](../../supervisor/local_observation.py), [observation_evidence.py](../../supervisor/observation_evidence.py) | [Contracts](contracts.md), [execution](execution.md) |
 | Temporary intelligent recovery | [blocker_recovery.py](../../supervisor/blocker_recovery.py), [blocker recovery template](../../supervisor/templates/blocker_recovery.txt), [sprint_loop.py](../../supervisor/sprint_loop.py) | [Sprint workflow](../sprint-workflow.md), [CLI](cli.md) |
 | Final evaluation and delivery | [completion.py](../../supervisor/completion.py), [observation_evidence.py](../../supervisor/observation_evidence.py) | [Execution](execution.md), [sprint workflow](../sprint-workflow.md) |
 | Journaled lifecycle and limits | [governance.py](../../supervisor/governance.py), [runner.py](../../supervisor/runner.py), [inventory.py](../../supervisor/inventory.py), [retention.py](../../supervisor/retention.py) | [Execution](execution.md), [operations](../operations.md) |

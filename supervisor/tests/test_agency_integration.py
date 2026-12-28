@@ -59,7 +59,7 @@ class AgencyIntegrationTest(unittest.TestCase):
                         self.assertEqual(state["active"], active)
 
     def test_unchanged_canonical_repair_reuses_approved_requirements(self):
-        plan = json.loads((ROOT / "examples/onboarding/plan.json").read_text(encoding="utf-8"))
+        plan = json.loads((ROOT / "supervisor/tests/fixtures/legacy-plan.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             plan_path = root / "plan.json"
@@ -110,7 +110,7 @@ class AgencyIntegrationTest(unittest.TestCase):
             self.assertEqual(project_runner.selected_checks(cfg, repair["requirement_ids"]), cfg["protected_suite"]["checks"])
 
     def test_protected_failure_reuses_approved_requirement(self):
-        plan = json.loads((ROOT / "examples/onboarding/plan.json").read_text(encoding="utf-8"))
+        plan = json.loads((ROOT / "supervisor/tests/fixtures/legacy-plan.json").read_text(encoding="utf-8"))
         artifacts = approved_plan.render(plan, "reviewed")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -157,7 +157,7 @@ class AgencyIntegrationTest(unittest.TestCase):
 
     def test_migration_preserves_delivered_assertions(self):
         import hashlib
-        original = json.loads((ROOT / "examples/onboarding/plan.json").read_text(encoding="utf-8"))
+        original = json.loads((ROOT / "supervisor/tests/fixtures/legacy-plan.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def compile_revision(name, plan):

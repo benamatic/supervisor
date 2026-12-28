@@ -1,6 +1,6 @@
 # Project workflows
 
-Supervisor v0.4.0 uses the [sprint workflow](sprint-workflow.md) for one conversational intake, exact approval, continuous original sprint delivery, independent QA, bounded blocker recovery and final acceptance.
+Supervisor v0.4.2 uses the [sprint workflow](sprint-workflow.md) for one conversational intake, exact approval, continuous original sprint delivery, independent QA, optional QA recovery and final acceptance.
 
 ## Submit one project objective
 

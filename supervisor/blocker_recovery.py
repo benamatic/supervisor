@@ -1,4 +1,4 @@
-"""Bounded temporary blocker recovery. No acceptance or project state writes."""
+"""Independent QA assistance only. Supervisor owns all product repair decisions."""
 from copy import deepcopy
 from contextlib import contextmanager
 from pathlib import Path
@@ -63,9 +63,17 @@ def validate_user_response(request, response):
     return governance.digest(response)
 
 
+def assists_qa(blocker):
+    """Reject non-QA work, including a historical redesign stop recorded against a QA attempt."""
+    return bool(blocker and blocker.get("department") == "qa"
+                and blocker.get("blocked_operation", {}).get("kind") == "qa"
+                and blocker.get("category") == "runtime"
+                and not blocker.get("reason", "").startswith("Redesign remains ineffective"))
+
+
 def eligible(blocker, *, boundary_released, enabled=True, manual=False):
     """A disabled/exhausted/unresolved block stays stopped unless readiness changes."""
-    if not blocker or not boundary_released or not enabled or not blocker.get("recovery_enabled", True):
+    if not assists_qa(blocker) or not boundary_released or not enabled or not blocker.get("recovery_enabled", True):
         return False
     attempts = blocker.get("attempts", [])
     if len(attempts) >= MAX_ATTEMPTS or blocker.get("retry_count", 0) >= MAX_RETRIES:

@@ -109,12 +109,12 @@ class AdoptionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source = root / "existing-project"
-            shutil.copytree(ROOT / "examples/adoption/reading-list", source)
+            shutil.copytree(ROOT / "supervisor/tests/fixtures/reading-list", source)
             subprocess.run(["git", "init", "-q", str(source)], check=True)
             subprocess.run(["git", "-C", str(source), "add", "."], check=True)
             checkout = source / "supervisor"
             (checkout / "examples/onboarding").mkdir(parents=True)
-            shutil.copyfile(ROOT / "examples/onboarding/plan.json", checkout / "examples/onboarding/plan.json")
+            shutil.copyfile(ROOT / "supervisor/tests/fixtures/legacy-plan.json", checkout / "examples/onboarding/plan.json")
             subprocess.run(["git", "init", "-q", str(checkout)], check=True)
             args = SimpleNamespace(workspace=source, doctor=False, mode="adopt", source=None,
                 objective="Finish the existing reading list", delegate=True, continue_onboarding=False,
@@ -149,7 +149,7 @@ class AdoptionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source = root / "source"
-            shutil.copytree(ROOT / "examples/adoption/reading-list", source)
+            shutil.copytree(ROOT / "supervisor/tests/fixtures/reading-list", source)
             work = root / "control"
             args = SimpleNamespace(mode="adopt", source=source, objective="Finish this reading list",
                 delegate=True, continue_onboarding=False, runtime=None, commands_file=None,
@@ -196,7 +196,7 @@ class AdoptionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source = root / "source"
-            shutil.copytree(ROOT / "examples/adoption/reading-list", source)
+            shutil.copytree(ROOT / "supervisor/tests/fixtures/reading-list", source)
             subprocess.run(["git", "init", "-q", str(source)], check=True)
             subprocess.run(["git", "-C", str(source), "add", "."], check=True)
             (source / "reading_list.py").write_text("# uncommitted\n", encoding="utf-8")
@@ -229,7 +229,7 @@ class AdoptionTest(unittest.TestCase):
             self.assertFalse((work / "agency/onboarding.json").exists())
             self.assertEqual(adoption.load(work / "agency/runtime.json")["root"], str(runtime))
             self.assertIn(str(ROOT).replace("\\", "/"), (work / "agency/KICKOFF.md").read_text(encoding="utf-8"))
-            shutil.copytree(ROOT / "examples/adoption/reading-list", source, dirs_exist_ok=True)
+            shutil.copytree(ROOT / "supervisor/tests/fixtures/reading-list", source, dirs_exist_ok=True)
             spec = root / "milestone.md"
             spec.write_text("Complete both reading-list journeys.", encoding="utf-8")
             matrix = source / "acceptance.json"
@@ -273,7 +273,7 @@ class AdoptionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source = root / "source"
-            shutil.copytree(ROOT / "examples/adoption/reading-list", source)
+            shutil.copytree(ROOT / "supervisor/tests/fixtures/reading-list", source)
             work = root / "control"
             args = SimpleNamespace(mode="adopt", source=source, objective="Finish this reading list",
                 delegate=True, continue_onboarding=False, runtime=None, commands_file=None,
@@ -307,7 +307,7 @@ class AdoptionTest(unittest.TestCase):
             root = Path(tmp).resolve()
             work = root / "control"
             source = root / "external-product"
-            shutil.copytree(ROOT / "examples/adoption/reading-list", source)
+            shutil.copytree(ROOT / "supervisor/tests/fixtures/reading-list", source)
             runtime = root / "runtime"
             runtime.mkdir()
             (runtime / "python.exe").write_bytes(b"fixture runtime")
@@ -348,7 +348,7 @@ class AdoptionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source = root / "source"
-            shutil.copytree(ROOT / "examples/adoption/reading-list", source)
+            shutil.copytree(ROOT / "supervisor/tests/fixtures/reading-list", source)
             work = root / "control"
             args = SimpleNamespace(mode="adopt", source=source, objective="Finish this reading list",
                 delegate=True, continue_onboarding=False, runtime=None, commands_file=None,
@@ -413,7 +413,7 @@ class AdoptionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             source = root / "source"
-            shutil.copytree(ROOT / "examples/adoption/reading-list", source)
+            shutil.copytree(ROOT / "supervisor/tests/fixtures/reading-list", source)
             evidence = adoption.inventory(source)
             plan = fixture_plan(evidence)
             with patch.object(adoption, "codex_request", return_value={"accepted": False, "blockers": ["unclear"]}):

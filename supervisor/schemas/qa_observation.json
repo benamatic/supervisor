@@ -196,6 +196,15 @@
         "additionalProperties": false
       }
     },
+    "behavior_review": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "required": ["path", "sha256"],
+      "additionalProperties": false
+    },
     "oracle_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"

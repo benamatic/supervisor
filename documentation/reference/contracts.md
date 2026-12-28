@@ -1,6 +1,6 @@
 # Configuration and contracts
 
-## Current v0.4.0 boundary
+## Current v2 boundary
 
 The operator approves a canonical v1 project contract and runs an associated v2 profile and v2 logical state. Model proposals, measured observations and the completion record each have their own schema. See [schema fields](schema-fields.md) for message families, [intake](intake.md) for review and [execution](execution.md) for admission.
 
@@ -96,7 +96,7 @@ Do not place secrets in profiles or task text. Paths and manifests can reveal pr
 
 ## Plan and checks
 
-[The example plan](../../examples/onboarding/plan.json) shows `brief`, `design`, `roadmap`, `requirements`, `tasks` and `checks`. Requirements have stable `id`, `text` and `version`. Tasks contain `id`, `summary`, relative `scope`, `evidence`, `criteria`, `requirement_ids`, `queue`, `priority` and `dependencies`. Criteria must exactly match referenced requirement text in order. Queues are `integration` and `break-fix`. Dependencies must resolve without cycles.
+The legacy plan fixture in the source tests shows `brief`, `design`, `roadmap`, `requirements`, `tasks` and `checks`. Requirements have stable `id`, `text` and `version`. Tasks contain `id`, `summary`, relative `scope`, `evidence`, `criteria`, `requirement_ids`, `queue`, `priority` and `dependencies`. Criteria must exactly match referenced requirement text in order. Queues are `integration` and `break-fix`. Dependencies must resolve without cycles.
 
 Each check is keyed by requirement ID. A protected Python check names `test` as `ClassName::test_method` and supplies `python` source in the restricted assertion grammar. Import `unittest` and `supervisor_blackbox.check`, call `check` with literal argv and assert the returned `exit_code` or `output` against a literal. The trusted host evaluates assertions while candidate commands run isolated. See `protected_assertions.parse` for accepted syntax. A check can instead declare a `native` ID or a `blocked` prerequisite. For earlier plans a blocked requirement needs a matching task prerequisite. In version 3 adoption plans it records an acceptance prerequisite independently of engineering. A derived engineering definition includes `derived_from`, the original acceptance IDs, and an independently testable local criterion. Compilation requires the original verification-only assignments and preserves their gates.
 

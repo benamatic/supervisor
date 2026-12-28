@@ -633,7 +633,7 @@ class NativeTests(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
         import onboard
         from copy import deepcopy
-        plan = json.loads((Path(__file__).resolve().parents[2] / "examples/onboarding/plan.json").read_text(encoding="utf-8"))
+        plan = json.loads((Path(__file__).resolve().parents[2] / "supervisor/tests/fixtures/legacy-plan.json").read_text(encoding="utf-8"))
         base = plan["requirements"][0]
         task = plan["tasks"][0]
         check = next(iter(plan["checks"].values()))

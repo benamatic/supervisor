@@ -1,8 +1,18 @@
 # Dashboard and HTTP API
 
-## Current v0.4.0 boundary
+## 0.4.2
+
+The Infrastructure inventory uses typed setup, installation and health jobs. Browser-only POST `/api/console` uses the existing same-origin session and CSRF checks. Console input and frames bypass the persistent command journal. QA input requires an acknowledged takeover. The Supervisor and QA pages can retry a delivery with testing gaps. See [Infrastructure and final testing](../infrastructure-042.md).
+
+## Current v2 boundary
 
 Supervisor's browser dashboard is a local operator interface to the same deterministic project workflow that the CLI uses. It requires the local Python service and a browser. There is no Docker dependency for the dashboard.
+
+Onboarding counts five milestones. Supervisor accepts the intake, gathers context, drafts the contract, makes a checked review available and records approval. Clarification pauses progress before review. A stopped job shows the recorded reason. The bar measures workflow milestones, independent of elapsed time and project delivery. Windows background workers use a windowless console for command-line helpers.
+
+When independent testing is incomplete, the release panel can show an unverified sprint handoff with its staged location and outstanding targets. The release stays pending.
+
+The onboarding timer starts when the latest submission, clarification or approval job is created. It survives page refreshes and stops at the recorded finish time. During checks, the dashboard distinguishes independent review passes from revisions and shows the time since the last step change. A running clock measures elapsed time only. If dashboard or service observations fall more than 45 seconds behind, the display falls back to the last confirmed duration until updates resume. Editing a form keeps the progress panel live and preserves the draft.
 
 ```powershell
 python -B tools/supervisor.py serve --workspace CONTROL
@@ -17,7 +27,7 @@ The printed **Operator dashboard** link is private, expires after ten minutes, a
 | Onboarding | Conversational objective, optional local repository or GitHub source, nonsecret context and attachments, exact current review, correction and explicit approval. |
 | Supervisor | Current sprint and criteria, active operation, blockers, release-readiness reason, completion and delivery details, lifecycle controls. |
 | Engineering Teams | Scoped sprint progress and recorded assignment evidence. |
-| Independent QA | Current candidate and criterion-target observations, outstanding independent work and evidence references. |
+| Independent QA | Live status, selectable run history, processed checks, activity log, retry and current candidate evidence. |
 | Infrastructure | Inspect operator-owned native registrations and leases and manage separately authorized resources. |
 | KPIs | Recorded usage and metric observations where the relevant projection exists. |
 | Settings | Nonsecret default and departmental Codex engine selection, named connection and configuration. |
@@ -43,6 +53,8 @@ The core manual-test candidate exposes an optional requested application target 
 | POST `/control` | Bearer-authenticated local machine control. |
 
 Browser mutations require a valid operator session, matching loopback Origin and `X-Supervisor-CSRF`. Send an object containing `action`, `data` and a unique 32-character lowercase hexadecimal `request_id`. Reuse a request ID only for a retry of the identical request. Use the exact current digest for `approve` and the current review digest for a `clarify` correction. Stale revisions are rejected. Machine clients use the restricted service endpoint file in the canonical control directory. Keep its bearer token private.
+
+The [QA monitor](../infrastructure-042.md#watching-independent-qa) reads `/api/qa-runs` with an optional `run` cycle ID. It lists up to 50 QA assignments among the latest 200 cycles for the current approval. The selected run shows up to 300 recent events from bounded telemetry and the admitted result. Raw agent output stays out of this view. The revision-checked `qa-recovery` action updates the Settings switch independently of model selection.
 
 Ordinary approved actions include `submit`, `clarify`, `approve`, `job`, `pause`, `resume`, `stop`, `release-check`, eligible `qa-request` and exact `resolve-blocker`. The latter receives the precise response object described in [command reference](cli.md#exact-blocker-responses). Submitting an operator response cannot itself manufacture readiness or acceptance.
 

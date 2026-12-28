@@ -1,6 +1,6 @@
 # Supervisor
 
-Supervisor is a local agentic software-engineering system that takes a project from a conversational objective to an independently verified deliverable. It coordinates coding agents, preserves the approved scope, and keeps work moving through implementation, verification, repair and recovery.
+Supervisor is a local agentic software-engineering system that takes a project from a conversational objective through delivery and independent testing. It coordinates coding agents, preserves the approved scope, and keeps work moving through implementation, verification, repair and recovery.
 
 ## What Supervisor does
 
@@ -15,7 +15,7 @@ Supervisor is a local agentic software-engineering system that takes a project f
 ### Prerequisites
 
 - Python and Git.
-- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.0.
+- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.2.
 - A suitable local workspace and authorized runtime for the product you want to build. Windows is the currently exercised Supervisor coordinator environment. Windows and Linux are the focus of subsequent complex application testing, with existing approved VM resources when native verification is required.
 
 Supervisor's local operator dashboard runs on a Python loopback HTTP server and requires no Docker, frontend build or VM simply to open it.
@@ -33,7 +33,7 @@ Open the private **Operator dashboard** link printed in the terminal. It is sing
 
 ### Install from a sealed local distribution
 
-Download the [v0.4.0 release ZIP](https://github.com/benamatic/supervisor/releases/tag/v0.4.0), extract it, create the control anchor as above and install into a separate directory:
+Download the [v0.4.2 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.2/supervisor-v0.4.2.zip), extract it, create the control anchor as above and install into a separate directory:
 
 ```powershell
 python -B tools/supervisor.py install --prefix "C:/Tools/Supervisor"
@@ -48,7 +48,7 @@ The installer verifies the exact release inventory and retains content-addressed
 2. Review the proposed requirements, sprint order, acceptance criteria, authorized scope and any missing prerequisites. Supply consequential clarifications when needed.
 3. Open the human-readable contract and approve its exact current hash. A correction creates a new review and requires its approval.
 4. Follow progress in **Supervisor**, **Engineering Teams** and **Independent QA**. You can pause, resume or stop work and resolve a genuine blocker through the scoped operator-response workflow.
-5. Review the completed deliverable, its launch/install instructions and its current independent acceptance evidence.
+5. In **Independent QA**, select a run to view progress, checks and logs. Review launch instructions and any untested criteria before using the deliverable.
 
 If a dashboard link expires while the service is running, obtain a fresh one:
 
@@ -79,13 +79,17 @@ Use the [command reference](documentation/reference/cli.md) for clarification, r
 | Scheduling, assignment identities, progress and final acceptance | Deterministic Python Supervisor |
 | Technical implementation and integration | Engineering |
 | Independent criterion-target observations | Independent QA |
-| Diagnosis and authorized recovery of a blocked operation | Temporary recovery agent |
+| QA diagnostics and interaction script repair | Optional QA recovery agent |
 
 Engineering operates on a scoped candidate. Supervisor owns admission, promotion and state. QA independently evaluates the candidate. A failed observation returns the original sprint for repair; genuine blockers retain the work and require verified recovery or a precise operator response. Completion requires applicable independent evidence and a usable delivery record.
 
-## v0.4.0 status and scope
+## v0.4.2 status and scope
 
-v0.4.0 introduces the canonical project contract, exact-hash human approval, serial sprint controller, flexible Engineering department, independent functional QA, Engineering constitution, durable progress and handoffs, measured recovery and a shared completion evaluator. The v0.4.0 core release is intended for manual evaluation. Scoped local and native observations exist, while full autonomous complex-project qualification remains open.
+Start with a short objective and references. Supervisor infers a product and independently reviews its proposed contract. You approve the exact scope and permissions before work begins.
+
+Open **Infrastructure** to configure QEMU, check readiness and observe a VM in the browser. New contracts run Independent QA on the integrated candidate. **Settings** can enable a separate QA recovery agent. Supervisor owns product repairs, smaller tasks and redesign.
+
+**Delivered** can include disclosed testing gaps when the approved policy allows them. **Completed** requires independent evidence. A missing test never grants release readiness. Existing contracts retain their approved checkpoints. Live VM setup and complex autonomous workloads still need qualification.
 
 A simple local application can execute with ordinary local QA. Explicit Windows or Linux native behavior requires a compatible reviewed resource, real provider observations and the approved criterion/target mapping. Additional provider workloads and coding engines have separate qualification scope. Existing v0.3.x profiles require their compatible pinned release or an explicitly reviewed conversion.
 
@@ -98,6 +102,7 @@ See [implementation status](documentation/implementation-status.md) for current 
 | [Quickstart](documentation/getting-started.md) | Install, run and begin a project |
 | [Project workflows](documentation/user-guide.md) | New and existing projects, review and approval |
 | [Operations and recovery](documentation/operations.md) | Status, control, blocked work and evidence |
+| [Infrastructure and final QA](documentation/infrastructure-042.md) | Guided QEMU setup, browser console, run history and optional QA recovery |
 | [Windows and Linux native QA](documentation/native-qa.md) | Reviewed native resources and independent observations |
 | [Architecture](documentation/architecture.md) | Departments, state ownership and workflow |
 | [Technical reference](documentation/README.md) | Contracts, schemas, commands, source owners and dashboard |

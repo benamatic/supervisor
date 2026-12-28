@@ -13,6 +13,18 @@ def contract():
 
 
 class ContinuationCoreTests(unittest.TestCase):
+    def test_repository_requires_full_git_object_id(self):
+        scope = contract()
+        repo = {"url": "https://github.com/example/project", "ref": "HEAD"}
+        scope["project"]["repository"] = repo
+        for size in (40, 64):
+            repo["commit"] = "a" * size
+            self.assertEqual(project_contract.validate_contract(scope)["project"]["repository"], repo)
+        for invalid in ("a" * 39, "a" * 41, "a" * 63, "a" * 65, "z" * 64):
+            repo["commit"] = invalid
+            with self.assertRaisesRegex(ValueError, "repository/commit"):
+                project_contract.validate_contract(scope)
+
     def test_overlay_preserves_active_and_rejects_cycles_and_stale_revisions(self):
         scope = contract()
         state = {"contract_sha256": project_contract.contract_sha256(scope), "active_sprint_id": "A",

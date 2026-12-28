@@ -1,5 +1,9 @@
 # Native QA
 
+## New in 0.4.2
+
+Use [guided setup and browser console](infrastructure-042.md) to connect or create an installation. The existing provider and command details below still apply. A desktop setup check can launch disposable fixtures. Passive inventory reads never start a guest.
+
 ## Scope for v0.4.0
 
 The ordinary local workflow needs no native VM provider when a recorded criterion can be measured with approved component or CLI observations. Native QA is used when the reviewed contract explicitly requires a platform or capability that needs actual installation, execution or visual interaction.

@@ -54,6 +54,12 @@ def validate(state):
             raise ValueError("criterion ledger key or ancestry mismatch")
         if row["status"] == "passed" and (not row["current_evidence"] or not row["candidate_manifest_sha256"]):
             raise ValueError("passed criterion lacks current independent evidence")
+    if state["status"] == "delivered" and (
+        not state["completion"] or state["active"] or state["blocker"] or state["pending_operation"] or state["reconciliation_required"]
+        or not any(row["status"] == "blocked" for row in state["criteria"].values())
+        or any(row["status"] not in ("passed", "blocked") for row in state["criteria"].values())
+    ):
+        raise ValueError("invalid delivery with testing gaps")
     if state["status"] == "completed" and (
         not state["completion"] or state["active"] or state["blocker"] or state["pending_operation"] or state["reconciliation_required"] or
         any(row["status"] != "passed" for row in state["criteria"].values())

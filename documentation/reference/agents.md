@@ -1,6 +1,10 @@
 # Agents and prompts
 
-## Current v0.4.0 boundary
+## 0.4.2
+
+Only Supervisor steers repairs, splits and redesign. The independent Recovery role is eligible only for QA operations. It can supply constrained replacement interaction code to a final QA assignment. It cannot change product behavior, assertions, acceptance or delivery. See [Infrastructure and final testing](../infrastructure-042.md).
+
+## Current v2 boundary
 
 Supervisor owns deterministic project and evidence decisions; bounded departmental invocations supply reasoning and measured reports within their assigned scopes. The five presets are onboarding, investigation, engineering, qa and recovery. Codex is the current execution engine. Additional engines remain future v0.5.0 work. Preset overrides apply to subsequent invocations. Old area overrides migrate where consistent; conflicts use the default and are reported.
 

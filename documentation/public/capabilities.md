@@ -1,8 +1,8 @@
 # Capability status
 
-## v0.4.0 core release
+## v0.4.2 release
 
-The v0.4.0 core release implements reviewed intake, exact approval, one active original sprint, flexible Engineering, independent functional QA, measured corrective steering, bounded blocker recovery, final completion and compatible legacy migration. It is prepared for owner-led manual application testing. Full complex autonomous project qualification remains open.
+The v0.4.2 release implements reviewed intake, exact approval, one active original sprint, flexible Engineering, independent functional QA, measured corrective steering, optional QA recovery, final completion and compatible legacy migration. It is prepared for owner-led manual application testing. Full complex autonomous project qualification remains open.
 
 | Area | Current scope |
 | --- | --- |
@@ -13,7 +13,7 @@ The v0.4.0 core release implements reviewed intake, exact approval, one active o
 | Linux applications | Current native validation focus with a reviewed compatible Linux VM, registered provider and actual typed observation |
 | Other coding engines | Additional live engine integration is v0.5.0 scope |
 
-Existing local restricted command, protected blackbox and persistence/repair workflows have scoped observations on earlier v0.4.0 candidates. Earlier Windows and Linux neutral desktop fixtures established limited native provider behavior. Focused deterministic checks in the core candidate covered exact Windows and Linux typed check-to-criterion mapping, missing platform prerequisites, state-driven dashboard refresh, recorded-cycle-only evidence links and the authenticated nonsecret blocker response shape. The checks used isolated resource registration and did not launch a VM, service, browser, application or provider. Live operator and application qualification remains for manual evaluation.
+Existing local restricted command, protected blackbox and persistence/repair workflows have scoped observations on earlier v0.4.2 candidates. Earlier Windows and Linux neutral desktop fixtures established limited native provider behavior. Focused deterministic checks in the core candidate covered exact Windows and Linux typed check-to-criterion mapping, missing platform prerequisites, state-driven dashboard refresh, recorded-cycle-only evidence links and the authenticated nonsecret blocker response shape. The checks used isolated resource registration and did not launch a VM, service, browser, application or provider. Live operator and application qualification remains for manual evaluation.
 
 Every real product still needs its actual approved capabilities and applicable independent candidate-bound acceptance. A registered provider, model response or controlled fixture alone cannot establish full product delivery.
 

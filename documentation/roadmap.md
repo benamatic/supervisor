@@ -1,8 +1,12 @@
 # Supervisor roadmap
 
+## 0.4.2 release
+
+The [Infrastructure and final QA workflow](infrastructure-042.md) needs live qualification on disposable Windows and Linux resources. Keep the existing Supervisor repair strategy. Keep Recovery separate and scoped to QA.
+
 Supervisor's goal is to turn a conversational project request into complete, independently verified software. See [product goals](product-goals.md), [implementation status](implementation-status.md) and [capability status](public/capabilities.md).
 
-## Immediate v0.4.0 priority
+## Core priorities
 
 Complete and maintain a small, usable core release for owner-led manual evaluation. The implemented v2 workflow uses universal intake, one exact approval, deterministic serial sprint scheduling, constitution-guided Engineering, Independent QA, bounded recovery and one final evaluator. Preserve these runtime and source/evidence boundaries. Resolve directly evidenced core logic and operator-interface defects and verify the exact local package with proportionate checks.
 
@@ -15,6 +19,8 @@ The development checkout's v0.4.0 implementation plan and acceptance matrix dist
 | Milestone | Scope |
 | --- | --- |
 | v0.4.0 core | Canonical v2 contract, deterministic Supervisor, flexible Engineering, protected independent QA, scoped recovery and final delivery, compatible reviewed migration and installable local core. |
+| v0.4.1 (included in 0.4.2) | Shared intake rules, tracked independent corrections and protected implementation evidence. Focused synthetic checks precede owner evaluation. |
+| v0.4.2 | Guided infrastructure setup, VM console, independent final testing, optional QA recovery and explicit testing gaps. |
 | Subsequent Windows/Linux qualification | Owner-led testing on actual application workloads. Fix concrete defects and verify affected behavior as needed. Preserve existing project checkpoints and approved criteria. |
 | v0.5.0 | Additional coding engines and harnesses using the established departmental interfaces. Retain exact scope, evidence, role isolation and acceptance requirements. |
 | Later platform qualification | Additional host and application environments, independent provider verification, infrastructure improvements and distribution as actual needs warrant. |

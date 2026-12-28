@@ -755,7 +755,7 @@ def provider_names(component):
               "locking.py", "integration.py",
               "guest_jobs.py", "guest_build.py", "guest_test.py", "desktop_node.py",
               "enrollment.py", "remote.py", "node_server.py"}
-    desktop = {"desktop_prepare.py", "qemu.py", "vm.py", "recovery.py", "hibernate_broker.py",
+    desktop = {"desktop_prepare.py", "browser_console.py", "qemu.py", "vm.py", "recovery.py", "hibernate_broker.py",
                "lease_budget.py", "key_media.py"}
     windows = {"windows_base.py", "windows_session.py", "windows_session_worker.py",
                "windows_setup.ps1", "guest_agent_bootstrap.ps1"}

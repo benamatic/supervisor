@@ -92,7 +92,7 @@ class VM:
         state_path = directory / "vm.json"
         state_path.write_text(json.dumps(state), encoding="utf-8")
         if self.backend == "qemu" and vm.get("qemu"):
-            if os.name != "nt" and not os.access("/dev/kvm", os.R_OK | os.W_OK):
+            if os.name != "nt" and vm["qemu"]["accel"] == "kvm" and not os.access("/dev/kvm", os.R_OK | os.W_OK):
                 raise ValueError("KVM access is required")
             from . import qemu
             process = qemu.launch(directory, state, vm, lease["memory"], state_path, self.platform)
@@ -182,8 +182,12 @@ class VM:
                 launched = node.execute(lease, {"operation": "launch", "app": cfg["app"]})
                 if launched.get("passed") is not True:
                     raise ValueError("Restricted candidate launch failed")
+            from .browser_console import pause_point
+            folder = self.directory(lease)
+            (folder/"visual-running").touch()
             results = []
             for action in job["visual_actions"]:
+                pause_point(folder,deadline)
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Host visual observation deadline exceeded")
                 result = host_visual.execute(state, action, deadline)
@@ -207,6 +211,8 @@ class VM:
                     result["passed"] = passed
                     if not passed:
                         break
+            (folder/"visual-running").unlink(missing_ok=True)
+            pause_point(folder,deadline)
             if time.monotonic() >= deadline:
                 raise TimeoutError("Host visual observation deadline exceeded")
             return {"completed": True, "exit_code": 0, "stdout": results[-1]["actual"], "stderr": "",

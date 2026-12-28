@@ -2,7 +2,14 @@
 
 Supervisor can implement and independently check an ordinary local CLI without a VM. Complex Windows or Linux application behavior may require an explicitly selected, registered native desktop provider. A working VM environment is separate from the application's actual acceptance.
 
-For the v0.4.0 core release, evaluate Windows and Linux application workloads using existing authorized VM resources. Other platform and Docker/web qualification remains future work. Supervisor's local operator dashboard only needs its Python service and browser.
+### Set up QEMU in Infrastructure
+
+1. Create a managed installation or select a verified installation. Choose Windows or Linux and open **Configure**.
+2. Check host resources and supply QEMU, trusted media and any required guest tools. Review the proposed setup and authorize only the intended operations.
+3. Run **Set up and verify**. Resolve the reported prerequisite and recheck if the provider needs attention. Green indicates tested capabilities for the resource.
+4. Open the console to observe a guest. Taking control of a QA session interrupts its test and requires a clean replay.
+
+Desktop setup and guest control still need live qualification. The local dashboard works without a VM.
 
 Inspect an existing native installation without launching a product:
 

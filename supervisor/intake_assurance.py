@@ -1,6 +1,7 @@
 """Risk-directed intake coverage, bound to the exact proposed scope."""
 from copy import deepcopy
 import hashlib
+import re
 from pathlib import Path
 
 from supervisor import governance, project_contract as cc
@@ -14,32 +15,36 @@ def scope_digest(contract):
 
 def risk_factors(contract, objective):
     """Use supplied facts as well as the proposed scope to identify review needs."""
-    text = (objective + " " + str(contract["objective"]) + " " +
-            str(contract.get("constraints", []))).lower()
+    rows = cc.required_criteria(contract)
+    authority = contract.get("authority", {})
     risks = []
-    groups = (
-        ("data evolution or persistence", ("migration", "database", "durable", "persist", "restore")),
-        ("permissions or security", ("permission", "authorization", "authentication", "multi-actor")),
-        ("interacting components", ("api", "service", "frontend", "integration", "microservice")),
-        ("delivery or external effects", ("deploy", "install", "publish", "external")),
-        ("consequential quality constraints", ("security", "performance", "latency", "compatibility")),
-    )
-    for label, words in groups:
-        if any(word in text for word in words):
-            risks.append(label)
-    if len(contract["roadmap"]) >= 3:
-        risks.append("dependent multi-sprint work")
-    if any(row["target"]["platform"] != "any" for row in cc.required_criteria(contract)):
+    if authority.get("external_actions") or authority.get("destructive_actions"):
+        risks.append("explicit consequential authority")
+    if any(r["target"]["platform"] != "any" or r["target"].get("capability") not in
+           (None, "cli", "local", "local_command", "component") for r in rows):
         risks.append("specific platform acceptance")
-    # A single ordinary CLI/install mention does not warrant another review.
-    return risks if len(risks) >= 2 or "specific platform acceptance" in risks else []
+    if len(contract["roadmap"]) > 1 or any(r["checkpoint"] == "final" for r in rows):
+        risks.append("dependent or delayed acceptance")
+    if len(rows) >= 5 or contract.get("prerequisites"):
+        risks.append("multiple obligations or prerequisites")
+    text = " ".join(map(str, (objective, contract["objective"], contract.get("constraints", []),
+                              [r["expected"] for r in rows],
+                              [o["outcome"] for s in contract["roadmap"] for o in s["outcomes"]])))
+    for label, pattern in (
+        ("data evolution or persistence", r"migration|databases?|durable|persist\w*|restore"),
+        ("authority or sensitive behavior", r"permissions?|authorization|authentication|consent|security|destructive|privacy"),
+        ("interacting components", r"apis?|services?|frontend|integration|microservices?|concurren\w*"),
+        ("external effects", r"deploy\w*|publish\w*|external"),
+        ("quality constraints", r"performance|latency|compatibility|reliability"),
+    ):
+        if re.search(r"\b(?:" + pattern + r")\b", text, re.I):
+            risks.append(label)
+    return risks
 
 
 def source_entries(state, fixed):
     entries = []
     for row in state["context"]:
-        if row["kind"] == "discovery":
-            continue
         raw = Path(row["path"]).read_bytes()
         if hashlib.sha256(raw).hexdigest() != row["sha256"]:
             raise ValueError("Intake source changed")
@@ -49,8 +54,8 @@ def source_entries(state, fixed):
                         "description": row["purpose"], "text": text})
     if not any(row["kind"] == "request" for row in entries):
         entries.append({"source_ref_or_request_excerpt": "user-objective", "kind": "request",
-                        "description": state["objective"], "text": str(state["conversation"])})
-    entries.extend({"source_ref_or_request_excerpt": row["id"], "description": row["text"],
+                        "description": "Original request", "text": state.get("objective", "") + str(state["conversation"])})
+    entries.extend({"source_ref_or_request_excerpt": "matrix:" + row["id"], "description": row["text"],
                     "kind": "matrix"} for row in fixed)
     return entries
 
@@ -70,6 +75,8 @@ def validate_coverage(record, contract, entries):
         os, cs = set(row["outcome_ids"]), set(row["criterion_ids"])
         if not os <= outcomes or not cs <= criteria.keys() or any(criteria[c] not in os for c in cs):
             raise ValueError("Intake coverage references unknown or unrelated scope")
+        if ref.startswith("matrix:") and not any(criteria[c] == ref[7:] for c in cs):
+            raise ValueError("Matrix row must cover its own outcome: " + ref)
         if row["disposition"] != "covered" or not os or not cs or not row["justification"].strip():
             raise ValueError("Intake coverage needs resolved, justified outcome and criterion mapping")
     if seen != expected:
@@ -77,35 +84,170 @@ def validate_coverage(record, contract, entries):
     return record
 
 
-def prepare(directory, contract, state, fixed, settings_root, *, findings=None):
-    """Prepare independent expectations before publishing the exact review."""
+SPEC = """Supervisor intake specification 0.4.1
+Infer a coherent, substantial first product from the request, reference ideas and priorities.
+Preserve useful inferred functionality. Document ordinary assumptions without asking for a feature checklist.
+Never infer permission for external or destructive effects. Clarify only material intent or authority.
+Define now each journey, outcome, exact target, success control, failure and measurable invariant.
+A no-op must fail. Require the intended selected-target change separately from zero unrelated input.
+For overlapping revocation require both timely responses and ordered dispatch correlated with target,
+consent and zero transient unauthorized input. Observe actual responses and event streams in QA.
+Separate absent microphone and absent runtime failures with working typed controls. Specify complete
+restart persistence including cancellation now, compare actual stored values after restart later.
+These are examples only. Preserve prescribed literals exactly. Implementation wording, fixtures,
+instrumentation and runtime availability belong to owning sprint QA or an explicitly required later
+checkpoint. Missing proof stays unverified. Never request implementation evidence during intake.
+"""
+
+
+class InvalidReview(ValueError):
+    """The reviewer response cannot authorize publication or a scope change."""
+
+
+class Revision(ValueError):
+    def __init__(self, findings, contract, stalled):
+        self.history = {"findings": findings, "previous_contract": contract,
+                        "previous_scope_digest": scope_digest(contract)}
+        self.stalled = stalled
+        issues = [f"{f['id']} {f['criterion_id']} [{f['target_key']}]: {f['reason']}. Next: {f['action']}"
+                  for f in findings if f["status"] in BLOCKING]
+        super().__init__(("No review progress. " if stalled else "Contract correction required. ") + " | ".join(issues))
+
+
+BLOCKING = {"defect", "reopened"}
+
+
+def record(**properties):
+    return {"type": "object", "properties": properties, "required": list(properties),
+            "additionalProperties": False}
+
+
+def array(item):
+    return {"type": "array", "items": item}
+
+
+TEXT = {"type": "string", "minLength": 1}
+FINDING = record(id=TEXT, criterion_id=TEXT, target_key=TEXT, invariant=TEXT, reason=TEXT, action=TEXT,
+                 status={"enum": ["defect", "decision", "deferred", "advice", "resolved", "reopened"]})
+# Behavioral constraints only. QA chooses methods and assertions on the built candidate.
+BEHAVIOR = record(criterion_id=TEXT, requires_change={"type": "boolean"},
+                  independent_trace={"type": "boolean"}, literals=array(TEXT))
+COVERAGE = record(source_ref_or_request_excerpt=TEXT, outcome_ids=array(TEXT),
+                  criterion_ids=array(TEXT), disposition={"enum": ["covered"]}, justification=TEXT)
+REVIEW = record(scope_digest=TEXT, findings=array(FINDING), coverage=array(COVERAGE), criteria=array(BEHAVIOR))
+
+
+def assess(result, contract, history):
+    cc._validate(result, REVIEW)
+    if result["scope_digest"] != scope_digest(contract):
+        raise InvalidReview("Independent review scope mismatch")
+    rows = {r["id"]: r for r in cc.required_criteria(contract)}
+    if history and (history["previous_scope_digest"] != scope_digest(history["previous_contract"])
+                    or history["revised_scope_digest"] != result["scope_digest"]):
+        raise InvalidReview("Stale revision history")
+    previous = {f["id"]: f for f in history["findings"]} if history else {}
+    def outcomes(scope):
+        return {o["id"]: o for s in scope["roadmap"] for o in s["outcomes"]}
+    before = outcomes(history["previous_contract"]) if history else {}
+    current = outcomes(contract)
+    def unchanged(cid):
+        oid = rows[cid]["outcome_id"]
+        return before.get(oid) == current[oid]
+    seen, identities = set(), set()
+    findings = result["findings"]
+    for f in findings:
+        key, cid, status = f["id"], f["criterion_id"], f["status"]
+        row = rows.get(cid)
+        identity = (cid, f["target_key"], " ".join(f["invariant"].casefold().split()))
+        if key in seen or (status in BLOCKING and identity in identities):
+            raise InvalidReview("Duplicate finding " + key)
+        seen.add(key)
+        if status in BLOCKING:
+            identities.add(identity)
+        if not row or row["target_key"] != f["target_key"]:
+            raise InvalidReview("Unknown criterion or target for " + key)
+        if status == "decision" and (not f["action"].strip().endswith("?") or not f["action"].strip(" ?")):
+            raise InvalidReview("Missing specific owner question: " + key)
+        old = previous.get(key)
+        if not old:
+            if status in ("resolved", "reopened"):
+                raise InvalidReview("Unknown prior finding: " + key)
+            continue
+        if old["criterion_id"] != cid or old["target_key"] != f["target_key"]:
+            raise InvalidReview("Changed finding identity: " + key)
+        if old["status"] in BLOCKING:
+            if status not in ("resolved", "defect", "decision"):
+                raise InvalidReview("A defect needs independent resolution: " + key)
+            if status == "resolved" and (unchanged(cid) or f["reason"] == old["reason"]):
+                raise InvalidReview("Explain the changed obligation resolving " + key)
+        elif status == "reopened" and old["status"] != "deferred":
+            if f["reason"].strip().casefold() == old["reason"].strip().casefold():
+                raise InvalidReview("Reopening requires new evidence and a counterexample: " + key)
+        elif status != old["status"]:
+            raise InvalidReview("Retain prior disposition or reopen with evidence: " + key)
+        # Keep the original obligation even if the reviewer paraphrased it.
+        f["invariant"] = old["invariant"]
+    missing = previous.keys() - seen
+    if missing:
+        raise InvalidReview("Missing independent disposition for " + ", ".join(sorted(missing)))
+    questions = [f for f in findings if f["status"] == "decision"]
+    if questions:
+        for f in questions:
+            contract["unknowns"].append({"owner": "operator", "description": f["action"],
+                                        "consequential": True, "applies_to": [f["criterion_id"]]})
+        return False
+    defects = [f for f in findings if f["status"] in BLOCKING]
+    if defects:
+        stalled = all(f["id"] in previous and previous[f["id"]]["status"] in BLOCKING
+                      and unchanged(f["criterion_id"]) for f in defects)
+        raise Revision(findings, contract, stalled)
+    return True
+
+
+def prepare(directory, contract, state, fixed, settings_root, *, findings=None, package=None):
+    """Only a validated contract defect goes back to the drafter."""
     from supervisor import functional_qa
-    entries = source_entries(state, fixed)
+    from supervisor.project_intake import immutable
+    entries = package["entries"] if package else source_entries(state, fixed)
     risks = risk_factors(contract, state["objective"] + " " + str(state["conversation"]) +
-                         " " + " ".join(e.get("text", "") for e in entries))
-    if not risks:
+                         " " + " ".join(e.get("text", "") for e in entries if e["kind"] != "discovery"))
+    if state.get("mode") == "existing":
+        risks.append("existing source and behavior")
+    if fixed:
+        risks.append("authoritative acceptance matrix")
+    if not risks and not findings:
         return contract
     digest = scope_digest(contract)
-    result = functional_qa.prepare_intake(contract, digest, entries, settings_root, findings=findings)
-    raw_review = governance.canonical(result)
-    review_path = directory / "assurance-reviews" / (hashlib.sha256(raw_review).hexdigest() + ".json")
-    from supervisor.project_intake import immutable
-    immutable(review_path, raw_review)
-    if result.get("concerns"):
-        concerns = [item if isinstance(item, str) else governance.canonical(item).decode("utf-8")
-                    for item in result["concerns"]]
-        raise ValueError("Independent intake review requires correction: " + "; ".join(concerns))
-    coverage = validate_coverage(result["coverage"], contract, entries)
-    oracle = result["oracle"]
-    functional_qa.validate_intake_oracle(contract, digest, oracle)
+    immutable(directory / "assurance-drafts" / digest / "contract.json", governance.canonical(contract))
+    try:
+        result = functional_qa.prepare_intake(contract, digest, entries, settings_root, findings=findings, package=package)
+        raw_review = governance.canonical(result)
+    except (TypeError, ValueError) as exc:
+        raise InvalidReview("Independent review response unavailable: " + str(exc)) from exc
+    review_id = hashlib.sha256(raw_review).hexdigest()
+    immutable(directory / "assurance-reviews" / (review_id + ".json"), raw_review)
+    try:
+        result = deepcopy(result)
+        if not assess(result, contract, findings):
+            return cc.validate_contract(contract)
+        coverage = validate_coverage({"schema_version": 1, "scope_digest": digest,
+            "entries": result["coverage"], "review_sha256": review_id,
+            "findings": result["findings"]}, contract, entries)
+        oracle = behavior_plan(contract, digest, result, entries)
+    except Revision as revision:
+        revision.history["review_sha256"] = review_id
+        raise
+    except InvalidReview:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise InvalidReview("Invalid independent review. Correct the review response: " + str(exc)) from exc
     refs = {}
-    for name, record in (("coverage", coverage), ("oracle", oracle)):
-        raw = governance.canonical(record)
-        path = directory / "assurance" / digest / (name + ".json")
-        from supervisor.project_intake import immutable
+    for name, record_data in (("coverage", coverage), ("oracle", oracle)):
+        raw = governance.canonical(record_data)
+        path = directory / "assurance" / digest / review_id / (name + ".json")
         immutable(path, raw)
         refs[name + "_ref"] = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
-    contract["project"]["assurance"] = {"risk_factors": risks, **refs}
+    contract["project"]["assurance"] = {"risk_factors": risks or ["prior independent findings"], **refs}
     return cc.validate_contract(contract)
 
 
@@ -122,3 +264,27 @@ def verify(contract):
         from supervisor import functional_qa
         functional_qa.validate_intake_oracle(contract, scope_digest(contract),
                                              cc.read_json(assurance["oracle_ref"]["path"]))
+
+
+def behavior_plan(contract, digest, result, entries):
+    """Bind every criterion and deferred invariant without designing a test."""
+    rows = {r["id"]: r for r in cc.required_criteria(contract)}
+    criteria = []
+    for item in result["criteria"]:
+        cid = item["criterion_id"]
+        row = rows.pop(cid, None)
+        if not row:
+            raise InvalidReview("Duplicate or unknown behavior: " + cid)
+        for literal in item["literals"]:
+            if literal not in row["expected"] or not any(
+                    literal in e.get("text", e["description"]) for e in entries if e["kind"] != "discovery"):
+                raise InvalidReview("Only preserve explicitly prescribed literals for " + cid)
+        observations = [{"id": "criterion:" + cid, "description": row["expected"]}]
+        observations.extend({"id": "finding:" + f["id"], "description": f["invariant"]}
+                            for f in result["findings"] if f["status"] == "deferred" and f["criterion_id"] == cid)
+        criteria.append(dict(item, target_key=row["target_key"], expected_sha256=governance.digest(row),
+                             sprint_id=row["sprint_id"], checkpoint=row["checkpoint"], owner="qa",
+                             defer_until=row.get("defer_until"), required_observations=observations))
+    if rows:
+        raise InvalidReview("Missing QA coverage for " + ", ".join(rows))
+    return {"schema_version": 3, "scope_digest": digest, "criteria": criteria}

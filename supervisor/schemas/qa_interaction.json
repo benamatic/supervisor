@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "properties": {
+    "requires_interaction": {
+      "type": "boolean"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "verb": {
+            "type": "string",
+            "enum": [
+              "click",
+              "type",
+              "expect"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb",
+          "label",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 20
+    }
+  },
+  "required": [
+    "requires_interaction",
+    "steps"
+  ],
+  "additionalProperties": false
+}

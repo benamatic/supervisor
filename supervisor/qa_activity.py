@@ -1,0 +1,208 @@
+"""Operator telemetry only. No QA decision or evidence reader consumes these events."""
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+from supervisor import governance
+
+
+def preference(cfg, root=None):
+    path = Path(cfg["state_dir"]) if cfg.get("state_dir") else None
+    if path and len(path.parents) >= 4 and path.parents[2].name == "intakes" and path.parents[3].name == "agency":
+        path = path.parents[3]
+    if not path and root:
+        path = root / "agency"
+    file = path / "qa-recovery.json" if path else None
+    default = isinstance(cfg.get("recovery"), dict) and cfg["recovery"].get("enabled") is True
+    try:
+        value = json.loads(file.read_text("utf8")) if file else default
+    except FileNotFoundError:
+        value = default
+    except (ValueError, OSError):
+        value = False
+    return file, dict(enabled=value is True, revision=governance.digest([str(file), value is True]))
+
+
+def enabled(cfg):
+    return preference(cfg)[1]["enabled"]
+
+
+def configure(cfg, root, data):
+    from native_qa.locking import try_lock
+    from engine_settings import RevisionConflict
+    if set(data) != {"enabled", "revision"} or type(data["enabled"]) is not bool:
+        raise ValueError("Choose on or off for QA recovery")
+    path, _ = preference(cfg, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = try_lock(path.with_suffix(".lock"))
+    if not lock:
+        raise RevisionConflict("QA settings busy. Refresh and try again.")
+    with lock:
+        if preference(cfg, root)[1]["revision"] != data["revision"]:
+            raise RevisionConflict("QA settings changed. Refresh and try again.")
+        governance.atomic(path, data["enabled"])
+    return {"state": "enabled" if data["enabled"] else "disabled"}
+
+
+EVENTS = {
+    "start": "QA started",
+    "discover": "Checking available testing environments",
+    "plan": "Choosing tests for the approved criteria",
+    "test": "Running checks",
+    "script": "Running the interaction script in the VM",
+    "manual": "QA is trying the interaction manually",
+    "repair": "Recovery is retrying the interaction with a corrected script",
+    "error": "Could not complete the VM interaction",
+    "done": "Check processed",
+    "missing": "Testing unavailable",
+    "review": "Reviewing the evidence",
+    "submit": "Validating the QA report",
+}
+
+
+def note(runtime, event, rows=()):
+    if not getattr(runtime, "cycle", None):
+        return
+    try:
+        path = Path(runtime.cycle) / "evidence" / "qa-activity.jsonl"
+        if path.resolve() != path.absolute():
+            return
+        item = dict(at=governance.utc(), event=event, keys=[[r["id"], r["target_key"]] for r in rows])
+        if event == "start":
+            item["pid"] = os.getpid()
+        with path.open("a", encoding="utf8") as log:
+            log.write(json.dumps(item) + "\n")
+    except (OSError, KeyError, TypeError, ValueError):
+        pass  # A display failure must never change a verdict.
+
+
+def _activity_path(folder):
+    path = folder / "evidence/qa-activity.jsonl"
+    if path.resolve() != path:
+        raise OSError("Linked QA log")
+    return path
+
+
+def _owner_gone(folder):
+    from dashboard_data import pid_alive
+    try:
+        with _activity_path(folder).open("rb") as stream:
+            first = json.loads(stream.readline(1024))
+            return first["event"] == "start" and pid_alive(first["pid"]) is False
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+def _events(folder, checks, log):
+    try:
+        with _activity_path(folder).open("rb") as stream:
+            for line in stream.read(2**20).splitlines():
+                try:
+                    item = json.loads(line)
+                    at = datetime.fromisoformat(item["at"]).isoformat()
+                    code = item["event"]
+                    label = EVENTS[code]
+                    names = []
+                    for key in item["keys"]:
+                        row = checks.get(tuple(key))
+                        if row:
+                            names.append(row.get("expected") or row["name"])
+                            if code in ("done", "missing"):
+                                row["status"] = "processed" if code == "done" else "untested"
+                    log.append(dict(at=at, message=" · ".join([label] + names[:3])))
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        pass
+
+
+def history(reader, cfg, selected):
+    from dashboard_data import CYCLE, HISTORY_LIMIT, text
+    runs = []
+    view = dict(runs=runs, current=None, detail=None)
+    if not cfg.get("state_dir"):
+        return view
+    root = Path(cfg["state_dir"]).resolve()
+    with reader.lock:
+        state = reader.state_file(root, "state.json") or {}
+        active = state.get("active") or {}
+        folders = (p for p in (root / "runs").glob("cycle-*") if CYCLE.fullmatch(p.name))
+        for folder in sorted(folders, reverse=True)[:HISTORY_LIMIT]:
+            if folder.resolve() != folder:
+                continue
+            try:
+                binding = reader.state_file(folder, "assignment.json") or {}
+            except (OSError, ValueError):
+                continue
+            if not isinstance(binding, dict) or binding.get("department") != "qa" or any(
+                    binding.get(k) != state.get(k) for k in ("contract_sha256", "project_id")):
+                continue
+            aid = binding.get("assignment_id")
+            if not isinstance(aid, str) or not isinstance(binding.get("criterion_keys"), list):
+                continue
+            receipt = state.get("processed_results", {}).get(aid, {})
+            status = "interrupted"
+            result = {}
+            if (active.get("kind") == "qa" and active.get("assignment_id") == aid
+                    and not state.get("reconciliation_required") and not _owner_gone(folder)):
+                view["current"] = folder.name
+                status = "running"
+            elif receipt:
+                try:
+                    report = reader.state_file(folder, "department-result.json") or {}
+                except (OSError, ValueError):
+                    report = {}
+                if (isinstance(report, dict) and governance.digest(report) == receipt["digest"]
+                        and report.get("assignment_id") == aid
+                        and report.get("status") in ("passed", "failed", "blocked")):
+                    result, status = report, report["status"]
+                    if any(row["status"] == "failed" for row in report["results"]):
+                        status = "failed"
+                else:
+                    status = "unavailable"
+            run = dict(id=folder.name, started=text(binding.get("created_at"), 40), status=status,
+                       title="Final QA" if binding.get("purpose") == "final" else "Sprint " + text(binding.get("sprint_id")))
+            runs.append(run)
+            if folder.name == (selected or runs[0]["id"]):
+                view["detail"] = _detail(reader, folder, run, result, binding)
+            if len(runs) == 50:
+                break
+    return view
+
+
+def _detail(reader, folder, run, result, binding):
+    from dashboard_data import text
+    log = [dict(at=run["started"], message="QA assignment created")]
+    checks = {}
+    try:
+        assignment = reader.state_file(folder, "department-assignment.json") or {}
+    except (OSError, ValueError):
+        assignment = {}
+    for key in binding["criterion_keys"]:
+        if not isinstance(key, dict) or not all(isinstance(key.get(k), str) for k in ("criterion_id", "target_key")):
+            continue
+        pair = key["criterion_id"], key["target_key"]
+        checks[pair] = dict(name=text(pair[0]), target="Any" if pair[1] == "any" else "Unknown", status="pending")
+    if not isinstance(assignment, dict) or assignment.get("assignment_id") != binding["assignment_id"]:
+        assignment = {}
+    for row in assignment.get("criteria") or []:
+        if not isinstance(row, dict) or not isinstance(row.get("target"), dict):
+            continue
+        key = text(row.get("id")), text(row.get("target_key"))
+        if key in checks:
+            checks[key].update(expected=text(row.get("expected"), 250), target=text(row["target"].get("platform")).capitalize())
+    _events(folder, checks, log)
+    if run["status"] != "running":
+        for check in checks.values():
+            if check["status"] == "processed":
+                check["status"] = "unverified"
+    if result:
+        at = datetime.fromtimestamp((folder / "department-result.json").stat().st_mtime, timezone.utc).isoformat()
+        for row in result["results"]:
+            check = checks.get((row["id"], row["target_key"]))
+            if check:
+                verdict = row["status"] if row["status"] in ("passed", "failed") else "untested"
+                check["status"] = verdict
+                log.append(dict(at=at, message=f'{check.get("expected") or check["name"]} · {check["target"]} · {verdict}'))
+        log.append(dict(at=at, message="QA report recorded"))
+    return dict(**run, checks=list(checks.values()), log=log[-300:])

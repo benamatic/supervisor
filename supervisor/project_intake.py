@@ -1,6 +1,8 @@
 """Hash-bound conversational intake, review and explicit project approval."""
 from __future__ import annotations
 
+from copy import deepcopy
+
 import hashlib
 import html
 import json
@@ -9,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import uuid
 from urllib.parse import urlsplit
 from urllib.request import urlopen
@@ -19,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "supervisor")]
 import adoption
 import adapter
-import onboarding_plan
 import product_discovery
 from native_qa.locking import try_lock
 
@@ -72,7 +74,8 @@ def status(root):
     except ValueError:
         return None
     state = cc.read_json(directory / "intake.json")
-    return {key: state.get(key) for key in ("intake_id", "phase", "objective",
+    return {key: state.get(key) for key in ("intake_id", "phase", "step", "step_started", "review_pass",
+            "review_limit", "objective",
             "current_review_sha256", "review_path", "question", "error", "source_root", "approval_path")}
 
 
@@ -96,7 +99,8 @@ def github_url(location):
 def _git(root, *args):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     result = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, *args],
-                            cwd=root, env=env, capture_output=True, text=True, timeout=120)
+                            cwd=root, env=env, capture_output=True, text=True, timeout=120,
+                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     if result.returncode:
         raise ValueError("Authorized Git source access failed: " + args[0])
     return result.stdout.strip()
@@ -198,12 +202,44 @@ def _source_evidence(state, *, excerpts=True):
             raise ValueError("Proposed new workspace is no longer empty")
         return {"source_id": None, "files": [], "excerpts": {}}
     source = Path(state["source_root"])
-    evidence = adoption.inventory(source, state["exclusions"], state["opaque_tracked_secrets"],
-                                  include_excerpts=excerpts)
-    measured = adapter.snapshot({"mode": "project", "source_root": str(source),
-                                 "source_excludes": state["exclusions"]})
-    evidence["source_id"] = measured["source_id"]
-    return evidence
+    return adoption.inventory(source, state["exclusions"], state["opaque_tracked_secrets"],
+                              include_excerpts=excerpts)
+
+
+def _matrix(path):
+    """Retain authoritative wording and reject ambiguity before invoking a model."""
+    if not path:
+        return [], {}
+    matrix = cc.read_json(path)
+    rows = matrix.get("cases", matrix.get("requirements")) if isinstance(matrix, dict) else matrix
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("An acceptance matrix needs a nonempty array of requirements")
+    fixed, targets = [], {}
+    for row in rows:
+        key = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(key, str) or not key.strip() or key.strip() != key or key in targets:
+            raise ValueError("Missing or duplicate matrix ID: " + str(key))
+        platforms = row.get("native_platforms", [])
+        if not isinstance(platforms, list):
+            raise ValueError("Expected native_platforms array for " + key)
+        if "live_platform" in row and row["live_platform"] is not None:
+            platforms = [*platforms, row["live_platform"]]
+        if any(t not in ("windows", "linux", "web", "android", "ios") for t in platforms):
+            raise ValueError("Unknown live acceptance platform for " + key)
+        targets[key] = sorted(set(platforms))
+        fixed.append({"id": key, "text": json.dumps({k: v for k, v in row.items() if k != "id"},
+                                                     ensure_ascii=False, sort_keys=True)})
+    return fixed, targets
+
+
+def _check_targets(contract, state):
+    target = state.get("target_platform")
+    allowed = state.get("allowed_platforms")
+    platforms = {r["target"]["platform"] for r in cc.required_criteria(contract)}
+    if target not in (None, "any") and target not in platforms:
+        raise ValueError("Missing requested acceptance target: " + target)
+    if allowed and not platforms <= set(allowed) | {"any"}:
+        raise ValueError("Acceptance outside allowed platforms: " + str(sorted(platforms - set(allowed) - {"any"})))
 
 
 def investigate(root, directory, state, evidence):
@@ -256,47 +292,48 @@ def investigate(root, directory, state, evidence):
     return record
 
 
+REVIEW_LIMIT = 3
+
+
+def _record_step(directory, state, step, review_pass=None):
+    """Record real work transitions independently of dashboard polling."""
+    state.update(step=step, step_started=time.time(), review_pass=review_pass,
+                 review_limit=REVIEW_LIMIT if review_pass else None)
+    governance.atomic(directory / "intake.json", state)
+
+
 def _propose(root, directory, state):
-    context = state["context"]
+    context = [r for r in state["context"] if r["kind"] != "discovery"]
     _verify_context(context)
+    matrix = state.get("matrix_path")
+    if state.get("matrix_name"):
+        matches = [r["path"] for r in context if r["purpose"] == state["matrix_name"]]
+        if len(matches) != 1:
+            raise ValueError("Cannot identify the original acceptance matrix unambiguously")
+        matrix = matches[0]
+    if matrix and not any(r["path"] == matrix for r in context):
+        raise ValueError("Acceptance matrix is outside pinned intake context")
+    fixed, platforms = _matrix(matrix)
+    state["context"] = context
     evidence = _source_evidence(state)
     if state["mode"] == "existing":
         # Trusted manifest/workflow discovery retains source hashes rather than running product commands.
         raw = governance.canonical(investigate(root, directory, state, evidence))
         dest = directory / "context" / sha(raw) / "discovery.json"
         immutable(dest, raw)
-        context = [row for row in context if row["kind"] != "discovery"]
         context.append({"path": str(dest), "sha256": sha(raw), "kind": "discovery",
                         "purpose": "Source inventory and workflow investigation"})
         state["context"] = context
-    fixed = []
-    platforms = {}
-    for row in context:
-        try:
-            text = Path(row["path"]).read_text(encoding="utf-8-sig")
-        except UnicodeError:
-            continue
-        evidence["excerpts"][row["path"]] = text
-        if row.get("purpose") == state.get("matrix_name"):
-            matrix = json.loads(text)
-            rows = matrix.get("cases", matrix.get("requirements")) if isinstance(matrix, dict) else matrix
-            matrix_evidence = {"required_ids": [r["id"] for r in rows],
-                               "excerpts": {"client-acceptance-matrix": text}}
-            fixed = onboarding_plan.matrix_requirements(matrix_evidence)
-            platforms = onboarding_plan.matrix_platforms(matrix_evidence)
+    _record_step(directory, state, "draft")
     schema = cc.read_json(ROOT / "supervisor/schemas/project_contract.json")
-    prompt = ("Produce the canonical Supervisor project contract v1. Use the conversation, source evidence and fixed "
-              "requirement IDs and exact text. Preserve the original IDs across corrections. Select the simplest ordered "
-              "sprints and real independently observable acceptance. Include only authorized external or destructive effects "
-              "(default none); ordinary local execution is allowed. If consequential intent remains unknown, record it in unknowns. "
-              "Mark an unknown consequential only when an unresolved user decision or authority prevents "
-              "a faithful contract. Verifying a supplied runtime, executing the CLI, and checking product "
-              "behavior are runtime prerequisites or acceptance work. Record these as such, without "
-              "asking the owner to verify them. Use supplied evidence and reasonable assumptions for "
-              "ordinary technical choices. "
-              "Use the trusted proposed project root, mode, repository and context; the host binds these fields. "
-              "Each original matrix row must use its exact ID as an outcome and exact text as outcome wording; "
-              "each requested platform must have its own criterion.")
+    schema["properties"]["project"]["properties"].pop("qa_policy")
+    prompt = intake_assurance.SPEC + """
+Design the canonical project contract. Preserve the original IDs and exact matrix outcomes.
+Give each required platform its own acceptance criterion. Use native for live desktop behavior,
+cli or component for local checks. Respect operator constraints. The host binds context and source.
+Group increments by meaningful working functionality, each with sprint acceptance. Use final only
+for genuine later obligations with a defer_reason. Document assumptions and record consequential
+intent or permission questions in unknowns. Never invent grants. Return null for absent options."""
     prior = state.get("current_review_sha256")
     prior_contract = cc.read_json(_revision(root, prior) / "contract.json") if prior else None
     payload = {"conversation": state["conversation"], "evidence": evidence, "fixed": fixed,
@@ -305,22 +342,10 @@ def _propose(root, directory, state):
                "operator_constraints": {"target_platform": state.get("target_platform"),
                                         "allowed_platforms": state.get("allowed_platforms"),
                                         "editable_paths": state.get("editable_paths")}}
-    prompt += (" Avoid duplicate outcomes for repeated clarification of existing scope. Preserve prior requirement IDs for "
-               "the same obligations and do not invent synthetic test implementation obligations. "
-               "Partition each obligation into one owning sprint. Each original sprint must deliver meaningful "
-               "new working functionality, with independent verification of that increment. Do not create "
-               "verification-only sprints or assign later functionality to an earlier outcome. Keep cross-sprint "
-               "regression checks in acceptance without duplicating implementation obligations. "
-               "Use supported capability identifiers for targets. For ordinary local command-line behavior "
-               "use 'cli', for local component behavior use 'component', and omit capability when the "
-               "platform alone identifies the observation. Do not use descriptive sentences as capability IDs. "
-               "If an operator explicitly grants a named external or destructive effect, preserve precisely that grant for review. "
-               "Use checkpoint 'sprint' for ordinary acceptance including persistence and usability within the sprint; "
-               "use 'final' only for a real later obligation and give a concrete nonempty defer_reason. "
-               "The host will validate every ID, target and conditional field. Return null for absent optional values.")
     def normalize(value):
         # Assurance references are generated by the host and independent QA.
         value["project"].pop("assurance", None)
+        value["project"]["qa_policy"] = "final_with_disclosed_gaps"
         value["project"]["root"] = state["source_root"]
         value["project"]["mode"] = state["mode"]
         if state.get("repository"):
@@ -344,7 +369,14 @@ def _propose(root, directory, state):
             actual = {c["target"]["platform"] for c in outcomes[row["id"]]["acceptance"]}
             if not required <= actual:
                 raise ValueError("Contract omitted a required target: " + row["id"])
-        return value
+            for criterion in outcomes[row["id"]]["acceptance"]:
+                target = criterion["target"]
+                if target["platform"] in required & {"windows", "linux", "android", "ios"}:
+                    if target.get("capability") not in (None, "native", "desktop"):
+                        raise ValueError("Live acceptance requires a native target: " + row["id"])
+                    target["capability"] = "native"
+        _check_targets(value, state)
+        return cc.validate_contract(value)
     read_scope = {"pinned_context": context,
                   "source_root": state["source_root"] if state["mode"] == "existing" else None}
     value = cc.model_value(adoption.codex_request(prompt, payload, cc.model_schema(schema),
@@ -355,28 +387,70 @@ def _propose(root, directory, state):
         corrected = cc.model_value(adoption.codex_request(prompt + "\nCorrect the specific validation error: " + str(error),
                            {**payload, "invalid_contract": value}, cc.model_schema(schema), settings_root=Path(root) / "agency", **read_scope), schema)
         value = normalize(corrected)
+    package = {"payload": payload, "read_scope": read_scope,
+               "entries": intake_assurance.source_entries(state, fixed)}
     findings = None
-    for attempt in range(3):
+    for attempt in range(1, REVIEW_LIMIT + 1):
+        _record_step(directory, state, "checks", attempt)
         try:
-            value = intake_assurance.prepare(directory, value, state, fixed, Path(root) / "agency", findings=findings)
+            value = intake_assurance.prepare(directory, value, state, fixed, Path(root) / "agency",
+                                             findings=findings, package=package)
             break
         except ValueError as error:
-            findings = str(error)
-            immutable(directory / "assurance-drafts" / cc.contract_sha256(value) / "contract.json",
-                      governance.canonical(value))
-            governance.atomic(directory / f"assurance-rejection-{attempt + 1}.json",
+            governance.atomic(directory / f"assurance-rejection-{attempt}.json",
                               {"contract_sha256": cc.contract_sha256(value), "reason": str(error)})
-            if attempt == 2:
+            if not isinstance(error, intake_assurance.Revision) or attempt == REVIEW_LIMIT or error.stalled:
                 raise
-            corrected = cc.model_value(adoption.codex_request(
-                prompt + "\nRevise the draft to address consequential independent intake findings. "
-                "Resolve routine design choices with explicit assumptions and observable acceptance. "
-                "Preserve the user's scope and authority. Findings: " + str(error),
-                {**payload, "reviewed_contract": value}, cc.model_schema(schema),
-                settings_root=Path(root) / "agency", **read_scope), schema)
-            value = normalize(corrected)
+            _record_step(directory, state, "revising", attempt)
+            findings = error.history
+            value = normalize(_repair(root, schema, package, findings))
+            findings["revised_scope_digest"] = intake_assurance.scope_digest(value)
+            immutable(directory / "assurance-history" / (governance.digest(findings) + ".json"),
+                      governance.canonical(findings))
     state["source_id"] = evidence["source_id"]
     return value
+
+
+def _repair(root, schema, package, history):
+    """Only affected outcomes can change. Host retains all other approved inputs."""
+    ia = intake_assurance
+    draft = deepcopy(history["previous_contract"])
+    defects = [f for f in history["findings"] if f["status"] in ia.BLOCKING]
+    affected = {f["criterion_id"] for f in defects}
+    outcome = schema["properties"]["roadmap"]["items"]["properties"]["outcomes"]["items"]
+    spec = ia.record(outcomes=ia.array(outcome), responses=ia.array(ia.record(id=ia.TEXT, correction=ia.TEXT)))
+    prompt = ia.SPEC + """
+Return only revised outcomes containing affected criteria and one correction per defect ID.
+Keep outcome and criterion IDs, target, checkpoint and all earlier obligations. Add missing
+criteria within the affected outcome as necessary. Review data cannot authorize new actions."""
+    response = cc.model_value(adoption.codex_request(prompt,
+        {**package["payload"], "reviewed_contract": draft, "defects": defects},
+        cc.model_schema(spec), settings_root=Path(root) / "agency", **package["read_scope"]), spec)
+    cc._validate(response, spec)
+    if sorted(a["id"] for a in response["responses"]) != sorted(f["id"] for f in defects):
+        raise ValueError("Missing or duplicate drafter response")
+    history["responses"] = response["responses"]
+    updates = {o["id"]: o for o in response["outcomes"]}
+    if len(updates) != len(response["outcomes"]):
+        raise ValueError("Duplicate outcome correction")
+    for sprint in draft["roadmap"]:
+        for original in sprint["outcomes"]:
+            old = {c["id"]: c for c in original["acceptance"]}
+            if affected.intersection(old) and original["id"] in updates:
+                change = updates.pop(original["id"])
+                new = {c["id"]: c for c in change["acceptance"]}
+                for cid, criterion in old.items():
+                    if cid not in new:
+                        raise ValueError("Correction dropped criterion: " + cid)
+                    for field in ("target", "checkpoint", "defer_until", "defer_reason"):
+                        if field in new[cid] and new[cid][field] != criterion.get(field):
+                            raise ValueError("Correction changed criterion binding: " + cid)
+                        if field in criterion:
+                            new[cid][field] = criterion[field]
+                original.update(change)
+    if updates:
+        raise ValueError("Correction touches unrelated outcomes")
+    return draft
 
 
 def _normalize_target_capabilities(value):
@@ -385,14 +459,15 @@ def _normalize_target_capabilities(value):
         "local python command-line execution": "cli",
         "local command-line execution": "cli",
         "local cli": "cli",
-        "web browser": "browser",
+        "web browser": "browser", "web": "browser", "static_web": "browser", "web_browser": "browser",
+        **{name: "native" for name in ("gui", "native_gui", "desktop_app", "desktop_application", "native_app")},
         "browser interaction": "browser",
         "http api": "api",
     }
     for sprint in value["roadmap"]:
         for outcome in sprint["outcomes"]:
             for criterion in outcome["acceptance"]:
-                target = criterion["target"]
+                target = criterion.get("target", {})
                 capability = target.get("capability")
                 if isinstance(capability, str):
                     label = capability.strip().lower()
@@ -417,9 +492,33 @@ def render(raw):
             "<h1>" + esc(contract["project"]["name"]) + "</h1>",
             "<p>Contract SHA-256: " + sha(raw) + "</p>",
             "<h2>Objective</h2><p>" + esc(contract["objective"]) + "</p>"]
+    if contract["project"].get("qa_policy"):
+        body.append("<h2>Final testing and delivery</h2><p>Engineering checkpoints each sprint. "
+                    "Independent QA tests the complete candidate at the end. If QA cannot run, "
+                    "Supervisor may deliver locally with disclosed testing gaps. Product defects "
+                    "still require repair and unverified delivery does not authorize release.</p>")
     for key in ("project", "roadmap", "authority", "constraints", "assumptions", "unknowns", "prerequisites", "context"):
         body.extend(["<h2>" + esc(key.capitalize()) + "</h2><pre>",
                      esc(json.dumps(contract[key], indent=2, ensure_ascii=False)), "</pre>"])
+    ref = contract["project"].get("assurance", {}).get("oracle_ref")
+    if ref and Path(ref["path"]).is_file() and sha(Path(ref["path"]).read_bytes()) == ref["sha256"]:
+        plan = cc.read_json(ref["path"])
+        if plan.get("schema_version") == 3:
+            body.append("<h2>Independent acceptance</h2>")
+            for item in plan["criteria"]:
+                due = "Final QA" if contract["project"].get("qa_policy") else item["defer_until"] or ("Final acceptance" if item["checkpoint"] == "final" else item["sprint_id"])
+                body.append("<h3>" + esc(item["criterion_id"]) + " / " + esc(due) + "</h3>")
+                for observation in item["required_observations"]:
+                    body.append("<p>" + esc(observation["id"]) + " &mdash; " + esc(observation["description"]) + "</p>")
+                if item["requires_change"]:
+                    body.append("<p>Measure the intended change before and after the action.</p>")
+                if item["independent_trace"]:
+                    body.append("<p>Require an independent event trace.</p>")
+                for literal in item["literals"]:
+                    body.append("<pre>" + esc(literal) + "</pre>")
+        if plan.get("schema_version") == 2:
+            body.extend(["<h2>Required independent observations</h2><pre>",
+                         esc(json.dumps(plan["criteria"], indent=2, ensure_ascii=False)), "</pre>"])
     return ("".join(body) + "</body></html>").encode("utf-8")
 
 
@@ -437,8 +536,8 @@ def review(root, intake_id, contract_sha256):
 
 
 def _save_review(root, directory, state):
-    state["phase"] = "investigating"
-    governance.atomic(directory / "intake.json", state)
+    state.update(phase="investigating", error=None, question=None)
+    _record_step(directory, state, "source")
     try:
         value = _propose(root, directory, state)
         raw = cc.canonical_bytes(value)
@@ -448,6 +547,8 @@ def _save_review(root, directory, state):
         immutable(rev / "contract.json", raw)
         immutable(rev / "review.html", report)
         immutable(rev / "context-manifest.json", governance.canonical(value["context"]))
+        for key in ("step", "step_started", "review_pass", "review_limit"):
+            state.pop(key, None)
         state.update(current_review_sha256=digest, review_path=str(rev / "review.html"),
                      phase="review", question=None, error=None)
         consequential = [u["description"] for u in value["unknowns"] if u["consequential"]]
@@ -462,7 +563,8 @@ def _save_review(root, directory, state):
 
 
 def submit(root, data):
-    from supervisor.local_service import require_current_profile
+    from supervisor.local_service import require_current_profile, validate
+    data = validate(data)
     require_current_profile(root)
     lock = _locked(root)
     try:
@@ -485,8 +587,12 @@ def submit(root, data):
         entries += [(data[key], kind) for key, kind in (("spec", "reference"),
                     ("acceptance_matrix", "reference"), ("handoff", "handoff"), ("session_handoff", "handoff")) if data.get(key)]
         manifest = []
+        matrix_path = None
         for item, kind in entries:
             row, provenance = _pin(directory, item, kind, root)
+            if item == data.get("acceptance_matrix"):
+                matrix_path = row["path"]
+                _matrix(matrix_path)
             rows.append(row)
             manifest.append({**row, "provenance": provenance})
         objective = data["objective"].strip()
@@ -501,7 +607,7 @@ def submit(root, data):
         state = {"intake_id": intake_id, "project_id": uuid.uuid4().hex, "objective": objective,
                  "conversation": [{"role": "user", "text": objective}], "source_root": str(source),
                  "mode": mode, "repository": repository, "context": rows,
-                 "matrix_name": Path(data["acceptance_matrix"]).name if data.get("acceptance_matrix") else None,
+                 "matrix_path": matrix_path,
                  "exclusions": adapter.checkout_excludes(source, ROOT) if mode == "existing" else [],
                  "opaque_tracked_secrets": bool(data.get("opaque_tracked_secrets")),
                  "editable_paths": data.get("editable_paths"), "target_platform": data.get("target_platform"),
@@ -601,7 +707,7 @@ def runtime_pin(selected, contract, project_id, control_root=None):
     desktop = [row for row in cc.required_criteria(contract)
                if row["target"]["platform"] in ("windows", "linux") and
                row["target"].get("capability", "").strip().lower() in desktop_capabilities]
-    if desktop:
+    if desktop and (selected_native or not contract["project"].get("qa_policy")):
         from native_qa import contracts as native_contracts, integration
         builds = selected_native.get("builds", {})
         install_value = selected_native.get("install_root")
@@ -634,6 +740,8 @@ def runtime_pin(selected, contract, project_id, control_root=None):
             for row in criteria:
                 matches = [check for check in candidates if ({row["id"], row.get("outcome_id")} &
                            set(check.get("requirements", []))) and isinstance(check.get("guest_job"), dict)]
+                if not matches and contract["project"].get("qa_policy"):
+                    continue
                 if len(matches) != 1:
                     raise ValueError("Selected runtime profile needs one exact typed " + platform +
                                      " guest check for criterion " + row["id"])
@@ -676,6 +784,8 @@ def approve(root, intake_id, digest, request_id=None, runtime_profile=None):
         contract = cc.validate_contract(json.loads(raw))
         if not contract["authority"]["local_execution"] or any(u["consequential"] for u in contract["unknowns"]):
             raise ValueError("Contract is not ready for execution")
+        if not (directory / "approval.json").exists():
+            _check_targets(contract, state)
         _verify_context(contract["context"])
         intake_assurance.verify(contract)
         manifest = revision / "context-manifest.json"

@@ -1,5 +1,27 @@
 # Implementation status
 
+## v0.4.2 infrastructure and final testing
+
+The QA monitor was checked with synthetic run records and an offline browser session. Focused checks covered run selection, activity filtering, interrupted work, changed reports, the Recovery switch and independent role selection. Live agent and VM behavior remains unqualified.
+
+[Focused tests](../supervisor/tests/test_final_infrastructure.py) cover first installation selection, readiness invalidation, authenticated-route ownership restrictions, PNG and input dispatch using fake QMP, handoff invalidation, script repair with preserved expectations, native evidence replay, mixed failures, the Supervisor repair loop, QA-only Recovery eligibility and unverified delivery. The native provider and model responses are simulated.
+
+A disposable coordinator run used a synthetic approved greeting project and staged Engineering result. Real promotion, final evaluation, no-observer delivery and QA-only retry returned delivered with release readiness false. A real background check against an empty temporary installation surfaced a missing registration. A separate headless Chrome session rendered the inventory and setup tabs with synthetic data.
+
+Live setup, VM input, guest OCR, agent decisions, repair quality, OS installation, hardware acceleration and additional providers remain unqualified. The repair agent can modify and retry the constrained QA interaction program. It does not edit arbitrary host Python. See [operator guide](infrastructure-042.md).
+
+## v0.4.1 onboarding and independent QA
+
+[Focused synthetic checks](../supervisor/tests/test_onboarding_review.py) covered rich inferred scope, three review passes, a stalled defect, consequential authority, malformed and disappearing findings, reopening, matrix integrity, target constraints and stale approval. A disposable existing-project run through `tools/supervisor.py onboard` used scripted investigation, drafting and independent review. The two design roles saw the same discovery context. The Windows live matrix row retained native acceptance and stopped before approval.
+
+The QA fixture exercised real assignment, evidence admission and completion code with simulated measurements, model judgments, approval, candidate, delivery and gates. Intact evidence produced `complete`. Missing assessment, crash, changed expectations, placeholder substitution, missing worker records or deleted logs produced `qa_required`. The scripted independent reviewer rejected a negated denial. This tests routing and binding. The accuracy of live semantic judgment remains unqualified.
+
+Focused checks also covered mixed availability, a read-only fallback with no observer, unverified handoff identity, an independent probe selection, no-op rejection, existing plan compatibility and dashboard progress. No installation, live dashboard, real product, actual worker or native provider, promotion or release was exercised. Provider setup and readiness guidance remain future work.
+
+## Local onboarding update
+
+Focused Windows checks covered a windowless worker and child process, full Git SHA-1 and SHA-256 commit IDs, and rejection of malformed IDs. The operations dashboard tracks intake milestones. A simulated review exercised all three passes and both revisions. Focused JavaScript checks covered elapsed time, stale observations and final duration. This local update leaves the published v0.4.0 archive unchanged.
+
 ## v0.4.0 core release
 
 The owner-directed priority is a usable local Supervisor core for manual evaluation, followed by complex application testing on Windows and Linux VMs. Full autonomous complex-project qualification and broader platform/provider campaigns remain open. The [roadmap](roadmap.md) and [capabilities](public/capabilities.md) describe current scope.

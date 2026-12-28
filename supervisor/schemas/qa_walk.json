@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "properties": {
+    "finished": {
+      "type": "boolean"
+    },
+    "step": {
+      "type": "object",
+      "properties": {
+        "verb": {
+          "type": "string",
+          "enum": [
+            "click",
+            "type",
+            "expect"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "finished",
+    "step"
+  ],
+  "additionalProperties": false
+}

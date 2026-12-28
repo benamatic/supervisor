@@ -1,6 +1,14 @@
 # Operate and recover
 
-Supervisor admits one original sprint at a time. Engineering proposes a scoped candidate and Independent QA exercises the approved criterion targets. Promotion and completion follow trusted, applicable evidence. An actual blocker pauses ordinary dispatch while bounded recovery or an operator response addresses the same operation.
+Supervisor runs one original sprint at a time and manages product repair, task splitting and redesign. New approvals place independent testing on the final candidate. Earlier contracts retain their approved gates.
+
+## Follow a QA run
+
+Select **Independent QA** to see the current status. Choose a run for its timestamped log and individual checks. The progress bar counts processed checks, including failures and untested items. Choose **View live run** to return to current activity.
+
+Turn on **QA recovery agent** in **Settings** to allow help with testing problems. The switch defaults to off unless explicitly configured. A separate model can be selected under **Native role settings**.
+
+When the approved policy allows local delivery with testing gaps, inspect the missing checks, restore the resource and retry outstanding QA. Those checks remain unverified and release readiness stays false.
 
 ## Inspect and control the current project
 
@@ -36,6 +44,6 @@ If a promotion or owned resource was interrupted, inspect the actual result and 
 
 Use the exact supported target and operator-owned resource. Review changes to the runtime binding, authority or product requirements before execution. Preserve independent QA evidence and its original identities. A prior pass can become inapplicable after a candidate or configuration changes.
 
-Existing legacy v0.3.x profiles use their compatible pinned release. The v0.4.0 `migrate-v03` workflow explicitly inspects a quiescent legacy profile, reviews a conversion hash and transfers ownership only after approval. See [Commands and state](commands.md).
+Existing legacy v0.3.x profiles use their compatible pinned release. The v0.4.2 `migrate-v03` workflow explicitly inspects a quiescent legacy profile, reviews a conversion hash and transfers ownership only after approval. See [Commands and state](commands.md).
 
 The repository's detailed operations guide is `documentation/operations.md`.

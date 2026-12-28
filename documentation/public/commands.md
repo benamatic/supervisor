@@ -1,6 +1,6 @@
 # Commands and state
 
-Use the common v0.4.0 CLI with the same existing control anchor for a local service and all of its corresponding operations. The examples assume PowerShell, the Supervisor checkout and a `$Control` path already set.
+Use the common v0.4.2 CLI with the same existing control anchor for a local service and all of its corresponding operations. The examples assume PowerShell, the Supervisor checkout and a `$Control` path already set.
 
 ## Local service commands
 

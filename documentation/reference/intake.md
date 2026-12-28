@@ -1,8 +1,31 @@
 # Intake and planning internals
 
-## Current v0.4.0 boundary
+## 0.4.2
+
+New contracts bind `project.qa_policy` to `final_with_disclosed_gaps` in owner review. Sprint checkpoint labels guide Engineering. Independent testing occurs on the integrated candidate. No existing approval is rewritten. See [Infrastructure and final testing](../infrastructure-042.md).
+
+## Current v0.4.1 boundary
 
 The v2 workflow has a universal pre-approval intake in [project_intake.py](../../supervisor/project_intake.py). The service and onboarding CLI share the same review/admission logic. Use [project workflow](../sprint-workflow.md) and [CLI](cli.md) for command examples.
+
+GitHub intake pins the full Git commit ID returned by the checkout. The contract accepts 40 hexadecimal characters for SHA-1 or 64 for SHA-256. This is separate from the SHA-256 digest required for review approval.
+
+### Independent review in 0.4.1
+
+The [shared specification](../../supervisor/intake_assurance.py) directs separate read-only calls using the same pinned context, conversation, source evidence and discovery. Preserve useful inferred functionality. Clarify consequential intent and authority. Ordinary low-risk new projects can go directly to owner review.
+
+Existing source, authoritative matrices, consequential grants, dependencies, explicit targets and behavioral risk indicators trigger independent review. The reviewer checks the product, integration, authority and counterexamples. A corrected concurrency criterion may already require both responses and ordered events. A reminder to monitor them is advisory. A privacy criterion that allows a no-op needs a separate successful selected-target change.
+
+| Finding | Action |
+| --- | --- |
+| Defect or reopening | Correct only affected outcomes. Retain original IDs, targets, checkpoint, authority and unrelated outcomes. |
+| Decision | Ask the specific owner question. Approval remains disabled. |
+| Deferred proof | Bind the invariant to the criterion, target and acceptance checkpoint. QA chooses the test on the actual candidate. |
+| Advice or resolution | Record the rationale. No extra pass for commentary. |
+
+Every revision carries the previous draft, findings and correction responses. Stable finding and criterion IDs identify the issue. The independent reviewer explains the changed outcome or supplies new counterevidence to reopen it. A missing disposition, stale scope or malformed review fails closed. Unchanged defects stop a stalled loop. At most three independent checks run per proposal. An owner clarification creates a new review history.
+
+The intake retains raw reviews, drafts and repair history. Coverage and behavioral obligations under `assurance/<scope digest>/<review digest>` enter the contract by hash. Newly generated version 3 observation records describe required behavior, prescribed literals, positive controls and independent trace requirements. Script choices and implementation wording belong to QA. Changing reviewed content requires fresh exact approval.
 
 ### Evidence and contract generation
 

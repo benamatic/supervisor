@@ -19,6 +19,61 @@ import governance
 from dashboard_data import HISTORY_LIMIT, SnapshotReader
 
 
+class OnboardingJobsTests(unittest.TestCase):
+    def test_review_activity_follows_real_revisions(self):
+        from supervisor import project_intake as intake
+        from supervisor.tests.test_continuation_core import contract
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            iid = "a" * 32
+            directory = root / "agency/intakes" / iid
+            directory.mkdir(parents=True)
+            intake.governance.atomic(root / "agency/current-intake.json", {"intake_id": iid})
+            state = dict(intake_id=iid, mode="new", source_root=str(root / "product"),
+                         context=[], conversation=[], exclusions=[], opaque_tracked_secrets=False)
+            events = []
+
+            def record(*args, **kwargs):
+                status = intake.status(root)
+                self.assertGreater(status["step_started"], 0)
+                events.append((status["step"], status["review_pass"]))
+                if len(args) > 1 and "defects" in args[1]:
+                    return {"outcomes": [], "responses": [{"id": "gap", "correction": "Recheck"}]}
+                return intake.cc.validate_contract(contract())
+
+            def check(*args, **kwargs):
+                record()
+                if len(events) < 6:
+                    raise intake.intake_assurance.Revision([dict(id="gap", status="defect", reason="Revise",
+                        action="Fix", criterion_id="CA", target_key="any")], args[1], False)
+                return args[1]
+
+            with patch.object(intake.adoption, "codex_request", side_effect=record), \
+                    patch.object(intake.intake_assurance, "prepare", side_effect=check):
+                result = intake._save_review(root, directory, state)
+            self.assertEqual(events, [("draft", None), ("checks", 1), ("revising", 1),
+                                      ("checks", 2), ("revising", 2), ("checks", 3)])
+            self.assertEqual(result["phase"], "review")
+            self.assertIsNone(result["step_started"])
+
+    def test_retry_supersedes_failed_job_between_monitor_ticks(self):
+        from supervisor.local_service import write
+        from supervisor.service_web import onboarding_jobs
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lock = root / "local-service-active/job.json"
+            previous = {"id": "a" * 32, "state": "failed", "operation": "submit"}
+            retry = {"id": "b" * 32, "state": "running", "operation": "clarify"}
+            path = root / "local-jobs" / retry["id"] / "state.json"
+            write(path, retry)
+            write(lock, {"id": retry["id"]})
+            jobs = onboarding_jobs(root, {"jobs": [previous]})
+            self.assertEqual(jobs, [retry, previous])
+            write(path, dict(retry, state="completed"))
+            lock.unlink()
+            self.assertEqual(onboarding_jobs(root, {"jobs": jobs})[0]["state"], "completed")
+
+
 class DashboardTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -186,6 +241,11 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(engine_settings.RevisionConflict):
             engine_settings.update_settings(self.root, settings, revision)
         self.assertEqual(engine_settings.resolve(self.root, "routed_qa")["model"], "gpt-6-sol")
+        self.assertEqual(engine_settings.resolve(self.root, "recovery")["model"], "test")
+        settings["areas"]["recovery"] = dict(settings["default"], model="assistant")
+        engine_settings.update_settings(self.root, settings, governance.digest(engine_settings.read_settings(self.root)))
+        self.assertEqual(engine_settings.resolve(self.root, "recovery")["model"], "assistant")
+        self.assertEqual(engine_settings.resolve(self.root, "qa")["model"], "gpt-6-sol")
         self.assertEqual(engine_settings.resolve(self.root, "onboarding")["engine"], "claude")
 
     def test_retry_cohort_keeps_unknown_usage_and_bound_qa(self):

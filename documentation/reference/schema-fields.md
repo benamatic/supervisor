@@ -1,6 +1,6 @@
 # Schema field reference
 
-## Current v0.4.0 boundary
+## Current v2 boundary
 
 The source schemas in [supervisor/schemas](../../supervisor/schemas/) define structural constraints. The coordinator checks additional semantic relationships. Required means required by that schema; an optional result field can become mandatory for a specific disposition. A digest reference is normally an exact `{path, sha256}` pair verified against the actual file. See [contracts](contracts.md) for authorization and [execution](execution.md) for receipt admission.
 

@@ -65,7 +65,8 @@ def executable_modes(root, files):
 def git_index(root):
     """Read a single Git index observation for tracked names and Windows modes."""
     raw = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root),
-                                   "ls-files", "-z", "--stage", "--recurse-submodules"], timeout=60, env=git_environment())
+        "ls-files", "-z", "--stage", "--recurse-submodules"], timeout=60, env=git_environment(),
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     entries = []
     for row in raw.decode("utf-8", "surrogateescape").split("\0"):
         if row:
@@ -111,7 +112,8 @@ def checked_file(root: Path, name: str) -> Path:
 def git_names(root: Path, index=None) -> list[str]:
     tracked = git_tracked_names(root, index)
     others = subprocess.check_output(["git", "--no-optional-locks", "-C", str(root), "ls-files",
-        "-z", "--others", "--exclude-standard"], timeout=60, env=git_environment())
+        "-z", "--others", "--exclude-standard"], timeout=60, env=git_environment(),
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     return sorted(set(tracked) | (set(others.decode("utf-8", "surrogateescape").split("\0")) - {""}))
 
 
@@ -142,7 +144,8 @@ def validate_source_excludes(root: Path, exclusions) -> None:
         checked_file(root, name)
         if (root / ".git").exists():
             tracked = subprocess.check_output(["git", "--no-optional-locks", "--literal-pathspecs", "-C", str(root),
-                "ls-files", "-z", "--cached", "--", name], timeout=60, env=git_environment())
+                "ls-files", "-z", "--cached", "--", name], timeout=60, env=git_environment(),
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             if tracked:
                 raise ValueError("Source exclusion overlaps tracked product files: " + name)
 

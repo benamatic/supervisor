@@ -1,6 +1,10 @@
 # Execution and evidence
 
-## Current v0.4.0 boundary
+## 0.4.2
+
+New approval binds final-only QA. A current unavailable-test report can yield local delivery with explicit gaps. It cannot satisfy a criterion or grant release readiness. The coordinator keeps the existing split and rearchitecture policy. All older checkpoint obligations remain in force. See [Infrastructure and final testing](../infrastructure-042.md).
+
+## Current v2 boundary
 
 Current admission and scheduling use [sprint_loop](../../supervisor/sprint_loop.py), with [sprint_state](../../supervisor/sprint_state.py) as the single durable logical state and [sprint_runtime](../../supervisor/sprint_runtime.py) as trusted stage, invocation and evidence boundary. Normal service `serve/resume` and direct `agency --config PROFILE resume` operate on the same controller.
 
@@ -24,6 +28,16 @@ Current admission and scheduling use [sprint_loop](../../supervisor/sprint_loop.
 | Static web or dynamic service | A separately reviewed supported deployment and bounded real browser/API effects, tied to the approved provider. Static registrations remain read-only; dynamic service readiness requires pinned resources and isolated lease storage. Broad qualification is deferred. |
 
 `observation_evidence.verify_receipt` checks approved paths, exact referenced hashes and self-consistent observation digest; released/drained worker boundary; candidate and environment; measured assertion definition and actual recomputation or independently validated approved/native receipts. `admit` also checks assignment and original criterion semantic binding, protected oracle and permitted target method. Measured Windows execution access denial without application output is an infrastructure block. No candidate-owned verdict is sufficient.
+
+### Protected observations for new 0.4.1 reviews
+
+The contract remains version 1 and the profile version 2. New complex reviews use version 3 behavioral obligations. Previous plan readers keep their original rules. Engineering sees configured worker, build target and check metadata. Configuration alone does not establish availability.
+
+Independent QA selects actual interface calls and measurements for the current candidate. Each protected scenario includes all approved observation IDs. The host requires concrete output, exact prescribed literals and normal command exit assertions. Required changes need before and after observations from the same source. For stdout, repeat the same read command around the operation. A registered interactive guest observer may combine readings in one exactly asserted JSON report. A trace requires a separate observer with a candidate probe, a nonempty `events` array and `complete` true. A change in that report requires different string values in `before` and `after`. The recorded provider evidence still has to verify.
+
+A fresh independent QA call examines the actual passing measurements and explains whether each approved obligation is established. A matched assertion can still be wrong, for example if the selected response contradicts the required denial. The host checks the assessment against every measurement digest and observation ID. Failed, absent or incomplete proof cannot become a pass. Admission, promotion and final evaluation replay the evidence bindings. Semantic assessment depends on the reviewer. It cannot replace measurements.
+
+When a required observer is unavailable, QA keeps that target unverified and can still run eligible checks. If no target has a configured observer, QA provides a read-only inspection with limitations. An available staged sprint handoff is labeled unverified with missing criteria in project status and the dashboard. This is an inspection copy of the affected sprint, potentially incomplete. It does not promote the candidate or satisfy release gates.
 
 `_promote_candidate` independently rehashes the staged source against the observed identity, verifies exact staged criterion receipts and artifact bytes, and uses the journaled owned promotion path. Retained proof and the promoted checkpoint are separate sources of truth. A later modified tree or changed runtime, target, assertion, oracle or approval can invalidate applicability without deleting the historical observation.
 

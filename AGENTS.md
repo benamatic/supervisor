@@ -26,9 +26,9 @@ supervisor state within their respective established boundaries.
 Apply the [engineering constitution](supervisor/templates/engineering_constitution.md)
 to Supervisor development and Engineering assignments. Maintain the deterministic
 one-active-sprint coordinator, exact approval, independent criterion-target QA,
-verified recovery and final evidence boundary. See the [v0.4.0 workflow](documentation/sprint-workflow.md).
-The current owner priority is the core v0.4.0 manual-test candidate. Complex
-application validation afterward focuses on Windows and Linux VMs when actual
+verified recovery and final evidence boundary. See the [sprint workflow](documentation/sprint-workflow.md) and [final testing guide](documentation/infrastructure-042.md).
+The current release is v0.4.2. Complex
+application validation focuses on Windows and Linux VMs when actual
 approved behavior requires them. Codex is the current engine; additional engine
 and broader platform qualification are deferred. Do not provision or launch
 Docker or other providers merely to qualify the Supervisor core. Existing

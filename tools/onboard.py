@@ -94,10 +94,6 @@ def main():
     elif args.clarification:
         result = project_intake.clarify(root, args.intake_id, args.clarification, args.reviewed_sha256)
     else:
-        if args.allowed_platforms and not args.target_platform:
-            parser.error("--allowed-platforms requires --target-platform")
-        if args.allowed_platforms and args.target_platform not in args.allowed_platforms:
-            parser.error("Target platform must be included in allowed platforms")
         data = {
             "objective": args.objective, "references": args.reference, "attachments": args.attachment,
             "opaque_tracked_secrets": args.opaque_tracked_secrets,

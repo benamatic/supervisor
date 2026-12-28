@@ -44,6 +44,7 @@
         "stopped",
         "interrupted",
         "blocked",
+        "delivered",
         "completed"
       ]
     },

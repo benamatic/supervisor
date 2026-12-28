@@ -2080,12 +2080,12 @@ def main(argv=None):
                     args.command == "resume" or getattr(args, "resume", False),
                     getattr(args, "cycles", None), args.command == "serve", getattr(args, "poll", 15))
                 print(json.dumps({"status": result["status"], "cycle": result["cycle"]}))
-                return 0 if result["status"] in ("completed", "paused", "stopped", "running") else 1
+                return 0 if result["status"] in ("completed", "delivered", "paused", "stopped", "running") else 1
             if args.command == "qa-request":
                 result = sprint_loop.run(dict(profile, _config_path=str(args.config.resolve())),
                                          cycles=1, resume=True, qa_only=True)
                 print(json.dumps({"status": result["status"], "cycle": result["cycle"]}))
-                return 0 if result["status"] in ("running", "completed") else 1
+                return 0 if result["status"] in ("running", "completed", "delivered") else 1
             if args.command == "release-check":
                 from supervisor.completion import project_status
                 status = project_status(profile)

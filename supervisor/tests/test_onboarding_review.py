@@ -1,0 +1,382 @@
+"""Disposable intake and receipt replay. No model, installation or provider access."""
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from supervisor import completion, functional_qa as qa, governance, intake_assurance as ia
+from supervisor import observation_evidence as evidence, project_contract as cc, project_intake as intake
+from supervisor.tests.test_continuation_core import contract
+
+
+def finding(row, status, reason, action, key=None):
+    return dict(id=key or row["id"], criterion_id=row["id"], target_key=row["target_key"],
+                invariant=row["expected"], status=status, reason=reason, action=action)
+
+
+def review(scope, sources, findings):
+    rows = cc.required_criteria(scope)
+    return dict(scope_digest=ia.scope_digest(scope), findings=findings,
+                coverage=[dict(source_ref_or_request_excerpt=k, outcome_ids=[r["outcome_id"] for r in rows],
+                               criterion_ids=[r["id"] for r in rows], justification="Required journeys",
+                               disposition="covered") for k in sources],
+                criteria=[dict(criterion_id=r["id"], requires_change=r["id"] in ("A8", "CA"),
+                               independent_trace=r["id"] in ("A7", "A8"),
+                               literals=["EXACT"] if "EXACT" in r["expected"] else []) for r in rows])
+
+
+class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.control = self.root / "control"
+        self.control.mkdir()
+        ref = self.root / "ideas.txt"
+        ref.write_text("Voice, background and private modes, offline plans and history.")
+        self.data = dict(location=str(self.root / "product"), references=[str(ref)],
+                         objective="Build a fresh assistant from these ideas. Reliability first.")
+
+    def simulate(self, stall=False):
+        draft = contract()
+        draft["objective"] = "Reliability first, offline planning, speech, microphone controls, persistent history and provider settings"
+        a, b, c = [s["outcomes"][0]["acceptance"][0] for s in draft["roadmap"]]
+        a.update(id="A7", expected="Deny revoked input")
+        b.update(id="A8", expected="Continuously monitor private and background modes for unrelated input",
+                 target={"platform": "windows", "capability": "native"})
+        c.update(expected="Restore microphone settings on restart")
+        def model(prompt, data, *args, **kwargs):
+            self.assertIn(ia.SPEC, prompt)
+            if "defects" in data:
+                defect, = data["defects"]
+                if not stall:
+                    target = a if defect["id"] == "A7" else b
+                    target["expected"] += ". " + defect["action"]
+                changes = [o for sprint in data["reviewed_contract"]["roadmap"] for o in sprint["outcomes"]
+                           if o["acceptance"][0]["id"] == defect["criterion_id"]]
+                if not stall:
+                    changes = deepcopy(changes)
+                    changes[0]["acceptance"][0]["expected"] = target["expected"]
+                return dict(outcomes=changes, responses=[dict(id=defect["id"], correction=target["expected"]
+                            if not stall else "No change")])
+            if "scope_digest" not in data:
+                return deepcopy(draft)
+            scope = data["contract"]
+            first, second, _ = cc.required_criteria(scope)
+            history = data["previous_review_findings"]
+            if history:
+                self.assertTrue(history["responses"])
+            issues = [finding(first, "defect", "Sequential denial misses overlapping revocation",
+                              "Inspect both responses, dispatch order, target and consent with zero transient unauthorized input")]
+            issues.append(finding(second, "deferred", "Need Windows trace", "Observe native events",
+                                  "monitor"))
+            if "both responses" in first["expected"]:
+                issues[0].update(status="resolved", reason="Both responses and event order are explicit")
+                issues.append(finding(first, "advice", "Already requires both responses", "Retain ordering", "reminder"))
+                issues.append(finding(second, "defect", "A no-op passes privacy", "Require selected-window change"))
+                if "selected-window" in second["expected"]:
+                    issues[-1].update(status="resolved", reason="Selected-window control now mandatory")
+                    self.assertIn("monitor", [f["id"] for f in history["findings"]])
+            return review(scope, data["source_ids"], issues)
+        with patch.object(intake.adoption, "codex_request", side_effect=model):
+            return intake.submit(self.control, self.data)
+
+    def test_disposable_submit_three_passes(self):
+        result = self.simulate()
+        self.assertEqual(result["phase"], "review")
+        self.assertIsNone(result["approval_path"])
+        directory = intake.intake_dir(self.control)
+        self.assertEqual(len(list(directory.glob("assurance-reviews/*.json"))), 3)
+        self.assertIn("no-op", cc.read_json(directory / "assurance-rejection-2.json")["reason"])
+        digest = result["current_review_sha256"]
+        html = intake.review(self.control, result["intake_id"], digest)
+        self.assertIn(b"offline planning", html)
+        self.assertIn(b"finding:monitor", html)
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            intake.approve(self.control, result["intake_id"], "0" * 64)
+        scope = cc.read_json(intake._revision(self.control, digest) / "contract.json")
+        ia.verify(scope)
+        ref = scope["project"]["assurance"]["oracle_ref"]
+        row = cc.required_criteria(scope)[1]
+        assignment = {"criteria": [row], "test_scope": {"oracle_ref": ref}}
+        scenario = dict(criterion_keys=[{"criterion_id": "A8", "target_key": row["target_key"]}],
+                        oracle_observation_ids=["criterion:A8", "finding:monitor"], method="component")
+        with self.assertRaisesRegex(ValueError, "method"):
+            qa.oracle_selection(assignment, scenario)
+        with self.assertRaisesRegex(ValueError, "registered"):
+            qa.oracle_selection(assignment, dict(scenario, method="native"))
+        check = dict(method="native", platform="windows", definition={"actions": []})
+        with self.assertRaisesRegex(ValueError, "instrumentation"):
+            qa.approved_oracle_selection(assignment, check, [row])
+        # A separately registered interactive observer may supply measured readings together.
+        import json
+        job = {"mode": "interactive", "probe": ["{app}"], "observation": {
+            "stream": "stdout", "operator": "equal", "expected": "{}"}}
+        check["definition"] = {"guest_job": job}
+        report = dict(before="blank", after="blank", events=[{"target":"selected"}], complete=True)
+        job["observation"]["expected"] = json.dumps(report)
+        with self.assertRaisesRegex(ValueError, "positive change"):
+            qa.approved_oracle_selection(assignment, check, [row])
+        job["observation"]["expected"] = json.dumps(dict(report, after="painted"))
+        qa.approved_oracle_selection(assignment, check, [row])
+        Path(ref["path"]).write_bytes(b"{}")
+        with self.assertRaises(ValueError):
+            ia.verify(scope)
+
+    def test_simple_path_and_changed_review(self):
+        draft = contract()
+        draft["roadmap"] = draft["roadmap"][:1]
+        self.data.update(objective="Print a greeting", references=[])
+        with patch.object(intake.adoption, "codex_request", side_effect=lambda *a, **kw: deepcopy(draft)) as model:
+            first = intake.submit(self.control, self.data)
+            old = first["current_review_sha256"]
+            draft["objective"] = "Print a greeting in French"
+            second = intake.clarify(self.control, first["intake_id"], "In French", old)
+        self.assertEqual(model.call_count, 2)
+        self.assertNotEqual(old, second["current_review_sha256"])
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            intake.approve(self.control, first["intake_id"], old)
+
+    def test_no_progress_stops_with_action(self):
+        with self.assertRaisesRegex(ia.Revision, "No review progress.*A7.*Inspect both"):
+            self.simulate(True)
+        status = intake.status(self.control)
+        self.assertEqual((status["phase"], status["review_pass"]), ("error", 2))
+        self.assertIsNone(status["current_review_sha256"])
+
+    def test_independent_authority_question(self):
+        self.data["objective"] = "Build a persistent service with optional publishing"
+        def model(prompt, data, *args, **kwargs):
+            if "scope_digest" not in data:
+                return contract()
+            row = cc.required_criteria(data["contract"])[0]
+            return dict(scope_digest=data["scope_digest"], coverage=[], criteria=[], findings=[
+                finding(row, "decision", "Destination authority absent", "May delivery publish to the named host?")])
+        with patch.object(intake.adoption, "codex_request", side_effect=model):
+            result = intake.submit(self.control, self.data)
+        self.assertEqual(result["phase"], "clarification")
+        self.assertIn("publish", result["question"])
+        with self.assertRaises(ValueError):
+            intake.approve(self.control, result["intake_id"], result["current_review_sha256"])
+
+    def test_stale_malformed_and_disappearing_issues(self):
+        scope = cc.validate_contract(contract())
+        row = cc.required_criteria(scope)[0]
+        f = finding(row, "defect", "Missing positive effect", "Add a positive control")
+        prior = dict(findings=[f], previous_contract=deepcopy(scope), previous_scope_digest=ia.scope_digest(scope),
+                     revised_scope_digest=ia.scope_digest(scope))
+        result = dict(scope_digest=ia.scope_digest(scope), coverage=[], criteria=[], findings=[f])
+        for invalid in [dict(result, scope_digest="stale"), dict(result, concerns=["bad"]),
+                        dict(result, findings=[]), dict(result, findings=[dict(f, id="renamed")]),
+                        dict(result, findings=[dict(f, target_key="other")]),
+                        dict(result, findings=[dict(f, status="resolved")]),
+                        dict(result, findings=[dict(f, status="advice")])]:
+            with self.assertRaises(ValueError):
+                ia.assess(invalid, scope, prior)
+        prior["findings"] = [dict(f, status="resolved")]
+        with self.assertRaisesRegex(ValueError, "Reopening"):
+            ia.assess(dict(result, findings=[dict(f, status="reopened")]), scope, prior)
+        scope["roadmap"][0]["outcomes"][0]["acceptance"][0]["expected"] += " optional"
+        prior["revised_scope_digest"] = ia.scope_digest(scope)
+        with self.assertRaises(ia.Revision):
+            ia.assess(dict(result, scope_digest=ia.scope_digest(scope),
+                           findings=[dict(f, status="reopened", reason="Now optional")]), scope, prior)
+
+    def test_deferred_evidence_admission_and_completion(self):
+        scope = contract()
+        scope["roadmap"] = scope["roadmap"][:1]
+        scope["objective"] = "Persistent service with permissions. Print EXACT."
+        scope["roadmap"][0]["outcomes"][0]["acceptance"][0]["expected"] = (
+            "After activation the lamp changes from dark to amber. Revocation denies consent. Print EXACT.")
+        scope = cc.validate_contract(scope)
+        row, = cc.required_criteria(scope)
+        result = review(scope, ["user-objective"], [
+            finding(row, "deferred", "Wording depends on implementation", "Assert denial")])
+        state = dict(context=[], objective=scope["objective"], conversation=[])
+        for invalid in (dict(result, criteria=[]), dict(result, scope_digest="stale"),
+                        dict(result, findings=[dict(result["findings"][0], observation_ids=["missing"])])):
+            with patch.object(qa, "prepare_intake", return_value=invalid), self.assertRaises(ia.InvalidReview):
+                ia.prepare(self.control, deepcopy(scope), state, [], self.control)
+        with patch.object(qa, "prepare_intake", return_value=result):
+            scope = ia.prepare(self.control, scope, state, [], self.control)
+        ref = scope["project"]["assurance"]["oracle_ref"]
+        candidate = dict(source_id="src", tree_id="tree", candidate_id="build", manifest_sha256="1"*64,
+                         identity_file="identity", proof_path=None)
+        keys = [dict(criterion_id="CA", target_key="any")]
+        binding = dict(schema_version=1, project_id="demo", contract_sha256=cc.contract_sha256(scope),
+                       assignment_id="qa1", sprint_id="A", operation_id="op", attempt_no=1,
+                       parent_assignment_id=None, department="qa", purpose="sprint", baseline=candidate,
+                       candidate=candidate, criterion_keys=keys, authority_sha256="2"*64,
+                       workspace_root=str(self.root), created_at=governance.utc())
+        def save(name, data):
+            path = self.root / name
+            governance.atomic(path, data)
+            return evidence.reference(path)
+        context = dict(project=dict(id="demo", objective=scope["objective"], contract_ref=save("scope", scope),
+                                    context_refs=[]), candidate=candidate,
+                       delivery=dict(target="local", instructions="Run lamp", artifacts=[]),
+                       test_scope=dict(candidate_read_only=True, authority_ref=save("authority", scope["authority"]),
+                                       scratch_root=str(self.root), oracle_ref=ref))
+        assignment = qa.make_assignment(scope, binding, save("binding", binding), context)
+        reader = SimpleNamespace(contract=scope, config={}, current_oracle=lambda: cc.read_json(ref["path"]),
+                                 configuration_sha256=lambda: "3"*64,
+                                 verify_evidence=lambda r: Path(r["path"]).parent == self.root)
+        scenario = dict(id="lamp", method="component", criterion_keys=keys, timeout_seconds=20,
+                        oracle_observation_ids=["criterion:CA", "finding:CA"], steps=[], assertions=[])
+        receipt = dict(qa._header(assignment), candidate=candidate, method="component", actions=[],
+                       criterion_keys=[dict(keys[0], definition_sha256=governance.digest(row))],
+                       status="passed", evidence_refs=[], fixture_refs=[], native_refs=[], worker_refs=[],
+                       started_at=governance.utc(), finished_at=governance.utc(), boundary_released=True,
+                       configuration_sha256="3"*64, environment_ref=save("env", dict(
+                           method="component", configuration_sha256="3"*64)))
+        measurements = {}
+        for command, output in [("read", "lamp dark"), ("switch", ""), ("activate", "lamp amber"),
+                                ("revoke", "Consent was denied"), ("label", "EXACT")]:
+            step = dict(id=command, argv=["python", "lamp.py", "read" if command == "activate" else command], cwd=".")
+            scenario["steps"].append(step)
+            path = self.root / (command + ".log")
+            path.write_text(output)
+            log = evidence.reference(path)
+            receipt["evidence_refs"].append(log)
+            receipt["worker_refs"].append(save(command, dict(state="released", job_drained=True)))
+            receipt["actions"].append(dict(step, exit_code=0, log_ref=log))
+            for source, expected in (("exit_code", 0), ("stdout", output)):
+                if source == "stdout" and command == "switch":
+                    continue
+                key = command + source
+                scenario["assertions"].append(dict(id=key, step_id=command, source=source, operator="equals",
+                                                   expected=expected, criterion_keys=keys))
+                measurements[key] = dict(actual=expected, expected=expected, passed=True)
+        for index, value in ((4, "lamp dark"), (8, "exact"), (5, -1)):
+            bad = deepcopy(scenario)
+            bad["assertions"][index]["expected"] = value
+            with self.assertRaises(ValueError):
+                qa.oracle_selection(assignment, bad)
+        receipt.update(qa.oracle_selection(assignment, scenario))
+        receipt.update(assertion_request=dict(scenario=scenario, measurements=measurements),
+                       assertion_sha256=governance.digest(scenario))
+
+        def seal(payload):
+            return save("receipt", dict(payload, observation_id=governance.digest(payload)))
+
+        reader.cycle = self.root
+        reader.verify_evidence = lambda r: Path(r["path"]).is_relative_to(self.root)
+        def inspect(role, schema, prompt, task):
+            self.assertEqual((role, schema), ("qa", "qa_gap_review"))
+            return {"summary": "Cannot exercise lamp.py without a runtime."}
+        reader.invoke = inspect
+        unavailable = qa.execute(assignment, reader)
+        self.assertIn("Static inspection only", unavailable["results"][0]["observed"])
+        self.assertEqual(unavailable["status"], "blocked")
+        self.assertIn("could not be independently tested", unavailable["results"][0]["observed"])
+        # Script the independent judgment, leaving measurement and admission checks real.
+        def judge(role, schema, prompt, task):
+            self.assertEqual((role, schema), ("qa", "qa_behavior_review"))
+            m, = task["measurements"]
+            answer = m["request"]["measurements"]["revokestdout"]["actual"]
+            return {"judgments": [dict(measurement_id=m["measurement_id"], obligations=[
+                dict(id=o["id"], established=answer == "Consent was denied",
+                     reason="Observed denial" if answer == "Consent was denied" else "Denial not established")
+                for o in m["behavior"]["required_observations"]])]}
+        reader.invoke = judge
+        def assess(payload):
+            selected = {qa._target_key(row): qa._row(row, "passed", "Measured",
+                        [{"evidence_refs": [seal(payload)]}])}
+            qa._judge(assignment, reader, selected, {"CA": cc.read_json(ref["path"])["criteria"][0]})
+            return selected[qa._target_key(row)]
+        for text in ("Consent was not denied", "Hello", "0", "true"):
+            wrong = deepcopy(receipt)
+            request = wrong["assertion_request"]
+            request["measurements"]["revokestdout"].update(actual=text, expected=text)
+            request["scenario"]["assertions"][6]["expected"] = text
+            wrong["assertion_sha256"] = governance.digest(request["scenario"])
+            self.assertEqual(assess(wrong)["status"], "blocked")
+        judged = assess(receipt)
+        ledger = dict(status="passed", candidate_manifest_sha256=candidate["manifest_sha256"],
+                      current_evidence=judged["observations"][0]["evidence_refs"][0])
+        receipt["behavior_review"] = cc.read_json(ledger["current_evidence"]["path"])["behavior_review"]
+        self.assertEqual(evidence.admit(assignment, ledger["current_evidence"], reader)["status"], "passed")
+        from supervisor import sprint_state
+        approval = dict(schema_version=1, project_id="demo", intake_id="test", approved_by="fixture",
+                        source_root=str(self.root), source_id=None, request_id="fixture", approved_at=governance.utc(),
+                        contract_sha256=binding["contract_sha256"], review_sha256="5"*64, context_manifest_sha256="6"*64)
+        snapshot = sprint_state.initialize(scope, "demo", save("approval", approval), candidate)
+        snapshot["sprints"]["A"].update(disposition="accepted", outcome_dispositions={"OA": "implemented"},
+                                        accepted_candidate=candidate)
+        reader.read_ref = lambda ref: cc.read_json(ref["path"])
+        reader.verified_delivery = lambda *args: [context["delivery"]]
+        reader.verify_gates = lambda *args: dict(verified=True, integration=[], release=[])
+
+        def evaluate():
+            snapshot["criteria"][cc.criterion_key(row)].update(ledger)
+            return completion.evaluate(scope, approval, snapshot, candidate, reader)
+
+        decision = evaluate()
+        self.assertEqual(decision["status"], "complete", decision["reason"])
+        crash = deepcopy(receipt)
+        crash["actions"][3]["exit_code"] = -1
+        placeholder = deepcopy(receipt)
+        fake = self.root / "placeholder.log"
+        fake.write_text("Hello")
+        placeholder["actions"][3]["log_ref"] = placeholder["evidence_refs"][3] = evidence.reference(fake)
+        request = placeholder["assertion_request"]
+        request["scenario"]["assertions"][6]["expected"] = "Hello"
+        request["measurements"]["revokestdout"].update(actual="Hello", expected="Hello")
+        placeholder["assertion_sha256"] = governance.digest(request["scenario"])
+        unreviewed = dict(receipt)
+        del unreviewed["behavior_review"]
+        for corrupted in [crash, placeholder, unreviewed, dict(receipt, oracle_observation_ids=["lit"]), dict(receipt, worker_refs=[]),
+                          dict(receipt, oracle_sha256="4"*64)]:
+            ledger["current_evidence"] = seal(corrupted)
+            with self.assertRaises(ValueError):
+                evidence.admit(assignment, ledger["current_evidence"], reader)
+            self.assertEqual(evaluate()["status"], "qa_required")
+        ledger["current_evidence"] = seal(receipt)
+        (self.root / "revoke.log").unlink()
+        self.assertEqual(evaluate()["status"], "qa_required")
+
+    def test_integrity_and_routing(self):
+        from supervisor.local_service import validate
+        import json
+        for extra in [dict(plan_only=True), dict(commands_file="ignored"),
+                      dict(target_platform="windows", allowed_platforms=["linux"])]:
+            with self.assertRaises(ValueError):
+                validate(dict(self.data, **extra))
+        matrix = self.root / "requirements.json"
+        matrix.write_text(json.dumps([{"id":"OA","expected":"one"},{"id":"OA","expected":"two"}]))
+        with patch.object(intake.adoption, "codex_request") as model, self.assertRaisesRegex(ValueError, "duplicate"):
+            intake.submit(self.control, dict(self.data, acceptance_matrix=str(matrix)))
+        model.assert_not_called()
+        draft = contract()
+        draft["roadmap"] = draft["roadmap"][:1]
+        with patch.object(intake.adoption, "codex_request", side_effect=lambda *a, **kw: deepcopy(draft)), \
+                self.assertRaisesRegex(ValueError, "requested acceptance target"):
+            intake.submit(self.control, dict(self.data, target_platform="windows"))
+        self.assertFalse(ia.risk_factors(draft, "Install a CLI to capitalize text"))
+        draft["authority"]["destructive_actions"] = [{"operation":"delete","target":"fixture"}]
+        self.assertTrue(ia.risk_factors(draft, "Print a greeting"))
+        draft["authority"].clear()
+        draft["authority"]["local_execution"] = True
+        draft["roadmap"][0]["outcomes"][0]["acceptance"][0]["expected"] = "Persist consent"
+        self.assertTrue(ia.risk_factors(draft, "Print a greeting"))
+
+    def test_mixed_capabilities_and_unverified_handoff(self):
+        scope = contract()
+        rows = cc.required_criteria(scope)[:2]
+        rows[1]["target"] = {"platform": "windows", "capability": "native"}
+        runtime = SimpleNamespace(config={"execution_worker": {"root": "synthetic"}})
+        eligible, blocked = qa._available({"criteria": rows}, runtime, {}, {}, {})
+        self.assertEqual(eligible, rows[:1])
+        self.assertIn(qa._target_key(rows[1]), blocked)
+        stage = {"stage": str(self.root), "identity": {"manifest_sha256": "a"*64},
+                 "delivery": {"instructions": "Read the guide"}}
+        state = {"sprints": {"B": {"retained_candidate": stage}},
+                 "criteria": {"CB": {"criterion_id": "CB", "target_key": "windows", "status": "blocked",
+                                     "candidate_manifest_sha256": "a"*64, "disposition_reason": "Missing observer"}}}
+        handoff = completion.unverified_delivery(state)
+        self.assertEqual(handoff["status"], "unverified")
+        self.assertEqual(handoff["missing"][0]["criterion_id"], "CB")
+        state["criteria"]["CB"]["candidate_manifest_sha256"] = "b"*64
+        self.assertIsNone(completion.unverified_delivery(state))

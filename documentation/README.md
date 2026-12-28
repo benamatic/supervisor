@@ -1,6 +1,14 @@
 # Supervisor documentation
 
-## v0.4.0
+## v0.4.2
+
+Start with [Infrastructure and final testing](infrastructure-042.md) for the dashboard, QEMU prerequisites, QA-only recovery and local delivery with testing gaps. The [implementation status](implementation-status.md) separates synthetic coverage from live qualification.
+
+## v0.4.1 onboarding included in 0.4.2
+
+See [intake and independent review](reference/intake.md), [protected observations](reference/execution.md), [verification status](implementation-status.md) and [release notes](../RELEASE-NOTES.md). The underlying v2 sprint workflow continues to apply.
+
+## Workflow inherited from v0.4.0
 
 Supervisor's current workflow uses one canonical project contract, exact reviewed approval, deterministic serial sprint execution, constitution-guided Engineering, Independent QA, bounded recovery and final candidate acceptance. Start with the [sprint workflow](sprint-workflow.md) for the implemented lifecycle and [implementation status](implementation-status.md) for observed evidence and remaining qualification.
 
