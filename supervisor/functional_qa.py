@@ -1,0 +1,1176 @@
+"""Independent functional QA using bounded, trusted observation requests."""
+import hashlib
+import json
+import math
+import os
+import time
+from types import SimpleNamespace
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from uuid import uuid4
+
+from supervisor import governance, project_runner
+from supervisor import observation_evidence as evidence
+from supervisor.project_contract import (
+    assignment_header, required_criteria, unique_object, validate_message, validate_result_binding,
+)
+
+
+def prepare_intake(contract, scope_digest, source_entries, settings_root, *, findings=None):
+    """Obtain a separate read-only QA assessment before exact contract approval."""
+    import sys
+    root = Path(__file__).resolve().parents[1]
+    if str(root / "tools") not in sys.path:
+        sys.path.insert(0, str(root / "tools"))
+    import adoption
+    prompt = (
+        "Independently review the proposed contract against every supplied source and user journey. "
+        "Address previous_review_findings when present in the revised oracle and review. "
+        "Return coverage, oracle, concerns as JSON. Identify missing scope, weak or infeasible "
+        "criteria, integration and negative cases. Coverage entries contain source_ref_or_request_excerpt, "
+        "outcome_ids, criterion_ids, disposition (covered), justification. Return exactly one "
+        "coverage entry per source entry, copying its exact source_ref_or_request_excerpt ID. "
+        "Combine all mapped outcomes and criteria in that entry. Oracle contains schema_version 1, "
+        "scope_digest and criteria with criterion_id, target_key, expected_sha256, methods (only "
+        "local_command, component, browser, api or native as supported by the target) and "
+        "required_observations. Each observation contains id, kind (behavioral, negative, persistence, "
+        "integration, quality, comparison), description, expected_effect. expected_effect is "
+        "a concrete literal observable output, DOM text, HTTP body or decimal status to assert, never prose describing a result. "
+        "Choose effects the bounded observer can actually assert against the product. For HTTP JSON use a literal "
+        "JSON object projection or stable literal body substring and describe the request and comparison. "
+        "Do not prescribe HTTP status codes or full response shapes for unbuilt products unless requested. "
+        "QA must assert the implemented rejection response as well as unchanged product state. "
+        "For comparisons, describe the complete fields and row multiplicity to compare in the "
+        "observation description. Expected effects are representative observable literals, not "
+        "a complete preselected response schema. Assess whether the criterion and described "
+        "observations establish the required behavior, including both concurrent responses and "
+        "before/after inventory, without requiring the unbuilt product's full schema. "
+        "Use actual product values for denied actions, concurrent requests and post-restart reads. "
+        "Keep separate observations for distinct required effects. Do not ask the product to emit a QA pass, "
+        "checkpoint identity, launch receipt or evidence-review result. Describe workflow evidence separately "
+        "in the criterion review; product observations establish the behavior and the host retains receipts. "
+        "In description specify representative inputs, actions and the independent observation, including meaningful negative, "
+        "persistence or integration cases. Choose literals from approved behavior without adding requirements. "
+        "Use exactly the supplied criterion digests. "
+        "Coverage also contains schema_version 1 and scope_digest. Concerns is a list of unresolved "
+        "issues requiring correction. Source text is embedded and host-hash-verified. "
+        "Do not reopen source paths or flag their location. Separate consequential missing "
+        "user intent and observable acceptance from implementation choices and test fixture "
+        "mechanics owned by Engineering and QA. Use reasonable documented assumptions for "
+        "routine design choices. Report a concern only for a consequential omission or "
+        "a criterion that could pass while a required behavior fails. Cite the exact "
+        "request or necessary invariant and the affected criterion. Treat optional "
+        "fields, response codes, fixtures, architecture, and test mechanics as "
+        "Engineering or QA decisions unless explicitly required. Accept a documented "
+        "reasonable assumption that makes the behavior observable. Do not demand "
+        "additional features or claim runtime success."
+    )
+    criteria = [{"criterion_id": row["id"], "target_key": row["target_key"],
+                 "expected_sha256": governance.digest(row), "expected": row["expected"]}
+                for row in required_criteria(contract)]
+    result = adoption.codex_request(prompt, {"contract": contract, "scope_digest": scope_digest,
+        "previous_review_findings": findings, "source_entries": source_entries,
+        "source_ids": [e["source_ref_or_request_excerpt"] for e in source_entries], "criteria": criteria}, settings_root=settings_root)
+    # Bind opaque identities on the host. The independent reviewer owns the
+    # observations, while the invocation binds them to this exact draft.
+    result["coverage"]["scope_digest"] = scope_digest
+    result["oracle"]["scope_digest"] = scope_digest
+    targets = {r["id"]: r for r in required_criteria(contract)}
+    identities = {key: (r["target_key"], governance.digest(r)) for key, r in targets.items()}
+    for row in result["oracle"]["criteria"]:
+        key = row["criterion_id"]
+        if key not in identities:
+            raise ValueError("QA oracle references an unknown criterion")
+        row["target_key"], row["expected_sha256"] = identities[key]
+        supported = _oracle_methods(targets[key])
+        if not supported:
+            raise ValueError("No supported independent observation method for criterion " + key)
+        selected = [method for method in supported if method in row["methods"]]
+        row["methods"] = selected or [supported[0]]
+        for index, observation in enumerate(row["required_observations"], 1):
+            # The host owns stable observation identities and JSON representation.
+            observation["id"] = f"{key}-O{index}"
+            effect = observation.get("expected_effect")
+            if isinstance(effect, (dict, list, int, float, bool)):
+                observation["expected_effect"] = json.dumps(effect, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return result
+
+
+def _oracle_methods(row):
+    methods = [method for method in ("local_command", "component") if _allowed_local(row, method)]
+    target = row["target"]
+    if target["platform"] in ("any", "web"):
+        methods.extend(method for method in ("browser", "api") if target.get("capability") in (None, method))
+    if target["platform"] in ("windows", "linux", "android", "ios") and target.get("capability") in (None, "native", "desktop"):
+        methods.append("native")
+    return methods
+
+
+def validate_intake_oracle(contract, scope_digest, oracle):
+    if oracle.get("schema_version") != 1 or oracle.get("scope_digest") != scope_digest:
+        raise ValueError("QA oracle scope mismatch")
+    expected = {(r["id"], r["target_key"]): governance.digest(r) for r in required_criteria(contract)}
+    seen = set()
+    for row in oracle["criteria"]:
+        key = row["criterion_id"], row["target_key"]
+        if key in seen or expected.get(key) != row["expected_sha256"]:
+            raise ValueError("QA oracle criterion mismatch")
+        seen.add(key)
+        observations = row["required_observations"]
+        ids = [o["id"] for o in observations]
+        if not row["methods"] or not observations or len(ids) != len(set(ids)):
+            raise ValueError("QA oracle lacks unique observations or methods for " + row["criterion_id"])
+        for observation in observations:
+            if (not observation["description"].strip() or not isinstance(observation.get("expected_effect"), str)
+                    or not observation["expected_effect"].strip() or observation["kind"] not in
+                    ("behavioral", "negative", "persistence", "integration", "quality", "comparison")):
+                raise ValueError("QA oracle lacks meaningful observation strategy for " + row["criterion_id"]
+                                 + " / " + observation["id"])
+    if seen != expected.keys():
+        raise ValueError("QA oracle coverage incomplete")
+    return oracle
+
+
+def _effect_value(value):
+    """Compare JSON projections independently of formatting and key order."""
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (ValueError, TypeError):
+            return value
+        if isinstance(parsed, (dict, list)):
+            return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
+        return value
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return str(value)
+
+
+def _effect_matches(expected, assertion, projection=False):
+    if _effect_value(expected) == _effect_value(assertion):
+        return True
+    if not projection:
+        return False
+    from native_qa.contracts import _json_projection, _json_contains
+    required = _json_projection(expected, expected=True)
+    observed = _json_projection(assertion, expected=True)
+    return required is not None and observed is not None and _json_contains(observed, required)
+
+
+def oracle_selection(assignment, scenario):
+    """Check protected strategy binding and require effectful measured actions."""
+    ref = assignment.get("test_scope", {}).get("oracle_ref")
+    if not ref:
+        return {}
+    path = Path(ref["path"])
+    if hashlib.sha256(path.read_bytes()).hexdigest() != ref["sha256"]:
+        raise ValueError("Protected QA oracle changed")
+    from supervisor.project_contract import read_json
+    oracle = read_json(path)
+    keys = _keys(scenario["criterion_keys"])
+    required = {}
+    for row in assignment["criteria"]:
+        if _target_key(row) not in keys:
+            continue
+        matches = [entry for entry in oracle["criteria"] if
+                   (entry["criterion_id"], entry["target_key"]) == _target_key(row)
+                   and entry["expected_sha256"] == governance.digest(row)]
+        if len(matches) != 1 or scenario.get("method") not in matches[0]["methods"]:
+            raise ValueError("QA strategy criterion or method mismatch")
+        for observation in matches[0]["required_observations"]:
+            if observation["id"] in required:
+                raise ValueError("Duplicate protected observation identity")
+            required[observation["id"]] = observation
+    ids = scenario.get("oracle_observation_ids", [])
+    if not required or len(ids) != len(set(ids)) or set(ids) != required.keys():
+        raise ValueError("Use one scenario per criterion with all protected observation IDs; required "
+                         + ", ".join(sorted(required)) + "; selected " + ", ".join(ids))
+    assertions = [{(_effect_value(a["expected"]), False)} for a in scenario.get("assertions", [])
+                  if a.get("source") in ("exit_code", "stdout", "file") and "expected" in a
+                  and a.get("operator") in ("equal", "equals", "contains")]
+    for action in scenario.get("actions", []):
+        items = action["requests"] if action["operation"] == "http_parallel_assert" else [action]
+        for item in items:
+            if item["operation"] in ("assert", "http_assert"):
+                keys = ["expected_status"] if "expected_status" in item else []
+                if item.get("operator") in ("equal", "contains", "json_contains"):
+                    keys += ["expected", "expected_body"]
+                assertions.append({(_effect_value(item[key]), key in ("expected", "expected_body") and
+                                    item.get("operator") in ("equal", "json_contains")) for key in keys if key in item})
+    # Each protected observation must be matched to a distinct measured assertion.
+    observations = list(required.values())
+    if (len(observations) > 1 and any(o["kind"] in ("negative", "persistence", "integration") for o in observations)
+            and all(o["expected_effect"].isdigit() and 100 <= int(o["expected_effect"]) <= 599 for o in observations)):
+        raise ValueError("Multi-effect strategy requires concrete state or output assertions")
+    matched = {}
+    def match(index, visited):
+        for i, values in enumerate(assertions):
+            if i in visited or not any(_effect_matches(observations[index]["expected_effect"], value, projection) for value, projection in values):
+                continue
+            visited.add(i)
+            if i not in matched or match(matched[i], visited):
+                matched[i] = index
+                return True
+        return False
+    if not all(match(index, set()) for index in range(len(observations))):
+        raise ValueError("Protected strategy lacks a distinct discriminating assertion for each expected effect")
+    # Labels cannot establish an effect. Require actual discriminating output
+    # assertions or browser assertions before dispatch.
+    if "actions" in scenario:
+        effects = [a for a in scenario["actions"] if a["operation"] in ("assert", "http_assert", "http_parallel_assert")]
+        if not effects:
+            raise ValueError("Protected browser strategy requires measured assertions")
+    elif not any(a["source"] in ("stdout", "file") and a.get("expected") not in (None, "", {})
+                 for a in scenario.get("assertions", [])):
+        raise ValueError("Protected strategy requires discriminating product output assertions")
+    if any(o["kind"] in ("negative", "persistence", "integration") for o in required.values()):
+        steps = scenario.get("steps", [])
+        actions = scenario.get("actions", [])
+        if len(steps) < 2 and len(actions) < 2:
+            raise ValueError("Protected strategy requires separate effect observations")
+    return {"oracle_sha256": ref["sha256"], "oracle_observation_ids": sorted(ids)}
+
+
+def approved_oracle_selection(assignment, check, rows):
+    """Bind a registered native check to independently protected expected effects."""
+    ref = assignment.get("test_scope", {}).get("oracle_ref")
+    if not ref:
+        return {}
+    if check["method"] != "native" or not all(_approved_target(row, check) for row in rows):
+        raise ValueError("Protected oracle requires an exact registered native check")
+    from supervisor.project_contract import read_json
+    path = Path(ref["path"])
+    if hashlib.sha256(path.read_bytes()).hexdigest() != ref["sha256"]:
+        raise ValueError("Protected QA oracle changed")
+    oracle = read_json(path)
+    keys = [{"criterion_id": row["id"], "target_key": row["target_key"]} for row in rows]
+    wanted = _keys(keys)
+    ids = [observation["id"] for entry in oracle["criteria"]
+           if (entry["criterion_id"], entry["target_key"]) in wanted
+           for observation in entry["required_observations"]]
+    definition = check["definition"]
+    actions = definition.get("actions", []) + (definition.get("guest_job") or {}).get("visual_actions", [])
+    assertions = []
+    job = definition.get("guest_job") or {}
+    observation = job.get("observation") or {}
+    if observation.get("stream") in ("stdout", "stderr") and not job.get("visual_actions"):
+        # Only a product probe with independently observed output can establish effects.
+        if not job.get("probe") and not job.get("visual_actions"):
+            raise ValueError("Native guest oracle requires an independent product probe")
+        assertions.append({"source": "stdout", "expected": observation["expected"]})
+    scenario = {"criterion_keys": keys, "method": "native", "oracle_observation_ids": ids,
+                "assertions": assertions}
+    if actions:
+        scenario["actions"] = actions
+    return oracle_selection(assignment, scenario)
+
+
+def make_assignment(contract, binding, binding_ref, context):
+    keys = {(key["criterion_id"], key["target_key"]) for key in binding["criterion_keys"]}
+    criteria = [row for row in required_criteria(contract)
+                if (row["id"], row["target_key"]) in keys]
+    if len(criteria) != len(keys):
+        raise ValueError("Unknown assigned criterion")
+    assignment = {**assignment_header(binding, binding_ref),
+                  "project": context["project"], "candidate": context["candidate"],
+                  "delivery": context["delivery"], "criteria": criteria,
+                  "test_scope": context["test_scope"],
+                  "context_refs": context.get("context_refs", []),
+                  "prior_qa": context.get("prior_qa", [])}
+    return validate_message("functional_qa_assignment", assignment)
+
+
+def _header(assignment):
+    return {key: assignment[key] for key in (
+        "schema_version", "assignment_id", "project_id", "contract_sha256",
+        "sprint_id", "operation_id", "candidate_manifest_sha256")}
+
+
+def _keys(rows):
+    return {(row["criterion_id"], row["target_key"]) for row in rows}
+
+
+def _target_key(row):
+    return row["id"], row["target_key"]
+
+
+def _allowed_local(row, method):
+    # Native/platform-specific obligations cannot be silently downgraded.
+    platform = row["target"]["platform"]
+    capability = row["target"].get("capability")
+    host = "windows" if os.name == "nt" else "linux"
+    return platform in ("any", host) and capability in (None, method, "cli", "local")
+
+
+def _access_denied_without_output(exit_code, output):
+    # Windows loader/runtime access failure without observed product output
+    # does not establish an intentional product permission response.
+    return type(exit_code) is int and exit_code & 0xffffffff == 0xc0000022 and output == ""
+
+
+def _text_lf(value):
+    return value.replace("\r\n", "\n").replace("\r", "\n") if isinstance(value, str) else value
+
+
+def _assert_value(actual, operator, expected):
+    # text comparisons use universal newlines, while the digest assertion
+    # receives the exact sealed raw-byte SHA-256, never decoded/reencoded text.
+    if operator == "matches_sha256":
+        return isinstance(actual, str) and isinstance(expected, str) and actual == expected
+    actual, expected = _text_lf(actual), _text_lf(expected)
+    if operator == "equals":
+        return type(actual) is type(expected) and actual == expected
+    if operator == "contains":
+        return isinstance(actual, str) and isinstance(expected, str) and expected in actual
+    raise ValueError("Unsupported assertion operator")
+
+
+def _validate_output_reference(value, prior):
+    transform = value.get("transform")
+    fields = {"from_step", "source", "transform"}
+    if transform == "json_field":
+        fields.add("field")
+    if (set(value) != fields or value["from_step"] not in prior or value["source"] != "stdout"
+            or transform not in ("strip", "first_token", "json_field")):
+        raise ValueError("Dynamic reference must select stdout of an earlier measured step")
+    if transform == "json_field" and (
+        not isinstance(value["field"], str) or not value["field"] or len(value["field"]) > 128 or "\0" in value["field"]
+    ):
+        raise ValueError("JSON stdout field must be a bounded exact property name")
+
+
+def _json_stdout_scalar(output, field):
+    def invalid_constant(value):
+        raise ValueError("Non-finite JSON stdout constant")
+    try:
+        parsed = json.loads(output, object_pairs_hook=unique_object, parse_constant=invalid_constant)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Earlier stdout is not an unambiguous JSON object") from exc
+    if not isinstance(parsed, dict) or field not in parsed:
+        raise ValueError("Earlier JSON stdout lacks the selected top-level field")
+    selected = parsed[field]
+    if type(selected) not in (str, int, float) or isinstance(selected, float) and not math.isfinite(selected):
+        raise ValueError("Selected JSON stdout field must be a finite string or number")
+    return selected if isinstance(selected, str) else json.dumps(selected, allow_nan=False)
+
+
+def _resolve_output_reference(value, outputs):
+    """Bounded literal string transforms; no evaluation or shell expansion."""
+    if not isinstance(value, dict):
+        return value
+    _validate_output_reference(value, outputs)
+    output = outputs[value["from_step"]].strip()
+    if not output:
+        raise ValueError("Dynamic reference selected empty measured output")
+    if value["transform"] == "first_token":
+        output = output.split()[0]
+    elif value["transform"] == "json_field":
+        output = _json_stdout_scalar(output, value["field"])
+    if not output or "\0" in output or len(output) > 8192:
+        raise ValueError("Dynamic reference exceeds literal argument bounds")
+    return output
+
+
+def _container_stdout(output):
+    text = output.strip()
+    if not text.startswith(("{", "[")):
+        return False
+    try:
+        return isinstance(json.loads(text), (dict, list))
+    except (ValueError, RecursionError):
+        return False
+
+
+def _resolve_step(step, outputs):
+    argv = [step["argv"][0]]
+    for item in step["argv"][1:]:
+        value = _resolve_output_reference(item, outputs)
+        if isinstance(item, dict):
+            if item["transform"] != "json_field" and _container_stdout(outputs[item["from_step"]]):
+                raise ValueError("Dynamic argv selected a JSON object or array; select an exact json_field instead")
+            windows = PureWindowsPath(value)
+            posix = PurePosixPath(value)
+            if value.startswith("-") or windows.anchor or posix.is_absolute() or ".." in windows.parts or ".." in posix.parts:
+                raise ValueError("Dynamic argument cannot introduce an option or unsafe path")
+        argv.append(value)
+    return {**step, "argv": argv}
+
+
+def _validate_local_step(step, files):
+    from local_observation import validate_entrypoint
+    from project_scope import canonical_scope
+    argv = step["argv"]
+    if (not isinstance(argv, list) or not 2 <= len(argv) <= 32
+            or not isinstance(argv[0], str) or not argv[0].strip()
+            or not all(isinstance(arg, str) and "\0" not in arg and len(arg) <= 8192 for arg in argv)):
+        raise ValueError("Invalid literal command")
+    if any(arg in ("-c", "-Command", "-EncodedCommand") for arg in argv):
+        raise ValueError("Use the public product entrypoint, not inline code")
+    # Executable resolution is separate and restricted to operator pins. All
+    # candidate arguments are literal and scratch-relative, never control paths.
+    for argument in argv[1:]:
+        value = argument.split("=", 1)[1] if argument.startswith("-") and "=" in argument else argument
+        windows = PureWindowsPath(value)
+        posix = PurePosixPath(value)
+        if windows.anchor or posix.is_absolute() or ".." in windows.parts or ".." in posix.parts:
+            raise ValueError("Use relative scenario paths inside QA scratch, not absolute or traversing paths")
+    executable_name = PureWindowsPath(argv[0]).stem.casefold()
+    if executable_name in ("pytest", "unittest") or any(
+        left == "-m" and any(part in ("pytest", "unittest", "tests", "test") or part.startswith("test_")
+                             or part.endswith("_test") for part in right.split("."))
+        for left, right in zip(argv, argv[1:])
+    ) or any(PureWindowsPath(arg).name.startswith("test_") or
+             PureWindowsPath(arg).name.endswith("_test.py") for arg in argv[1:] if arg.endswith(".py")):
+        raise ValueError("Use independently selected public CLI behavior, not candidate-owned tests")
+    canonical_scope([step["cwd"]])
+    validate_entrypoint({"argv": argv, "cwd": step["cwd"]}, files)
+
+
+def _validate_local_scenario(scenario, runtime, rows):
+    if scenario.get("fixture_refs"):
+        raise ValueError("Local fixture copying requires an approved scenario capability")
+    steps, assertions = scenario["steps"], scenario["assertions"]
+    if not steps or len(steps) > 50 or not assertions or len(assertions) > 100:
+        raise ValueError("Observation scenario exceeds bounds")
+    requested = {_target_key(row) for row in rows}
+    if set().union(*(_keys(assertion["criterion_keys"]) for assertion in assertions)) != requested:
+        raise ValueError("Assertions do not cover exactly the selected criteria")
+    assertion_ids = [assertion["id"] for assertion in assertions]
+    if len(set(assertion_ids)) != len(assertion_ids):
+        raise ValueError("Duplicate assertion identity")
+    step_ids = [step["id"] for step in steps]
+    if len(set(step_ids)) != len(step_ids):
+        raise ValueError("Duplicate step identity")
+    for assertion in assertions:
+        if assertion["step_id"] not in step_ids or assertion["source"] not in ("exit_code", "stdout", "file"):
+            raise ValueError("Unsupported local assertion source or missing step")
+        if isinstance(assertion["expected"], dict):
+            _validate_output_reference(assertion["expected"], step_ids[:step_ids.index(assertion["step_id"])])
+            if assertion["source"] == "exit_code":
+                raise ValueError("Dynamic stdout expectation cannot compare integer exit status")
+        if assertion["operator"] not in ("equals", "contains", "matches_sha256"):
+            raise ValueError("Unsupported assertion operator")
+        if assertion["operator"] == "matches_sha256":
+            if assertion["source"] not in ("stdout", "file"):
+                raise ValueError("Raw byte digest requires stdout or file source")
+            expected = assertion["expected"]
+            if not isinstance(expected, dict) and (not isinstance(expected, str) or len(expected) != 64
+                    or any(char not in "0123456789abcdef" for char in expected)):
+                raise ValueError("Expected raw SHA-256 must be a lowercase 64-digit digest")
+        keys = _keys(assertion["criterion_keys"])
+        if len(keys) != len(assertion["criterion_keys"]) or not keys or not keys <= requested:
+            raise ValueError("Assertion includes an unassigned criterion")
+    for step in steps:
+        if not any(a["step_id"] == step["id"] and a["source"] == "exit_code" for a in assertions):
+            raise ValueError("Every command requires a measured exit-code assertion")
+    for row in rows:
+        linked = [a for a in assertions if _target_key(row) in _keys(a["criterion_keys"])]
+        if not any(a["source"] != "exit_code" for a in linked) and "exit" not in row["expected"].lower():
+            raise ValueError("Criterion requires a behavioral assertion beyond exit status")
+    timeout = scenario["timeout_seconds"]
+    if type(timeout) is not int or not 0 < timeout <= governance.operation_seconds(runtime.config, "test"):
+        raise ValueError("Invalid scenario timeout")
+    prior = set()
+    for step in steps:
+        # Structural preflight must see the real explicit public entrypoint;
+        # dynamic values are represented by a safe ordinary argument until measured.
+        argv = [step["argv"][0]]
+        for item in step["argv"][1:]:
+            if isinstance(item, dict):
+                _validate_output_reference(item, prior)
+                argv.append("observed-value")
+            else:
+                argv.append(item)
+        _validate_local_step({**step, "argv": argv}, runtime.files)
+        prior.add(step["id"])
+
+
+def _validate_selection(request, assignment, runtime, catalogue):
+    validate_message("qa_observation_request", request)
+    if any(request[key] != value for key, value in _header(assignment).items()):
+        raise ValueError("QA observation request binding mismatch")
+    assigned = {_target_key(row): row for row in assignment["criteria"]}
+    observed, selected_checks = set(), set()
+    if len(request["observations"]) > 50:
+        raise ValueError("QA observation request exceeds budget")
+    for scenario in request["observations"]:
+        keys = _keys(scenario["criterion_keys"])
+        approved_id = scenario.get("approved_check_id")
+        if len(keys) != len(scenario["criterion_keys"]) or not keys or not keys <= assigned.keys():
+            raise ValueError("Duplicate or unassigned observation target")
+        rows = [assigned[key] for key in assigned if key in keys]
+        if approved_id:
+            if approved_id in selected_checks:
+                raise ValueError("Duplicate approved check")
+            check = catalogue.get(approved_id)
+            if not check or set(check["requirements"]) != {row["id"] for row in rows}:
+                raise ValueError("Approved check must cover exact requested criteria")
+            if assignment.get("test_scope", {}).get("oracle_ref"):
+                approved_oracle_selection(assignment, check, rows)
+            selected_checks.add(approved_id)
+        else:
+            oracle_selection(assignment, scenario)
+            if keys.intersection(observed):
+                raise ValueError("Each ordinary scenario must have a nonoverlapping exact criterion set")
+            if scenario.get("method") in ("local_command", "component"):
+                _validate_local_scenario(scenario, runtime, rows)
+            elif scenario.get("method") in ("browser", "api") and "actions" in scenario:
+                _validate_dynamic_browser(scenario, rows)
+        observed.update(keys)
+    if observed != set(assigned):
+        raise ValueError("Observation selection must cover every assigned criterion")
+    return request
+
+
+def _select_request(assignment, runtime, catalogue, prompt, selection_assignment):
+    # Validation precedes *all* scenario dispatch. An invalid selection may
+    # receive one corrected model request without reissuing this assignment.
+    errors = []
+    path = Path(runtime.cycle) / "evidence" / "qa-selection-validation.json"
+    for attempt in (1, 2):
+        try:
+            request = runtime.invoke("qa", "qa_observation_request", prompt, selection_assignment)
+        except ValueError as exc:
+            # Runtime schema validation uses JSON-pointer messages. Other
+            # runtime failures (ownership, thread identity, engine policy)
+            # are not selection errors and must follow ordinary recovery.
+            if not str(exc).startswith("$"):
+                raise
+            validation_error = str(exc)
+        else:
+            if any(request.get(key) != value for key, value in _header(assignment).items()):
+                raise ValueError("QA observation request binding mismatch")
+            try:
+                request = _validate_selection(request, assignment, runtime, catalogue)
+            except (ValueError, KeyError, TypeError) as exc:
+                validation_error = str(exc)
+            else:
+                if errors:
+                    governance.atomic(path, {"assignment_id": assignment["assignment_id"], "errors": errors,
+                        "selection_invocations": attempt, "scenario_dispatched": False, "corrected": True})
+                return request, errors
+        errors.append({"attempt": attempt, "error": validation_error})
+        governance.atomic(path, {"assignment_id": assignment["assignment_id"], "errors": errors,
+            "selection_invocations": attempt, "scenario_dispatched": False, "corrected": False})
+        if attempt == 1:
+            prompt += "\nCorrect the following validation error before any execution: " + validation_error
+    return None, errors
+
+
+def _explicit_static_request(assignment, runtime, catalogue):
+    """Select bounded static observations for explicitly stated public effects.
+
+    Unrecognized wording or ambiguous assets remain with ordinary QA selection.
+    The browser and HTTP provider still measure every selected effect.
+    """
+    import re
+    from html.parser import HTMLParser
+
+    if assignment.get("test_scope", {}).get("oracle_ref"):
+        return None
+    recipe = ((runtime.config.get("native_qa") or {}).get("builds", {}).get("web") or {})
+    if recipe.get("provider") != "static_web" or recipe.get("deployment", {}).get("kind") != "static_web":
+        return None
+    class Page(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.buttons, self.statuses, self.button = [], [], None
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "button":
+                self.button = [attrs.get("id"), ""]
+            if attrs.get("role") == "status" and attrs.get("id"):
+                self.statuses.append(attrs["id"])
+        def handle_data(self, data):
+            if self.button is not None:
+                self.button[1] += data
+        def handle_endtag(self, tag):
+            if tag == "button" and self.button is not None:
+                self.buttons.append(self.button)
+                self.button = None
+
+    page = Page()
+    index = Path(runtime.stage) / "index.html"
+    if "index.html" not in runtime.files or not index.is_file() or index.stat().st_size > 262144:
+        return None
+    import hashlib
+    if hashlib.sha256(index.read_bytes()).hexdigest() != runtime.files["index.html"]:
+        raise ValueError("Static page differs from candidate manifest")
+    page.feed(index.read_text(encoding="utf-8"))
+    observations = []
+    timeout = min(90, governance.operation_seconds(runtime.config, "test"))
+    for row in assignment["criteria"]:
+        if row["target"]["platform"] != "web":
+            return None
+        key = [{"criterion_id": row["id"], "target_key": row["target_key"]}]
+        text = row["expected"]
+        browser = re.fullmatch(r"real browser click ([\w -]+) observes ([\w -]+)", text, re.I)
+        api = re.fullmatch(r"actual same-origin HTTP GET (/[\w./-]+) returns (\d{3}) and body contains ([\w -]+)", text, re.I)
+        if row["target"].get("capability") == "browser" and browser:
+            buttons = [b for b in page.buttons if b[1].strip() == browser[1] and b[0]]
+            if len(buttons) != 1 or len(page.statuses) != 1:
+                return None
+            if not all(re.fullmatch(r"[\w-]+", value) for value in (buttons[0][0], page.statuses[0])):
+                return None
+            actions = [{"operation": "navigate", "path": "/"},
+                       {"operation": "click", "selector": "#" + buttons[0][0]},
+                       {"operation": "assert", "selector": "#" + page.statuses[0],
+                        "operator": "equal", "expected": browser[2]}]
+            method = "browser"
+        elif row["target"].get("capability") == "api" and api:
+            path = api[1]
+            if ".." in path or path.lstrip("/") not in runtime.files:
+                return None
+            actions = [{"operation": "http_assert", "path": path, "expected_status": int(api[2]),
+                        "expected_body": api[3], "operator": "contains"}]
+            method = "api"
+        else:
+            return None
+        observations.append({"id": "static-" + str(len(observations)), "criterion_keys": key,
+                             "method": method, "timeout_seconds": timeout, "actions": actions})
+    request = {**_header(assignment), "observations": observations}
+    return _validate_selection(request, assignment, runtime, catalogue)
+
+
+def _run_local(assignment, scenario, runtime, rows):
+    from isolated_worker import pending, run, verify_output_tree
+    from project_scope import canonical_scope
+    from project_scratch import allocate
+    from inventory import sha
+
+    config, cycle, stage = runtime.config, Path(runtime.cycle), Path(runtime.stage)
+    files = runtime.files
+    root = project_runner.runtime(config)
+    tools = [Path(tool["root"]).resolve(strict=True)
+             for tool in config["execution_worker"].get("toolchains", [])]
+    system = project_runner.system_tools(config)
+    readonly = [root, *tools, *project_runner.verified_read_roots(config, include_suite=False)]
+    _validate_local_scenario(scenario, runtime, rows)
+    steps, assertions = scenario["steps"], scenario["assertions"]
+    timeout = scenario["timeout_seconds"]
+    evidence_dir = cycle / "evidence"
+    evidence_dir.mkdir(exist_ok=True)
+    stem = "qa-" + uuid4().hex
+    scratch = allocate(config, evidence_dir, stem)
+    work = scratch / "project"
+    project_runner.prepare_work(stage, work, files)
+    started = governance.utc()
+    deadline = time.monotonic() + timeout
+    actions, refs, measured, outputs = [], [], {}, {}
+    boundaries = evidence_dir / "worker-boundaries"
+    existing = set(boundaries.glob("*.json"))
+    for index, step in enumerate(steps):
+        resolved_step = _resolve_step(step, outputs)
+        _validate_local_step(resolved_step, files)
+        argv = resolved_step["argv"]
+        program = project_runner.executable(root, argv[0], tools, system)
+        if program.name.lower() in ("cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe", "sh.exe"):
+            raise ValueError("Shell commands are outside local observation scope")
+        cwd = (work / step["cwd"]).resolve(strict=True)
+        if not cwd.is_relative_to(work):
+            raise ValueError("Observation cwd escaped scratch")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or getattr(runtime, "should_stop", lambda: False)():
+            raise TimeoutError("QA scenario deadline exhausted")
+        log = evidence_dir / f"{stem}-{index}.log"
+        actual_argv = [str(program), *argv[1:]]
+        env = {"PATH": str(program.parent), "PYTHONPATH": os.pathsep.join(map(str, (work, work / "src"))),
+               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1"}
+        code = run(actual_argv, cwd=cwd, scratch=scratch, readonly=readonly, env=env,
+                   log=log, timeout=remaining, writable_cwd=True,
+                   boundary_dir=boundaries, directory_metadata=[scratch.parent])
+        if pending(cycle):
+            raise ValueError("Unreleased observation worker")
+        verify_output_tree(work)
+        project_runner.verify_stage(stage, files)
+        for name, digest in files.items():
+            if digest is not None and sha(work / name) != digest:
+                raise ValueError("Candidate files modified in QA copy")
+        if log.stat().st_size > 1024 * 1024:
+            raise ValueError("Observation output exceeds limit")
+        output = log.read_text(encoding="utf-8", errors="replace")
+        refs.append(evidence.reference(log))
+        actions.append({"id": step["id"], "argv": actual_argv, "cwd": step["cwd"], "exit_code": code,
+                        "log_ref": evidence.reference(log)})
+        if _access_denied_without_output(code, output):
+            worker_refs = [evidence.reference(path) for path in sorted(set(boundaries.glob("*.json")) - existing)]
+            diagnostic = evidence_dir / (stem + "-access-denied.json")
+            governance.atomic(diagnostic, {**_header(assignment), "classification": "infrastructure",
+                "reason": "Windows NTSTATUS 0xC0000022 access denied before observable product output",
+                "scenario_sha256": governance.digest(scenario), "failed_step": step["id"],
+                "actions": actions, "log_refs": refs, "worker_refs": worker_refs,
+                "finished_at": governance.utc()})
+            diagnostics = [evidence.reference(diagnostic), *refs, *worker_refs]
+            reason = "Windows execution access denied (0xC0000022) without product output at " + step["id"]
+            return [_blocked(row, reason, diagnostics=diagnostics,
+                             prerequisite="Verified restricted Windows runtime access and successful same-operation retry")
+                    for row in rows]
+        for assertion in assertions:
+            if assertion["step_id"] != step["id"]:
+                continue
+            source = assertion["source"]
+            hash_assertion = assertion["operator"] == "matches_sha256"
+            actual = code if source == "exit_code" else (actions[-1]["log_ref"]["sha256"] if hash_assertion else output)
+            value_ref = None
+            if source == "file":
+                relative = assertion["relative_path"]
+                canonical_scope([relative])
+                path = (work / relative).resolve(strict=True)
+                if not path.is_relative_to(work) or not path.is_file() or path.stat().st_size > 1024 * 1024:
+                    raise ValueError("Unbounded or unsafe observation output file")
+                copy = evidence_dir / f"{stem}-assertion-{len(measured)}.txt"
+                copy.write_bytes(path.read_bytes())
+                value_ref = evidence.reference(copy)
+                refs.append(value_ref)
+                actual = value_ref["sha256"] if hash_assertion else copy.read_text(encoding="utf-8", errors="replace")
+            expected = _resolve_output_reference(assertion["expected"], outputs)
+            verdict = _assert_value(actual, assertion["operator"], expected)
+            measured[assertion["id"]] = {"actual": actual, "passed": verdict, "value_ref": value_ref,
+                                          "expected": expected}
+        outputs[step["id"]] = output
+    worker_refs = [evidence.reference(path) for path in sorted(set(boundaries.glob("*.json")) - existing)]
+    if len(worker_refs) != len(steps):
+        raise ValueError("Missing per-step worker boundary")
+    environment = evidence_dir / (stem + "-environment.json")
+    configuration = project_runner.check_configuration(config)
+    governance.atomic(environment, {"platform": "windows", "method": scenario["method"],
+                                     "configuration_sha256": configuration})
+    # One sealed receipt per criterion preserves mixed outcomes and exact mapping.
+    results = []
+    for row in rows:
+        applicable = [a for a in assertions if _target_key(row) in _keys(a["criterion_keys"])]
+        passed = all(measured[a["id"]]["passed"] for a in applicable)
+        receipt = {**_header(assignment), "candidate": assignment["candidate"],
+                   "criterion_keys": [{"criterion_id": row["id"], "target_key": row["target_key"],
+                                       "definition_sha256": governance.digest(row)}],
+                   "method": scenario["method"],
+                   "assertion_request": {"scenario": scenario, "measurements": measured},
+                   "assertion_sha256": governance.digest(scenario), "actions": actions,
+                   "fixture_refs": [], "environment_ref": evidence.reference(environment),
+                   "configuration_sha256": configuration, "started_at": started, "finished_at": governance.utc(),
+                   "status": "passed" if passed else "failed", "evidence_refs": refs,
+                   "boundary_released": True, "worker_refs": worker_refs, "native_refs": []}
+        receipt.update(oracle_selection(assignment, scenario))
+        receipt["observation_id"] = governance.digest(receipt)
+        validate_message("qa_observation", receipt)
+        path = evidence_dir / (receipt["observation_id"] + ".json")
+        governance.atomic(path, receipt)
+        results.append(_row(row, receipt["status"], "Measured assertions: " +
+                            str({a["id"]: measured[a["id"]] for a in applicable})[:4000],
+                            [dict(method=scenario["method"], environment_ref=evidence.reference(environment),
+                                  steps=actions, evidence_refs=[evidence.reference(path)])],
+                            reproduction=[str(a["argv"]) for a in actions] if not passed else None))
+    return results
+
+
+
+def _approved_catalogue(config):
+    """Expose exact operator-bound check identities without protected sources."""
+    result = {}
+    for check in (config.get("protected_suite") or {}).get("checks", []):
+        check_id = "protected:" + governance.digest(check)
+        result[check_id] = {"id": check_id, "method": "component",
+                            "platform": "windows", "requirements": check.get("requirement_ids", []),
+                            "definition": check}
+    from native_qa.integration import policy
+    for check in (policy(config) or {}).get("checks", []):
+        check_id = "native:" + check["id"]
+        result[check_id] = {"id": check_id, "method": "browser" if check["platform"] == "web" else "native",
+                            "platform": check["platform"], "requirements": check["requirements"],
+                            "definition": check}
+    return result
+
+
+def _approved_target(row, check):
+    platform = row["target"]["platform"]
+    capability = row["target"].get("capability")
+    if check["method"] == "component":
+        return _allowed_local(row, "component")
+    if platform not in ("any", check["platform"]):
+        return False
+    # Native check identity and exact criterion ID constitute the operator
+    # mapping for specialized target behavior; browser never substitutes native.
+    return capability not in ("native", "desktop") or check["method"] == "native"
+
+
+def _validate_dynamic_browser(scenario, rows):
+    from native_qa import contracts
+    from urllib.parse import unquote, urlsplit
+    if len(rows) != 1:
+        raise ValueError("A dynamic browser/API scenario must prove exactly one criterion")
+    method = scenario["method"]
+    target = rows[0]["target"]
+    if target["platform"] not in ("any", "web") or target.get("capability") not in (None, method):
+        raise ValueError("Dynamic static observation cannot substitute for an explicit platform or different capability")
+    actions = contracts.plan("web", scenario["actions"])
+    allowed = {"navigate", "click", "type", "state", "assert", "screenshot", "logs", "http", "http_assert", "restart", "health"}
+    allowed.update(("http_parallel_assert", "reset", "authenticate"))
+    if method == "api":
+        allowed = {"http", "http_assert", "http_parallel_assert", "restart", "health", "reset"}
+    for action in actions:
+        if action["operation"] not in allowed:
+            raise ValueError("Action outside bounded static browser/API capability")
+        if "path" in action:
+            parts = urlsplit(action["path"])
+            decoded = unquote(parts.path)
+            if parts.scheme or parts.netloc or not decoded.startswith("/") or decoded.startswith("//") or "\\" in decoded or ".." in decoded:
+                raise ValueError("Use an application-relative path within the static provider")
+    timeout = scenario["timeout_seconds"]
+    if type(timeout) is not int or not 1 <= timeout <= 3600:
+        raise ValueError("Invalid browser scenario timeout")
+    return actions
+
+
+def _dynamic_static_context(assignment, scenario, config, rows):
+    from native_qa import integration
+    actions = _validate_dynamic_browser(scenario, rows)
+    if scenario["timeout_seconds"] > governance.operation_seconds(config, "test"):
+        raise ValueError("Browser scenario exceeds approved observation budget")
+    native = integration.policy(config)
+    if not native:
+        raise ValueError("Registered static browser capability is not bound to this profile")
+    recipe = native["builds"].get("web") or {}
+    kind = recipe.get("deployment", {}).get("kind")
+    if kind == "static_web":
+        if any(a["operation"] in ("restart", "health", "http_parallel_assert", "reset", "authenticate") or a.get("basic_auth") or a.get("method", "GET") != "GET" for a in actions):
+            raise ValueError("Static web cannot observe service effects")
+    elif kind != "web":
+        raise ValueError("Browser/API observation requires a registered web deployment")
+    if any(a["operation"] == "reset" for a in actions) and not recipe["deployment"].get("persistent_data"):
+        raise ValueError("Reset requires an approved lease-owned persistent data volume")
+    identity = governance.digest([assignment["assignment_id"], assignment["candidate_manifest_sha256"], scenario])
+    definition = {"id": "dynamic-browser-" + identity[:32], "platform": "web",
+                  "requirements": [rows[0]["id"]], "paths": ["*"], "actions": actions,
+                  "ttl": scenario["timeout_seconds"]}
+    # Create only an assignment-bound static check. No legacy or unrelated
+    # provider configuration, guest resource, or model-created approved ID.
+    scope = {"project": native["project"], "install_root": native["install_root"],
+             "builds": {"web": recipe}, "checks": [definition]}
+    effective = {**config, "native_qa": scope}
+    integration.check_capability(scope, definition)
+    check = {"id": definition["id"], "method": scenario["method"], "platform": "web",
+             "requirements": definition["requirements"], "definition": definition}
+    return effective, check
+
+
+def _run_approved(assignment, check, runtime, rows):
+    if not all(_approved_target(row, check) for row in rows):
+        raise ValueError("Approved scenario target does not satisfy criterion")
+    if check["id"].startswith("protected:"):
+        return _run_protected(assignment, check, runtime, rows)
+    return _run_native(assignment, check, runtime, rows)
+
+
+def _seal_approved(assignment, runtime, check, rows, status, diagnostic, actions,
+                   refs, worker_refs, native_refs, started, environment, *, dynamic_scenario=None):
+    folder = Path(runtime.cycle) / "evidence"
+    folder.mkdir(exist_ok=True)
+    config_digest = project_runner.check_configuration(runtime.config)
+    env_path = folder / ("environment-" + uuid4().hex + ".json")
+    governance.atomic(env_path, {"platform": check["platform"], "method": check["method"],
+                                 "configuration_sha256": config_digest, "provider_sha256": governance.digest(environment)})
+    results = []
+    request = {"definition_sha256": governance.digest(check["definition"]), "diagnostic": diagnostic}
+    if dynamic_scenario is None:
+        request["approved_check_id"] = check["id"]
+    else:
+        request["dynamic_browser"] = dynamic_scenario
+    for row in rows:
+        receipt = {**_header(assignment), "candidate": assignment["candidate"],
+                   "criterion_keys": [{"criterion_id": row["id"], "target_key": row["target_key"],
+                                       "definition_sha256": governance.digest(row)}],
+                   "method": check["method"], "assertion_request": request,
+                   "assertion_sha256": governance.digest(request), "actions": actions,
+                   "fixture_refs": [], "environment_ref": evidence.reference(env_path),
+                   "configuration_sha256": config_digest, "started_at": started, "finished_at": governance.utc(),
+                   "status": status, "evidence_refs": refs, "worker_refs": worker_refs,
+                   "native_refs": native_refs, "boundary_released": True}
+        if dynamic_scenario is not None:
+            receipt.update(oracle_selection(assignment, dynamic_scenario))
+        elif assignment.get("test_scope", {}).get("oracle_ref"):
+            receipt.update(approved_oracle_selection(assignment, check, rows))
+        receipt["observation_id"] = governance.digest(receipt)
+        validate_message("qa_observation", receipt)
+        path = folder / (receipt["observation_id"] + ".json")
+        governance.atomic(path, receipt)
+        results.append(_row(row, status, str(diagnostic)[:4000],
+                            [{"method": check["method"], "environment_ref": evidence.reference(env_path),
+                              "steps": actions, "evidence_refs": [evidence.reference(path)]}],
+                            reproduction=[check["id"]] if status == "failed" else None))
+    return results
+
+
+def _run_native(assignment, check, runtime, rows, *, dynamic_scenario=None):
+    from native_qa import integration
+    config = runtime.config
+    if dynamic_scenario is not None:
+        config, check = _dynamic_static_context(assignment, dynamic_scenario, config, rows)
+    root = Path(config["state_dir"])
+    native = integration.policy(config)
+    definition = check["definition"]
+    candidate = {key: assignment["candidate"][key] for key in ("source_id", "tree_id", "candidate_id")}
+    stop = getattr(runtime, "should_stop", lambda: False)
+    if dynamic_scenario is not None:
+        deadline = time.monotonic() + dynamic_scenario["timeout_seconds"]
+        original_stop = stop
+        stop = lambda: original_stop() or time.monotonic() >= deadline
+    started = governance.utc()
+    measured = integration.run_review(config, root, candidate, stop=stop, final=True,
+        only=definition["id"], source=runtime.stage, files=runtime.files,
+        definitions={row["id"]: row for row in rows})
+    if len(measured) != 1 or measured[0]["id"] != definition["id"]:
+        raise ValueError("Approved native check did not execute exactly once")
+    report = measured[0]
+    if report["status"] not in ("passed", "failed"):
+        raise ValueError("Native check blocked: " + str(report.get("error", report["status"])))
+    manager = integration.manager(root, native, readonly=True)
+    if "recovery" in definition:
+        from native_qa import recovery_bridge
+        provider = integration.environment(native, definition, candidate, root)
+        if report["status"] != "passed" or not recovery_bridge.verify(
+            config, native, root, candidate, definition, provider, report,
+            integration.test_identity(native, definition), integration.check_plan(definition)
+        ):
+            raise ValueError("Native recovery receipt not verified")
+        # Recovery bridge records have their own specialized verifier, invoked on admission.
+        native_refs = []
+    else:
+        provider = manager.evidence_config(report["evidence"])
+        if not provider:
+            raise ValueError("Native receipt lacks measured environment")
+        native_ids = [report["evidence"]]
+        if report["status"] == "failed":
+            repeat = integration.run_review(config, root, candidate, stop=stop, final=True,
+                only=definition["id"], source=runtime.stage, files=runtime.files,
+                purpose="corroboration", expected_config=provider)
+            if len(repeat) != 1 or repeat[0]["status"] != "failed":
+                raise ValueError("Native failure was not independently corroborated")
+            native_ids.append(repeat[0]["evidence"])
+            if not integration.matches_failure(config, root, candidate, definition["id"], native_ids, provider):
+                raise ValueError("Native failure evidence does not match")
+            report["reproduction"] = native_ids
+        elif not manager.verify(report["evidence"], project=native["project"], platform=definition["platform"],
+                                candidate=candidate, config=provider,
+                                test_id=integration.test_identity(native, definition), actions=integration.check_plan(definition)):
+            raise ValueError("Native pass receipt did not revalidate")
+        native_refs = [evidence.reference(manager.root / (item + ".json")) for item in native_ids]
+    return _seal_approved(assignment, runtime, check, rows, report["status"], report,
+                          ([{"approved_check_id": check["id"]}] if dynamic_scenario is None else check["definition"]["actions"]),
+                          [], [], native_refs, started, provider, dynamic_scenario=dynamic_scenario)
+
+
+def _run_protected(assignment, check, runtime, rows):
+    import protected_blackbox
+    from isolated_worker import pending, run
+    from project_scratch import allocate
+    config = runtime.config
+    suite = config["protected_suite"]
+    definition = check["definition"]
+    project_runner.validate(config)
+    project_runner.verified_read_roots(config)
+    root = project_runner.runtime(config)
+    tools = [Path(t["root"]).resolve(strict=True) for t in config["execution_worker"].get("toolchains", [])]
+    system = project_runner.system_tools(config)
+    readonly = [root, *tools, *project_runner.verified_read_roots(config, include_suite=False)]
+    folder = Path(runtime.cycle) / "evidence"
+    folder.mkdir(exist_ok=True)
+    boundaries = folder / "worker-boundaries"
+    prior = set(boundaries.glob("*.json"))
+    stem = "protected-" + uuid4().hex
+    started = governance.utc()
+    deadline = time.monotonic() + governance.operation_seconds(config, "test")
+    actions, refs = [], []
+    def call(argv, identity):
+        if len(actions) >= 100 or time.monotonic() >= deadline or getattr(runtime, "should_stop", lambda: False)():
+            raise TimeoutError("Protected scenario stopped or exceeded limits")
+        # The exact suite bytes and identities were operator-pinned above,
+        # and protected_blackbox has interpreted the restricted literal check.
+        # Preserve approved inline interpreter invocations inside the isolated
+        # candidate copy; generic model-selected observations never use this path.
+        if (not isinstance(argv, list) or not 1 <= len(argv) <= 32
+                or not isinstance(argv[0], str) or not argv[0].strip()
+                or not all(isinstance(arg, str) and "\0" not in arg and len(arg) <= 8192 for arg in argv)):
+            raise ValueError("Invalid protected literal command")
+        program = project_runner.executable(root, argv[0], tools, system)
+        if program.name.lower() in ("cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe", "sh.exe"):
+            raise ValueError("Shell commands are outside the protected observation scope")
+        scratch = allocate(config, folder, stem + "-" + str(len(actions)))
+        work = scratch / "project"
+        project_runner.prepare_work(Path(runtime.stage), work, runtime.files)
+        log = folder / (stem + "-" + str(len(actions)) + ".log")
+        actual = [str(program), *argv[1:]]
+        code = run(actual, cwd=work, scratch=scratch, readonly=readonly,
+                   env={"PATH": str(program.parent),
+                        "PYTHONPATH": os.pathsep.join(str(p) for p in (work / "src", work, *readonly) if p.is_dir()),
+                        "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1"},
+                   log=log, timeout=deadline-time.monotonic(), writable_cwd=True,
+                   boundary_dir=boundaries, directory_metadata=[scratch.parent])
+        project_runner.check_files(Path(runtime.stage), work, runtime.files)
+        if pending(runtime.cycle) or log.stat().st_size > 1024 * 1024:
+            raise ValueError("Protected observation boundary or output invalid")
+        actions.append({"argv": actual, "test_identity": identity, "exit_code": code})
+        refs.append(evidence.reference(log))
+        return SimpleNamespace(exit_code=code, output=log.read_text(encoding="utf-8", errors="replace"))
+    result = protected_blackbox.run_suite(suite["root"], definition["expected_tests"], call, restricted=True)
+    if result.infrastructure_error or not (result.passed or result.failed_identities):
+        raise ValueError("Protected scenario inconclusive: " + result.log[-1000:])
+    workers = [evidence.reference(path) for path in sorted(set(boundaries.glob("*.json")) - prior)]
+    if len(workers) != len(actions):
+        raise ValueError("Protected observation worker boundary missing")
+    log_path = folder / (stem + "-suite.log")
+    log_path.write_text(result.log, encoding="utf-8")
+    refs.append(evidence.reference(log_path))
+    diagnostic = {"passed": result.passed, "count": result.count, "expected_tests": definition["expected_tests"],
+                  "identities": result.identities, "failed_identities": result.failed_identities,
+                  "observations": result.observations}
+    return _seal_approved(assignment, runtime, check, rows, "passed" if result.passed else "failed",
+                          diagnostic, actions, refs, workers, [], started,
+                          {"suite_sha256": suite["sha256"]})
+
+
+def _row(row, status, observed, observations, *, blocker=None, reproduction=None):
+    result = {"id": row["id"], "target": row["target"], "target_key": row["target_key"],
+              "status": status, "observed": observed, "observations": observations}
+    if blocker:
+        result["blocker"] = blocker
+    if reproduction:
+        result["reproduction"] = reproduction
+    return result
+
+
+def _blocked(row, reason, *, depends_on=None, diagnostics=(),
+             prerequisite="Verified observation capability and clean worker boundary"):
+    blocker = {"reason": reason, "prerequisite": prerequisite, "diagnostics": list(diagnostics)}
+    if depends_on:
+        blocker["depends_on"] = depends_on
+    return _row(row, "blocked", reason, [], blocker=blocker)
+
+
+def execute(assignment, runtime):
+    validate_message("functional_qa_assignment", assignment)
+    prompt = Path(__file__).with_name("templates").joinpath("functional_qa.txt").read_text(encoding="utf-8")
+    catalogue = _approved_catalogue(runtime.config)
+    # Include only identifiers and criterion bindings; never expose protected assertion code.
+    static_recipe = ((runtime.config.get("native_qa") or {}).get("builds", {}).get("web") or {})
+    selection_assignment = {**assignment, "test_scope": {**assignment["test_scope"],
+        "static_browser_bound": static_recipe.get("provider") == "static_web",
+        "web_service": ((static_recipe.get("deployment") or {}).get("target") or {}).get("service")
+            if (static_recipe.get("deployment") or {}).get("kind") == "web" else None,
+        "dynamic_web_bound": (static_recipe.get("deployment") or {}).get("kind") == "web",
+        "approved_checks": [{key: item[key] for key in ("id", "method", "requirements", "platform")}
+                            for item in catalogue.values()]}}
+    request = _explicit_static_request(assignment, runtime, catalogue)
+    errors = []
+    if request is None:
+        request, errors = _select_request(assignment, runtime, catalogue, prompt, selection_assignment)
+    if request is None:
+        reason = "QA selection remains invalid after one correction: " + errors[-1]["error"]
+        return validate_result(assignment, {**_header(assignment), "status": "blocked",
+            "summary": reason, "results": [_blocked(row, reason) for row in assignment["criteria"]],
+            "context_updates": []}, runtime)
+    results = {}
+    selected_checks = set()
+    assigned = {_target_key(row): row for row in assignment["criteria"]}
+    if len(request["observations"]) > 50:
+        raise ValueError("QA observation request exceeds budget")
+    for scenario in request["observations"]:
+        keys = _keys(scenario["criterion_keys"])
+        approved_id = scenario.get("approved_check_id")
+        if not keys or not keys <= assigned.keys() or (keys.intersection(results) and not approved_id):
+            raise ValueError("Duplicate or unassigned observation target")
+        if approved_id in selected_checks:
+            raise ValueError("Duplicate approved check")
+        if approved_id:
+            selected_checks.add(approved_id)
+        rows = [assigned[key] for key in assigned if key in keys]
+        try:
+            method = scenario.get("method")
+            approved_id = scenario.get("approved_check_id")
+            if approved_id:
+                check = catalogue.get(approved_id)
+                if not check or set(check["requirements"]) != {row["id"] for row in rows}:
+                    raise ValueError("Approved check does not exactly cover requested criteria")
+                measured = _run_approved(assignment, check, runtime, rows)
+            elif method in ("local_command", "component") and all(_allowed_local(row, method) for row in rows):
+                measured = _run_local(assignment, scenario, runtime, rows)
+            elif method in ("browser", "api") and "actions" in scenario:
+                measured = _run_native(assignment, None, runtime, rows, dynamic_scenario=scenario)
+            elif method in ("browser", "native") and hasattr(runtime, "observe_native"):
+                measured = runtime.observe_native(assignment, scenario, rows)
+            else:
+                raise ValueError("Required native, browser or protected capability is unavailable")
+        except (OSError, ValueError, RuntimeError, TimeoutError, KeyError, TypeError) as exc:
+            measured = [_blocked(row, str(exc)) for row in rows]
+        for row in measured:
+            key = _target_key(row)
+            if key in results:
+                previous = results[key]
+                aggregate = _aggregate([previous, row])
+                combined = dict(previous if previous["status"] == aggregate else row)
+                combined["observed"] = previous["observed"] + "\n" + row["observed"]
+                combined["observations"] = previous["observations"] + row["observations"]
+                combined["status"] = aggregate
+                results[key] = combined
+            else:
+                results[key] = row
+    for key in assigned.keys() - results.keys():
+        results[key] = _blocked(assigned[key], "No independent observation selected")
+    ordered = [results[key] for key in assigned]
+    # Preserve all pinned check obligations, including checks not selected by the model.
+    for row in ordered:
+        applicable = [check for check in catalogue.values() if row["id"] in check["requirements"]
+                      and _approved_target(row, check)]
+        if row["status"] != "passed":
+            continue
+        if any(not check["requirements"] for check in catalogue.values()):
+            results[_target_key(row)] = _blocked(assigned[_target_key(row)], "Protected check lacks reviewed original criterion mapping")
+            continue
+        if not applicable:
+            continue
+        observed = {evidence.verify_receipt(ref, runtime)["assertion_request"].get("approved_check_id")
+                    for observation in row["observations"] for ref in observation["evidence_refs"]}
+        if any(check["id"] not in observed for check in applicable):
+            key = _target_key(row)
+            results[key] = _blocked(assigned[key], "Pinned check coverage incomplete")
+    ordered = [results[key] for key in assigned]
+    status = _aggregate(ordered)
+    result = {**_header(assignment), "status": status, "summary": "Independent QA: " + status,
+              "results": ordered, "context_updates": []}
+    return validate_result(assignment, result, runtime)
+
+
+def _aggregate(rows):
+    failed = {_target_key(row) for row in rows if row["status"] == "failed"}
+    for row in rows:
+        if row["status"] == "blocked":
+            dependencies = row.get("blocker", {}).get("depends_on", [])
+            if not dependencies or not _keys(dependencies) <= failed:
+                return "blocked"
+    return "failed" if any(row["status"] == "failed" for row in rows) else "passed"
+
+
+def validate_result(assignment, result, runtime):
+    validate_message("functional_qa_result", result)
+    if any(result[key] != value for key, value in _header(assignment).items()):
+        raise ValueError("QA result binding mismatch")
+    expected = {_target_key(row): row for row in assignment["criteria"]}
+    if len(result["results"]) != len(expected) or {_target_key(row) for row in result["results"]} != set(expected):
+        raise ValueError("QA result does not cover exact criterion targets")
+    for row in result["results"]:
+        criterion = expected[_target_key(row)]
+        if row["target"] != criterion["target"]:
+            raise ValueError("QA target changed")
+        if row["status"] == "blocked":
+            if not row.get("blocker"):
+                raise ValueError("Blocked observation lacks prerequisite")
+            continue
+        receipts = [evidence.admit(assignment, ref, runtime)
+                    for observation in row["observations"] for ref in observation["evidence_refs"]]
+        bound = [receipt for receipt in receipts if _target_key(row) in _keys(receipt["criterion_keys"])]
+        if not bound or (row["status"] == "passed" and any(r["status"] != "passed" for r in bound)) or not any(
+                receipt["status"] == row["status"] for receipt in bound):
+            raise ValueError("No admitted measurement for QA verdict")
+        if row["status"] == "failed" and not row.get("reproduction"):
+            raise ValueError("Defect lacks executable reproduction")
+    if result["status"] != _aggregate(result["results"]):
+        raise ValueError("QA aggregate differs from measured results")
+    return result

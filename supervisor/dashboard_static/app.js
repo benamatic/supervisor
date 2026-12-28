@@ -210,75 +210,120 @@ async function render(generation){
   if(!sections.includes(selected))selected="Onboarding";
   nav();byId("heading").textContent=selected;byId("crumb").textContent=selected;byId("content").replaceChildren();
   const m=snap.metrics||{};
+  if(statusData.compatibility_notice){
+    const compatibility=panel("Compatible release required");
+    compatibility.append(node("p",statusData.compatibility_notice));
+    if(statusData.legacy_status)compatibility.append(node("p","Recorded legacy state: "+statusData.legacy_status));
+    return;
+  }
   if(selected==="Onboarding"){
     const o=statusData.onboarding||{};
-    const stages=statusData.stages||{};
-    const flow=panel("Onboarding stages"), stageList=node("div",null,"onboarding-stage-list");
-    const titles={discovery:"Discovery",provisioning:"Provisioning",readiness:"Execution readiness"};
-    for(const stage of stages.stages||[]){
-      const card=node("article",null,"onboarding-stage");
-      card.append(node("strong",titles[stage.id]||stage.id),badge(stage.status));
-      for(const blocker of stage.blockers||[])card.append(node("p",blocker.reason,"stage-blocker"));
-      button(card,"Details",()=>inspectRow(stage));
-      stageList.append(card);
-    }
-    flow.append(stageList);
-    stats([["Intake stage",o.stage||o.status||"Not started","Project onboarding"],["Prepared plan",statusData.plan_sha256?"Available":"None","Approval required before execution"],["Jobs",(statusData.jobs||[]).length,"Recorded jobs"]]);
-    table("Task capability requirements",Object.entries(stages.graph||{}).map(([id,row])=>({id,...row})),[colId,["Capabilities",r=>r.capabilities.join(", ")],["Dependencies",r=>r.dependencies.join(", ")]],inspectRow);
+    const intake=statusData.intake||{};
+    stats([["Intake stage",intake.phase||"Not started","Project review"],["Jobs",(statusData.jobs||[]).length,"Recorded jobs"]]);
     const p=panel("Project intake");
-    const form=node("form",null,"form-grid"), fields={};
-    function field(label,name,multi=false){const l=node("label",label),i=node(multi?"textarea":"input");i.value=o[name]||"";l.append(i);form.append(l);fields[name]=i;}
-    field("Objective","objective",true);
-    for(const [label,name] of [["Specification path","spec"],["Acceptance matrix path","acceptance_matrix"],["Runtime path","runtime"],["Commands file","commands_file"]])field(label,name);
-    function choice(label,values){
-      const l=node("label",label),s=node("select");
-      for(const [value,title] of values){const option=node("option",title);option.value=value;s.append(option);}
-      l.append(s);form.append(l);return s;
+    const form=node("form",null,"form-grid");
+    const objective=node("textarea"); objective.required=true;
+    const locationField=node("input"), references=node("input"), attachments=node("input"), target=node("select");
+    for(const [value,label] of [["","No additional target"],["windows","Windows"],["linux","Linux"],["any","Any platform"]]){
+      const option=node("option",label);option.value=value;target.append(option);
     }
-    const mode=choice("Project mode",[["adopt","Existing project"],["brief","Written brief"],["guided","Guided discovery"]]);
-    const authority=choice("Execution authority",[["prepare","Prepare for review"],["plan","Plan only"],["delegate","Delegate after approval"]]);
-    const target=choice("Desktop target",[["","No explicit target"],["windows","Windows"],["linux","Linux"]]);
-    const submit=node("button","Submit intake","primary");submit.type="submit";submit.disabled=!!statusData.external_profile;form.append(submit);p.append(form);
-    form.onsubmit=e=>{e.preventDefault();act("submit",{...Object.fromEntries(Object.entries(fields).filter(([,v])=>v.value).map(([k,v])=>[k,v.value])),
-      mode:mode.value,delegate:true,prepare_only:authority.value==="prepare",plan_only:authority.value==="plan",
-      ...(target.value?{target_platform:target.value}: {})}).catch(()=>{});};
-    if(statusData.plan_sha256){
-      const plan=panel("Plan approval");plan.append(node("p","Plan "+statusData.plan_sha256));
-      button(plan,"Review plan",()=>inspectRow(statusData.plan||{}));
-      if(!statusData.external_profile)button(plan,"Approve plan",()=>confirm("Approve the displayed plan?")&&act("approve",{sha256:statusData.plan_sha256}));
+    attachments.type="file";attachments.multiple=true;
+    for(const [title,input] of [["What would you like to build?",objective],["Local root or GitHub repository URL (optional)",locationField],["Requested application target (optional)",target],["Reference path or URL (optional)",references],["Supporting files (optional)",attachments]]){
+      const l=node("label",title);l.append(input);form.append(l);
     }
-    const c=panel("Clarification and prerequisites"), answer=node("input");answer.placeholder="Clarification answer";answer.setAttribute("aria-label","Clarification answer");c.append(answer);
-    button(c,"Continue clarification",()=>act("clarify",{answer:answer.value}));
-    if(o.objective){
-      const continuation=stage=>act("submit",{objective:o.objective,mode:o.mode||"adopt",delegate:true,
-        [stage]:true,continue_onboarding:true,
-        ...Object.fromEntries(["runtime","commands_file"].filter(k=>fields[k].value).map(k=>[k,fields[k].value]))});
-      if(!statusData.external_profile)button(c,"Resume saved preparation",()=>continuation("prepare_only"));
-      if(stages.contract_identity)button(c,"Measure execution readiness",()=>continuation("readiness_only"));
+    const submit=node("button","Submit intake","primary");submit.type="submit";form.append(submit);p.append(form);
+    form.onsubmit=async e=>{
+      e.preventDefault();submit.disabled=true;
+      try{
+        const session=await api("/api/session"), uploads=[];
+        for(const file of attachments.files){
+          uploads.push(await api("/api/intake-attachment",{method:"POST",headers:{"X-Supervisor-CSRF":session.csrf,"X-Attachment-Name":encodeURIComponent(file.name)},body:file}));
+        }
+        await act("submit",{objective:objective.value,...(locationField.value?{location:locationField.value}:{}),
+          ...(target.value?{target_platform:target.value}:{}),
+          references:references.value?[references.value]:[],attachments:uploads});
+      }catch(e){byId("message").textContent=e.message;submit.disabled=false;}
+    };
+    if(intake.current_review_sha256){
+      const plan=panel("Project review");
+      plan.append(node("p","Exact reviewed contract: "+intake.current_review_sha256));
+      const link=node("a","Open contract review");link.href="/api/intake-review?intake_id="+encodeURIComponent(intake.intake_id)+"&sha256="+encodeURIComponent(intake.current_review_sha256);
+      link.target="_blank";link.rel="noopener";plan.append(link);
+      if(intake.phase==="review"){
+        const runtime=node("input");runtime.placeholder="Authorized reviewed runtime profile path (optional)";
+        runtime.setAttribute("aria-label",runtime.placeholder);const runtimeLabel=node("label","Confirm runtime profile when required");runtimeLabel.append(runtime);plan.append(runtimeLabel);
+        button(plan,"Approve and Start Project",()=>act("approve",{intake_id:intake.intake_id,sha256:intake.current_review_sha256,
+          ...(runtime.value?{runtime_profile:runtime.value}:{})}));
+      }
     }
-    table("Prerequisites",(statusData.prerequisites||[]).map(x=>typeof x==="string"?{title:x}:x),[colTitle],inspectRow);
+    if(intake.intake_id&&intake.phase!=="approved"){
+      const c=panel("Corrections and clarification"), answer=node("textarea");answer.placeholder="Correct or clarify the project";
+      answer.setAttribute("aria-label","Correction or clarification");
+      if(intake.question)c.append(node("p",intake.question));
+      if(intake.error)c.append(node("p",intake.error));
+      c.append(answer);
+      button(c,"Update review",()=>act("clarify",{intake_id:intake.intake_id,answer:answer.value,
+        ...(intake.current_review_sha256?{reviewed_sha256:intake.current_review_sha256}:{})}));
+    }
     table("Persistent jobs",statusData.jobs,[colId,colTitle,colStatus],inspectRow);
+    const blocker=statusData.progress?.blocker;
+    if(blocker?.user_request){
+      const p=panel("Current blocker request");details(p,"Bound request",blocker.user_request);
+      const response=node("input");response.placeholder="Nonsecret answer or protected resource reference";
+      response.setAttribute("aria-label",response.placeholder);p.append(response);
+      button(p,"Resolve this blocker",()=>act("resolve-blocker",{
+        request_id:blocker.user_request.request_id,blocker_id:blocker.user_request.blocker_id,
+        contract_sha256:blocker.user_request.contract_sha256,operation_id:blocker.user_request.operation_id,
+        checkpoint_manifest_sha256:blocker.user_request.checkpoint_manifest_sha256,
+        candidate_manifest_sha256:blocker.user_request.candidate_manifest_sha256??null,
+        response_id:crypto.randomUUID().replaceAll("-",""),answer_or_resource_ref:response.value
+      }));
+    }
   } else if(selected==="Supervisor"){
     stats([["Completion",m.completion==null?null:m.completion+"%","Verified requirements"],["Requirements",m.requirements],["Tasks",m.tasks],["Completed tasks",m.completed_tasks]]);
     const applicability=panel("Current gate applicability");
+    if(statusData.progress?.release_ready!==undefined){
+      applicability.append(node("p",statusData.progress.release_ready?"Release ready":"Release pending"));
+      applicability.append(node("p",statusData.progress.reason||""));
+      if(statusData.completion)details(applicability,"Verified delivery details",statusData.completion);
+    }
     applicability.append(node("p","Current verified requirements: "+(m.delivered??"Unknown")+" of "+(m.requirements??"Unknown")+". Historical task acceptance does not establish current requirement verification."));
     applicability.append(node("p","Coordinator: "+(snap.status||statusData.progress?.status||"Not started")+". "+(snap.notice||"")));
     const p=panel("Coordinator controls");p.append(node("p","Controls apply to the current project."));
     for(const a of ["pause","resume","stop","release-check"])button(p,a.replace("-"," "),()=>confirm("Confirm "+a+"?")&&act(a));
+    const blocker=statusData.progress?.blocker;
+    if(blocker?.user_request){
+      const request=blocker.user_request, recovery=panel("Current blocker request");
+      details(recovery,"Bound request",request);
+      const response=node("input");response.placeholder="Nonsecret answer or protected resource reference";
+      response.setAttribute("aria-label",response.placeholder);recovery.append(response);
+      button(recovery,"Resolve this blocker",()=>act("resolve-blocker",{
+        request_id:request.request_id,blocker_id:request.blocker_id,contract_sha256:request.contract_sha256,
+        operation_id:request.operation_id,checkpoint_manifest_sha256:request.checkpoint_manifest_sha256,
+        candidate_manifest_sha256:request.candidate_manifest_sha256??null,
+        response_id:crypto.randomUUID().replaceAll("-",""),answer_or_resource_ref:response.value
+      }));
+    }
     table("Milestones",snap.milestones,[colTitle,["Requirements",r=>(r.requirements||[]).length]],inspectRow);
     table("Requirements",snap.requirements,[colId,colTitle,colStatus],inspectRow);
   } else if(selected==="Engineering Teams"){
     stats([["Tasks",m.tasks],["Completed",m.completed_tasks],["Remaining",m.remaining_tasks],["Attempts",(snap.sprints||[]).length,"Recent records"]]);
     table("Role assignments",snap.roles,[["Role",r=>r.name||r.id],["Assignment",r=>r.engine||r.status]],inspectRow);
     table("Task board",snap.tasks,[colId,colTitle,colStatus],inspectRow);
-    table("Attempt timeline",snap.sprints,[colId,colStatus,["Role",r=>r.role],["Started",r=>r.started]],r=>recordLink(r.id));
+    table("Attempt timeline",snap.sprints,[colId,colStatus,["Sprint",r=>r.task],["Started",r=>r.started]],r=>{
+      if(r.cycle_id)recordLink(r.cycle_id);else inspectRow(r);
+    });
   } else if(selected==="Independent QA"){
     stats([["Requirements",m.requirements],["Verified",m.delivered],["Review records",(snap.sprints||[]).length,"Recent records"]]);
-    const p=panel("Independent review");button(p,"Request QA",()=>confirm("Request independent QA?")&&act("qa-request"));
+    const p=panel("Independent review");p.append(node("p","Supervisor commissions independent QA for sprint and outstanding final criteria."));
+    if(statusData.progress?.completion_decision==="qa_required"&&!statusData.progress.active&&!statusData.progress.blocker)
+      button(p,"Request outstanding QA",()=>act("qa-request"));
     p.append(node("p","Criterion status applies to the current candidate. Open a row for its recorded evidence and platform."));
     table("Required QA capabilities",Object.entries(statusData.stages?.capabilities||{}).map(([id,row])=>({id,...row})),[colId,colStatus,["Tasks",r=>r.tasks.join(", ")]],inspectRow);
     table("Criterion by platform",snap.qa_matrix,[["Criterion",r=>r.criterion],colTitle,["Platform",r=>r.platform],colStatus,["Candidate",r=>r.candidate]],inspectRow);
-    table("Evidence timeline",snap.sprints,[colId,colStatus,["Role",r=>r.role]],r=>recordLink(r.id));
+    table("Evidence timeline",snap.sprints,[colId,colStatus,["Sprint",r=>r.task]],r=>{
+      if(r.cycle_id)recordLink(r.cycle_id);else inspectRow(r);
+    });
   } else if(selected==="KPIs"){
     await kpiView(generation);
     return;
@@ -290,7 +335,10 @@ async function settingsView(generation){
   if(generation!==renderGeneration)return;
   stats([["Native engines",s.engines.length,"Available routes"],["Role overrides",Object.keys(draft.areas).length],["Settings revision",s.revision?.slice(0,8)||"—","Effective on next invocation"]]);
   const p=panel("Native role settings");
-  p.append(node("p","Choose the exact engine, provider and native model for each role. Overrides inherit the default until enabled."));
+  p.append(node("p","Choose the exact engine, provider and native model for each department. Overrides inherit the default until enabled."));
+  for(const conflict of s.migration_conflicts||[]){
+    p.append(node("p","Conflicting legacy presets for "+(s.role_labels?.[conflict]||conflict)+" currently inherit the default. Review and save the desired override.","stage-blocker"));
+  }
   function editor(title,initial,optional,commit){
     const group=node("fieldset"), legend=node("legend",title.replaceAll("_"," "));group.append(legend);p.append(group);
     const enabled=node("input");enabled.type="checkbox";enabled.checked=!!initial;
@@ -321,11 +369,11 @@ async function settingsView(generation){
     group.onchange=update;for(const f of Object.values(fields))f.disabled=optional&&!enabled.checked;
   }
   editor("Default",draft.default,false,v=>draft.default=v);
-  for(const role of s.roles)editor(role,draft.areas[role],true,v=>{if(v)draft.areas[role]=v;else delete draft.areas[role];});
+  for(const role of s.roles)editor(s.role_labels?.[role]||role,draft.areas[role],true,v=>{if(v)draft.areas[role]=v;else delete draft.areas[role];});
   button(p,"Save role settings",()=>act("settings",{settings:draft,revision:s.revision}));
   const test=panel("Native connection checks"), role=node("select");
   role.setAttribute("aria-label","Saved role");
-  for(const name of ["default",...s.roles]){const o=node("option",name);o.value=name;role.append(o);}
+  for(const name of ["default",...s.roles]){const o=node("option",s.role_labels?.[name]||name);o.value=name;role.append(o);}
   test.append(node("p","Checks use the saved selection and may invoke the native provider."),role);
   button(test,"Test saved role",()=>confirm("Send one native request?")&&act("connection-test",{role:role.value}));
   button(test,"Discover OpenCode models",()=>confirm("Read the local OpenCode catalog?")&&act("catalog-refresh"));

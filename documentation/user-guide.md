@@ -1,58 +1,94 @@
 # Project workflows
 
-## Select the intake path
+Supervisor v0.4.0 uses the [sprint workflow](sprint-workflow.md) for one conversational intake, exact approval, continuous original sprint delivery, independent QA, bounded blocker recovery and final acceptance.
 
-| Input | Workflow |
+## Submit one project objective
+
+Start the local service from a reviewed Supervisor checkout or installed launcher, using an existing directory as a stable control anchor.
+
+```powershell
+$Control = 'G:/Work/control'
+New-Item -ItemType Directory -Path $Control -Force
+python -B tools/supervisor.py serve --workspace $Control
+```
+
+From the dashboard or a second terminal, provide the actual project request.
+
+| Situation | Intake |
 | --- | --- |
-| Existing source and roadmap | `--mode adopt` with the actual source, objective and evidence |
-| Supplied new-product specification | `--mode brief` with objective and specification |
-| Early idea needing decisions | `--mode guided`, then `--discovery-turn TEXT` |
-| Complete authored tasks and protected checks | `tools/prepare.py project` |
+| New product or early idea | Submit the objective with optional `--spec PATH` |
+| Existing local source and roadmap | Submit the objective with `--location PATH` and relevant references |
+| Existing GitHub repository | Supply the canonical HTTPS GitHub repository URL in `--location`, with optional `--repository-ref` |
+| Existing compatible v2 project | Inspect its original anchor/profile and resume from the recorded checkpoint |
+| Existing v0.3.x project | Use its original compatible installed release or a separately reviewed `migrate-v03` conversion |
 
-The session agent should read the full milestone, current checkpoint, issue ledger and acceptance matrix before invoking onboarding. Record constraints, permissions, available tooling and uncertainties in a concise nonsecret handoff. Resolve ordinary technical questions from the project. Ask the user about consequential missing intent or authority.
+For a product elsewhere, use its actual source location. A new project can specify an empty or nonexistent product directory or let Supervisor allocate managed source storage. Repository cloning uses separate managed storage. Existing source investigation is read-only. A nested Supervisor checkout is excluded from the editable inventory when it belongs inside an adopted source. Product source and operator-controlled state must remain disjoint.
 
-```powershell
-python -B tools/onboard.py --workspace C:/Work/control --mode adopt --source C:/Work/product --objective 'Finish the supplied milestone' --spec C:/Work/roadmap.md --handoff C:/Work/handoff.md --delegate --runtime C:/SupervisorTools/python
-```
-
-Commands in this page assume the current directory is the Supervisor checkout. Paths are examples. `--delegate` authorizes scoped local review, approval and execution. Without it, inspect the generated plan and approve its exact hash. `--plan-only` stops delegated onboarding after compilation. An unavailable runtime or command can block launch even when planning succeeds.
-A large approved assignment uses a fingerprinted packet reference when it
-exceeds the inline model packet limit. Pending live acceptance is separated
-from eligible locally testable implementation.
-
-## Review and approve
-
-Review `agency/plan.json` against the original objective and acceptance IDs. Inspect requirements, sprint dependencies, authorized scope, acceptance prerequisites and assumptions. Engineering and QA determine detailed files and checks during execution. From the control workspace, use the actual checkout path in place of `SUPERVISOR`.
+The session agent should read the full milestone, existing plan, checkpoint, issue ledger, acceptance matrix and relevant history before submission. Preserve every applicable requirement and acceptance outcome. Supply a concise nonsecret handoff carrying actual progress, constraints, available tooling and unresolved consequential intent. Resolve ordinary technical questions using the available project evidence.
 
 ```powershell
-$Hash = (Get-FileHash ./agency/plan.json -Algorithm SHA256).Hash.ToLower()
-python -B SUPERVISOR/tools/onboard.py --workspace . --approve $Hash --runtime C:/SupervisorTools/python
+python -B tools/supervisor.py submit --workspace $Control --location "G:/Work/product" --objective "Complete the remaining product milestone" --spec "G:/Work/roadmap.md" --acceptance-matrix "G:/Work/acceptance.json" --handoff "G:/Work/handoff.md"
 ```
 
-Approval compiles the reviewed artifacts. To prepare later, use `--prepare --runtime PATH`. Delegated workflows can continue with `--continue-onboarding --runtime PATH`. Add `--clarification TEXT` before plan approval when client input is required. Preserve the existing workspace and input records when continuing.
+Use repeated `--reference PATH_OR_HTTPS_URL` and supported nonsecret `--attachment PATH` options for targeted evidence. Use the actual document paths and omit any optional input that does not exist. `--editable-path` narrows editable scope. The owner can state a Windows or Linux application target and use `--target-platform windows|linux`, or explicitly include the allowed platforms when supplied. A platform name alone does not imply a native guest requirement.
 
-## Execute and inspect
+A separate pinned operator-owned execution profile can be supplied with `--runtime-profile PROFILE` at intake or approval. Review the actual requirement and native resource before dispatch. Ordinary local CLI behavior can use an applicable local observation. A criterion explicitly requiring native or desktop acceptance needs a compatible reviewed provider, exact selected check or typed guest binding, and ready recipe. The Windows and Linux native paths remain conditional on operator resources. See [native QA](native-qa.md).
 
-Use the printed profile path. In the following examples `$Agency` is the path to `supervisor/agency.py` in the checkout and `$Profile` is the operator-owned `project.json`.
+## Review and explicitly approve
+
+Submission returns a job ID. Use the same anchor to inspect it and the current project review.
 
 ```powershell
-python -B $Agency --config $Profile inspect
-python -B $Agency --config $Profile serve --poll 15
+python -B tools/supervisor.py job --workspace $Control --id JOB_ID
+python -B tools/supervisor.py status --workspace $Control --json
 ```
 
-Run the dashboard in a second terminal with `dashboard`. Use `status` for the checkpoint and `release-check` for a read-only completion decision. A zero release exit code means the current evidence satisfies the gate. `serve` polls for eligible work and exits when the release gate passes. `resume` runs until no work remains unless bounded by `--cycles N`. Use `pause` or `stop` from another terminal to request a cooperative stop. Explicitly restart a stopped service with `serve --resume`. On Windows, delegated launch and direct project execution detect a containing job and use breakaway before the coordinator takes ownership. If the containing job disallows breakaway, launch from an independent terminal.
+The canonical JSON contract is pinned to its SHA-256 and has an operator-readable HTML report. Check the original objective, outcome IDs, criterion targets, dependency ordering, constraints, source and authority. Review the complete meaningful scope, including quality obligations. Correct an existing revision by submitting its exact current review hash with the clarification.
+
+```powershell
+python -B tools/supervisor.py clarify --workspace $Control --intake-id INTAKE_ID --reviewed-sha256 REVIEW_HASH --answer "Also cover the described export case"
+```
+
+If intake is awaiting its first answer and has no review hash, supply the intake ID and answer. An edited review has a different hash. When the current contract accurately reflects the requested milestone, the operator explicitly approves that exact revision.
+
+```powershell
+python -B tools/supervisor.py approve --workspace $Control --intake-id INTAKE_ID --sha256 CURRENT_HASH
+```
+
+If needed, pass the actual approved `--runtime-profile PROFILE` with this command. In the dashboard use the optional target selector on intake and confirm the reviewed runtime profile at approval. The initial approval creates the operator-owned v2 profile and starts the ordinary authorized workflow. An already admitted approval can be replayed to inspect its existing admission identity without relaunching recorded work. Scope or authority changes require review. Preserve the reviewed contract and approval receipt.
+
+The direct harness-facing route is `tools/supervisor.py onboard` with the same control anchor and `--objective`, `--clarification` or `--approve`, as well as `--stage-status` for inspection. It uses the same intake, review and admission boundary. The older mode-specific plan compiler belongs to its pinned v0.3.x workflow.
+
+## Follow the original sprint workflow
+
+One original sprint is active at a time. Engineering chooses an appropriate implementation strategy, guided by the [engineering constitution](../supervisor/templates/engineering_constitution.md), including bounded internal child work if warranted. It produces a staged candidate and implementation receipts. Independent QA chooses and measures observations for the approved criterion targets, using protected and appropriate provider checks when required. The controller decides promotion, repair, recovery and completion.
+
+The normal service and dashboard project the same recorded state. Use the original control anchor for all lifecycle commands.
+
+```powershell
+python -B tools/supervisor.py status --workspace $Control --json
+python -B tools/supervisor.py pause --workspace $Control
+python -B tools/supervisor.py resume --workspace $Control
+python -B tools/supervisor.py release-check --workspace $Control
+```
+
+In the dashboard select Supervisor for progress, controls and final readiness, and Engineering Teams or Independent QA for their respective views. Select recorded sprint details or evidence from an actual run. A targeted operator blocker request can appear in the current project view. Use [operations and recovery](operations.md) for the exact response and reconciliation procedures.
+
+An eligible approved project may also execute from its printed profile path using its matching versioned release. These commands interpret the approved profile directly.
+
+```powershell
+python -B supervisor/agency.py --config PROFILE status
+python -B supervisor/agency.py --config PROFILE serve --resume
+```
+
+Normal service and direct coordinator operation are alternative entry points into the same authoritative state. Keep one coordinator owner. Bounded cycles are appropriate only for deliberately scoped experiments. For continuous project execution use serve or uncapped resume, preserving all unresolved outcomes and stopping on an explicit operator request, verified completion or a concrete all-work blocker.
+
+A zero `release-check` exit code means the approved project scope has current applicable final acceptance. The completion record identifies the delivered candidate and evidence. Prior scoped demonstration results hold only for their recorded configuration and product.
 
 ## Changes and recovery
 
-Do not edit compiled artifacts or approved plans in place. Their hashes are checked against the profile. Use a separately reviewed revision and the [migration workflow](operations.md). Preserve the existing state and evidence. A failed test, an unavailable provider or uncertain promotion can require investigation. The [operations guide](operations.md) explains reconciliation.
+Use the exact operator request when recovery needs input. A blocked operation holds its original identity while bounded recovery measures prerequisite readiness. Normal resume retargets the same operation when authorized and verified. An unavailable resource stays visible as a blocker. Approval or a staged result cannot establish missing acceptance.
 
-Simplified adoption carries explicitly requested desktop acceptance into the
-approved plan and native QA profile. Supply a smoke-checked provider and its
-approved build recipe through the operator commands configuration. For a
-prepared profile missing a desktop recipe, use `--continue-onboarding
---commands-file PATH` with the original project commands and approved desktop
-build and deployment configuration. The original pending acceptance is kept.
-A smoke-checked desktop and restricted interactive test job must be ready on
-the actual QA template before a live assignment is dispatched. Test selection
-remains deferred to independent QA during execution. See
-[Native QA](native-qa.md) for the guest lifecycle and evidence gate.
+The existing controller can admit a scope-neutral technical ordering revision while retaining original outcomes and accepted history. Current runtime resources can be replaced by an explicit reviewed binding. Neither authorizes a broader product requirement or external effect. Work needing changed product scope requires a new reviewed approval boundary.
+
+Use [operations](operations.md) for paused projects, interrupted promotion, resource binding and v0.3.x migration. Preserve previous accepted work and the original owner-approved milestone, including pending live acceptance. Subsequent complex manual product testing focuses on Windows and Linux application workloads.

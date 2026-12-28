@@ -1,5 +1,47 @@
 # Implementation status
 
+## v0.4.0 core candidate
+
+The owner-directed priority is a usable local Supervisor core for manual evaluation, followed by complex application testing on Windows and Linux VMs. Full autonomous complex-project qualification, broader platform/provider campaigns and external publication remain open. The [roadmap](roadmap.md) and [capabilities](public/capabilities.md) describe current scope.
+
+The integration history descends from the published v0.3.13 source. v0.4.0 introduces the canonical v2 project contract and exact reviewed approval, a deterministic one-active-sprint controller, Engineering and independent functional QA, corrective steering, bounded recovery and a shared final evaluator. The compact Engineering constitution v1.0.0 is packaged and delivered explicitly with a trusted prompt receipt. The installed package is content-addressed; previous compatible releases and project records remain intact.
+
+| Area | Implemented path and observed scope |
+| --- | --- |
+| Universal intake | Conversational objective, local or GitHub source investigation, attachment and reference pinning, original requirement/criterion preservation, exact review and approval, risk-directed QA expectations for complex work. Disposable new and adopted projects exercised intake, correction and stale hash refusal. |
+| Core execution | One original sprint and logical operation, scoped Engineering candidate, ownership/reconciliation protection, independent criterion verification, result admission and deterministic promotion. Earlier local CLI demonstrations completed through Engineering/QA, including repair of a reproduced persistence defect. |
+| Engineering guidance and continuity | Canonical constitution version/digest recorded in real Engineering invocation evidence. Reviewed handoff references are individually scoped and a controlled restricted-access seam was observed. Engineering may use bounded child work and propose validated future technical ordering changes. |
+| Independent QA | Restricted local commands, protected test paths, exact criterion-target mapping, actual measured observations and receipt applicability. Windows AppContainer local behavior and neutral native observations have their recorded evidence. |
+| Windows/Linux native binding | The core-first source corrects explicitly selected desktop resource binding at v2 intake. Focused deterministic tests with isolated registration covered selected recipes, typed jobs, criterion mapping, missing bindings and provider-free local path. Those tests did not launch guests. Actual historical Windows and Linux native fixture observations remain scoped to their earlier runtime/candidate. |
+| Recovery and steering | Measured causal failures, repair, split and behavior-first redesign, scoped on-demand recovery and authenticated response; prior disposable workflows exercised same-operation recovery, knowledge reload and disabled/manual recovery. A real unavailable prerequisite remains blocked. |
+| Completion and migration | The final evaluator uses exact applicable evidence, candidate integrity and approved delivery. Earlier focused final defect repair and copied profile conversion/import validation were observed. A historical receipt must still be currently applicable. |
+| Package and manual use | The core source at `0832673` was sealed into an exact 249-file local package and verified against source, ZIP and isolated install, with no mismatches. The focused `test_native_intake_pin` check passed. The subsequent integrated core source `79b3c88c82bb10c48d6620c19315eb9e76498248` completed the native pin and operator UI fixes, passed the focused checks below and sealed an isolated 249-file local candidate with zero source/archive/install mismatches. That package's content identity was `7f169dad383c4d7875b6b3c97cd813fd1986a33bec91226d900b547ae1e0023f` and ZIP SHA-256 `3c93402de3351f9c37b71330419c3ec6fc6cf8161e4a92b2fced8c8f223d736c`. The installed help command completed. The documentation refresh retains that runtime source and does not alter the scope of the observed logic proof. |
+| Operator dashboard | v2 intake/review, lifecycle controls and completion status use the authenticated local browser service. Source `79b3c88` corrects the verified-state snapshot refresh, exact reviewed runtime/target selection, actionable blocker-response binding and recorded cycle evidence links. Focused deterministic checks verified exact typed platform/criterion mappings, a missing-platform prerequisite, state-driven refresh, legitimate cycle IDs and authenticated response shape. No live browser, service, VM, provider or application launch was part of those checks. Owner manual UI testing remains to come. |
+
+### Observations and current limits
+
+The initial integrated candidate recorded 12 of 16 original acceptance checks passed under its then-current manifest. Subsequent work expanded the qualification ledger to AC-01–20 and 51 evidence definitions. The prior `cac33d4` ledger had 15 open, three partial and two blocked checks. Earlier checks, candidate receipts and current core readiness remain distinct. At `d0ded60`, a 249-file isolated package was verified. Its ten final installed `release-check` commands used profile paths as service workspace anchors while the local service was stopped, so those commands did not evaluate project acceptance.
+
+The actual previously blocked static browser/API project reached completion through ordinary resume and installed release-check. A Windows QEMU cancellation effect was observed using an exact typed deterministic request with zero active leases. A compatible historical native receipt import and installed migration validation were observed. Twenty primary legacy paths and three additional guest/oversight assets are retired from current dispatch; compatible historical readers and releases remain available.
+
+Optional dynamic web QA implements bounded same-origin writes, competing requests, authentication, restart and lease-owned persistent storage. A scoped browser/provider smoke observed those effects; it establishes provider behavior within that test's scope. The approved D6 equipment-room application later produced a retained partial candidate but was blocked by a Docker build/storage I/O failure in independent QA. D6's approval, pending criteria, state and candidate remain preserved and deferred. Its later storage relocation does not establish application acceptance. Docker/browser-service and mobile workload qualification are outside the current core preparation.
+
+The separate system snapshot milestone remains stopped at its original cycle 140 and retains all approved Windows/Linux capture, boot, hibernation, volatile-session and rollback acceptance requirements. No scoped fixture or core implementation change qualifies it as completed.
+
+### Current evidence policy
+
+The local manual-test candidate requires the needed core logic correction and exact package identity, with only directly relevant focused verification. Broader autonomous product qualification is later owner-directed work. See the development checkout's implementation plan and acceptance matrix for C1/C2 core readiness, C3 subsequent owner manual evaluation and preserved RA/AC/AU evidence. Each actual supervised project independently retains its original approval, criteria, resource scope and final acceptance requirements.
+
+The most recent matched `d0ded60` measurements were cyclomatic complexity 17,465, cognitive complexity 18,156, SLOC 38,328 and 10 functions above CC100, compared with published v0.3.13 values 17,245, 18,730, 37,379 and 20. The earlier restricted CLI baseline did not complete, so no matched end-to-end speed improvement is established. Treat complexity measurements as diagnostic evidence and preserve functioning behavior.
+
+Full Windows/Linux complex-project completion, other application platforms and additional coding engines are unverified for the current candidate. Codex is the v0.4.0 execution engine. See [public capability status](public/capabilities.md), [roadmap](roadmap.md) and [release notes](../RELEASE-NOTES.md).
+
+## Historical evidence
+
+Historical artifact locations use `<historical-workspace>` to represent the original operator-owned root. The private development history retains the full paths and the original checkpoints.
+
+The records below describe prior checkpoints under their original implementations and scope.
+
 ## v0.3.13 core continuity
 
 The coordinator projects continuation decisions from current task and evidence
@@ -224,3 +266,1052 @@ and above 100 is 977, compared with 4090 and 1230 at aa5ab81. The
 is 557. These include the new protected and native paths. The measured
 failure route retains a verified engineering seed and requires fresh review.
 The first broker action identified missing guest hibernation preparation.
+
+## Earlier v0.4.0 continuation observations (historical)
+
+The following observations describe the earlier continuation checkpoint. The current scope and subsequent results appear at the top of this page.
+
+
+The continuation adds risk-directed intake and protected QA expectations,
+technical ordering revisions within approved scope, continuation context,
+observed usage, and scoped blocker responses. Typed native jobs replace the
+retired guest-selection assets. A Windows QEMU cancellation observation and
+a compatible historical native receipt import were demonstrated in disposable
+profiles. The previously blocked static browser and HTTP project completed
+through the normal resume and release-check path.
+
+Release readiness remains open pending the complex greenfield delivery,
+current exact-package checks, and matched final measurements. The separate
+snapshot milestone remains stopped at cycle 140 with its original gates.
+Scoped observations do not establish full snapshot delivery.
+
+Matched continuation measurements on the tracked Python source found 17,241
+cyclomatic complexity versus 17,245 at v0.3.13, a decision proxy of 15,726
+versus 15,912, and cognitive complexity of 17,846 versus 18,730. The number
+of functions above cyclomatic complexity 100 fell from 20 to 10. Compared
+with the previous v0.4.0 candidate, cyclomatic complexity rose by 421 and
+cognitive complexity by 359. Source lines rose to 37,873 from 37,379 at the
+baseline. The old restricted CLI baseline did not complete, so a matched
+end-to-end speed improvement remains unestablished.
+
+The exact local installation passed the previously blocked browser release
+check after targeted reobservation. Other historical demonstration profiles
+require fresh applicable observations under the current runtime fingerprint.
+At that checkpoint, the substantial greenfield contract was awaiting exact owner approval.
+The v0.4.0 release remains open.
+
+## Earlier development evidence retained from the integration checkout
+
+The following dated observations are preserved from the predecessor's implementation status. References to then-current gates, releases and unfinished work describe those historical checkpoints. The current v0.4.0 disposition is at the top of this page.
+
+## Unified milestone completion review
+
+The local follow-up combines the browser and control service, role settings,
+native engine adapters, managed infrastructure console and metric projections.
+The [completion checkpoint](unified-completion-checkpoint.md) distinguishes
+implemented behavior from live verification and outstanding prerequisites.
+Earlier evidence remains in the [unified service checkpoint](unified-service-checkpoint.md).
+The public v0.2.0 release remains unchanged.
+
+## Desktop-first milestone, 2026-12-24
+
+The local service and curated documentation are implemented. A focused
+entry-point demonstration covered discovery and restart. The strict MkDocs
+build and public relative-link check passed. A focused Git index demonstration
+checked Windows materialized symlink staging.
+
+The [20-case dry run](desktop-dry-run-results-20261224.md) retained all
+40 acceptance definitions. One Linux profile was engineering-ready and
+19 cases retained tooling or resource prerequisites. No product engineering
+or product-specific acceptance was run. Both native GUI fixtures passed.
+The Linux restricted job passed. The Windows restricted job was inconclusive
+and its legacy registration was rejected. See the [checkpoint](desktop-milestone-checkpoint.md)
+for evidence identities, limits and release review actions.
+
+The follow-up remains a local candidate. The published v0.2.0 release is unchanged.
+
+Reviewed 2026-12-23 against Git base `1abed8d1b7c6a13d45f92fb232818fe96d89b735` on `main`. The working tree includes uncommitted changes to agency orchestration, intake, planning, QA coverage and oversight, related tests, prompts and guides. This is a working-tree review, not a claim that the base commit contains those changes. See [roadmap](roadmap.md) for remaining verification.
+
+The [working-tree checkpoint](checkpoint.md) records the inspected code hashes.
+
+The [December 24 static and business logic audit](static-audit-2026-12-24.md) reviewed the later working tree at base `16e2b120d9bf13e35756bfe4b21d032aef397272`. It records 44 prioritized findings, repository-wide static analysis and three focused isolated reproductions. The audit recommends improvements to SUP-04, SUP-06, SUP-03, SUP-05 and SUP-18 without changing the existing live-evidence dispositions.
+
+## Evidence and limits
+
+| Area | Observed implementation | Demonstrated evidence |
+| --- | --- | --- |
+| Intake and planning | Structured intake, source inventory, provenance, plan validation, delegated review and launch exist | Historical small calculator run verified two requirements through manually initiated cycles. [Agency handoff](../docs/agency-intake-planner-qa-handoff.md) records limits. |
+| Complex adoption | Matrix IDs, evidence references and resumable planning are checked | The WinFall attempt in that handoff preserved 44 IDs but failed before approval on four judgments. Later working-tree changes exist; this review did not rerun WinFall. |
+| Execution | Routed scheduling, isolated workers, promotion, checkpoints and continuous polling are implemented | The [uninterrupted readiness sprint](#uninterrupted-readiness-sprint-2026-12-24) retained staged work and resumed on registration in one service process. |
+| Independent QA | Protected checks, candidate-bound evidence, final coverage and asynchronous oversight have code paths | The [uninterrupted readiness sprint](#uninterrupted-readiness-sprint-2026-12-24) retained same-lease recovery evidence and independently approved the exact promoted candidate. |
+| Native QA | Local static web, container web, desktop VM and mobile provider paths exist with leases and receipts | [Native readiness history](history/native-qa-implementation-status.md) and [WinFall benchmark](history/winfall-qa-benchmark-results.md) describe their own environments. A provisioned provider and fresh candidate-specific evidence are required for live acceptance. |
+| Dashboard | Loopback server, snapshot projection and editable model presets exist | `supervisor/tests/test_dashboard.py` specifies behavior. No browser session was run during this documentation review. |
+
+The latest agency changes are present as local modifications in `supervisor/agency.py`, `supervisor/qa_coverage.py`, `supervisor/qa_oversight.py`, `tools/adoption.py`, `tools/onboard.py` and `tools/onboarding_plan.py`. Related tests and `oversight_qa.txt` also differ. Documentation reflects the inspected working files. The implementation session owns these edits.
+
+The coordinator records `completed` after a successful release gate and exits continuous execution. The [state schema](../supervisor/schemas/state.schema.json) includes that terminal status. Local planner changes bind judgment responses to requested IDs and load cited source by its inventory hash. Local QA changes normalize evidence annotations only when all required proof keys are present.
+
+## Verification boundary
+
+This review inspected source, schemas, templates, historical reports and CLI help. It did not run the full test suite, model calls, a new VM, or a new product implementation. Tests in the repository describe assertions and fixture behavior; their presence is not proof of a successful live run. Establish a new revision and candidate-specific evidence after the implementation session settles.
+
+## Simplified onboarding working tree
+
+Version 3 adoption plans retain the full supplied specification and matrix IDs,
+group requirements into sprints and defer detailed checks to execution. Delegated
+approval uses the existing compiler and source-bound coverage checks. Earlier
+plans retain their protected and native check contracts.
+
+The focused WinFall demonstration used a separate copy of the 1,462-file source
+at tree `4abaad95ce755235af1e871ce51a34df73ec0bd8473222fc93c747a73531b629`.
+The final normal workflow produced seven sprints covering all 52 supplied IDs,
+retained the full specification and recorded 47 pending acceptance prerequisites.
+Supervisor assigned S1 and Codex inspected the staged source. The trial was
+stopped after dispatch. No implementation or live acceptance was credited.
+
+Time from onboarding start to assignment was 169.75 seconds, with one planning
+exchange. The first attempt rejected duplicate IDs returned by the planner.
+The compiler was corrected to retain the authoritative matrix entries and ignore
+repeated IDs. Continuation reused the unedited model response and launched
+automatically. The final run did not include a second planning exchange.
+Earlier development attempts took 21 minutes and ten planning/review exchanges;
+they exposed the repeated review and compiler failures that were removed.
+The final demonstration measured dispatch, with recovery time included.
+Evidence is in `<historical-workspace>/supervisor-sprint-demo-20261223/final-control`
+and the adjacent `final-timing.json`, `final-workflow.log` and `final-resume.log`.
+The original project and its control state were preserved.
+
+Two focused planner checks passed. Full regression and live guest QA were not run.
+
+## Completed live sprint, 2026-12-23
+
+The simplified adoption workflow completed one focused reading-list sprint in a
+separate local workspace. Engineering delivered case-folded substring search,
+the JSON CLI, an AppImage build entry point and six focused host tests.
+Independent QA authored the guest observer. The installed AppImage returned
+ordered matches for `uNe`, `Straße` for `STRASSE`, all titles for the empty
+query and no matches for `missing`. Each invocation returned the unchanged
+title list. The guest ran on a disposable Debian desktop VM under QEMU/WHPX.
+
+Candidate `project-aaaa05fcae5e` has tree
+`aaaa05fcae5eda2cacf36caa4709a769890b4a18e9b5367eb49b2213d0038d3a`.
+The installed AppImage SHA-256 was
+`bfb74c2f2b4275f764d4c8c693d532985c85d5a605311bea1972408434948012`.
+The guest observation passed with exit code 0 and cleanup passed. The build
+and test leases were closed. Local promotion committed the same candidate,
+the final independent review passed, and `release-check` reported ready.
+All four ledger requirements were delivered. No push was performed.
+
+Evidence is under `<historical-workspace>/supervisor-live-sprint-20261223/single`.
+The `agency/profile/state/runs/cycle-000001-89b4de66` directory contains
+the engineering result, `promotion.json`, host test logs and
+`evidence/guest-acceptance-attempt.json`. The native receipt and observer
+are `agency/profile/state/native-qa/640e314756764e338201a5f2ed031737.json`
+and its `-job.json` companion. The final review is in
+`agency/profile/state/runs/cycle-000000-719b594f`. The ledger is
+`agency/profile/state/requirements.json`.
+
+Earlier attempts exposed premature promotion with blocked acceptance, an empty
+protected-check scheduling error, build readiness and offline runtime failures,
+and unreliable model transcription of binding hashes. The corrected run retained
+the earlier evidence. `single/preservation.json` compares original source hashes
+with the promotion baseline and records the archived disk's read-only hash and
+metadata. The archive hash was first recorded after the sprint. The archived VM
+was never booted or modified. No broad regression suite was run.
+An interrupted earlier provider smoke left an inactive overlay in
+`native/enrollment-vms/9e454c33e919480c89e879864a1c9778` under the evidence
+workspace. No QEMU process remained. Its files were retained for reconciliation.
+
+## Completed interactive GUI sprint, 2026-12-24
+
+The normal adoption workflow delivered a GTK reading-list search sprint in
+`<historical-workspace>/supervisor-gui-sprint-20261223`. Independent QA authored an
+AT-SPI observer during execution, installed the candidate AppImage in a disposable
+Debian desktop VM and operated the actual editable fields and Add title button.
+Entering `uNe` displayed Dune and Dune Messiah in order in 0.011 seconds.
+Clearing restored Dune, Kindred and Dune Messiah. Adding Beloved while filtered
+kept the matching rows and search value. Clearing then displayed all four titles.
+
+The accepted candidate is `project-ce029a010dba`, tree
+`ce029a010dba5121ce1bef573199967e871006db5cd270e9270686e1a548540f`.
+The AppImage SHA-256 is
+`009f9b65acc52250ebb6ac11b0824161397a3a55f3dbc4319f1f868cb224b5f7`.
+The guest receipt passed and cleanup passed. Local promotion committed the
+candidate, all four ledger requirements were delivered and verified, and final
+independent review and release-check passed. No push was performed.
+
+Evidence lives under the workspace above. In `agency/profile/state`, the
+accepted sprint is `runs/cycle-000008-c4d9f743`, the final review is
+`runs/cycle-000000-8a2222af`, and the ledger is `requirements.json`.
+The native receipt and authored observer are
+`native-qa/b6c993a2782446838cdddf36d4496ea9.json` and its `-job.json`
+companion. The workspace's `release-evidence.json` records the supplementary
+isolated CLI observation and preservation checks. An operator ran the CLI
+observation after review identified missing evidence. Prior source hashes and
+record hashes were checked. The archived VM's size and modification time
+matched the prior record; its hash is from the prior session. The archive was
+never opened or booted.
+
+From workspace creation to final pass took about 36 minutes 4 seconds, including
+debugging, code changes and retries. Onboarding through profile creation took
+about 52 seconds. The sprint elapsed about 19 minutes 43 seconds from first
+cycle to promotion. The accepted cycle took 24.1 seconds with engineering
+reused from the preceding attempt. Across attempts there were six guest
+selection exchanges and two engineering exchanges. Final review used six
+completed exchanges, four blocked and two passed, with the earlier pass
+invalidated by subsequent workflow changes. The final pass took 46.9 seconds.
+
+The [previous session](intelligent-gui-qa-handoff.md) reported roughly 79 minutes
+overall, a 131.2-second successful sprint, and six blocked final reviews followed
+by one pass and an additional interrupted review. The measurements cover different
+work and recovery scopes. This session still required substantial repair and
+manual intervention, so these figures do not establish an end-to-end speedup.
+Only focused checks were run.
+
+## Adaptive Linux guest guidance, 2026-12-23
+
+Guest selection now binds the concise Linux guest guide into its context hash.
+The guide documents the observed provider conventions: AppImage installation
+at `{app}/application`, `--appimage-extract-and-run`, same-session D-Bus and
+AT-SPI, accessibility environment variables, and the job/evidence paths. The
+oversight prompt directs QA to inspect controls and, after an observer-side
+locator failure, inspect the live tree or screenshot and retry the same action
+inside one bounded interactive job. It requires discovery, recovery and measured
+before/after state in stdout, retaining those details in the authenticated
+guest receipt. Existing retry context continues to include the previous request,
+receipt, observation and classification. The acceptance requirement is unchanged.
+
+The follow-up run below exercised these changes through a fresh adoption profile.
+
+## Completed adaptive Linux guest recovery sprint, 2026-12-24
+
+One fresh normal-workflow adoption sprint ran in the separate workspace
+`<historical-workspace>/supervisor-gui-recovery-sprint-20261223`, using the registered
+Debian QEMU-WHPX provider. The accepted candidate is `project-ae510a8b680d`,
+tree/source `ae510a8b680d60d684868b8c9a27668f3aee3385ae758eff4bb34a8aab7882b5`.
+The small product change adds a GTK Clear search button. The approved
+`GUI-CLEAR-001` criterion remained fixed.
+
+Independent QA installed and launched the candidate AppImage in lease
+`04682653d6f94c10b72621e49811d1b2`. Its retained observer output records the
+deliberate miss for `name:Clear`, the live AT-SPI tree showing `Clear search` as
+a push button, the corrected locator, the filtered state (`dune`; Dune and Dune
+Messiah), and the same-lease retry. The measured result was an empty query and
+Dune, Kindred, Dune Messiah restored in order. Observer exit was 0 and guest
+cleanup passed. Receipt: `state/native-qa/d8cdbd492c3e4528ae3f925e8bc81bb7.json`;
+authored job: its `-job.json` companion. Candidate artifact SHA-256 is
+`ec29233aa36b3d00070333bfdb91d9211c611f8378cdd43806762aab330cc9ec`.
+The build receipt is
+`state/native-qa/builds/34157504354a3ef9dacc05c51a1dba9ac030559bc615cc6aee5586487ae00eb8/receipt.json`.
+
+Cycle `cycle-000010-39683f66` was accepted and locally promoted. Its host suite
+ran seven tests successfully. The requirements ledger has all four requirements
+delivered, zero open/planned/regressed requirements, and
+`verified_current: true`. The final independent review passed all four
+requirements in `state/runs/cycle-000000-077f4ec8/evidence/oversight-result.json`.
+After the last review workflow prompt change, `release-check` returned
+`release_ready: true` with reason “Final independent review covers the current
+candidate.” It covers the exact promoted candidate above. No push was performed.
+
+From profile creation at approximately 9:05 PM Central to final review completion
+at 9:34:36 PM took about 29 minutes 36 seconds. The accepted cycle took 68.287
+seconds; its guest observer took 2.323 seconds, with 11.445 seconds to acquire
+the lease and 0.356 seconds to clean it up. The final passing review took 74.587
+seconds. QA made ten guest-selection calls across the bounded retries, one
+manual review call, and three final-review calls; the last final review passed.
+Earlier guest attempts exposed AT-SPI API, D-Bus session, and AppImage child
+cleanup issues, which were corrected in the existing guide and observer prompt.
+Two final reviews were blocked because the reviewer summarized the context
+without opening the cited source and result records. The final prompt change
+required direct record inspection and clarified the ordering of review and the
+read-only release check.
+
+Manual interventions were limited to continuing the same onboarding after its
+first planner response produced an unusable empty plan, fixing the inherited
+Codex approval policy for protected model calls, and pausing/resuming the same
+service around review-gate prompt updates. The approved plan, acceptance
+criterion, accepted candidate, and guest lease result were retained. The
+previous workspaces and provider template were preserved. Only the focused
+Dashboard test for the approval-policy fix was run; the seven host tests were
+the project's approved sprint check. No broad regression suite was run.
+
+## Live environment and recovery sprint, 2026-12-24
+
+The universal [guest QA guide](../supervisor/templates/guest-qa.md) now precedes
+provider notes. Supervisor probes the installed candidate in the restricted
+guest, supplies the observed report before QA selects an observer, and retains
+the lease for the selection and recovery. The selection order, raw receipts,
+failed action, fresh tree, replacement action and measurement are indexed for
+final review. Linux interactive jobs share a private home for the lease.
+Windows UI Automation probing is implemented but was not live verified here.
+
+The fresh reading-list workspace `supervisor-gui-live-probe-20261224`
+used the registered Debian QEMU/WHPX provider. Candidate
+`project-b1cae7ae048d` has tree
+`b1cae7ae048d0ab2c177039942b5a354383ccfa28e368762a66dd7fd1b6e00ed`.
+The AppImage SHA-256 was
+`5d46673b96232a3a33a658ee3742fe9fda8267915e8b949f96bb4568fe1a03a6`.
+The successful lease was `1d91e955d38d4aad8e4fe141c0283871`. Readiness
+verified launch, AT-SPI inspection and same-value editable input before QA
+selection. QA typed `dune`, observed Dune and Dune Messiah, and missed the
+original `Clear search` locator. The fresh tree exposed `Clear search: dune`.
+A separate QA call chose that button on the same running app and lease, and
+measured an empty query and Dune, Kindred, Dune Messiah in order. The guest
+closed successfully after measurement. Cycle 8 reused those verified records
+and promoted the exact candidate locally. All five ledger entries are delivered
+and verified; the first final review passed and `release-check` returned
+`release_ready: true`.
+
+Evidence is in `<historical-workspace>/supervisor-gui-live-probe-20261224/agency/profile/state`:
+`runs/cycle-000007-89fa9c29/evidence/guest-selection-context.json`,
+`guest-selection-order.json`, `guest-recovery-context.json` and
+`guest-recovery-result.json` retain the sequence. Native receipts and authored
+jobs are `native-qa/fde4f977feea4ff0a61de441b2c00704` (readiness),
+`native-qa/5be728c7d05d47c0a73df23e70258149` (miss) and
+`native-qa/cad5fe850ed343f89b3e31d7104379c8` (recovery), each with `.json`
+and `-job.json` suffixes. Cycle `cycle-000008-074cd40e` holds promotion and
+reused evidence; final review is `runs/cycle-000000-3e27cd61` and the ledger is
+`requirements.json`. Final QA opened the build, test, promotion and guest
+records directly and passed all five criteria.
+
+Kickoff to final approval took about 16 minutes 19 seconds (04:44:06 to
+05:00:25 UTC); profile preparation took about 54 seconds. The successful guest
+acquisition took 9.424 seconds and cleanup 0.339 seconds. Across the run there
+were six desktop acquisitions and three build acquisitions, all closed. QA
+made eight calls including one interrupted selection: three completed selection
+calls, three recovery calls and one final review. Final review passed on its
+first attempt in 46.856 seconds. Earlier attempts exposed a probe scope error,
+AT-SPI stdout banner, a GTK test double failure, and a temporary home that
+removed the accessibility socket between jobs. The fixes retained the same
+profile and verified candidate when possible. The operator resumed after probe
+fixes, paused once to reload the session fix, and resumed after resolving the
+stale planning prerequisite from actual guest proof. No push was performed.
+
+## Readiness and recovery sprint, 2026-12-24
+
+The fresh Reading List sprint in `supervisor-gui-readiness-sprint-20261223`
+completed normal delegated adoption on the registered Linux QEMU/WHPX VM.
+The promoted candidate is `project-368ded15a814`, tree
+`368ded15a814738ec471ee97681dfb0e2849f17b2406dd1455468b7b276a9cd4`.
+The ledger contains delivered, verified entries for BUILD-001,
+GUI-STATUS-001, LOCAL-001, STATUS-001 and TEST-001. Local
+`release-check` returned `release_ready: true` after independent review.
+
+Evidence resides in the workspace's `agency/agency/profile/state`.
+The controlled registration prerequisite was absent at 05:35:29.894 UTC
+and published at 05:35:34.903 UTC, recorded in `readiness-transition.json`.
+The running scheduler woke automatically. This was a registration transition;
+live readiness was subsequently measured by the guest probe. The first
+post-wake attempt hit a missing prior observer file and required a code fix
+and service restart. The run therefore does not demonstrate uninterrupted
+completion after the wake. The missing-file handling is now corrected.
+
+Cycle `cycle-000008-4ea3e70d` retained the engineering candidate from
+`cycle-000004-4c64dc05` through `guest-retry.json`. Readiness receipt
+`d39acea648b04acdacbc69f1b347f912` preceded selection. The initial
+observer `c42f5b6183644b96926d941abe9f5702` missed the contextual clear
+locator, and replacement `9593361248994bb79f58f39d5ce2804b` verified
+the result in lease `04aa263e347342a4ba35b4813a67820a`. Its cleanup
+passed. Cycle 9 repeated live verification before local completion, with
+lease `45420bb155d14a92acf4ce898ff1358d`, miss
+`b036e4d81e4c41d98ff7c45160cff44d` and pass
+`4187a5dda152415dbba62eaa5318c8f1`. The fresh tree and actions are
+in the respective guest recovery records and native job receipts.
+
+Kickoff at 05:22:24 UTC through final review at 05:41:45 UTC took about
+19m 21s, including interventions. The native databases record three closed
+desktop leases and one closed build lease. Six QA invocations were recorded,
+including one blocked final review and its passing replacement. The final
+review took 65.782s. S2 and S3 took 104.693s and 123.314s respectively.
+The successful S2 acquisition took 11.459s and cleanup 0.352s.
+
+Interventions corrected the copied provider requirement ID, paused and
+restarted to load scheduler changes and isolate registration, published the
+registration, and restarted after the retry-file exception. Earlier gate
+changes caused S1 revalidation. S3 repeated the GUI check; candidate-bound
+guest reuse across accepted tasks was added afterward and has focused local
+coverage, with no additional live sprint. No push occurred.
+
+## Uninterrupted readiness sprint, 2026-12-24
+
+Normal delegated adoption of the Reading List milestone in the local workspace
+`supervisor-gui-uninterrupted-20261224-061253` completed under the local working tree.
+The promoted candidate `project-f43bfcc38f67` has tree
+`f43bfcc38f67fea0a4aac2f04fa8c10c394acbcc75c57f04f170078bd0f5eec1`.
+The AppImage SHA-256 is
+`0a9bc7bb368cf37db3229fd141d1af029a2ceacca4b0e3230af441bd85166c79`.
+All five ledger entries, BUILD-001, GUI-STATUS-001, LOCAL-001, STATUS-001 and
+TEST-001, are delivered and verified for that tree. The read-only release check
+returned `release_ready: true`.
+
+| UTC | Observed event |
+| --- | --- |
+| 06:12:53.894 | Delegated adoption started. |
+| 06:13:52.499 | PID 8328 launched `serve` with run ID `cec38db2d7f34871a238ad82c260d0b6`. |
+| 06:14:49.689 | S1 promoted the candidate locally after host checks. |
+| 06:16:02.918 | S2 recorded missing Linux registration after the candidate build finished. The service entered its idle wait. |
+| 06:16:08.934 | The prearmed harness atomically published the existing smoke-checked QEMU/WHPX registration in the isolated manifest. |
+| 06:16:13.456 | PID 8328 dispatched the S2 retry, observed 4.522 seconds after publication. |
+| 06:16:33.311 | The restricted live guest verified launch, AT-SPI inspection and editable input before independent observer selection. |
+| 06:17:10.442 | The observer missed the saved `Clear search` locator after entering `dune`. A fresh AT-SPI tree showed `Clear search: dune`, two titles and the matching count. |
+| 06:17:42.635 | Independent recovery activated the newly observed control in the same app and lease, read the empty query and confirmed three ordered titles and `3 matching titles`. Cleanup passed. |
+| 06:18:19.776 | S3 committed its unchanged local promotion and reused the accepted GUI receipt. |
+| 06:19:09.507 | Final independent review passed. The same service exited successfully at 06:19:09.792. |
+| 06:19:10.321 | The read-only `release-check` confirmed the current candidate was ready. |
+
+The workspace's `service-timeline.jsonl`
+records one service launch and its exit, the registration transition and
+unchanged plan, profile and implementation fingerprints. The qualifying service
+needed zero manual interventions. Launch to final approval took 5m 17.008s.
+Adoption start to approval took 6m 15.613s. QA made three model calls.
+Selection took 36.530s, recovery 31.209s and final review 48.858s. The one build
+lease acquired in 11.374s and closed in 0.358s. The build receipt records
+12.598s total. The one desktop lease acquired in 11.437s and closed in 0.334s.
+The recovery observer reported 0.091s for its measured interaction.
+
+Evidence is under `agency/profile/state` in that workspace.
+
+- The blocked attempt `cycle-000002-5a1b2f61` saved its engineering result,
+  host tests and `evidence/guest-provider-block.json`. In
+  `cycle-000003-2c95a6cc`, `guest-retry.json` binds the restored result to
+  that cycle and its SHA-256. The retry had no engineering model call. The build
+  receipt and artifact hash survived the transition under build key
+  `65010e1b780d28be8c3fdb6f23daa520f922c367be46c2734284fa02ed8c2e50`.
+  All nine host tests passed before the block, on retry and at closeout.
+- Readiness `425bd50f76f84a1a8480ed180231fea1`, miss
+  `f2cbc3f7ad75407782c3f9afb962a161` and passing recovery
+  `1694732effa142069f333155f8e2a3e7` are under `native-qa` and share
+  lease `300fe89a630347998a78c1ebaeb8ce4e`. The observers report the same
+  app session handle `80ce92f0-1eed-4726-94fc-649389a55440`.
+- S3 `cycle-000004-154b1d73/evidence/guest-session-reuse.json` binds to the
+  SHA-256 of S2's native verification record. Both records name passing GUI
+  receipt `1694732effa142069f333155f8e2a3e7` for the same candidate. The
+  one desktop acquisition and two observer calls both belong to S2. S3's
+  `promotion.json` commits the same tree. Final review is
+  `cycle-000000-9285b0cd`, the ledger is `requirements.json`, and the
+  recorded `release-check.json` result
+  is next to the service timeline.
+
+Three earlier trials remain in sibling local workspaces. The first, `supervisor-gui-uninterrupted-20261224-055321`,
+exited on missing registration. Supervisor now records that prerequisite as a
+resumable blocker with its completed build. The
+second, `supervisor-gui-uninterrupted-20261224-055719`,
+woke and reused engineering and build work, then exhausted observer retries on
+Linux bus and editable-control errors. The Linux guide now describes the
+persistent recovery bus and direct editable-text API. The
+third, `supervisor-gui-uninterrupted-20261224-060536`,
+recovered and reused GUI evidence, but final review found the missing direct
+reading of the cleared search field. The QA prompt now requires direct readings
+of approved control values. The operator stopped the latter two trials after
+they reached their blockers. The fourth run explicitly required before-and-after
+field observations and proceeded without a restart, manual resume or edits
+to the plan, state or implementation during service execution.
+
+The focused readiness tests passed. The sprint ran its approved host checks
+and live acceptance. All edits and artifacts stayed local.
+
+## Release review and CI diagnosis, 2026-12-24
+
+GitHub Actions run [51272860842](https://github.com/benamatic/supervisor/actions/runs/51272860842)
+tested `16e2b120d9bf13e35756bfe4b21d032aef397272`. The failed release test's
+gate output was reproduced locally on Ubuntu with Python 3.12 from that exact
+tree. It reported `Applicable final independent review required` because the
+QA test double omitted the schema-required `guest_requests` array. The test
+double now supplies the array, and the test shows the gate output on failure.
+Other failures involved adoption fixtures and the expected `completed` status.
+The release gate and QA policy retain their existing requirements.
+
+Focused local checks passed on Ubuntu with Python 3.12 and Windows with
+Python 3.13, including the previously failing release test. The
+Windows-only bootstrap launch test ran on Windows. The uninterrupted sprint's
+read-only `release-check` was rerun and passed. The release candidate still
+needs a GitHub Actions run after its review branch is pushed.
+
+
+## Complex adoption and restricted guest readiness, 2026-12-24
+
+Implementation reviewed using the existing working tree at Git base
+`16e2b120d9bf13e35756bfe4b21d032aef397272`. Earlier local implementation
+changes remain in place. The [complex adoption handoff](complex-project-onboarding-handoff.md)
+and [guest credentials addendum](complex-project-onboarding-guest-credentials-addendum.md)
+describe the initial failures. The evidence below is from disposable workspaces
+under `<historical-workspace>/supervisor-complex-adoption-demo-1798106265`.
+The active WinFall source, control state and provider installation were read
+only. There was no push or production deployment.
+
+### WinFall R4 replay
+
+The normal delegated `tools/onboard.py --mode adopt` path replayed the preserved
+rejected R4 planning response in a copy of the original 1,462-file source at
+tree `4abaad95ce755235af1e871ce51a34df73ec0bd8473222fc93c747a73531b629`.
+The planner made one new targeted Codex correction for orphaned
+`WIN-CAP-OFFLINE-008`; the original historical planning response was reused.
+All 103 supplied IDs and canonical criterion texts matched the matrix.
+The compiled 108-entry plan added five local engineering requirements and
+nine verification-only assignments to five engineering sprints. The approved
+plan SHA-256 is `50e806ea5ef9e18be8c418ca387bf6b5722dbd2f70a68b8ae084e8815d3d95f9`.
+
+Onboarding start to initial dispatch took 38.50 seconds, including intake,
+correction and profile preparation but excluding the source copy and historical
+planning call. The first engineering packet was 52,197 bytes in
+`cycle-000001-90be1838/evidence/integration-packet.json`. The default
+16,000-byte inline limit remained in use. The model read the packet file
+through its scoped permissions. Seven trusted host tests passed and the
+unchanged baseline was accepted in 97.61 seconds. This cycle provided
+deterministic baseline evidence and delivered no product edit or original
+live acceptance. The first bounded invocation elapsed 139.43 seconds.
+
+The subsequent independent criterion-review cycle
+`cycle-000002-bcae6b89` proposed two product changes in an isolated stage.
+QA blocked promotion because the test evidence did not establish the full
+assigned criteria. This was a behavioral QA disposition, with no infrastructure
+rejection cycle. The existing build-recipe evidence from the later R6
+provisioning was discovered read-only and supplied using the normal continuation
+command. Its selected Windows QA template matched the registration.
+The isolated profile accepted the 41 exact provider/build bindings while
+retaining the same approved plan and original project commands.
+The changed QA gate required revalidation of the prior baseline decision.
+
+The current WinFall ledger has 86 planned and 22 regressed requirements.
+The first decision remains in its historical records. The candidate source
+is the original isolated tree and there is no WinFall live acceptance credit.
+Five engineering tasks are eligible. The remaining original acceptance
+prerequisites comprise 41 Windows guest-job gates and four additional
+external conditions.
+
+- `PLAN-002` requires authorized configured live-model access.
+- `WIN-CAP-MODEL-002` requires valid Realtime and vision credentials after
+  the recorded expired-secret-key response.
+- `DEV8-PUBLIC-PLAYBACK` requires an authorized network window.
+- `DEV8-PARITY` requires the recorded broader macOS/reference, model,
+  mixed-display, elevated-window and permission-change coverage.
+
+The isolated `winfall-release-check.json` reports release readiness false.
+The `restricted-inspection.json` and `final-doctor.json` records expose the
+eligible local work and exact acceptance blockers. The prepared profile can
+be inspected and continued through the usual service command. A substantive
+change to its approved early derived engineering criteria requires a reviewed
+migration; the final planner now records concrete local criteria and explicit
+`derived_from` traceability before approval.
+
+### Windows infrastructure and restricted QA role
+
+The built-in WPF fixture compiled to 5,120 bytes. The actual registered Windows
+template `53354555c7df6493c58706e3268b1490abeeffc75ef9b7d87022279a1a3093d6`
+passed launch, cancel and assertion with smoke receipt
+`b6041e3852e240e9825e44c17ed84e7f`. Its negative control
+`0d1a4b6a3d394e869a5dbccb825c62fa` produced the expected assertion failure.
+The two disposable observations took 99.89 seconds in `windows-smoke`.
+
+Using the later WinFall recipe and the actual separate QA template, the
+normal continuation preflight executed a restricted interactive fixture job.
+Receipt `6f12f5075eff4884ad52b95672a45d75` is inconclusive, with empty
+results, successful cleanup, and the exact authenticated underlying error
+`Guest test isolation is not configured: build_account, build_sentinel, build_network_probe, build_root, build_python, build_path`.
+Its project role record is
+`control/agency/profile/state/native-qa/guest-role-windows.json`.
+The unchanged preflight repeated no guest job or model call.
+Basic Windows action smoke remains valid for the selected template.
+The selected QA image requires the existing restricted guest configuration and
+interactive restricted-account session to be provisioned and verified. The
+later build VM configuration and historical build receipt establish a distinct
+environment. No new WinFall candidate build or restricted Windows behavioral
+observation was credited in this trial.
+
+### Bounded real completion and automatic continuation
+
+A separate copy of the existing GTK reading-list application in
+`bounded-reading-list` carried two authoritative requirements for
+whitespace-tolerant search, ordered matching, preservation of stored titles,
+and actual GUI query/clear observations. The initial delegated plan had one
+planning exchange. The first engineering candidate passed its 11 host tests,
+but independent QA correctly blocked the ambiguous derived engineering
+criterion because it also read like a live observation. The service was
+stopped cooperatively and a separately reviewed migration corrected the
+unaccepted derived criterion, preserving both original acceptance definitions,
+checks, dependencies and delegated authority. Its approved SHA-256 is
+`88d852575a65cf23f311aad6a7e171189f60c525b2478f96088d445640107b16`.
+
+The resumed service PID 33268 accepted the actual code and regression-test
+change in `cycle-000003-683be6fe` after independent criterion QA, with the
+original GUI acceptance pending. It then waited without calling QA against the
+absent registration. The demonstration harness published the authorized
+matching registration at 10:21:24.213 UTC. The service woke on its periodic
+refresh, verified a positive restricted interactive fixture job
+`0ade105123db4074a80fa1d93614366f`, and dispatched the pending
+verification-only assignment at 10:26:42.134. The publication occurred between
+packet construction and idle-signature capture, so the measured 317.92 seconds
+includes the five-minute fallback and restricted-role preflight. The final
+scheduler captures and compares the external resource signature across packet
+construction to close this race. A focused regression check verifies that
+registration changes remain visible across coordinator state writes; the
+full live workflow was not repeated after this correction.
+
+The accepted candidate is `project-6dbb7a863ad1`, tree
+`6dbb7a863ad10291d1eb4403a5e768e90d2d13c3e929a9d4962f435a8318cfde`.
+Its actual AppImage build took 10.535 seconds, build key
+`078a0f00151cca7a08954c810336298222f3c8916b49b1b7aa2da8aaec82d6e6`,
+artifact SHA-256
+`0287c0c49abcaf1f3ba123779b7bb8006435023eb12327035b06f16dee0bff93`.
+Candidate-specific inspection and writable input passed in receipt
+`bbe874e860cc4bb782f81c1974c76f65`. The independent observer entered
+the exact padded query and measured Dune, Dune Messiah and 2 matching titles.
+It missed the old Clear search locator. Same-lease recovery used the fresh tree
+and the actual `Clear search:   DUNE  ` button, measuring the cleared entry,
+Dune, Kindred, Dune Messiah in order and 3 matching titles. Receipts
+`0937303ca70149fe94d2cb897b655255` and
+`4298001d05bb4480a2a01f135159a89f` share lease
+`62577aa19d4d45b4b01a8fc70c25e81b`. The latter passed and cleanup passed.
+
+Cycle `cycle-000004-0cc076f3` accepted the GUI verification with no engineering
+model call. The final independent review
+`cycle-000000-3b6a185d` passed on this same candidate. All three ledger
+requirements are delivered and current. The resumed service completed in
+564.27 seconds, including the observed idle refresh delay. It made five
+model calls: engineering, local criterion QA, guest selection, same-lease
+recovery, and final review. The final direct `serve --cycles 1` invocation
+from the containing Windows job also exited at verified completion, with no
+new cycle. The read-only `release-check` remained ready after the scheduler,
+compiler and launch updates. Evidence is in `bounded-reading-list/control/agency/profile/state`,
+`publication.json`, `resume-workflow.log`, `final-direct-serve.log` and
+`final-release-check.json`.
+
+### Focused checks and limits
+
+The inventory retained 5,001 files in 13.17 seconds and a 64 MiB plus one byte
+asset in 0.16 seconds without narrowing source scope. Focused planner, source
+identity, orphan correction, matrix ownership, compiler dependency, role-receipt
+and idle-signature checks passed. The normal command and role preflight, explicit
+desktop binding and reviewed migration were exercised. Model-proposed command
+and build-contract suggestions retain separate reviewed configuration and
+provisioning checks; the real demonstrations reused existing operator recipes.
+Provisioning a new restricted Windows QA account/session and independently
+verifying the complete WinFall milestone remain open. No broad regression
+suite, benchmark campaign or production deployment was run.
+
+### Restricted Windows template follow-up
+
+The isolated QA template at `C:/Supervisor-WinFall-Restricted-QA-20261224-v3/qa-template.qcow2`
+uses the existing authorized build account and pinned runtime, a restricted
+interactive session, and a separately privileged authenticated node. Its
+SHA-256 is `6b1d2c888ac81b98ebd4a1fac5a63b7fb5d0ef43293e558328a20d603d12075e`.
+The original WinFall build and QA disks and active project control were kept
+separate. The first interactive isolation failure was traced to the guest-local
+node endpoint accepting a TCP connection. The QEMU null-character-device TCP
+sink provides a guest-external probe without exposing a host service. The
+privileged positive and both restricted identity probes passed on the new
+template. Restricted observer results are read while impersonating the
+restricted account, preserving the existing protected path boundary.
+
+The native setup entry point registered the template after an initial observer
+PATH failure was corrected using the explicit system PowerShell path. Positive
+smoke `8937eb8746a44c1d832abaf369d175dd` passed, the negative assertion
+`aeb57e78e1ef463daf36916f20f2770d` correctly failed and role readiness
+`b0305eb772a34ddf8fc19951e337f47e` passed. All three cleanups passed. The
+successful registration took 231.504 seconds across three fresh leases.
+These receipts are in the isolated `provider/smoke` store. A subsequent
+project can reuse this template-specific readiness receipt. A fresh machine
+still needs an authorized base image, compatible host runtime and locally
+enrolled credentials; this WinFall-specific overlay is not a portable
+distributable image.
+
+The registration timing measures only the successful final attempt. Local
+filesystem timestamps place the complex-project handoff at 03:40:46 CST,
+the isolated adoption workspace creation at 03:57:45, the first native setup
+record at 04:02:07, the first restricted QA template at 04:48:02, and successful
+provider registration at 05:11:26. The elapsed time from isolated adoption
+to registration was 1 hour 13 minutes 41 seconds, including investigation,
+failed attempts and other demonstration work. From the handoff artifact
+to registration it was 1 hour 30 minutes 40 seconds. The final release
+check was recorded at 05:23:55, 1 hour 43 minutes 9 seconds after the handoff.
+These are recorded wall-clock intervals, and do not include any earlier
+unrecorded session work.
+
+The exact WinFall candidate `project-4abaad95ce75` built with artifact hash
+`950b4d61312c9745e5da6e3b2e99c292324ac126bc7b0a123a423fa661356530`.
+The candidate build receipt `b1b530083ef7938fee4fe8672ec12e823feb3bf1d6a46aa0a72a225da9163959`
+was retained. A deployment-template-only change reused that authenticated
+artifact in build receipt `669022cd85602a079072bf31b79ba3a80615ae8aa142dc27a8265c78035947a2`,
+with the original receipt hash retained and verified. The separate
+`candidate-verification` profile has a supplemental draft-input behavioral
+check; its approval hash is `859f3d46604e26aa1649a769315c4f69f6de62d5cdf56bcfc696988fcd456863`.
+It began blocked at cycle zero before provider registration, observed the
+registration, reused the verified role receipt and dispatched cycle
+`cycle-000001-8e2d9771` automatically. Seven focused independent project tests
+passed. Its scope retains the distinction from the full 103-requirement
+adoption: the supplemental check cannot deliver any original WinFall gate.
+
+The independent candidate observer passed with receipt
+`19acf505f8b9419ab3cb236c4d684aef`. It measured the actual `WinFall` window,
+`Typed task` control with automation ID `TaskTextBox`, initial empty draft,
+the exact entered value `Supervisor independent draft verification 20261224`,
+and the restored empty value. The authenticated candidate and artifact matched
+the reviewed recipe and cleanup passed. Acquisition including deployment took
+151.169 seconds and execution took 79.57 seconds. Cycle 1 accepted the
+verification-only task and delivered its supplemental requirement. The final
+release gate initially blocked due to the diagnostic catalog assuming a
+native check always has an action list. The catalog now supports the existing
+guest-only observer contract, and a narrow real-profile catalog check passed.
+
+The resumed coordinator revalidated the unchanged candidate in cycle
+`cycle-000002-2738f713`. Current native receipt
+`6e3e9781fca248d49674354c7262eb84` independently measured the same control
+and values, with deployment and cleanup passing. Acquisition took 157.121
+seconds and execution took 78.007 seconds. Cycle 2 accepted the requirement.
+Final independent review `cycle-000000-8c5425ec` passed in 26.764 seconds
+with one model call. Its coverage digest is
+`87d5847c0c74f6fb076ab777a5adafb29e230fd4ad51743a57e5ff53187e278c`.
+The coordinator exited `completed` with no reconciliation required. The
+read-only `release-check.json` reports `release_ready: true` for the
+supplemental milestone. The full isolated WinFall plan SHA-256 remains
+`50e806ea5ef9e18be8c418ca387bf6b5722dbd2f70a68b8ae084e8815d3d95f9`.
+The 103 original WinFall obligations and unrelated external prerequisites
+remain in their original approved scope; this supplemental release does not
+resolve those obligations. The complete WinFall milestone remains open.
+
+### Provisioning and benchmark evidence, 2026-12-24
+
+The installer now uses the existing capability registration for static web,
+container web, Windows, Linux, Android and iOS. Desktop preparation transfers
+repository-owned scripts over QEMU Guest Agent into an owned overlay. It seals
+only after shutdown and verifies the build and interactive QA roles before
+registration. Readiness receipts bind the selected resources and recipe.
+The installer retains structured failure evidence and avoids retrying unchanged
+failures without an explicit retry.
+
+The [20-project benchmark](onboarding-benchmark-results-20261224.md) completed
+its bounded onboarding attempts. Two profiles reached engineering readiness
+with acceptance pending. The cold Windows attempt stopped at the guest-agent
+connection after 124.81 seconds. The local WinFall source also failed its final
+inventory verification. Successful cold sealing, registration and lease reuse
+remain unverified on this host. Other providers have no new live proof in this
+session. The benchmark includes first attempts and selective resumes across
+implementation revisions.
+
+### Standalone Windows golden image, 2026-12-24
+
+Recovered an authorized Windows base, confirmed the guest agent service was
+running and Windows setup had completed, and sealed a managed Windows image.
+Fixed the guest-agent synchronization failure (a Windows parse-error reply before
+the correct token), PowerShell quoting, stale enrollment-bundle code, the missing
+companion firewall rule, and restricted Windows build and installer process
+execution. Image repair now retains old immutable versions and avoids rehashing
+unchanged backing files. The restricted build fixture passed on two fresh clones.
+A separate QA clone installed and launched the actual Windows fixture, but its
+click observer produced no result after 39.02 seconds. Full provider registration
+remains pending for that failure.
+
+The standalone exported image is
+`C:/Supervisor-Windows-Golden-Export-20261224/windows-golden.qcow2` (SHA-256
+`af776cdef22e1d7d62f8854037c9198f69c8bf9e5be5bee8a6b495f01a3247b5`). QEMU's
+image comparison confirmed identical logical disk contents and no backing file.
+A fresh clone of the standalone image reached authenticated readiness in 58.83
+seconds, reported both role prerequisites satisfied and returned the known
+fixture. The clone was cleaned up. The export contains the protected enrollment
+configuration and image metadata in `image.json`. Original setup failure and
+partial smoke evidence remain under `C:/Supervisor-Windows-Verified-20261224`.
+The Windows evaluation desktop displays an expired-license notice; use
+appropriately licensed media for sustained operation.
+
+The image can be deployed independently of the interrupted installation's backing
+disks. Full native QA acceptance and three consecutive complete role checks remain
+pending. The 20-project benchmark was paused at user direction.
+
+## Multi-harness roadmap planning, 2026-12-24
+
+The [product roadmap](roadmap.md) now assigns stable IDs to the existing agency
+reliability outcomes and the proposed multi-harness milestone. The prior focused
+adoption, Linux recovery and restricted Windows QA demonstrations remain the
+evidence for SUP-01 through SUP-06. Full complex-project completion, general
+Windows interactive QA registration and broader platform readiness remain open.
+
+The [implementation plan](multi-harness-plan.md) defines SUP-07 through SUP-16,
+including one installable Supervisor core, shared plugin onboarding, actual
+Codex, Claude Code, OpenCode, GitHub Copilot and Cursor execution, configurable
+role engines, host portability and distribution. It was
+prepared from source inspection and published harness documentation. Current
+agent phases and intake still use Codex, and the protected project worker still
+requires Windows. The new integration requirements are planned; no plugin,
+alternate engine, packaging, cross-host implementation or marketplace listing
+has been implemented or verified by this planning review.
+
+### Windows infrastructure as code, 2026-12-24
+
+The isolated implementation checkout is `<historical-workspace>/supervisor-iac-20261224`.
+The original checkout, sessions, images, enrollments and benchmark results were
+left in place. The exported Windows image was imported as read-only input and
+its current role configuration was prepared on an owned overlay. The first
+role refresh failed on the running runtime, then on mismatched enrollment.
+The refresh now retains the matching enrollment and avoids replacing an
+identical runtime. A disposable diagnostic established that explicitly
+allowing the trusted PowerShell observer and delivering a focused click
+measured the fixture changing to Cancelled.
+
+The standard installer registered template `1132df09afcca77dc34576f28047c1e831147450e355267fbbda2be7cd9ac51a`
+in `C:/Supervisor-IaC-Refresh-Proof-20261224`. Restricted build, independent
+interactive positive and negative controls, restricted job readiness and
+cleanup passed. The successful setup took 412.628 seconds including preparation
+and verification. The receipts and failed attempts remain in that root.
+
+Three consecutive deployments of the same registration passed. Acquisition
+took 59.767, 62.171 and 61.857 seconds. Total build and interactive verification
+times were 119.065, 114.095 and 110.912 seconds. Evidence is in
+`C:/Supervisor-IaC-Three-Leases-20261224`. Warm repair reused the registration
+in 1.114 seconds wall time with no new VM or Packer work. The focused simulated
+identity check in `C:/Supervisor-IaC-Identity-Proof-20261224` rejected changed
+media and retained the previous receipt. A role runtime pin change preserved
+the base identity.
+
+Packer 1.13.1 and QEMU plugin 1.1.8 initialized and validated on the host.
+The plugin's GitHub release checksum endpoint returned 404, so the installer
+uses the pinned HashiCorp release archive and Packer's local plugin installation.
+The compiler probe passed on the registered isolated executor. The guest's
+`csc.exe` file version is `4.8.9232.0`. The compiled executable and its receipt
+are under `C:/Supervisor-IaC-CSharp-Proof-4-20261224`. The probe also checked the
+normal onboarding VM binding. Earlier attempts rejected the host's different
+compiler version, and their evidence remains in the corresponding proof roots.
+
+The first cold build reached Windows but returned HTTP 401 repeatedly during
+WinRM negotiation. Its 1,817.554-second failed installer attempt remains in
+`C:/Supervisor-IaC-Cold-Proof-20261224`. The recipe now uses a temporary HTTPS
+listener, restricted forwarding, and disables VNC. The self-signed certificate
+is accepted only for the local build connection and removed during sealing.
+The HTTPS retry exposed a machine-qualified Basic username rejection.
+The next build connected and found the pinned MSI unsigned. The bootstrap now
+accepts that verified checksum while retaining signature enforcement for
+unpinned imports. A later seal failed because `Stop-Transcript` threw without
+an active transcript. The corrected recipe seals successfully. All attempts
+remain under the corresponding `Supervisor-IaC-*-Proof-20261224` roots.
+
+The successful cold base is in `C:/Supervisor-IaC-Complete-Proof-20261224`.
+Packer init took 0.231 seconds, validation 0.563 seconds and build 596.711
+seconds. Base publication including image checks took 618.524 seconds. The
+standalone qcow2 SHA-256 is
+`76a820407582882aa8636a201adbe908fed6b9c3d05e3edd0577831ab2d98b93`.
+The host used Windows WHPX and the existing portable QEMU binaries. The
+licensed installation input was Windows Server 2022 Standard Desktop Experience
+evaluation, image index 2. Results apply to this host and media combination.
+
+The first role verification encountered a fresh-console startup race.
+Readiness now checks the restricted user's shell, and scheduled-task waits
+use elapsed time and fresh task state. The build worker distinguishes startup
+failures from child and isolation failures. A repair reused the sealed base
+and registered template `e391d2b1eef72231adfa440f09b9691f6815f8a9358f2a41d04bf0b71270f286`
+in 306.379 seconds. Its positive, negative and restricted-job receipts are
+`da3c4d642e8443638070051278f9accf`, `f6683746ad9848b995bf44dfb730830c` and
+`624196a35f194c60ad89f7d071570f25` respectively. See the installation
+root for the authoritative receipts and the earlier failure evidence.
+
+Three consecutive deployments of that registration passed restricted builds,
+independent interactive QA and cleanup. Acquisition took 40.415, 40.499 and
+40.653 seconds. Total verification took 81.102, 81.261 and 81.187 seconds.
+Results and QA IDs are in `C:/Supervisor-IaC-Registered-Three-Leases-20261224`.
+Root-only repair reused the registration in 0.647 seconds. Its receipt is
+`C:/Supervisor-IaC-Packer-Proof-20261224/root-only-warm.json`. The reuse path
+checks existing identities and evidence without downloads, installation,
+Packer or guest boots. No model is invoked by the installer.
+
+The focused replacement failure check retained the prior registration and
+history in `C:/Supervisor-IaC-Replacement-Proof-20261224`. Prior compatible
+images and receipts remain available for their original inputs.
+
+The C# probe also passed on the cold-built Server image with its explicitly
+approved `4.8.4161.0` compiler version. The first attempt rejected the desktop
+image's `4.8.9232.0` pin. The successful build, test and onboarding binding
+receipt is in `C:/Supervisor-IaC-Cold-CSharp-Verified-20261224`. The wider
+toolchain-discovery milestone remains open.
+
+The original exported desktop and the new Server base were proved separately.
+No Linux, browser/container, Android, Apple or Hyper-V cold provisioning was
+rerun. Their existing provider and acceptance gates remain in force. The
+frozen WinFall source, all 103 original IDs, benchmark results and the full
+20-project benchmark remain unchanged and unexecuted in this work. Product
+sprints and release approval remain pending.
+
+The existing 20-project benchmark and the full 103-ID WinFall milestone remain
+pending under their original contracts.
+
+
+### Windows integration checkpoint, 2026-12-24
+
+The Windows implementation is reconciled in the original checkout
+`<historical-workspace>/supervisor`. The isolated checkout
+`<historical-workspace>/supervisor-iac-20261224` remains intact. The newer
+multi-harness plan and unrelated local changes are retained. Changes remain
+local for review.
+
+The focused selection and identity checks passed with
+`python -B supervisor/tests/test_windows_iac_selection.py`. They exercise
+the installer failure and replacement lifecycle with a simulated verifier,
+old-compatible and wrong requests, Windows-only and shared changes, and base
+versus role identity. The live registration checks still validate artifact
+and evidence identities. The historical cold and imported receipts were
+preserved before metadata migration.
+
+Root-only repair reused the cold registration in 0.7137 seconds, the imported
+registration in 1.537 seconds, and the equivalent supplied-base registration
+in 1.006 seconds. No downloads, installs, Packer operations or boots occurred
+on those reuse paths. The original cold registration is
+`e391d2b1eef72231adfa440f09b9691f6815f8a9358f2a41d04bf0b71270f286`.
+The imported registration is
+`1132df09afcca77dc34576f28047c1e831147450e355267fbbda2be7cd9ac51a`.
+Their original receipts and failures remain in the original proof roots.
+Metadata snapshots and timing logs are in
+`C:/Supervisor-IaC-Integration-20261224`.
+
+Ordinary delegated adoption and approved prepare-only completed in
+`control-v5` under that evidence directory. Planning and preparation took
+14.404 seconds, recorded in `onboarding-v5-time.json`. The approved Windows build and
+deployment bound the same cold template. The source-grounded WPF fixture
+used compiler `4.8.4161.0`. Candidate
+`d10e080e0927ba87143c38200e3734e2f91127ddaaca9e07dcbe2d46d5bfd459`
+produced artifact
+`b7693a07ade1ddb0b00fda4c307a26a51810b8754957d5e6d2cdab2676e0986b`.
+Recipe digest `600e608a30712693659671b41ae59d01a28ad0df55fdbe4f6f2b1bf2723aba45`
+resolved in 58.287 seconds. Independent interactive manager evidence
+`2dd0e05ab9504f11b30cff898cfc7b1d` passed in 64.321 seconds with cleanup.
+The unchanged build and registration resolved in 0.325 seconds. See
+`execution.json`, `execution-v5.log`, `unchanged-reuse.json`, the approved
+profile and its state database under the evidence directory. Earlier fixture
+installation, observer and compiler failures are retained there.
+
+The independent interaction was executed through the native manager against
+the prepared candidate. The approved plan retains FIX-01 as guest acceptance.
+No product sprint or release approval was run. Linux, web/container, Android,
+Apple and Hyper-V paths remain available. Their live provisioning was not
+rerun. The focused shared identity check covers their fingerprint isolation
+where applicable. SUP-05 and SUP-18 remain open for wider platform acceptance.
+The full benchmark, frozen WinFall source, all 103 original IDs and existing
+benchmark results remain untouched.
+
+The scoped implementation fingerprint is
+`574289084ce34d343cc68f6481b5836d0af219fee7da6163b64c25909614e48d`.
+The file inventory is in `code-checkpoint.json` in the evidence directory.
+The final fixture uses WPF with explicit automation IDs. Earlier fixture
+revisions and their failures are retained. The attempted reprepare of an
+existing profile was rejected by the fresh-workspace guard. Unchanged
+infrastructure and artifact reuse were checked through the selection and
+build resolution entry points.
+
+## Static audit remediation, 2026-12-24
+
+The working tree incorporates the launch, scheduler, criterion-proof and IaC
+remediations recorded in the [audit implementation ledger](audit-remediation-plan.md).
+Seven selected tests passed, including discovered-command preparation, preservation
+of live acceptance, routed engineering through release, an independent local
+observation with an unrelated-command rejection, and provider registration and
+fingerprint checks and the dashboard projection. Python syntax and undefined-name
+static analysis passed. The three additional
+findings in the completed Windows session review have code-level remediation.
+The checks used temporary fixtures and did not launch or change the verified
+Windows infrastructure. The ledger records remaining partially implemented and
+open architecture and resource-efficiency items; wider provider acceptance and
+the full benchmark remain outstanding.
+
+## Audit follow-up working-tree checkpoint
+
+The [remediation ledger](audit-remediation-plan.md) records the current implementation and remaining work. The controlled project fixture passed routed admission through release, and a focused resource-wait fixture passed staging and reuse. Native capacity denial, observer receipt rejection, copy independence and Python syntax were checked locally. The launch workstream also checked discovery, multi-platform planning and a mocked Python overlay.
+
+Live provider renewal, separate guest identities and secure interactive sessions remain unverified. Interactive product observation currently fails closed. Managed cross-platform runtime installation, persistent incremental inventory and further lifecycle consolidation remain open in the ledger. No existing VM or historical evidence was rebuilt.
+
+The local versioned installer and installed launcher passed a temporary install/update and routed fixture release check. Incremental intake invalidation and shared event accounting passed focused checks. The project-mode release fixture passed again after accounting integration. Remaining ledger entries include managed runtime provisioning, secure interactive guest sessions and broader lifecycle consolidation.
+
+### v0.2.0 readiness review
+
+The [release readiness handoff](v0.2.0-release-readiness-handoff.md) reconciles the completed follow-up session and its thirteen partial findings with six overlapping release-specific issues. The source installer inventory omits required runtime assets, current interactive acceptance conflicts with the guest isolation contract, and the baseline release path has an undefined name. Current transport, lease and staged-resource compatibility also require focused completion. The published v0.1.0 commit has passing hosted CI; the current local implementation has not yet met the new release gates. The review made no program changes and records the exact public Git baseline, researched fixes, and minimum candidate verification plan.
+
+## v0.2.0 release checkpoint
+
+A real installed archive adoption completed the focused CLI milestone through
+Codex engineering, measured local observations and independent final review.
+The installed release gate returned ready for source identity
+`45691a0999d610594c92a4cfaa29d74064d91f8e16e93f96be7798e365a0bdef`.
+The final archive is checked independently against its committed manifest.
+
+Windows QEMU visual acceptance passed on the existing sealed template. The
+host captured and retained before/after framebuffer evidence, sent a click
+and observed the expected text. A false marker against the same screenshot
+was rejected. The lease closed and its capacity reservation was released.
+The run did not require renewal or exercise live typing. Linux interactive
+acceptance and other device providers retain their resource prerequisites.
+See the [release ledger](audit-remediation-plan.md#v020-release-verification)
+for the finding dispositions and limits.
+
+The prepared Linux template did not expose a graphical framebuffer during
+the targeted check. A role-only refresh could not start because the base
+lacked a working QEMU Guest Agent frontend. The new LightDM enablement remains
+unverified. The stable release is held pending an authorized QGA-capable base
+with a host-visible graphical session and a passing Linux visual check.
+
+### Linux visual release gate passed
+
+The Debian 12 standard-kernel base is `<historical-workspace>/supervisor-linux-gold-v020\base\gold.qcow2` with SHA-256 `4d781c7feac75dfe20d71726fb92fabc9d061752a1d6948b0dc9e19f59310854`. The official dated backing image SHA-256 is `15bdd6ea20281256d787a267b2c4e658a68018c571322e1fc69fc746933c8526`. The managed template is `<historical-workspace>/supervisor-linux-gold-v020\managed\desktop\linux\template-bf9f7fa4cdcf4f0eada0c4fa21b24b50.qcow2` with SHA-256 `c8f81a75efce4f064e4002df7cb1a798763708fca41f9504135b62c6ef32cc45`.
+
+Host visual proof `b393e89b994c415187a6117915eb03f2` used lease `13cea558b7d841188f21da3b5de7d095` and candidate `b063c2c3b3f0f2837986358e5a06f05752a50a2d726fe489488b4dd80f611237`. Screenshots and the authenticated receipt are retained under `<historical-workspace>/supervisor-linux-gold-v020\visual-proof`. Before and after SHA-256 values are `9ccd14de7fc4af688c25f259c42972a63fa75622877085b61c1cdacac1b62921` and `9800b28512967ca43eb5f8fd0d3ad7b1835230a7511db47ca9ab6e076033c2bf`. The false marker did not match and an unbound receipt was rejected. Acquisition took 15.125 s, interaction 4.076 s and cleanup 0.404 s. The overlay was removed and the shared capacity database had zero reservations. Restricted build and separate observer readiness passed. Root-only repair reused the same template in 0.324 s without booting. This proof covers the fixed GTK fixture on Windows/WHPX with host OCR. Live typing, renewal and other Linux hosts were not exercised. Earlier failed attempts and Windows evidence remain retained.
+
+The frozen public-history candidate is `6018335477bb81907d3ee132483099cf646c6b68`. The checked source ZIP, manifest, checksum and release notes are in `<historical-workspace>/supervisor-v020-linux-ready-assets`. ZIP SHA-256 is `0ba317c9ffcbaa2b8ab867e59c6f2810d123cacfdec1c857470c769c7166ce19`. Publication and automatic hosted CI await explicit authorization.
+
+### v0.2.0 release CI corrections
+
+The first normal hosted run for the frozen candidate exposed command discovery
+regressions for tests-only Python layouts and package-relative imports, plus
+fixture mismatches for streamed builds, verified registration, planning
+accounting and Windows-only preparation. Discovery now selects verbose
+unittest commands for supported layouts, retains the package top-level flag
+and avoids inferring unittest for ambiguous or standalone test functions.
+Fixtures use the current protected contracts. The affected focused checks passed
+locally; the normal hosted workflow must confirm the revised release commit.
+Existing Linux and Windows role verification remains tied to the original
+observed candidates and native inputs.
+
+### v0.2.0 published
+
+The frozen public release is [v0.2.0](https://github.com/benamatic/supervisor/releases/tag/v0.2.0),
+commit `b9cb23770da3381725fe280a8878f81349f1266c`, published December 25,
+2026 UTC. The release branch, public main and tag reference that same commit.
+Normal automatic CI passed on the [release branch](https://github.com/benamatic/supervisor/actions/runs/51712512981),
+[main](https://github.com/benamatic/supervisor/actions/runs/51713005990) and
+[release tag](https://github.com/benamatic/supervisor/actions/runs/51713475668).
+The source archive, checksum and manifest are attached to the release; the
+archive SHA-256 is `f4b8ae86be1002e6bddfcc394012addc077a1dbeb78d594b21776ee69bda0820`.
+The prior candidate and all local native evidence remain intact. No manual
+full-suite workflow or new VM provisioning was used during publication.
+
+
+## Unified service follow-up
+
+The local service now serves the browser shell and machine control on one loopback
+listener. A disposable neutral-project smoke check covered assets, status, snapshot,
+settings and catalog, and rejection of an unknown browser action. The six views
+and role settings are implemented locally. The infrastructure console requires a
+registered native installation. Native adapter, isolation and provider readiness
+remain dependent on the selected tools and accounts. See the
+[follow-up checkpoint](unified-service-checkpoint.md) for evidence and limits.
+## Local completion review, December 25, 2026
+
+See the [current review](supervisor-completion-20261225.md) for the
+G1–G8 and A1–A8 dispositions. The WinFall launch snapshot is available.
+Alternate-engine end-to-end proof, cloud account verification, live
+agency-lease drain and compatible historical image rollback remain open.
+The public v0.2.0 release is unchanged.
+
+## Restricted execution integration, 2026-12-25
+
+The [local checkpoint](restricted-execution-checkpoint-20261225.md) records
+the implemented resource binding, owned Windows scratch, native diagnostics
+and scoped research changes with focused evidence. The neutral Windows
+workflow completed and resumed after a reviewed resource correction.
+The native proof used a local mutual-TLS and AppContainer fixture. A live
+native guest build and WinFall profile migration remain with their owners.
+
+## Independent QA evidence reliability, 2026-12-25
+
+See the [QA evidence reliability checkpoint](qa-evidence-reliability-checkpoint-20261225.md)
+for actual restricted pytest execution and the compact neutral recovery and
+release evidence. The recorded limitation boundaries include live native
+provider acceptance and complex project migration. The public v0.2.0 release
+and project-owned WinFall state remain unchanged.
+
+## v0.3.0 local release candidate
+
+The [local release checkpoint](v0.3.0-local-release-checkpoint-20261225.md) records the exact clean public-history candidate, deterministic archive and install manifests, current archive service and QA proof, and separately owned Windows/Linux build, acceptance, drain and rollback evidence. Codex is the operator-approved verified engine scope. The representative adoption reached three of four verified criteria; its native independent selection hit the approved phase timeout. Final representative release check remains blocked and local milestone approval is open. Public v0.2.0 is unchanged.

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 # The worker is launched with -I; only this operator-installed module directory is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
 
 import governance as gov
 import isolated_worker
@@ -63,6 +64,21 @@ def executable(root, name, additional=(), system=()):
             return tool
     roots = [root.resolve(), *(Path(p).resolve() for p in additional)]
     candidates = [path] if path.is_absolute() else [p / path for p in roots]
+    if os.name == "nt" and not path.is_absolute() and len(path.parts) == 1 and not path.suffix:
+        # Resolve only a unique executable already inside a pinned root or
+        # explicitly pinned host tools. Never consult PATH or PATHEXT.
+        alias = path.with_suffix(".exe")
+        if alias.name.casefold() in {"cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe", "sh.exe"}:
+            raise ValueError("Command shells are not executable aliases: " + name)
+        resolved_aliases = {candidate.resolve(strict=True) for candidate in
+                            [*(p / alias for p in roots), *[tool for tool in system
+                              if tool.name.casefold() == alias.name.casefold()]]
+                            if candidate.is_file() and (candidate in system or
+                                any(candidate.resolve(strict=True).is_relative_to(p) for p in roots))}
+        if len(resolved_aliases) > 1:
+            raise ValueError("Ambiguous pinned executable alias: " + name)
+        if resolved_aliases:
+            return resolved_aliases.pop()
     for candidate in candidates:
         if candidate.is_file():
             resolved = candidate.resolve(strict=True)
@@ -92,11 +108,25 @@ def system_tools(config):
 def check_configuration(config, *, reconciliation_runner_hashes=None):
     gov.operation_seconds(config, "test")  # Validate all approved operation budgets.
     base = gov.digest({"settings": {key: config.get(key) for key in ("execution_worker", "protected_suite",
-                      "project_qa", "npm_dependencies", "locked_dependencies", "validation_commands", "test_commands", "command_working_directories", "toolchain_root", "check_artifacts", "approved_plan", "observe_unittest_baseline", "operation_budgets")},
+                      "profile_version", "contract", "approval", "project_qa", "npm_dependencies", "locked_dependencies", "validation_commands", "test_commands", "command_working_directories", "toolchain_root", "check_artifacts", "approved_plan", "observe_unittest_baseline", "operation_budgets")},
                       "unittest_driver": gov.digest(UNITTEST_DRIVER),
                       "trusted_runner": {name: ((reconciliation_runner_hashes or {}).get(name)
                                                   or sha(Path(__file__).with_name(name))) for name in
                                          ("project_runner.py", "inventory.py", "governance.py", "pytest_case_probe.py", "project_scratch.py", "execution_readiness.py", "protected_blackbox.py", "protected_assertions.py", "protected_rebind.py", "isolated_worker.py", "runner.py", "check_artifacts.py", "unittest_observation.py", "local_observation.py", "failure_reproduction.py", "failure_probe.py", "execution_reuse.py", "project_commands.py", "project_scope.py")}})
+    if config.get("profile_version") == 2:
+        # V2 evidence depends on the independent selection contract and
+        # measured receipt/admission implementation as well as worker code.
+        directory = Path(__file__).resolve().parent
+        qa_files = ("functional_qa.py", "observation_evidence.py", "project_contract.py",
+                    "templates/functional_qa.txt", "schemas/assignment_binding.json",
+                    "schemas/functional_qa_assignment.json", "schemas/functional_qa_result.json",
+                    "schemas/qa_observation_request.json", "schemas/qa_observation.json")
+        qa_identity = {name: ((reconciliation_runner_hashes or {}).get(name)
+                              or sha(directory / name)) for name in qa_files}
+        if config.get("native_qa"):
+            from native_qa.integration import gate_identity
+            qa_identity["native_qa"] = gate_identity(config["native_qa"])
+        base = gov.digest([base, qa_identity])
     if config.get("change_qa"):
         import change_qa
         inputs = {key: sha(Path(config[key])) for key in ("tasks_file", "requirements_file") if config.get(key)}
@@ -107,16 +137,30 @@ def check_configuration(config, *, reconciliation_runner_hashes=None):
 def validate(config):
     from project_commands import working_directories
     working_directories(config)
-    approved_plan.verify_profile(config)
+    v2 = config.get("profile_version") == 2
+    if not v2:
+        approved_plan.verify_profile(config)
+    else:
+        from supervisor.project_contract import read_json, contract_sha256, validate_message
+        contract = config["contract"]
+        approval = config["approval"]
+        if sha(Path(contract["path"])) != contract["sha256"] or sha(Path(approval["path"])) != approval["sha256"]:
+            raise ValueError("Approved v2 inputs changed")
+        receipt = validate_message("approval_receipt", read_json(approval["path"]))
+        if receipt["contract_sha256"] != contract_sha256(read_json(contract["path"])) or receipt["contract_sha256"] != contract["sha256"]:
+            raise ValueError("Approved v2 contract binding changed")
     if config.get("protected_codex_permissions") is not True:
         raise ValueError("Project mode requires protected Codex permissions")
     if config.get("guest_leases"):
         raise ValueError("Guest access requires the project-specific broker")
-    tasks = Path(config["tasks_file"]).resolve(strict=True)
-    if not tasks.is_file() or tasks.is_relative_to(Path(config["source_root"]).resolve()):
-        raise ValueError("Keep task contracts outside the editable project")
-    if not str(config.get("objective", "")).strip() or not config.get("test_commands"):
-        raise ValueError("Project mode requires an objective and independent test commands")
+    tasks = Path(config["tasks_file"]).resolve(strict=True) if config.get("tasks_file") else None
+    if not v2:
+        if not tasks or not tasks.is_file() or tasks.is_relative_to(Path(config["source_root"]).resolve()):
+            raise ValueError("Keep task contracts outside the editable project")
+        if not str(config.get("objective", "")).strip() or not config.get("test_commands"):
+            raise ValueError("Project mode requires an objective and independent test commands")
+    if v2 and not config.get("execution_worker"):
+        return
     root = Path(config["execution_worker"]["root"]).resolve()
     tools = [Path(item["root"]).resolve() for item in config["execution_worker"].get("toolchains", [])]
     allowed = Path(config.get("toolchain_root", Path(config["state_dir"]) / "toolchains")).resolve()
@@ -131,13 +175,17 @@ def validate(config):
                     [root, *tools, *[Path(t["path"]) for t in (config.get("project_qa") or {}).get("system_tools", [])]]):
                 raise ValueError("Project executable outside pinned resources: " + str(name))
     suite = config.get("protected_suite")
-    if not suite:
+    if not suite and not v2:
         raise ValueError("Project mode requires an operator-pinned protected_suite; provision with tools/prepare.py project --protected-suite DIR --protected-checks FILE")
-    suite_root = Path(suite["root"]).resolve(strict=True)
+    suite_root = Path(suite["root"]).resolve(strict=True) if suite else None
     boundaries = [Path(config["source_root"]).resolve(), Path(config["state_dir"]).resolve() / "runs"]
-    trusted_roots = [suite_root, root, *tools]
-    protected = [suite_root, Path(suite["manifest"]).resolve(), root,
-                 Path(config["execution_worker"]["manifest"]).resolve(), tasks]
+    trusted_roots = [root, *tools]
+    protected = [root, Path(config["execution_worker"]["manifest"]).resolve()]
+    if suite:
+        trusted_roots.append(suite_root)
+        protected.extend([suite_root, Path(suite["manifest"]).resolve()])
+    if tasks:
+        protected.append(tasks)
     if config.get("requirements_file"):
         protected.append(Path(config["requirements_file"]).resolve(strict=True))
     for item, tool in zip(config["execution_worker"].get("toolchains", []), tools):
@@ -163,13 +211,14 @@ def validate(config):
     for path in protected:
         if any(path.is_relative_to(boundary) or boundary.is_relative_to(path) for boundary in boundaries):
             raise ValueError("Trusted inputs must be separate from editable source and state: " + str(path))
-    verify_inventory(suite_root, suite["manifest"], suite["sha256"])
+    if suite:
+        verify_inventory(suite_root, suite["manifest"], suite["sha256"])
     check_artifacts.declarations(config)
-    checks = suite.get("checks", [])
+    checks = (suite or {}).get("checks", [])
     binding = config.get("approved_plan") or {}
     deferred = bool(binding and json.loads(Path(binding["path"]).read_text(
         encoding="utf-8-sig")).get("adoption", {}).get("version") == 3)
-    if not checks and not (config.get("native_qa") or {}).get("checks") and not deferred:
+    if not checks and not (config.get("native_qa") or {}).get("checks") and not deferred and (suite or not v2):
         raise ValueError("Protected suite requires at least one check")
     system = system_tools(config) if checks else []
     for check in checks:
@@ -200,13 +249,13 @@ def validate(config):
 
 
 def selected_checks(config, requirement_ids=None):
-    return [check for check in config["protected_suite"]["checks"]
+    return [check for check in (config.get("protected_suite") or {}).get("checks", [])
             if requirement_ids is None or not check.get("requirement_ids") or
             set(check["requirement_ids"]) & set(requirement_ids)]
 
 
 def protected_commands(config, requirement_ids=None):
-    suite = config["protected_suite"]
+    suite = config.get("protected_suite") or {}
     return [([arg.replace("{suite}", suite["root"]) for arg in check["argv"]],
              {"pattern": check.get("pattern"), "minimum": check["minimum"],
               "expected_tests": check.get("expected_tests"), "runner": check.get("runner", "blackbox-unittest")})
@@ -551,7 +600,7 @@ def _run(config, stem, timeout, *, observation=False):
             return SimpleNamespace(exit_code=call_code, output=call_log.read_text(encoding="utf-8", errors="replace"))
         actual = ["trusted-host-unittest", suite["root"], *rule["expected_tests"]]
         result = protected_blackbox.run_suite(suite["root"], rule["expected_tests"], execute,
-                                               restricted=bool(config.get("approved_plan")) or bool(diagnostic),
+                                               restricted=config.get("profile_version") == 2 or bool(config.get("approved_plan")) or bool(diagnostic),
                                                sources={diagnostic["identity"]: diagnostic["source"]} if diagnostic else None)
         code = 0 if result.passed else 1
         identities = result.identities

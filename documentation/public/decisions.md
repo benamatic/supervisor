@@ -1,9 +1,17 @@
 # Decisions
 
-## Local control
+## Local control and one approved contract
 
-Use the existing approval, lifecycle and evidence contracts for local control. A narrow authenticated interface keeps project actions within those contracts. This preserves direct CLI operation and makes restart recovery possible.
+The loopback operator service and matching CLI share approval, project lifecycle and evidence contracts. One original sprint stays active at a time. The runtime owns assignments, candidate promotion, recovery boundaries and durable state.
 
-## Desktop first
+## Flexible engineering
 
-Prioritize Windows and Linux VM targets for the desktop workflow. Mobile support remains experimental. Platform readiness and product acceptance are reported separately to keep claims verifiable.
+Engineering follows the six-principle constitution to minimize unnecessary architectural complexity while delivering the approved functionality. The engineering department chooses the technical approach and any bounded child work. The deterministic controller commissions independent QA and directs repair using observed progress.
+
+## Independent verification
+
+Use the least complex sufficient authorized observation of the actual candidate. Protected checks, exact criterion targets, native prerequisites and current evidence remain part of the acceptance boundary. One final evaluator determines readiness and identifies outstanding proof.
+
+## Desktop application scope
+
+Windows and Linux application workloads are the focus of subsequent complex manual testing. The local operator dashboard is available without a guest or Docker. Broader provider and platform qualification remains future scope, and additional live coding engines are v0.5.0 work.

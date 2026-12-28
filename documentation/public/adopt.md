@@ -1,31 +1,50 @@
-# Adopt a project
+# Adopt or start a project
 
-Give the session the complete milestone, acceptance criteria and relevant project documents. Ask it to inspect existing work and retain unresolved requirements. A prepared plan needs approval or explicit delegation before engineering starts.
+Supervisor v0.4.0 uses one conversational intake for a new product, an existing local directory or a GitHub repository. The session should supply the complete milestone, acceptance criteria, known progress, constraints and relevant project evidence. Use the real product path. Intake can investigate an existing source read-only and fingerprint accessible nonsecret context files.
 
-Keep the product source separate from Supervisor's control state. The nested Supervisor checkout is excluded from the product inventory. For a separate product folder use the documented source and workspace options.
+The control anchor identifies the Supervisor service and durable control records. Keep its managed control data, source inventory, runtime and credentials separate. Approval authorizes work only within the reviewed project scope.
 
-See [commands and state](commands.md) for durable records and [governance](governance.md) for the approval boundary.
+## Submit an existing project
+
+Start the local service as described in [Quickstart](quickstart.md). In another terminal, send the objective and supplied context.
+
+```powershell
+python -B tools/supervisor.py submit --workspace $Control --location "G:/Projects/product" --objective "Complete the roadmap and verify the delivered functionality" --spec roadmap.md --acceptance-matrix acceptance.json
+```
+
+Supply real paths and omit optional flags when there is no corresponding file. Additional nonsecret session context uses `--handoff PATH`. Focused supporting files or accessible HTTPS references use repeated `--reference`, and local uploads use repeated `--attachment`. Use `--editable-path` to state narrower relative editable scope when appropriate.
+
+A canonical URL such as `https://github.com/OWNER/REPOSITORY` is accepted in `--location`, with optional `--repository-ref` to select a specific revision. Supervisor creates separate managed repository storage and records the resolved commit. Repository intake grants no authority to push or publish.
 
 ## Start a new project
 
-Provide the full specification and acceptance matrix to the session. From the
-folder where you want to keep the control workspace, submit a brief with
-`submit --mode brief --objective TEXT --spec PATH`. Add
-`--acceptance-matrix PATH` when available. Use `--delegate` only if local
-execution is authorized, and `--prepare-only` to stop after preparation.
-The brief workflow creates its product under the control workspace.
+Omit the location to use managed workspace allocation, or give the intended new product directory.
 
-## Connect the coding session
+```powershell
+python -B tools/supervisor.py submit --workspace $Control --location "G:/Projects/new-product" --objective "Build the specified product" --spec specification.md
+```
 
-Ask the session to inspect `status --json` from the folder where the service
-is running. Give it the full objective and relevant document paths. It can
-submit the request, inspect the returned job and ask you for consequential
-decisions. Review the plan hash before manual approval.
+A new product may have an explicit empty or nonexistent source directory. Supervisor admits the source under the approved project identity. With no location, it reserves a managed source location.
 
-Discovery can be approved before a required toolchain exists. The reviewed
-contract retains the task and acceptance relationships. The resource plan
-records the pinned command and runtime selections and the operations needed to
-prepare them. Status and readiness-only continuation preserve compatible
-completed work. Explicit container, database, network-service and mobile
-capabilities require a matching operator-bound observed resource; unavailable
-resources remain visible on the dependent assignments.
+For a reviewed native Windows or Linux requirement, provide the matching operator-owned configuration with `--runtime-profile PROFILE` when selected. See [desktop VMs](desktop.md). The approved criteria determine when a guest is needed.
+
+## Review and approve
+
+Inspect the returned job and `status`. Review the full JSON contract and its human-readable HTML report in Onboarding. Verify the objective, source, outcome IDs, criterion targets, dependencies, context and authority. Resolve consequential ambiguity with the owner and carry forward every applicable requirement.
+
+```powershell
+python -B tools/supervisor.py job --workspace $Control --id JOB_ID
+python -B tools/supervisor.py clarify --workspace $Control --intake-id INTAKE_ID --reviewed-sha256 REVIEW_HASH --answer "Also support the described export case"
+```
+
+Use the current review hash for a correction. A revised review receives a new hash. If intake awaits its first answer and has no reviewed revision, use the intake ID and answer. Once the resulting exact contract is acceptable, authorize it explicitly.
+
+```powershell
+python -B tools/supervisor.py approve --workspace $Control --intake-id INTAKE_ID --sha256 CURRENT_HASH
+```
+
+The dashboard provides an optional application target at intake and an operator-owned runtime-profile path on the approval panel. The CLI also accepts `--runtime-profile PROFILE` at approval. Supply the exact selected profile and ensure its resources are operator-owned. A missing native capability prevents dispatch when a reviewed criterion requires it.
+
+The approval admits the v2 project profile and starts its original sprint workflow. Existing compatible v2 work resumes through its own profile and anchor. For legacy projects retain their original pinned v0.3.x release or use reviewed migration, as described in [operations](operations.md).
+
+Continue with [operate and recover](operations.md).

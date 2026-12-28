@@ -1,81 +1,54 @@
 # Supervisor roadmap
 
-Supervisor's goal is to turn a project roadmap into completed, independently verified software through a single conversation with a coding agent. See the [product goals](product-goals.md) for the intended experience.
+Supervisor's goal is to turn a conversational project request into complete, independently verified software. See [product goals](product-goals.md), [implementation status](implementation-status.md) and [capability status](public/capabilities.md).
 
-This roadmap is the product-level backlog. Each item has a stable ID and an observable completion condition. Current results and limitations are recorded in [implementation status](implementation-status.md). See the [capability status](public/capabilities.md) for the current supported release scope.
+## Immediate v0.4.0 priority
 
-## Core continuity and snapshot delivery
+Complete and maintain a small, usable core candidate for owner-led manual evaluation. The implemented v2 workflow uses universal intake, one exact approval, deterministic serial sprint scheduling, constitution-guided Engineering, Independent QA, bounded recovery and one final evaluator. Preserve these runtime and source/evidence boundaries. Resolve directly evidenced core logic and operator-interface defects and verify the exact local package with proportionate checks.
 
-The v0.3.13 scope covers CORE-01–06, including reviewed architectural recovery,
-functional QA boundaries and resumed snapshot engineering. The
-[core continuity](core-continuity.md) page describes the implementation.
-v0.3.14 retains the cumulative snapshot development acceptance and S315-19
-hotspot review. v0.3.15 requires the frozen end-to-end delivery and actual
-Windows and Linux disk and volatile-session rollback acceptance.
+Complex application testing after core delivery focuses on Windows and Linux VMs, using existing authorized, compatible resources. Local projects with suitable approved criteria can use ordinary local execution. Broad complex-project autonomy trials, other platform/provider qualification, Docker-dependent product demonstrations and historic profile re-observation remain deferred. An individual supervised project still requires every originally approved acceptance obligation.
 
-## v0.3.10 evidence
+The development checkout's v0.4.0 implementation plan and acceptance matrix distinguish core candidate gates C1/C2, later owner manual testing C3, and the preserved RA/AC/AU qualification history. Actual evidence lives with its source, profile, candidate and environment.
 
-A neutral VM-management milestone completed with Codex and Linux QEMU TCG. The corrected native-only rebind continuation reused local evidence without fresh local workers. Other accelerators and live execution engines remain outside this verification scope.
+## Release direction
 
-The current closure proof also exercises automatic staged QA continuation, reviewed task splitting and exact pytest case reuse. Windows live dynamic acceptance and further aggregate simplification remain open.
+| Milestone | Scope |
+| --- | --- |
+| v0.4.0 core | Canonical v2 contract, deterministic Supervisor, flexible Engineering, protected independent QA, scoped recovery and final delivery, compatible reviewed migration and installable local core. |
+| Subsequent Windows/Linux qualification | Owner-led testing on actual application workloads. Fix concrete defects and verify affected behavior as needed. Preserve existing project checkpoints and approved criteria. |
+| v0.5.0 | Additional coding engines and harnesses using the established departmental interfaces. Retain exact scope, evidence, role isolation and acceptance requirements. |
+| Later platform qualification | Additional host and application environments, independent provider verification, infrastructure improvements and distribution as actual needs warrant. |
 
-## Independent QA correction
+## Product backlog
 
-The v0.3.12 milestone separates engineering promotion from independent
-functional acceptance under a reviewed plan policy. The [QAD plan](v0.3.15-independent-qa-decoupling-plan.md)
-defines its six gates. Full snapshot rollback on both platforms and the
-cumulative C315, E11 and S315 gates remain in the v0.3.15 roadmap.
+| ID | Priority | Outcome | Current disposition and completion target |
+| --- | --- | --- | --- |
+| SUP-01 | P0 | Reliable releases | In progress. Retain exact versioned package and applicable evidence. |
+| SUP-02 | P0 | Autonomous project completion | Scoped demonstrations completed. Broader projects need evidence under SUP-04. |
+| SUP-03 | P0 | Intelligent Independent QA | In progress. Observe actual approved functionality using the least sufficient trusted method, focusing complex tests on Windows/Linux. |
+| SUP-04 | P0 | Complex project onboarding | In progress. Complete scope, executable dependencies and independently meaningful criteria. Owner manual evaluation follows core delivery. |
+| SUP-05 | P0 | Reliable platform provisioning | In progress. Reuse approved ready Windows/Linux resources, validate identity and release owned capacity. Wider qualification deferred. |
+| SUP-18 | P0 | Reproducible infrastructure | In progress. Versioned images, verified toolchains, deliberate resource updates and recovery of valid prior registrations. |
+| SUP-06 | P0 | Recovery and release decisions | In progress. Preserve accepted work and exact blocked operation, verify readiness and current final evidence. |
+| SUP-07 | P1 | Installable Supervisor | In progress. Verified local content-addressed candidate and standalone launcher, with operator-led readiness evaluation. |
+| SUP-08 | P1 | Consistent in-harness onboarding | Planned. Conversation, review, controls and continuation through supported integrations. |
+| SUP-09 | P1 | Codex execution integration | Implemented execution path with scoped demonstrated results. Continue integration and distribution qualification. |
+| SUP-10 | P1 | Claude Code integration | Planned for v0.5.0. |
+| SUP-11 | P1 | OpenCode integration | Planned for v0.5.0. |
+| SUP-12 | P1 | VS Code and GitHub Copilot integration | Planned for v0.5.0. |
+| SUP-13 | P1 | Cursor integration | Planned for v0.5.0. |
+| SUP-14 | P1 | Configurable execution engines | Settings infrastructure exists. Additional execution-engine qualification remains in v0.5.0 scope. |
+| SUP-15 | P1 | Cross-platform Supervisor operation | Planned. Qualify Windows, Linux and macOS as coordinator hosts separately from product targets. |
+| SUP-16 | P1 | Public plugin distribution | Planned, subject to verified packages and authorized publication. |
+| SUP-19 | P0 | Desktop-first local onboarding | In progress. Use universal intake and reviewed native resources for Windows/Linux workloads with exact target identity and observable prerequisites. |
+| SUP-20 | P0 | v0.4.0 re-architecture | Core manual-test candidate implemented with focused source/package verification; broader required autonomy qualification remains open. |
 
-## Current priorities
+## Retained milestones and evidence
 
-| ID | Priority | Product outcome | Status | Complete when |
-| --- | --- | --- | --- | --- |
-| SUP-01 | P0 | Reliable agency releases | In progress | Supervisor has a reconciled release checkpoint with focused evidence for the supported workflow. |
-| SUP-02 | P0 | Autonomous project completion | Demonstrated | An existing project can be adopted, planned, implemented and independently verified through completion without manual task dispatch, preserving the full requested scope. Broader projects still require evidence under SUP-04. |
-| SUP-03 | P0 | Intelligent independent QA | In progress | QA independently exercises actual application behavior on the required web, Windows, Linux, Android and iOS environments, with verified results for the delivered candidate. |
-| SUP-04 | P0 | Reliable complex project onboarding | In progress | Representative complex projects retain all requirements and acceptance criteria, identify real prerequisites, proceed with eligible work and complete the requested milestone. The broader onboarding benchmark remains paused pending the owner's direction. |
-| SUP-05 | P0 | Reliable platform provisioning | In progress | Supported test environments can be prepared on a fresh host, validated, reused and cleaned up with minimal operator intervention. Windows and Linux QEMU restricted builds and independent visual QA are verified on the recorded Windows host. Wider host and mobile gates remain open. |
-| SUP-18 | P0 | Reproducible infrastructure as code | In progress | Version-controlled infrastructure definitions produce verified, reusable golden images and prepared toolchains. Clean build and independent QA environments deploy rapidly without repeated setup or AI decisions. Unchanged infrastructure is reused, deliberate updates are verified, and failures preserve previously valid resources. Milestone brief and Windows integration evidence |
-| SUP-06 | P0 | Reliable recovery and release decisions | In progress | Interrupted work resumes safely, completed work is retained, and release requires current independent evidence. Uninterrupted recovery has been demonstrated for a focused Linux application. |
-| SUP-07 | P1 | Installable Supervisor application | In progress | Users install, update and diagnose a versioned Supervisor release outside their projects, with a simple first-run setup. |
-| SUP-08 | P1 | Consistent in-harness onboarding | Planned | A user can install the Supervisor plugin, open a project and delegate an objective in conversation. Existing and new project workflows, clarification, approval, status, pause and resume work consistently. |
-| SUP-09 | P1 | Codex execution integration | Planned | Codex users can install the plugin and complete a real milestone using Codex for planning, engineering and independent review through the common Supervisor workflow. Existing Codex execution is demonstrated today. |
-| SUP-10 | P1 | Claude Code execution integration | Planned | Claude Code users can install the plugin and complete a real milestone with Claude Code as the execution engine. |
-| SUP-11 | P1 | OpenCode execution integration | Planned | OpenCode users can install the plugin and complete a real milestone with OpenCode as the execution engine. |
-| SUP-12 | P1 | VS Code and GitHub Copilot execution integration | Planned | VS Code users can install the plugin and complete a real milestone with the GitHub Copilot harness. The same workflow is available from Copilot CLI. |
-| SUP-13 | P1 | Cursor execution integration | Planned | Cursor users can install the plugin and complete a real milestone with Cursor's coding agent as the execution engine. |
-| SUP-14 | P1 | Configurable execution engines | In progress | Users choose a default harness and model, optionally assign different engines to agency roles, and receive clear readiness and usage information. All engines uphold the same scope, approval and verification requirements. |
-| SUP-15 | P1 | Cross-platform Supervisor operation | Planned | Supported workflows run safely on Windows, Linux and macOS, with clear prerequisites and access to the appropriate test environments. |
-| SUP-16 | P1 | Public plugin distribution | Planned | Supported integrations have documented install and update paths, release packages and directory listings where publisher access and approval are available. |
+The separate Windows/Linux snapshot milestone continues to carry its original SNAP/C315/E11/S315 obligations. Its stopped profile and source remain preserved. Neutral native fixtures and earlier v0.3.x evidence do not establish the snapshot's required disk, boot or volatile-session effects. See the [historical core continuity](core-continuity.md) and [implementation status](implementation-status.md). Additional historical milestone and research details remain available in the development checkout.
 
-## Roadmap maintenance
+The approved D6 equipment-room product reached an Engineering checkpoint and encountered a web-provider build prerequisite at independent QA. Its approval, partial candidate and stopped state remain intact. D6 completion is deferred under the current core-first direction. Project requirements are unchanged.
 
-- **Planned** means the outcome is future work. **In progress** means implementation or focused proof exists and outstanding acceptance remains. **Demonstrated** means the stated completion condition has been observed within the documented scope. **Blocked** means an outstanding prerequisite prevents further eligible work.
-- Priorities guide sequencing. Independent work can proceed while another outcome awaits resources. Update status as evidence changes, retaining unresolved requirements.
-- Record detailed evidence, project-specific findings, implementation decisions and local operating information in the appropriate supporting records. Keep this page suitable for sharing and reviewing regularly.
-- Maintain the [documentation index](README.md) and canonical references alongside behavior changes. Review the [development guide](development.md) for focused validation and the [implementation status](implementation-status.md) for the evidence behind this roadmap.
+## Maintaining this roadmap
 
-The three-stage onboarding milestone is tracked for v0.3.9 under SUP-04,
-SUP-05, SUP-06 and SUP-08. Live additional-engine acceptance remains the
-v0.4.0 follow-up under SUP-10 through SUP-14.
-
-### v0.3.9 completion checkpoint
-
-Retain SUP-04, SUP-05, SUP-06 and SUP-08 in progress until current integrated
-native, evidence reuse, handoff and operator acceptance are demonstrated.
-
-## v0.3.10
-
-v0.3.10 includes demonstrated scoped complex-project progress, bounded read-only QA continuation, selective QA and VM-oriented live acceptance. Broader automatic recovery, current Windows dynamic proof and aggregate simplification remain open. Alternate live engines remain in v0.4.0.
-
-The v0.3.10 closure work targets bounded QA continuation, compatible ordinary evidence and truthful fresh-versus-retained metrics. Current Windows dynamic native acceptance remains open pending an independently owned compatible resource.
-
-## v0.3.11 development
-
-Integrated greenfield planning, task-scoped prerequisites, independent local
-checks, comparable metrics, and bounded safe recovery are being exercised
-through a demanding new cross-platform milestone. The scoped local
-continuation and readiness improvements have observed evidence. Actual
-Windows/Linux full-session feasibility, candidate-bound native acceptance,
-aggregate complexity reduction and current installed release verification
-remain open.
+Keep status tied to real observations, with the version, environment and scope of each demonstration. Planned work has no completed proof. In-progress work may have implementation or partial evidence. Demonstrated outcomes are bounded by the recorded scope. A blocker identifies a concrete missing prerequisite. Update [implementation status](implementation-status.md), the [documentation index](README.md) and the owning references as behavior changes. Public publication is a separate owner-authorized action.

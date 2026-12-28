@@ -13,17 +13,30 @@ MODELS = ("gpt-6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terr
           "gpt-5.6-sol", "gpt-5.6-terra")
 # Each area shares a preset across its related execution phases.
 AREAS = {
-    "planning": ("Planning & coordination", ("plan", "synthesize")),
-    "research": ("Research", ("research",)),
-    "integration": ("Integration engineering", ("integration",)),
-    "break-fix": ("Break-fix engineering", ("break-fix", "repair")),
-    "review": ("Code & scope review", ("review", "design_review", "preflight", "integrate")),
-    "qa": ("Independent QA", ("qa", "routed_qa", "verify", "close")),
-    "oversight_qa": ("QA oversight", ("oversight_qa",)),
-    "policy_propose": ("Policy proposals", ("policy_propose",)),
-    "policy_critic": ("Policy review", ("policy_critic",)),
+    "onboarding": ("Conversational intake", ("onboarding",)),
+    "investigation": ("Source investigation", ("investigation",)),
+    "engineering": ("Sprint Engineering", ("engineering",)),
+    "qa": ("Independent functional QA", ("qa",)),
+    "recovery": ("Blocker recovery", ("recovery",)),
 }
 PHASE_AREAS = {phase: area for area, (_, phases) in AREAS.items() for phase in phases}
+LEGACY_AREAS = {"planning": "onboarding", "research": "investigation",
+                "integration": "engineering", "break-fix": "engineering", "review": "engineering",
+                "oversight_qa": "qa", "policy_propose": None, "policy_critic": None}
+
+
+def migrate_areas(areas):
+    """Map compatible old presets; conflicting overrides defer to default."""
+    grouped = {}
+    for name, preset in areas.items():
+        if name not in AREAS and name not in LEGACY_AREAS:
+            raise ValueError("Unknown agent area")
+        area = LEGACY_AREAS.get(name, name)
+        if area is not None:
+            grouped.setdefault(area, []).append(preset)
+    conflicts = [area for area, presets in grouped.items() if any(preset != presets[0] for preset in presets)]
+    return {area: presets[0] for area, presets in grouped.items() if area not in conflicts}, conflicts
+
 
 
 def path_for(profile):
@@ -46,10 +59,11 @@ def validate(value):
     if not isinstance(value, dict) or set(value) != {"default", "areas"}:
         raise ValueError("Agent settings require a default preset and area overrides")
     areas = value["areas"]
-    if not isinstance(areas, dict) or set(areas) - AREAS.keys():
+    if not isinstance(areas, dict):
         raise ValueError("Unknown agent area")
+    mapped, _ = migrate_areas(areas)
     return {"default": validate_preset(value["default"]),
-            "areas": {area: validate_preset(preset) for area, preset in areas.items()}}
+            "areas": {area: validate_preset(preset) for area, preset in mapped.items()}}
 
 
 def load(profile=None):

@@ -8,11 +8,14 @@ import sys
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("serve", "operator-link", "status", "submit", "job", "clarify", "approve",
-                                            "pause", "resume", "stop", "release-check",
-                                            "onboard", "prepare", "agency", "install", "_worker"))
+                                            "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
+                                            "onboard", "prepare", "agency", "install", "migrate-v03", "_worker"))
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    if args.command == "migrate-v03":
+        import subprocess
+        raise SystemExit(subprocess.call([sys.executable, "-B", str(root / "tools/migrate_v03.py"), *args.arguments]))
     if args.command not in ("onboard", "prepare", "agency", "install"):
         sys.path.insert(0, str(root))
         from supervisor.local_service import main as service_main

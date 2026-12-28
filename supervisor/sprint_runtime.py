@@ -1,0 +1,651 @@
+"""Trusted v2 runtime boundary for contract, candidate, and department calls."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import uuid
+from pathlib import Path
+
+# The installed raw agency CLI and service use the same trusted primitives.
+from supervisor import governance
+from supervisor.project_contract import read_json, validate_contract, validate_message, contract_sha256, model_schema, model_value
+
+
+def file_ref(path):
+    path = Path(path).resolve(strict=True)
+    return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def verified_ref(ref, roots):
+    path = Path(ref["path"])
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("missing evidence file")
+    resolved = path.resolve(strict=True)
+    if not any(resolved.is_relative_to(root.resolve()) for root in roots):
+        raise ValueError("evidence outside authorized roots")
+    for entry in (path, *path.parents):
+        if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
+            raise ValueError("linked evidence path")
+    if file_ref(path) != ref:
+        raise ValueError("evidence digest mismatch")
+    return resolved
+
+
+def profile_inputs(profile, *, verify_migration=True):
+    validate_message("project_profile.schema", {k: v for k,v in profile.items() if not k.startswith("_")})
+    source = Path(profile["source_root"])
+    control = Path(profile["state_dir"])
+    if not source.is_absolute() or not control.is_absolute():
+        raise ValueError("profile paths must be absolute")
+    for root in (source, control):
+        if any(entry.is_symlink() or getattr(entry, "is_junction", lambda: False)()
+               for entry in (root, *root.parents)):
+            raise ValueError("linked project root")
+    source, control = source.resolve(), control.resolve()
+    if source == control or source.is_relative_to(control) or control.is_relative_to(source):
+        raise ValueError("source and control must be disjoint")
+    if source == Path(source.anchor) or control == Path(control.anchor):
+        raise ValueError("root cannot be a filesystem volume")
+    contract_path = Path(profile["contract"]["path"])
+    approval_path = Path(profile["approval"]["path"])
+    if any(path.resolve().is_relative_to(source) for path in (contract_path, approval_path)):
+        raise ValueError("approval inputs must be operator owned")
+    for ref in (profile["contract"], profile["approval"]):
+        verified_ref(ref, [Path(ref["path"]).parent])
+    contract = validate_contract(read_json(contract_path))
+    approval = validate_message("approval_receipt", read_json(approval_path))
+    review_path = contract_path.with_name("review.html")
+    context_path = contract_path.with_name("context-manifest.json")
+    if file_ref(review_path)["sha256"] != approval["review_sha256"]:
+        raise ValueError("review bytes changed")
+    if (file_ref(context_path)["sha256"] != approval["context_manifest_sha256"] or
+        context_path.read_bytes() != governance.canonical(contract["context"])):
+        raise ValueError("review context binding changed")
+    if contract_sha256(contract) != profile["contract"]["sha256"]:
+        raise ValueError("contract file is not canonical")
+    if approval["contract_sha256"] != contract_sha256(contract):
+        raise ValueError("stale approval")
+    if profile["project_id"] != approval["project_id"]:
+        raise ValueError("approval belongs to another project")
+    if str(source) != str(Path(approval["source_root"]).resolve()) or (
+        str(source) != str(Path(contract["project"]["root"]).resolve())
+    ):
+        raise ValueError("approved source root mismatch")
+    if not contract["authority"]["local_execution"]:
+        raise ValueError("local execution not approved")
+    if any(item["consequential"] for item in contract["unknowns"]):
+        raise ValueError("consequential intake issue unresolved")
+    for ref in contract["context"]:
+        verified_ref({"path": ref["path"], "sha256": ref["sha256"]}, [Path(ref["path"]).parent])
+    worker = profile.get("execution_worker", {})
+    roots = [Path(worker["root"])] if worker.get("root") else []
+    roots.extend(Path(item["root"]) for item in worker.get("toolchains", []))
+    for runtime_root in roots:
+        runtime_root = runtime_root.resolve(strict=True)
+        if any(runtime_root.is_relative_to(boundary) or boundary.is_relative_to(runtime_root)
+               for boundary in (source, control)):
+            raise ValueError("execution runtime overlaps project source or control")
+    if verify_migration:
+        from supervisor.migrate_v03 import verify_migration_ownership
+        verify_migration_ownership(profile)
+    return contract, approval
+
+
+def config(profile):
+    result = dict(profile, mode="project")
+    result["source_excludes"] = list(profile.get("source_exclusions", []))
+    result.setdefault("codex", [__import__("shutil").which("codex")])
+    return result
+
+
+def seal_snapshot(snapshot, path, proof_path=None):
+    governance.atomic(path, snapshot)
+    return {
+        **{key: snapshot[key] for key in ("source_id", "tree_id", "candidate_id")},
+        "manifest_sha256": file_ref(path)["sha256"],
+        "identity_file": str(Path(path).resolve()),
+        "proof_path": str(proof_path) if proof_path else None,
+    }
+
+
+def snapshot_for(identity):
+    path = Path(identity["identity_file"])
+    if file_ref(path)["sha256"] != identity["manifest_sha256"]:
+        raise ValueError("candidate manifest changed")
+    snapshot = read_json(path)
+    for field in ("source_id", "tree_id", "candidate_id"):
+        if snapshot[field] != identity[field]:
+            raise ValueError("candidate identity mismatch")
+    return snapshot
+
+
+def verify_deliverable_artifact(artifact, candidate, root):
+    """Verify durable candidate-relative artifact bytes and closed tree inventories."""
+    from pathlib import PurePosixPath
+    root = Path(root).resolve(strict=True)
+    files = snapshot_for(candidate)["files"]
+
+    def checked(name):
+        relative = PurePosixPath(name)
+        if not name or relative.is_absolute() or relative.as_posix() != name or any(
+            part in ("..", ".") or ":" in part or "\\" in part for part in relative.parts
+        ):
+            raise ValueError("Invalid artifact path")
+        path = root.joinpath(*relative.parts)
+        if not path.resolve(strict=True).is_relative_to(root):
+            raise ValueError("Artifact escapes candidate")
+        for entry in (path, *path.parents):
+            if entry == root:
+                break
+            if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
+                raise ValueError("Linked artifact path")
+        return path
+
+    try:
+        if artifact["candidate_manifest_sha256"] != candidate["manifest_sha256"]:
+            return False
+        path = checked(artifact["path"])
+        if not path.is_file() or files.get(artifact["path"]) != artifact["sha256"] or file_ref(path)["sha256"] != artifact["sha256"]:
+            return False
+        if artifact["kind"] == "file":
+            return True
+        if artifact["kind"] != "tree_manifest":
+            return False
+        manifest = read_json(path)
+        if set(manifest) != {"root", "files"} or not isinstance(manifest["files"], dict):
+            return False
+        tree = checked(manifest["root"])
+        if not tree.is_dir() or path.is_relative_to(tree):
+            return False
+        actual = {}
+        for item in tree.rglob("*"):
+            name = item.relative_to(root).as_posix()
+            checked(name)
+            if item.is_file():
+                actual[item.relative_to(tree).as_posix()] = file_ref(item)["sha256"]
+            elif not item.is_dir():
+                return False
+        prefix = manifest["root"] + "/"
+        recorded = {name[len(prefix):]: digest for name, digest in files.items() if name.startswith(prefix)}
+        return bool(actual) and actual == manifest["files"] == recorded
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def approved_guest_job_ids(cfg, criterion):
+    """Return exact typed guest check IDs, or None without a guest obligation."""
+    native = cfg.get("native_qa") or {}
+    obligations = native.get("guest_acceptance", {})
+    original = {criterion["id"], criterion.get("outcome_id")}
+    platforms = {platform for requirement, platform in obligations.items() if requirement in original}
+    if not platforms:
+        return None
+    if platforms != {criterion["target"]["platform"]}:
+        return set()
+    return {"native:" + check["id"] for check in native.get("checks", [])
+            if check["platform"] in platforms and set(check["requirements"]) & original
+            and isinstance(check.get("guest_job"), dict)}
+
+
+def bind_qa_request_schema(spec, assignment, cfg):
+    item_schema = spec["properties"]["observations"]["items"]
+    local_schema, browser_schema, approved_schema = item_schema["anyOf"]
+    local_schema["properties"]["method"]["enum"] = ["local_command", "component"]
+    approved = assignment.get("test_scope", {}).get("approved_checks", [])
+    from supervisor.functional_qa import _allowed_local
+    criteria = assignment["criteria"]
+    missing_guest = [row["id"] for row in criteria if approved_guest_job_ids(cfg, row) == set()]
+    if missing_guest:
+        raise ValueError("Reviewed exact typed native guest job required for: " + ", ".join(missing_guest))
+    choices = [local_schema] if any(_allowed_local(row, method) for row in criteria
+                                      for method in ("local_command", "component")) else []
+    browser = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
+    browser_methods = [method for method in ("browser", "api") if any(
+        row["target"]["platform"] in ("any", "web") and row["target"].get("capability") in (None, method)
+        for row in criteria)]
+    if browser.get("deployment", {}).get("kind") in ("static_web", "web") and browser_methods:
+        browser_schema["properties"]["method"]["enum"] = browser_methods
+        choices.append(browser_schema)
+    if approved:
+        approved_schema["properties"]["approved_check_id"] = {
+            "type": "string", "enum": [row["id"] for row in approved]}
+        choices.append(approved_schema)
+    if not choices:
+        raise ValueError("No configured observation capability for assigned targets")
+    spec["properties"]["observations"]["items"] = choices[0] if len(choices) == 1 else {"anyOf": choices}
+    exact_keys = [{"type": "object", "properties": {
+        "criterion_id": {"const": row["id"]}, "target_key": {"const": row["target_key"]}},
+        "required": ["criterion_id", "target_key"], "additionalProperties": False}
+        for row in assignment["criteria"]]
+    def bind_keys(node):
+        props = node.get("properties", {})
+        if set(props) == {"criterion_id", "target_key"}:
+            return {"anyOf": exact_keys}
+        for key, child in props.items():
+            props[key] = bind_keys(child)
+        if "items" in node:
+            node["items"] = bind_keys(node["items"])
+        if "anyOf" in node:
+            node["anyOf"] = [bind_keys(child) for child in node["anyOf"]]
+        return node
+    spec = bind_keys(spec)
+    return spec
+
+
+class Runtime:
+    """Adapter-visible runtime; never grants direct canonical source writes."""
+    def __init__(self, agency, config, cycle, stage, baseline, contract, binding, should_stop):
+        self.agency = agency
+        self.config = config
+        self.cycle = Path(cycle)
+        self.stage = Path(stage)
+        self.baseline = baseline
+        self.contract = contract
+        self.binding = binding
+        self.started_monotonic = time.monotonic()
+        self.department_seconds = config.get("department_budgets", {}).get(binding["department"], 600)
+        self.operator_stop = should_stop
+        self.should_stop = lambda: should_stop() or time.monotonic() - self.started_monotonic >= self.department_seconds
+        self.files = agency.snapshot(agency.stage_config(config, stage, baseline))["files"]
+        self.calls = 0
+        self.recovery_actions = []
+
+    def verify_evidence(self, ref, assignment=None):
+        roots = [Path(self.config["state_dir"]), Path(self.config["contract"]["path"]).parent]
+        try:
+            value = Path(ref["path"])
+            if not value.is_absolute() and self.binding["department"] == "engineering":
+                # Engineering may report a candidate-relative diagnostic file.
+                # Require the actual host-collected command event to bind its bytes.
+                candidate = self.agency.safe_path(self.stage, value.as_posix())
+                digest = file_ref(candidate)["sha256"]
+                if digest != ref["sha256"]:
+                    return False
+                for invocation in self.cycle.glob("engineering-*.invocation.json"):
+                    receipt = read_json(invocation)
+                    if receipt["assignment_id"] != self.binding["assignment_id"]:
+                        continue
+                    events = verified_ref(receipt["events"], [self.cycle])
+                    for line in events.read_text(encoding="utf-8").splitlines():
+                        event = json.loads(line)
+                        item = event.get("item", {})
+                        if (event.get("type") == "item.completed" and
+                            item.get("type") == "command_execution" and
+                            digest.casefold() in item.get("aggregated_output", "").casefold() and
+                            value.name in item.get("command", "")):
+                            link = self.cycle / "evidence" / ("engineering-link-" + digest + ".json")
+                            governance.atomic(link, {"assignment_id": receipt["assignment_id"],
+                                "candidate_file": ref, "command_event_id": item["id"],
+                                "events": receipt["events"], "event_sha256": governance.digest(event)})
+                            return candidate
+                return False
+            exact = {item["path"]: item["sha256"] for item in self.contract["context"]}
+            if str(value) in exact and exact[str(value)] == ref["sha256"]:
+                return verified_ref(ref, [value.parent])
+            return verified_ref(ref, roots)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+
+    def measure_engineering_check(self, check, assignment):
+        """Seal an actual terminal command event referenced by Engineering."""
+        ids = set(re.findall(r"\bitem_\d+\b", check["description"]))
+        if len(ids) > 1:
+            raise ValueError("Engineering check has conflicting command event identities")
+        actual = self.agency.snapshot(self.agency.stage_config(self.config, self.stage, self.baseline))
+        names = [Path(name).name.casefold() for name in actual["files"] if
+                 Path(name).suffix.casefold() in (".py", ".js", ".ts", ".exe", ".cs", ".rs", ".go", ".java",
+                  ".html", ".htm", ".css", ".json", ".mjs", ".cjs", ".sh", ".ps1", ".rb", ".php", ".sql")]
+        commands = []
+        for invocation_path in sorted(self.cycle.glob("engineering-*.invocation.json")):
+            invocation = read_json(invocation_path)
+            if invocation["assignment_id"] != assignment["assignment_id"]:
+                continue
+            events = verified_ref(invocation["events"], [self.cycle])
+            for line in events.read_text(encoding="utf-8").splitlines():
+                event = json.loads(line)
+                item = event.get("item", {})
+                if (event.get("type") != "item.completed" or item.get("type") != "command_execution" or
+                    type(item.get("exit_code")) is not int):
+                    continue
+                command = item.get("command", "")
+                lower = command.casefold()
+                mentioned = any(name in lower for name in names)
+                candidate_command = mentioned and bool(
+                    re.search(r"python(?:\.exe)?[\s'\"-]|node(?:\.exe)?[\s'\"-]|dotnet|cargo|go test|java|pytest|unittest", lower))
+                static_inspection = (mentioned and "static" in check.get("limitation", "").casefold()
+                                     and bool(re.search(r"get-content|\bcat\b|\btype\b", lower)))
+                if ids and item["id"] not in ids:
+                    continue
+                if not ids and not (candidate_command or static_inspection):
+                    continue
+                if (check["result"] == "passed") != (item["exit_code"] == 0):
+                    continue
+                commands.append({"event_id": item["id"], "command": command, "exit_code": item["exit_code"],
+                                 "event_sha256": governance.digest(event), "events": invocation["events"]})
+        if not commands:
+            raise ValueError("Engineering check lacks actual matching command event")
+        record = {"assignment_id": assignment["assignment_id"], "observed_commands": commands,
+            "reported_check_description": check["description"],
+            "scope": "Engineering internal execution; independent QA is required"}
+        evidence = self.cycle / "evidence" / ("command-" + governance.digest(record) + ".json")
+        if evidence.is_file() and read_json(evidence) != record:
+            raise ValueError("Engineering command receipt identity conflict")
+        if not evidence.is_file():
+            governance.atomic(evidence, record)
+        return file_ref(evidence)
+
+    def capture_candidate(self, assignment, result):
+        if self.agency.pending_worker_records(Path(self.config["state_dir"])):
+            raise ValueError("unreleased worker boundary")
+        current = self.agency.snapshot(self.config)
+        if not self.agency.same_tree(current, self.baseline):
+            raise ValueError("canonical source changed")
+        target = self.agency.snapshot(self.agency.stage_config(self.config, self.stage, self.baseline))
+        authority = self.contract["authority"]
+        rows = self.agency.authorized_change_rows(
+            self.config, self.baseline, target, {"scope": authority["editable_paths"]})
+        from supervisor.project_intake import adoption
+        if any(adoption.sensitive(row["path"]) and not (
+            Path(row["path"]).name.lower() == ".env.example" and not adoption.sensitive(Path(row["path"]).parent.as_posix())
+        ) for row in rows):
+            raise ValueError("Candidate changes a protected sensitive path")
+        from project_scope import matches, canonical_scope
+        if authority["excluded_paths"] and any(
+            matches(name, canonical_scope(authority["excluded_paths"]))
+            for name in self.agency.snapshot_changes(self.baseline, target)
+        ):
+            raise ValueError("candidate changes excluded paths")
+        return seal_snapshot(target, self.cycle / "evidence" / "candidate.json")
+
+    def verify_artifact(self, artifact, assignment, candidate):
+        return verify_deliverable_artifact(artifact, candidate, self.stage)
+
+
+    def execute_recovery_action(self, request, assignment):
+        """Only named, assigned runtime capabilities may have effects."""
+        action_id = request["action_id"]
+        path = self.cycle / "evidence" / ("recovery-" + governance.digest(action_id) + ".json")
+        if path.exists():
+            prior = read_json(path)
+            if prior.get("request") != request or "receipt" not in prior:
+                raise ValueError("Recovery action ownership needs reconciliation")
+            return prior["receipt"]
+        from supervisor.blocker_recovery import ALLOWED_ACTIONS, CORRECTIVE, correction_count
+        action = request["operation"]
+        if (len(self.recovery_actions) >= len(ALLOWED_ACTIONS) or
+                action in CORRECTIVE and correction_count(self.recovery_actions) >= assignment["limits"]["action_limit"]):
+            raise ValueError("Recovery action budget exhausted")
+        if request["arguments"]:
+            raise ValueError("Unsupported recovery action arguments")
+        governance.atomic(path, {"request": request, "started_at": governance.utc()})
+        refs = []
+        if action == "inspect_diagnostics":
+            refs = [ref for ref in assignment["blocker"]["evidence_refs"] if self.verify_evidence(ref)]
+            observed = "Existing diagnostic byte hashes verified."
+            status = "passed" if refs else "blocked"
+        elif action == "prepare_runtime":
+            import execution_readiness, project_runner
+            approved = self.config.get("recovery", {}).get("runtime_profile")
+            profile_path = self.config.get("_config_path")
+            if not approved or not profile_path or request["target"] != "pinned_runtime":
+                raise ValueError("No reviewed runtime remediation binding")
+            pin_path = verified_ref(approved, [Path(approved["path"]).parent])
+            pinned = read_json(pin_path)
+            previous = read_json(profile_path)
+            if (previous["contract"] != self.config["contract"] or
+                previous["approval"] != self.config["approval"] or previous.get("execution_worker")):
+                raise ValueError("Runtime preparation profile changed or is already bound")
+            proposed = dict(previous, execution_worker=pinned["execution_worker"], toolchain_root=pinned["toolchain_root"])
+            profile_inputs(proposed)
+            prospective = config(dict(proposed, _config_path=profile_path))
+            project_runner.runtime(prospective)
+            observed_result = execution_readiness.observe(prospective, force=True)
+            observed = observed_result.reason or "Reviewed pinned execution runtime bound and independently probed."
+            status = "blocked" if observed_result.reason else "passed"
+            if observed_result.evidence and Path(observed_result.evidence).is_file():
+                refs.append(file_ref(observed_result.evidence))
+            if status == "passed":
+                before = file_ref(profile_path)
+                governance.atomic(profile_path, proposed)
+                self.config.clear()
+                self.config.update(prospective)
+                profile_receipt = path.with_suffix(".binding.json")
+                governance.atomic(profile_receipt, {"prior_profile": before, "current_profile": file_ref(profile_path),
+                     "operator_runtime_pin": approved, "assignment_id": assignment["assignment_id"]})
+                refs.append(file_ref(profile_receipt))
+        elif action == "probe_runtime":
+            import execution_readiness
+            observed_result = execution_readiness.observe(self.config, force=True)
+            observed = observed_result.reason or "Restricted pinned execution readiness passed."
+            status = "blocked" if observed_result.reason else "passed"
+            if observed_result.evidence and Path(observed_result.evidence).is_file():
+                refs.append(file_ref(observed_result.evidence))
+        else:
+            raise ValueError("Recovery capability unavailable")
+        diagnostic = path.with_suffix(".diagnostic.json")
+        governance.atomic(diagnostic, {"operation": action, "observed": observed,
+                                        "status": status, "evidence_refs": refs})
+        refs.append(file_ref(diagnostic))
+        receipt = {"operation": action, "target": request["target"], "observed": observed,
+                   "result": status, "evidence_refs": refs}
+        governance.atomic(path, {"request": request, "receipt": receipt, "finished_at": governance.utc()})
+        self.recovery_actions.append(receipt)
+        return receipt
+
+    def verify_recovery_actions(self, assignment, actions):
+        if len(actions) != len(self.recovery_actions):
+            return False
+        for reported, actual in zip(actions, self.recovery_actions):
+            if any(reported[key] != actual[key] for key in ("operation", "target", "observed", "result")):
+                return False
+            # The host seals the complete action evidence graph. A report may
+            # cite a subset, but each observed byte and actual receipt is verified.
+            if not reported["evidence_refs"] or any(ref not in actual["evidence_refs"] for ref in reported["evidence_refs"]):
+                return False
+            if not all(self.verify_evidence(ref) for ref in actual["evidence_refs"]):
+                return False
+        return True
+
+    def verify_readiness(self, assignment, result):
+        if self.agency.pending_worker_records(Path(self.config["state_dir"])):
+            return False
+        if not self.agency.same_tree(self.agency.snapshot(self.config), self.baseline):
+            return False
+        reason = assignment["blocker"]["reason"].lower()
+        if not any(word in reason for word in ("runtime", "prerequisite", "pinned", "executable")):
+            return False
+        # Generic diagnostic success cannot authorize a retry of an unrelated failure.
+        probes = [item for item in self.recovery_actions if item["operation"] in ("probe_runtime", "prepare_runtime")]
+        if not probes or probes[-1]["result"] != "passed" or result["retry"].get("method_override"):
+            return False
+        marker = "Project checks must use an executable in a pinned runtime or toolchain: "
+        diagnostic = assignment["blocker"]["reason"]
+        if diagnostic.startswith(marker):
+            import project_runner
+            try:
+                root = project_runner.runtime(self.config)
+                project_runner.executable(root, diagnostic.removeprefix(marker),
+                    [Path(item["root"]) for item in self.config["execution_worker"].get("toolchains", [])],
+                    project_runner.system_tools(self.config))
+            except (ValueError, OSError, KeyError):
+                return False
+        return True
+
+    def invoke(self, department, schema, prompt, assignment):
+        import codex_access, engine_settings, engines
+        from runner import run_owned
+        if department != self.binding["department"]:
+            raise ValueError("department mismatch")
+        self.calls += 1
+        label = f"{department}-{self.calls}"
+        schema_file = self.cycle / (label + ".schema.json")
+        spec = read_json(Path(__file__).parent / "schemas" / (schema + ".json"))
+        if schema == "engineering_result":
+            allowed = [row["id"] for row in assignment["sprint"]["outcomes"]]
+            props = spec["properties"]
+            workspace_ref = assignment["workspace"]["workspace_ref"]
+            props["candidate"]["properties"]["workspace_ref"]["properties"] = {
+                key: {"const": value} for key, value in workspace_ref.items()}
+            props["outcomes"]["items"]["properties"]["id"] = {"enum": allowed, "type": "string"}
+            props["checks"]["items"]["properties"]["outcome_ids"]["items"] = {"enum": allowed, "type": "string"}
+            for name in ("failure", "blocker"):
+                props[name]["properties"]["outcome_ids"]["items"] = {"enum": allowed, "type": "string"}
+            props["split"]["properties"]["remaining_outcome_ids"]["items"] = {"enum": allowed, "type": "string"}
+            props["split"]["properties"]["tasks"]["items"]["properties"]["outcome_ids"]["items"] = {"enum": allowed, "type": "string"}
+        if schema == "qa_observation_request":
+            spec = bind_qa_request_schema(spec, assignment, self.config)
+        if schema == "blocker_recovery_result":
+            refs = [*assignment["blocker"]["evidence_refs"], *assignment.get("knowledge_refs", [])]
+            for action in self.recovery_actions:
+                refs.extend(action["evidence_refs"])
+            refs = list({ref["path"]: ref for ref in refs if self.verify_evidence(ref)}.values())
+            def bind_refs(node):
+                properties = node.get("properties", {})
+                if set(properties) == {"path", "sha256"} and refs:
+                    return {"anyOf": [{"type": "object", "properties": {
+                        "path": {"const": ref["path"]}, "sha256": {"const": ref["sha256"]}},
+                        "required": ["path", "sha256"], "additionalProperties": False} for ref in refs]}
+                for key, child in properties.items():
+                    properties[key] = bind_refs(child)
+                if "items" in node:
+                    node["items"] = bind_refs(node["items"])
+                if "anyOf" in node:
+                    node["anyOf"] = [bind_refs(child) for child in node["anyOf"]]
+                return node
+            spec = bind_refs(spec)
+            spec["properties"]["retry"]["properties"]["method_override"] = {"type": "null"}
+        for name in ("assignment_id", "project_id", "contract_sha256", "operation_id",
+                     "sprint_id", "candidate_manifest_sha256"):
+            if name in spec["properties"]:
+                spec["properties"][name] = {"const": assignment[name]}
+        governance.atomic(schema_file, model_schema(spec))
+        prompt_file = self.cycle / (label + ".prompt.txt")
+        web = (self.config.get("native_qa") or {}).get("builds", {}).get("web", {})
+        static_only = web.get("deployment", {}).get("kind") == "static_web" and department == "qa" and bool(assignment.get("test_scope", {}).get("static_browser_bound")) and all(
+            row["target"]["platform"] == "web" or row["target"].get("capability") in ("browser", "api")
+            for row in assignment.get("criteria", []))
+        if static_only:
+            prompt += ("\nThe registered static browser provider is already pinned and host-owned. "
+                       "Inspect only the delivered candidate assets for selector and path names. "
+                       "Do not inspect, install or execute the provider or runtime; submit the bounded browser/API action request directly.")
+            assignment = {**assignment, "test_scope": {key: value for key, value in assignment["test_scope"].items()
+                                                        if key != "runtime"}}
+        constitution = None
+        if department == "engineering":
+            policy = Path(__file__).parent / "templates" / "engineering_constitution.md"
+            policy_bytes = policy.read_bytes()
+            constitution = {"version": "1.0.0", "sha256": hashlib.sha256(policy_bytes).hexdigest()}
+            prompt += "\n\nENGINEERING CONSTITUTION:\n" + policy_bytes.decode("utf-8")
+            if assignment.get("environment", {}).get("web_deployment"):
+                prompt += ("\nImplement and document the reviewed web_deployment build and launch recipe in "
+                           "the assignment. Persist service data under its declared persistent_data_path.")
+            prompt += ("\nCheck the supervisor checkpoint request file between manageable work steps: " +
+                       str(self.cycle / "evidence" / "checkpoint-request.json") +
+                       ". If requested=true, return a truthful partial candidate promptly.")
+            prompt += ("\nUse the exact pinned runtime path in the assignment where available. "
+                       "If a verification attempt is unavailable inside the Engineering sandbox, "
+                       "but the implementation and runnable delivery are ready for the independent "
+                       "restricted QA capability, report the limitation as a check not_run. "
+                       "Do not create a product file pretending to be a host verification receipt.")
+        prompt_file.write_bytes((prompt + "\n\nASSIGNMENT:\n").encode("utf-8") + governance.canonical(assignment))
+        output = self.cycle / (label + ".result.json")
+        events = self.cycle / (label + ".events.jsonl")
+        errors = self.cycle / (label + ".stderr.log")
+        selection = engine_settings.resolve(engines.settings_root(self.config), department)
+        if selection["engine"] != "codex":
+            raise ValueError("v2 requires a Codex role selection")
+        invocation_cfg = dict(self.config, _engine_selection=selection,
+                              _role_scope=self.contract["authority"]["editable_paths"],
+                              _role_excluded=self.contract["authority"]["excluded_paths"])
+        from supervisor.project_intake import adoption
+        opaque = [name for name in self.files if adoption.sensitive(name) and not
+                  (Path(name).name.lower() == ".env.example" and not adoption.sensitive(Path(name).parent.as_posix()))]
+        invocation_cfg["_role_excluded"] = [*invocation_cfg["_role_excluded"], *opaque]
+        # Explicit verified files only, without exposing control directories.
+        invocation_cfg["codex_read_roots"] = [
+            self.config["contract"]["path"], str(self.cycle / "assignment.json"),
+            str(self.cycle / "evidence" / "progress.json"), self.binding["baseline"]["identity_file"],
+            *[item["path"] for item in self.contract["context"]]
+        ]
+        if department == "engineering" and (self.cycle / "evidence" / "checkpoint-request.json").is_file():
+            invocation_cfg["codex_read_roots"].append(str(self.cycle / "evidence" / "checkpoint-request.json"))
+        if department == "engineering" and assignment.get("latest_handoff_ref"):
+            handoff = verified_ref(assignment["latest_handoff_ref"], [Path(self.config["state_dir"])])
+            invocation_cfg["codex_read_roots"].append(str(handoff))
+        if department == "qa" and assignment.get("test_scope", {}).get("oracle_ref"):
+            oracle = assignment["test_scope"]["oracle_ref"]
+            if oracle != self.contract["project"].get("assurance", {}).get("oracle_ref"):
+                raise ValueError("QA oracle is not bound to the approved contract")
+            invocation_cfg["codex_read_roots"].append(str(verified_ref(oracle, [Path(oracle["path"]).parent])))
+        if department == "recovery":
+            if schema == "blocker_recovery_result":
+                prompt_file.write_text(prompt_file.read_text(encoding="utf-8") +
+                    "\nPreserve the exact original method. Set method_override to null; "
+                    "copy measured action disposition and evidence references exactly.", encoding="utf-8")
+            invocation_cfg["codex_read_roots"].extend(
+                ref["path"] for ref in [*assignment["blocker"]["evidence_refs"], *assignment["knowledge_refs"]]
+                if self.verify_evidence(ref))
+            prompt_file.write_text(prompt_file.read_text(encoding="utf-8") +
+                                   "\nMEASURED ACTION RECEIPTS:\n" +
+                                   governance.canonical(self.recovery_actions).decode("utf-8"), encoding="utf-8")
+        if self.config.get("execution_worker") and department != "recovery" and not static_only:
+            import project_runner
+            pinned_runtime = project_runner.runtime(self.config)
+            invocation_cfg["codex_read_roots"].append(str(pinned_runtime))
+            invocation_cfg["codex_read_roots"].extend(str(path) for path in
+                project_runner.verified_read_roots(self.config, include_suite=False))
+        argv = engines.build_command(
+            invocation_cfg, department, self.stage, schema_file, output,
+            writable=department == "engineering", references=[], cycle_dir=self.cycle)
+        started = time.monotonic()
+        root = Path(self.config["state_dir"])
+        lifecycle = {"run_id": self.binding["project_id"], "attempt_id": self.cycle.name,
+                     "task_id": self.binding["sprint_id"] or "final", "phase": label,
+                     "operation_id": self.binding["operation_id"], "assignment_id": self.binding["assignment_id"]}
+        governance.append(root, {**lifecycle, "id": governance.digest([self.binding["assignment_id"], label, "started"]),
+            "event": "phase_started", "requested_model": selection["model"], "role": department,
+            "usage": {"model_calls": 1}})
+        code = None
+        try:
+            role_env = engine_settings.profile_environment(selection, self.agency.child_environment())
+            for key in tuple(role_env):
+                upper = key.upper()
+                if any(part in upper for part in ("TOKEN", "SECRET", "PASSWORD", "API_KEY", "CREDENTIAL")):
+                    role_env.pop(key, None)
+            code = run_owned(argv, cwd=self.stage, stdin_path=prompt_file,
+                             stdout_path=events, stderr_path=errors,
+                             env=role_env,
+                             should_stop=self.operator_stop,
+                             timeout=max(1, self.department_seconds - (time.monotonic() - self.started_monotonic)),
+                             process_record=self.cycle / (label + ".process.json"))
+        finally:
+            measured = engines.parse_result(events, selection) if events.is_file() else {}
+            if events.is_file() and self.agency.register_observed(events, root, self.cycle.name, label):
+                raise ValueError("reused engine thread")
+            invoked = {"assignment_id": self.binding["assignment_id"], "exit_code": code,
+                "seconds": time.monotonic() - started, "usage": measured.get("usage"),
+                "cost_usd": measured.get("cost_usd"),
+                "agent_id": measured.get("agent_id"), "terminal": measured.get("terminal"),
+                "events": file_ref(events) if events.is_file() else None,
+                "stderr": file_ref(errors) if errors.is_file() else None, "prompt": file_ref(prompt_file),
+                "schema": file_ref(schema_file),
+                "process": file_ref(self.cycle / (label + ".process.json")) if
+                           (self.cycle / (label + ".process.json")).is_file() else None}
+            if constitution is not None:
+                invoked["engineering_constitution"] = constitution
+            governance.atomic(self.cycle / (label + ".invocation.json"), invoked)
+            governance.append(root, {**lifecycle, "id": governance.digest([self.binding["assignment_id"], label, "finished"]),
+                "event": "phase_finished", "role": department, "terminal": measured.get("terminal"),
+                "usage": measured.get("usage"), "evidence_path": str(self.cycle / (label + ".invocation.json"))})
+        if code or not measured.get("terminal"):
+            raise RuntimeError(f"department invocation failed: {errors}")
+        if read_json(self.cycle / (label + ".process.json"))["state"] != "released":
+            raise ValueError("Engine process ownership remains unresolved")
+        result = model_value(read_json(output), spec)
+        validate_message(schema, result)
+        return result

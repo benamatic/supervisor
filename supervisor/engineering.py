@@ -1,0 +1,324 @@
+"""Single sprint Engineering department adapter.
+
+The runtime owns the process, writable stage, measured receipts and candidate
+identity. This adapter validates reports and never updates project acceptance.
+"""
+from copy import deepcopy
+from pathlib import Path
+import re
+
+from supervisor import governance, project_contract, project_scope
+
+
+_RESULT_FIELDS = (
+    "schema_version", "assignment_id", "project_id", "contract_sha256",
+    "sprint_id", "operation_id", "candidate_manifest_sha256",
+)
+
+
+def make_assignment(contract, binding, binding_ref, context):
+    """Select the original sprint within the approved, host-bound workspace."""
+    contract = project_contract.validate_contract(contract)
+    header = project_contract.assignment_header(binding, binding_ref)
+    if header["department"] != "engineering" or header["purpose"] != "sprint":
+        raise ValueError("Engineering requires an original sprint assignment")
+    if header["contract_sha256"] != project_contract.contract_sha256(contract):
+        raise ValueError("Engineering contract identity mismatch")
+    if binding["authority_sha256"] != governance.digest(contract["authority"]):
+        raise ValueError("Engineering authority identity mismatch")
+    sprint = next((item for item in contract["roadmap"] if item["id"] == binding["sprint_id"]), None)
+    if sprint is None:
+        raise ValueError("Unknown original sprint")
+    completed = context.get("completed_dependencies", [])
+    overlay = context.get("execution_overlay")
+    dependencies = list(sprint["depends_on"])
+    if overlay:
+        for edge in overlay["added_dependencies"]:
+            if edge["sprint_id"] == sprint["id"] and edge["requires_sprint_id"] not in dependencies:
+                dependencies.append(edge["requires_sprint_id"])
+    if not set(dependencies).issubset(completed):
+        raise ValueError("Engineering sprint dependencies are not accepted")
+    paths = project_scope.canonical_scope(
+        context.get("editable_paths", contract["authority"]["editable_paths"])
+    )
+    if not project_scope.within(paths, contract["authority"]["editable_paths"]):
+        raise ValueError("Engineering workspace scope exceeds authority")
+
+    instruction = deepcopy(context.get("instruction", {
+        "action": "implement", "message": "Implement the approved sprint."
+    }))
+    if instruction.get("action") not in ("implement", "continue", "repair", "split", "rearchitect"):
+        raise ValueError("Unknown Engineering instruction")
+    _text(instruction.get("message"), "instruction.message")
+    instruction.setdefault("defects", [])
+    instruction.setdefault("prior_attempts", [])
+    assignment = {
+        **header,
+        "project": {
+            "id": binding["project_id"],
+            "objective": contract["objective"],
+            "contract_ref": context["contract_ref"],
+            "context_refs": deepcopy(contract["context"]) + deepcopy(context.get("context_refs", [])),
+            "progress_ref": context["progress_ref"],
+        },
+        "sprint": {
+            "id": sprint["id"], "goal": sprint["goal"],
+            "outcomes": deepcopy(sprint["outcomes"]),
+            "completed_dependencies": dependencies,
+        },
+        "workspace": {
+            "root": binding["workspace_root"],
+            "workspace_ref": context.get("workspace_ref", binding_ref),
+            "baseline_ref": context["baseline_ref"],
+            "editable_paths": paths,
+            "authority_ref": context["authority_ref"],
+        },
+        "instruction": instruction,
+    }
+    if "environment" in context:
+        assignment["environment"] = deepcopy(context["environment"])
+    if overlay:
+        assignment["execution_overlay"] = deepcopy(overlay)
+    if context.get("latest_handoff_ref"):
+        assignment["latest_handoff_ref"] = deepcopy(context["latest_handoff_ref"])
+    return project_contract.validate_message("engineering_assignment", assignment)
+
+
+def _text(value, label):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label}: nonempty text required")
+
+
+def _ids(values, allowed, label, *, nonempty=True):
+    if not isinstance(values, list) or (nonempty and not values):
+        raise ValueError(f"{label}: expected outcome IDs")
+    if any(not isinstance(value, str) for value in values):
+        raise ValueError(f"{label}: invalid outcome ID")
+    if len(set(values)) != len(values) or not set(values).issubset(allowed):
+        raise ValueError(f"{label}: duplicate or unassigned outcome ID")
+
+
+def _ref(ref, assignment, runtime):
+    if (not isinstance(ref, dict) or set(ref) != {"path", "sha256"}
+            or not isinstance(ref["path"], str) or not ref["path"].strip()
+            or not isinstance(ref["sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", ref["sha256"])):
+        raise ValueError("Invalid Engineering evidence reference")
+    if not runtime.verify_evidence(ref, assignment):
+        raise ValueError("Engineering evidence failed trusted verification")
+
+
+def _refs(refs, assignment, runtime):
+    if not isinstance(refs, list):
+        raise ValueError("Engineering evidence references must be a list")
+    for ref in refs:
+        _ref(ref, assignment, runtime)
+
+
+def _conditional(value, required, optional=()):
+    if not isinstance(value, dict):
+        raise ValueError("Invalid Engineering conditional result")
+    if not set(required).issubset(value) or set(value) - set(required) - set(optional):
+        raise ValueError("Missing or unknown Engineering conditional result fields")
+
+
+def _validate_split(split, allowed, remaining):
+    _conditional(split, ("tasks", "remaining_outcome_ids"))
+    _ids(split["remaining_outcome_ids"], allowed, "split.remaining_outcome_ids", nonempty=bool(remaining))
+    if set(split["remaining_outcome_ids"]) != remaining:
+        raise ValueError("Split must retain every remaining original outcome")
+    tasks = split["tasks"]
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("Split requires demonstrable tasks")
+    dependencies = {}
+    covered = set()
+    for task in tasks:
+        _conditional(task, ("id", "goal", "outcome_ids", "depends_on", "demonstration"))
+        for key in ("id", "goal", "demonstration"):
+            _text(task[key], f"split.task.{key}")
+        if task["id"] in dependencies:
+            raise ValueError("Duplicate split task ID")
+        _ids(task["outcome_ids"], allowed, "split.task.outcome_ids")
+        covered.update(task["outcome_ids"])
+        dependencies[task["id"]] = task["depends_on"]
+    if not remaining.issubset(covered):
+        raise ValueError("Split omits remaining original outcomes")
+    for dep in dependencies.values():
+        _ids(dep, set(dependencies), "split.task.depends_on", nonempty=False)
+    complete = set()
+    while len(complete) < len(tasks):
+        eligible = {task for task, dep in dependencies.items()
+                    if task not in complete and set(dep).issubset(complete)}
+        if not eligible:
+            raise ValueError("Cyclic split task dependencies")
+        complete.update(eligible)
+
+
+def validate_result(assignment, result, runtime):
+    """Reject stale, incomplete or unverifiable Engineering reports."""
+    project_contract.validate_message("engineering_assignment", assignment)
+    project_contract.validate_message("engineering_result", result)
+    for field in _RESULT_FIELDS:
+        if result[field] != assignment[field]:
+            raise ValueError(f"Engineering result binding mismatch: {field}")
+    allowed = {item["id"] for item in assignment["sprint"]["outcomes"]}
+    reported = [item["id"] for item in result["outcomes"]]
+    _ids(reported, allowed, "report.outcomes")
+    if set(reported) != allowed:
+        raise ValueError("Engineering report omits original outcomes")
+    remaining = {item["id"] for item in result["outcomes"]
+                 if item["status"] != "implemented"}
+    for outcome in result["outcomes"]:
+        _refs(outcome["evidence_refs"], assignment, runtime)
+    for check in result["checks"]:
+        _ids(check["outcome_ids"], allowed, "check.outcome_ids", nonempty=False)
+        if not check["outcome_ids"] and not check.get("limitation"):
+            raise ValueError("Supplemental compatibility check needs its scope limitation")
+        if check["result"] in ("passed", "failed", "blocked"):
+            if "evidence_ref" not in check:
+                raise ValueError("Executed Engineering check lacks measured evidence")
+            _ref(check["evidence_ref"], assignment, runtime)
+        elif not check.get("limitation"):
+            raise ValueError("Unexecuted Engineering check requires its limitation")
+    status = result["status"]
+    conditional = {
+        "candidate_ready": ("candidate", "delivery"),
+        "in_progress": ("next_step",),
+        "failed": ("failure",),
+        "blocked": ("blocker",),
+        "split_proposed": ("split",),
+    }
+    for key in conditional[status]:
+        if key not in result:
+            raise ValueError(f"Engineering {status} requires {key}")
+    for key in ("next_step", "failure", "blocker"):
+        if key in result and key not in conditional[status]:
+            raise ValueError(f"Engineering {status} cannot include {key}")
+    if "candidate" in result:
+        if result["candidate"]["workspace_ref"] != assignment["workspace"]["workspace_ref"]:
+            raise ValueError("Engineering candidate workspace mismatch")
+        _ref(result["candidate"]["workspace_ref"], assignment, runtime)
+        if "checkpoint_ref" in result["candidate"]:
+            _ref(result["candidate"]["checkpoint_ref"], assignment, runtime)
+    if "delivery" in result:
+        delivery = result["delivery"]
+        if not (delivery.get("entrypoint") or delivery["artifacts"]):
+            raise ValueError("Engineering delivery requires runnable entrypoint or artifact")
+        if "build_recipe_ref" in delivery:
+            _ref(delivery["build_recipe_ref"], assignment, runtime)
+    if status == "candidate_ready":
+        if remaining or not any(check["outcome_ids"] for check in result["checks"]):
+            raise ValueError("Ready Engineering candidate requires relevant checks and every implementation outcome")
+        if any(check["result"] == "failed" for check in result["checks"]):
+            raise ValueError("Failed implementation check prevents ready candidate")
+        if any(check["result"] == "blocked" and not check.get("limitation")
+               for check in result["checks"]):
+            raise ValueError("Blocked independent or deferred check needs explanation")
+    if "next_step" in result:
+        _refs(result["next_step"]["progress_evidence_refs"], assignment, runtime)
+    if "failure" in result:
+        failure = result["failure"]
+        _conditional(failure, ("category", "description", "outcome_ids", "evidence_refs", "reproduction"),
+                     ("hypothesis",))
+        if failure["category"] not in ("behavior", "execution", "resource", "other"):
+            raise ValueError("Unknown Engineering failure category")
+        _text(failure["description"], "failure.description")
+        _ids(failure["outcome_ids"], allowed, "failure.outcome_ids")
+        _refs(failure["evidence_refs"], assignment, runtime)
+        if not failure["evidence_refs"]:
+            raise ValueError("Failure lacks measured evidence")
+        if not isinstance(failure["reproduction"], list):
+            raise ValueError("Failure reproduction must be a list")
+    if "blocker" in result:
+        blocker = result["blocker"]
+        _conditional(blocker, ("reason", "prerequisite", "outcome_ids", "evidence_refs"),
+                     ("operation_hint",))
+        for key in ("reason", "prerequisite"):
+            _text(blocker[key], f"blocker.{key}")
+        _ids(blocker["outcome_ids"], allowed, "blocker.outcome_ids")
+        _refs(blocker["evidence_refs"], assignment, runtime)
+        if not blocker["evidence_refs"]:
+            raise ValueError("Blocker lacks measured evidence")
+    if "split" in result:
+        _validate_split(result["split"], allowed, remaining)
+    _refs(result.get("context_updates", []), assignment, runtime)
+    if "continuation" in result:
+        continuation = result["continuation"]
+        _text(continuation["next_action"], "continuation.next_action")
+        for decision in continuation["decisions"]:
+            _text(decision["topic"], "continuation.decision.topic")
+            _text(decision["text"], "continuation.decision.text")
+            _refs(decision["evidence_refs"], assignment, runtime)
+        for failure in continuation["known_failures"]:
+            _text(failure["hypothesis"], "continuation.failure.hypothesis")
+            _text(failure["observation"], "continuation.failure.observation")
+            _refs(failure["evidence_refs"], assignment, runtime)
+        _refs(continuation["context_refs"], assignment, runtime)
+        if "run_recipe_ref" in continuation:
+            _ref(continuation["run_recipe_ref"], assignment, runtime)
+    if "plan_revision" in result:
+        _refs(result["plan_revision"]["evidence_refs"], assignment, runtime)
+        if not result["plan_revision"]["evidence_refs"]:
+            raise ValueError("Technical plan revision needs measured evidence")
+    return result
+
+
+def admit_report(assignment, raw_report, runtime):
+    """Revalidate a persisted terminal response against its original claimed stage."""
+    project_contract.validate_message("engineering_assignment", assignment)
+    project_contract.validate_message("engineering_result", raw_report)
+    for field in _RESULT_FIELDS:
+        if raw_report[field] != assignment[field]:
+            raise ValueError(f"Engineering result binding mismatch: {field}")
+    # Keep the model response separately immutable. Only the trusted host may
+    # add receipt identities which were unavailable inside the worker.
+    report = deepcopy(raw_report)
+    outcomes = assignment["sprint"]["outcomes"]
+    allowed = {outcome["id"] for outcome in outcomes}
+    criterion_owners = {}
+    for outcome in outcomes:
+        for criterion in outcome["acceptance"]:
+            criterion_owners.setdefault(criterion["id"], set()).add(outcome["id"])
+    for check in report["checks"]:
+        # A terminal report may cite exact original criterion IDs where the
+        # check's references require their owning outcomes. Normalize this
+        # unambiguous assignment-local mapping only; raw IDs remain retained.
+        ids = check["outcome_ids"]
+        if any(identifier not in allowed for identifier in ids):
+            if not ids or len(set(ids)) != len(ids) or any(
+                len(criterion_owners.get(identifier, ())) != 1 for identifier in ids
+            ):
+                raise ValueError("Engineering check contains unassigned or ambiguous criterion references")
+            check["outcome_ids"] = list(dict.fromkeys(
+                next(iter(criterion_owners[identifier])) for identifier in ids
+            ))
+        if check["result"] in ("passed", "failed", "blocked") and not check.get("evidence_ref"):
+            receipt = runtime.measure_engineering_check(deepcopy(check), assignment)
+            if not receipt:
+                raise ValueError("Executed Engineering check lacks verified event evidence")
+            _ref(receipt, assignment, runtime)
+            check["evidence_ref"] = receipt
+    validate_result(assignment, report, runtime)
+    candidate = runtime.capture_candidate(assignment, report) if "candidate" in report else None
+    if candidate is None and report["status"] == "candidate_ready":
+        raise ValueError("Runtime failed to capture ready candidate")
+    if report.get("delivery", {}).get("artifacts"):
+        if candidate is None:
+            raise ValueError("Artifact delivery requires a measured candidate")
+        for artifact in report["delivery"]["artifacts"]:
+            proposed = artifact["candidate_manifest_sha256"]
+            if proposed is not None and proposed != candidate["manifest_sha256"]:
+                raise ValueError("Artifact report names a different candidate manifest")
+            bound = {**artifact, "candidate_manifest_sha256": candidate["manifest_sha256"]}
+            if not runtime.verify_artifact(bound, assignment, candidate):
+                raise ValueError("Artifact bytes do not match the captured candidate")
+            artifact["candidate_manifest_sha256"] = bound["candidate_manifest_sha256"]
+    return {"result": report, "raw_result": raw_report, "candidate": candidate}
+
+
+def execute(assignment, runtime):
+    """Run one department assignment and admit its immutable response."""
+    project_contract.validate_message("engineering_assignment", assignment)
+    prompt = (Path(__file__).parent / "templates" / "engineering.txt").read_text(encoding="utf-8")
+    raw_report = runtime.invoke("engineering", "engineering_result", prompt, assignment)
+    return admit_report(assignment, raw_report, runtime)

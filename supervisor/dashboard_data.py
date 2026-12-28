@@ -387,6 +387,8 @@ class SnapshotReader:
         self.history_pages = []
         self.history_root = None
         self.event_root = None
+        self.v2_state_path = None
+        self.v2_state_signature = None
         self.event_offset = 0
         self.event_id = None
         self.event_groups = defaultdict(list)
@@ -451,6 +453,8 @@ class SnapshotReader:
         return result, context
 
     def history_unchanged(self):
+        if self.v2_state_path is not None:
+            return signature(self.v2_state_path) == self.v2_state_signature
         try:
             return governance.cursor(self.event_root) == (self.event_offset, self.event_id)
         except (OSError, ValueError, sqlite3.Error):
@@ -752,11 +756,74 @@ class SnapshotReader:
             native_view["required"] = [{"id": x["id"], "platform": x["platform"]} for x in native.get("checks", [])]
         return native_view
 
+    def collect_v2(self, config, root):
+        """Transport presentation derived from the shared deterministic status."""
+        from supervisor.completion import project_status
+        from kpi_projection import sprint_v2_metrics
+
+        state_path = root / "state.json"
+        state_signature = signature(state_path)
+        projection = project_status(config)
+        if signature(state_path) != state_signature:
+            raise ValueError("v2 project state changed while collecting dashboard projection")
+        self.v2_state_path = state_path
+        self.v2_state_signature = state_signature
+        self.history_root = root
+        self.history_pages = []
+        self.kpi_inputs = None
+        criteria = projection.get("criterion_projection", [])
+        status_labels = {"passed": "delivered", "failed": "regressed",
+                         "blocked": "blocked", "pending": "awaiting_verification",
+                         "deferred": "awaiting_verification"}
+        requirements = [
+            {"id": row["id"], "text": row["expected"], "tasks": [row["sprint_id"]],
+             "status": status_labels[row["ledger"]["status"]],
+             "protected_tests": [], "outcome_id": row["outcome_id"]}
+            for row in criteria
+        ]
+        matrix = [
+            {"criterion": row["id"], "title": row["expected"], "platform": row["target"]["platform"],
+             "status": "verified" if row["ledger"]["status"] == "passed" else row["ledger"]["status"],
+             "candidate": row["ledger"].get("candidate_manifest_sha256")}
+            for row in criteria
+        ]
+        recorded_cycles = defaultdict(list)
+        runs = root / "runs"
+        if runs.is_dir() and not runs.is_symlink():
+            for directory in sorted((p for p in runs.iterdir() if p.is_dir() and CYCLE.fullmatch(p.name)),
+                                    key=lambda p: p.name)[-HISTORY_LIMIT:]:
+                assignment = obj(self.state_file(root, "runs", directory.name, "assignment.json"))
+                sprint_id = assignment.get("sprint_id")
+                assignment_id = assignment.get("assignment_id")
+                if (sprint_id in projection.get("sprints", {}) and
+                        assignment_id in projection["sprints"][sprint_id].get("assignments", [])):
+                    recorded_cycles[sprint_id].append(directory.name)
+        sprints = [
+            {"id": sprint["id"], "task": sprint["goal"],
+             "status": projection["sprints"][sprint["id"]]["disposition"],
+             "strategy": projection["sprints"][sprint["id"]]["strategy"],
+             "cycle_ids": recorded_cycles[sprint["id"]],
+             "cycle_id": recorded_cycles[sprint["id"]][-1] if recorded_cycles[sprint["id"]] else None}
+            for sprint in projection.get("roadmap", [])
+        ]
+        metrics = sprint_v2_metrics(projection)
+        return {**projection, "sprint_state": projection.get("sprints", {}),
+                "sprints": sprints, "requirements": requirements, "qa_matrix": matrix,
+                "metrics": metrics, "tasks": [], "milestones": [], "roles": [],
+                "history": [], "evidence": {}, "native_qa": {}, "change_qa": {},
+                "independent_qa": {}, "kpis": {}, "engine_metrics": [],
+                "observed_at": iso(time.time()), "stale": False, "has_records": bool(criteria),
+                "notice": projection.get("reason")}
+
     def collect(self):
         config = obj(self.read(self.profile))
         root = self.configured_path(config, "state_dir")
         if root is None:
             raise ValueError("Missing profile state directory")
+        if config.get("profile_version") == 2:
+            return self.collect_v2(config, root)
+        self.v2_state_path = None
+        self.v2_state_signature = None
         raw_state = self.state_file(root, "state.json", limit=None)
         raw_ledger = self.state_file(root, "requirements.json", limit=None)
         if raw_state is not None and (not isinstance(raw_state, dict) or raw_state.get("version") != 1 or not isinstance(raw_state.get("decisions"), list)):

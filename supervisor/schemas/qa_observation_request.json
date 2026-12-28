@@ -1,0 +1,987 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "assignment_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "contract_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sprint_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "operation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "candidate_manifest_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "criterion_keys": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "criterion_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "target_key": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "criterion_id",
+                    "target_key"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "method": {
+                "enum": [
+                  "local_command",
+                  "component",
+                  "api"
+                ]
+              },
+              "timeout_seconds": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fixture_refs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "sha256"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "argv": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "from_step": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "source": {
+                                "enum": [
+                                  "stdout"
+                                ]
+                              },
+                              "transform": {
+                                "enum": [
+                                  "strip",
+                                  "first_token"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "from_step",
+                              "source",
+                              "transform"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "from_step": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "source": {
+                                "enum": [
+                                  "stdout"
+                                ]
+                              },
+                              "transform": {
+                                "const": "json_field",
+                                "type": "string"
+                              },
+                              "field": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              }
+                            },
+                            "required": [
+                              "from_step",
+                              "source",
+                              "transform",
+                              "field"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "minItems": 2
+                    },
+                    "cwd": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "argv",
+                    "cwd"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "assertions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "criterion_keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "criterion_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "target_key": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "criterion_id",
+                          "target_key"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "minItems": 1
+                    },
+                    "step_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "source": {
+                      "enum": [
+                        "exit_code",
+                        "stdout",
+                        "file"
+                      ]
+                    },
+                    "operator": {
+                      "enum": [
+                        "equals",
+                        "contains",
+                        "matches_sha256"
+                      ]
+                    },
+                    "expected": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from_step": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "source": {
+                              "enum": [
+                                "stdout"
+                              ]
+                            },
+                            "transform": {
+                              "enum": [
+                                "strip",
+                                "first_token"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "from_step",
+                            "source",
+                            "transform"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from_step": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "source": {
+                              "enum": [
+                                "stdout"
+                              ]
+                            },
+                            "transform": {
+                              "const": "json_field",
+                              "type": "string"
+                            },
+                            "field": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 128
+                            }
+                          },
+                          "required": [
+                            "from_step",
+                            "source",
+                            "transform",
+                            "field"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "relative_path": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "criterion_keys",
+                    "step_id",
+                    "source",
+                    "operator",
+                    "expected"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "oracle_observation_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 0
+              }
+            },
+            "required": [
+              "id",
+              "criterion_keys",
+              "method",
+              "timeout_seconds",
+              "fixture_refs",
+              "steps",
+              "assertions"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "criterion_keys": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "criterion_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "target_key": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "criterion_id",
+                    "target_key"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "method": {
+                "enum": [
+                  "browser",
+                  "api"
+                ]
+              },
+              "timeout_seconds": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "navigate",
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string",
+                          "maxLength": 4096
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "path"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "click",
+                          "type": "string"
+                        },
+                        "selector": {
+                          "type": "string",
+                          "maxLength": 4096
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "selector"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "type",
+                          "type": "string"
+                        },
+                        "selector": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 4096
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "selector",
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "state",
+                          "type": "string"
+                        },
+                        "selector": {
+                          "type": "string",
+                          "maxLength": 4096
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "selector"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "assert",
+                          "type": "string"
+                        },
+                        "selector": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "operator": {
+                          "enum": [
+                            "equal",
+                            "contains",
+                            "not_equal"
+                          ]
+                        },
+                        "expected": {
+                          "type": "string",
+                          "maxLength": 4096
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "selector",
+                        "operator",
+                        "expected"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "screenshot",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "operation"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "logs",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "operation"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "http",
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "method": {
+                          "type": "string",
+                          "enum": [
+                            "GET",
+                            "POST",
+                            "PUT",
+                            "DELETE"
+                          ]
+                        },
+                        "json_body": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "basic_auth": {
+                          "type": "object",
+                          "properties": {
+                            "username": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "password": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "path",
+                        "method"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "http_assert",
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "expected_status": {
+                          "type": "integer",
+                          "minimum": 100,
+                          "maximum": 599
+                        },
+                        "method": {
+                          "type": "string",
+                          "enum": [
+                            "GET",
+                            "POST",
+                            "PUT",
+                            "DELETE"
+                          ]
+                        },
+                        "json_body": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "basic_auth": {
+                          "type": "object",
+                          "properties": {
+                            "username": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "password": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "path",
+                        "expected_status"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "http_assert",
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "expected_status": {
+                          "type": "integer",
+                          "minimum": 100,
+                          "maximum": 599
+                        },
+                        "expected_body": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "operator": {
+                          "enum": [
+                            "equal",
+                            "contains",
+                            "json_contains",
+                            "not_equal"
+                          ]
+                        },
+                        "method": {
+                          "type": "string",
+                          "enum": [
+                            "GET",
+                            "POST",
+                            "PUT",
+                            "DELETE"
+                          ]
+                        },
+                        "json_body": {
+                          "type": "string",
+                          "maxLength": 4096
+                        },
+                        "basic_auth": {
+                          "type": "object",
+                          "properties": {
+                            "username": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "password": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "path",
+                        "expected_status",
+                        "expected_body",
+                        "operator"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "http_parallel_assert",
+                          "type": "string"
+                        },
+                        "requests": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "operation": {
+                                    "const": "http_assert",
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string",
+                                    "maxLength": 4096
+                                  },
+                                  "expected_status": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599
+                                  },
+                                  "method": {
+                                    "type": "string",
+                                    "enum": [
+                                      "GET",
+                                      "POST",
+                                      "PUT",
+                                      "DELETE"
+                                    ]
+                                  },
+                                  "json_body": {
+                                    "type": "string",
+                                    "maxLength": 4096
+                                  },
+                                  "basic_auth": {
+                                    "type": "object",
+                                    "properties": {
+                                      "username": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 256
+                                      },
+                                      "password": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 256
+                                      }
+                                    },
+                                    "required": [
+                                      "username",
+                                      "password"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "operation",
+                                  "path",
+                                  "expected_status"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "operation": {
+                                    "const": "http_assert",
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string",
+                                    "maxLength": 4096
+                                  },
+                                  "expected_status": {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599
+                                  },
+                                  "expected_body": {
+                                    "type": "string",
+                                    "maxLength": 4096
+                                  },
+                                  "operator": {
+                                    "enum": [
+                                      "equal",
+                                      "contains",
+                                      "json_contains",
+                                      "not_equal"
+                                    ]
+                                  },
+                                  "method": {
+                                    "type": "string",
+                                    "enum": [
+                                      "GET",
+                                      "POST",
+                                      "PUT",
+                                      "DELETE"
+                                    ]
+                                  },
+                                  "json_body": {
+                                    "type": "string",
+                                    "maxLength": 4096
+                                  },
+                                  "basic_auth": {
+                                    "type": "object",
+                                    "properties": {
+                                      "username": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 256
+                                      },
+                                      "password": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 256
+                                      }
+                                    },
+                                    "required": [
+                                      "username",
+                                      "password"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "operation",
+                                  "path",
+                                  "expected_status",
+                                  "expected_body",
+                                  "operator"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "minItems": 2,
+                          "maxItems": 4
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "requests"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "reset",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "operation"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operation": {
+                          "const": "authenticate",
+                          "type": "string"
+                        },
+                        "username": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "password": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        }
+                      },
+                      "required": [
+                        "operation",
+                        "username",
+                        "password"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 50
+              },
+              "oracle_observation_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 0
+              }
+            },
+            "required": [
+              "id",
+              "criterion_keys",
+              "method",
+              "timeout_seconds",
+              "actions"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "approved_check_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "criterion_keys": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "criterion_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "target_key": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "criterion_id",
+                    "target_key"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "oracle_observation_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 0
+              }
+            },
+            "required": [
+              "approved_check_id",
+              "criterion_keys"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "assignment_id",
+    "project_id",
+    "contract_sha256",
+    "sprint_id",
+    "operation_id",
+    "candidate_manifest_sha256",
+    "observations"
+  ],
+  "additionalProperties": false
+}

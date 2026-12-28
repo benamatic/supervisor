@@ -421,14 +421,27 @@ class Manager:
                 actual = result.get("actual")
                 observed = (isinstance(actual, str) and not result.get("error")
                             and result.get("actual_complete", True) and not result.get("ambiguous"))
-                assertion = item["operation"] == "assert"
-                if assertion:
+                assertion = item["operation"] in ("assert", "http_assert", "http_parallel_assert")
+                if item["operation"] == "assert":
                     expected = item["expected"]
                     result["passed"] = bool(observed and {
                         "equal": actual == expected, "contains": expected in actual if observed else False,
                         "not_equal": actual != expected}[item["operator"]])
                     # Bind the measured outcome to the approved assertion on the host.
                     result["assertion"] = {k: item[k] for k in ("selector", "operator", "expected")}
+                elif item["operation"] == "http_assert":
+                    measured = c.http_assertion_result(item, result)
+                    observed = measured is not None
+                    result["passed"] = measured is True
+                    result["assertion"] = {k: v for k, v in item.items() if k != "operation"}
+                    result["actual"] = {"status": result.get("status")}
+                    if "expected_body" in item:
+                        result["actual"]["body"] = result.get("body")
+                elif item["operation"] == "http_parallel_assert":
+                    measured = c.parallel_assertion_result(item, result)
+                    observed = measured is not None
+                    result["passed"] = measured is True
+                    result["assertion"] = item["requests"]
                 results.append(result)
                 if result.get("passed") is not True:
                     status = "failed" if assertion and observed else "inconclusive"

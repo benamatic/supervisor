@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "capability": {
+      "type": "string",
+      "minLength": 1
+    },
+    "supervisor_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "platform": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider_fingerprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "toolchain_fingerprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project_constraints_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "cause": {
+      "type": "string",
+      "minLength": 1
+    },
+    "remedy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target_class": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "operation",
+          "target_class"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "outcome": {
+      "enum": [
+        "verified",
+        "failed",
+        "unresolved"
+      ]
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "verified_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "origin_project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "underlying_defect": {
+      "type": "object"
+    },
+    "supersedes": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "signature",
+    "capability",
+    "supervisor_version",
+    "platform",
+    "provider_fingerprint",
+    "toolchain_fingerprint",
+    "project_constraints_sha256",
+    "cause",
+    "remedy",
+    "outcome",
+    "evidence_refs"
+  ],
+  "additionalProperties": false
+}

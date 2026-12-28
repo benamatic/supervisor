@@ -1,8 +1,50 @@
 # Schema field reference
 
+## Current v0.4.0 boundary
+
+The source schemas in [supervisor/schemas](../../supervisor/schemas/) define structural constraints. The coordinator checks additional semantic relationships. Required means required by that schema; an optional result field can become mandatory for a specific disposition. A digest reference is normally an exact `{path, sha256}` pair verified against the actual file. See [contracts](contracts.md) for authorization and [execution](execution.md) for receipt admission.
+
+| Current schema | Principal fields and meaning |
+| --- | --- |
+| [project_contract.json](../../supervisor/schemas/project_contract.json) | v1 `schema_version`, `project`, `objective`, `roadmap`, `authority`; optional context, constraints, assumptions, unknowns and prerequisites. Project has name, mode, current state, reviewed root and optional repository, checkpoint, delivery and assurance. A sprint has ID, goal, outcomes and optional earlier dependencies. Outcome has ID, description and acceptance list. |
+| [approval_receipt.json](../../supervisor/schemas/approval_receipt.json) | Intake, project and request IDs, contract and rendered review SHA-256, source root and identity, context manifest SHA-256, approval actor/time. |
+| [project_profile.schema.json](../../supervisor/schemas/project_profile.schema.json) | Literal profile version 2, project ID, source/state roots, exact hashed contract and approval references, enabled and protected permissions. Optional execution worker, toolchain, settings, protected/native QA, resource bindings, operation and department budgets, recovery/steering. |
+| [intake_investigation.json](../../supervisor/schemas/intake_investigation.json) | Source ID, focus, findings, commands, unknowns and prerequisites; models investigate source without product edits. |
+| [assignment_binding.json](../../supervisor/schemas/assignment_binding.json) | Assignment/project/operation IDs, contract digest, original sprint, attempt and parent assignment, department/purpose, baseline/candidate, exact criterion keys, authority digest, workspace root and creation time. |
+| [engineering_assignment.json](../../supervisor/schemas/engineering_assignment.json) | Binding header, project, sprint, workspace, instruction. Optional environment, execution overlay and latest verified handoff reference. |
+| [engineering_result.json](../../supervisor/schemas/engineering_result.json) | Result identity, status, summary, original outcome dispositions, checks; conditional candidate/delivery, failure/next step/blocker/split. Optional continuation, plan revision and context updates. |
+| [functional_qa_assignment.json](../../supervisor/schemas/functional_qa_assignment.json) | Binding header, project, candidate, delivery, exact assigned criteria, test scope and optional prior QA/context. |
+| [qa_observation_request.json](../../supervisor/schemas/qa_observation_request.json) | Result identity and bounded observations. These may specify local command steps and measured assertions, scoped browser/API actions, or an exact approved check ID. |
+| [functional_qa_result.json](../../supervisor/schemas/functional_qa_result.json) | Result identity, summary/status and one result per assigned criterion-target, including observed behavior and receipt references; conditional reproduction/blocker. |
+| [qa_observation.json](../../supervisor/schemas/qa_observation.json) | Measured observation identity, exact candidate/criterion/target definition, method and assertion request/hash, actual actions, environment/configuration, fixture, evidence and worker/provider refs, timestamps, measured status and released boundary; optional protected oracle references. |
+| [blocker_recovery_assignment.json](../../supervisor/schemas/blocker_recovery_assignment.json) | Binding header, exact blocker, project/authorized capability scope, history, compatible knowledge references and limits. |
+| [recovery_action_request.json](../../supervisor/schemas/recovery_action_request.json) | Bound action ID, allowed operation, target, arguments and evidence references. |
+| [blocker_recovery_result.json](../../supervisor/schemas/blocker_recovery_result.json) | Result identity, status, diagnosis, measured actions/readiness; conditional retry, unresolved prerequisites or user request, optional underlying defect and proposed knowledge updates. |
+| [recovery_knowledge.json](../../supervisor/schemas/recovery_knowledge.json) | Nonsecret causal signature and capability, supervisor version, platform, provider/toolchain/constraints identities, cause, remedy, measured outcome/evidence and optional verification time, origin and supersession. |
+| [sprint_state.schema.json](../../supervisor/schemas/sprint_state.schema.json) | Literal version 2, project and contract, approval reference, generation, current status/checkpoint, active sprint, sprint and criterion ledgers, active/pending operation, blocker, processed results and reconciliation, completion and cycle. Optional execution overlay and usage. |
+| [completion.json](../../supervisor/schemas/completion.json) | Project, contract and approval digests, state generation, candidate, verified delivery, sprint/outcome coverage, exact accepted criteria, integration/release proof and blockers/defects/reconciliation status. |
+| [migration_receipt.json](../../supervisor/schemas/migration_receipt.json) | Project and legacy profile/state identities, new contract/approval, exact source mapping, retained evidence, unresolved requirements and migration time. |
+
+### Key values
+
+- Criteria retain original ID and expected behavior. Targets have a required platform field when present and optional capability. Supported schema platform labels include any, Windows, Linux, web, macOS, Android and iOS; a schema label does not establish an installed or qualified provider. Checkpoint is sprint or final. A final criterion requires a deferral reason.
+- Engineering result status is `candidate_ready`, `in_progress`, `failed`, `blocked` or `split_proposed`. Original outcome status is `implemented`, `partial`, `remaining` or `blocked`. Valid stage capture, delivery, evidence or recovery fields are required according to disposition.
+- QA result/observation status is `passed`, `failed` or `blocked`; QA observation method is local_command, component, api, browser or native. The host validates exact target/provider compatibility and recomputes measured truth.
+- Recovery status is `retry_ready`, `unresolved` or `needs_user`. Readiness requires trusted evidence and a same-operation continuation. Knowledge is verified, failed or unresolved.
+- v2 state status is idle, running, paused, stopped, interrupted, blocked or completed. Sprint disposition is ready, engineering, awaiting_qa, accepted, repair or blocked. Criterion disposition is pending, passed, failed, blocked or deferred. Logical operation kind is engineering, qa, promote, final_evaluate or recovery.
+
+The persisted v2 execution overlay can revise technical order and add validated earlier dependencies while retaining the original approved roadmap. It has its own revision, exact contract digest and proposal reference. Usage events are deduplicated by identity and distinguish known, partial and unknown observations.
+
+See [project_contract.validate_contract](../../supervisor/project_contract.py), [sprint_state.validate](../../supervisor/sprint_state.py), [engineering.validate_result](../../supervisor/engineering.py), [functional_qa](../../supervisor/functional_qa.py), [observation_evidence](../../supervisor/observation_evidence.py) and [blocker_recovery.validate_readiness](../../supervisor/blocker_recovery.py) for semantic enforcement.
+
+## Historical v0.3.x reference
+
+The material below describes the pinned v0.3.x workflow and historical evidence. Use that compatible release for legacy execution.
+
+
 The source schemas define structural constraints. The coordinator and plan compiler enforce additional semantic rules. Required means required by that schema, and optional fields can still be required by a particular workflow. Paths below use `[]` for array items.
 
-## [engineer.json](../../supervisor/schemas/engineer.json)
+## [engineer.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/engineer.json)
 
 Structured Codex response schema.
 
@@ -45,74 +87,7 @@ Supervisor lifecycle event version 1
 | `from` | string or null | no |  |
 | `to` | enum assigned, executing, validating, prepared, transferred, accepted, failed, blocked, quarantined, interrupted | no |  |
 
-## [oversight_qa.json](../../supervisor/schemas/oversight_qa.json)
-
-Structured Codex response schema.
-
-| Field | Type or allowed values | Required | Constraints |
-| --- | --- | --- | --- |
-| `criteria` | array of object | yes |  |
-| `criteria[].id` | string | yes |  |
-| `criteria[].status` | enum pass, fail, blocked | yes |  |
-| `criteria[].rationale` | string | yes |  |
-| `criteria[].assertions` | array of string | yes |  |
-| `criteria[].evidence` | array of string | yes |  |
-| `status` | enum pass, concerns, blocked | yes |  |
-| `context_sha256` | string | yes |  |
-| `findings` | array of object | yes |  |
-| `findings[].severity` | enum critical, high, medium, low, informational | yes |  |
-| `findings[].summary` | string | yes |  |
-| `findings[].requirement_ids` | array of string | yes |  |
-| `findings[].files` | array of string | yes |  |
-| `findings[].evidence` | string | yes |  |
-| `findings[].reproduction` | string | yes |  |
-| `findings[].remediation` | string | yes |  |
-| `findings[].acceptance` | string | yes |  |
-| `binding` | object | yes | additionalProperties=False |
-| `binding.run_id` | string | yes |  |
-| `binding.attempt_id` | string | yes |  |
-| `binding.task_id` | string | yes |  |
-| `binding.policy` | string | yes |  |
-| `binding.contract_hash` | string | yes |  |
-| `binding.source_id` | string | yes |  |
-| `binding.tree_id` | string | yes |  |
-| `binding.candidate_id` | string | yes |  |
-| `expansions` | array of object | yes |  |
-| `expansions[].id` | string | yes |  |
-| `expansions[].reason` | string | yes |  |
-| `probes` | array of object | yes |  |
-| `probes[].requirement_id` | string | yes |  |
-| `probes[].command_id` | string | yes |  |
-| `probes[].field` | string | yes |  |
-| `probes[].operator` | string | yes |  |
-| `probes[].expected` | string | yes |  |
-| `probes[].reason` | string | yes |  |
-| `native_requests` | array of object | yes |  |
-| `native_requests[].check_id` | string | yes |  |
-| `native_requests[].requirement_id` | string | yes |  |
-| `native_requests[].reason` | string | yes |  |
-| `native_requests[].steps` | array of object | yes |  |
-| `native_requests[].steps[].operation` | enum navigate, launch, click, type, scroll, state, windows, elements, screenshot, logs, http, health, assert, assert_contains, assert_not_equal | yes |  |
-| `native_requests[].steps[].selector` | string | yes |  |
-| `native_requests[].steps[].value` | string | yes |  |
-| `guest_requests` | array of object | yes |  |
-| `guest_requests[].check_id` | string | yes |  |
-| `guest_requests[].requirement_id` | string | yes |  |
-| `guest_requests[].reason` | string | yes |  |
-| `guest_requests[].job` | object | yes | additionalProperties=False |
-| `guest_requests[].job.files` | array of object | yes |  |
-| `guest_requests[].job.files[].path` | string | yes |  |
-| `guest_requests[].job.files[].content` | string | yes |  |
-| `guest_requests[].job.argv` | array of string | yes |  |
-| `guest_requests[].job.mode` | enum background, interactive | yes |  |
-| `guest_requests[].job.timeout` | integer | yes |  |
-| `guest_requests[].job.observation` | object | yes | additionalProperties=False |
-| `guest_requests[].job.observation.stream` | enum stdout, stderr, exit_code | yes |  |
-| `guest_requests[].job.observation.operator` | enum equal, contains, not_equal | yes |  |
-| `guest_requests[].job.observation.expected` | string | yes |  |
-| `guest_requests[].job.probe` | array of string | yes |  |
-
-## [plan.json](../../supervisor/schemas/plan.json)
+## [plan.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/plan.json)
 
 Structured Codex response schema.
 
@@ -130,7 +105,7 @@ Structured Codex response schema.
 | `binding.tree_id` | string | yes |  |
 | `binding.candidate_id` | string | yes |  |
 
-## [policy_critic.json](../../supervisor/schemas/policy_critic.json)
+## [policy_critic.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/policy_critic.json)
 
 Structured Codex response schema.
 
@@ -142,7 +117,7 @@ Structured Codex response schema.
 | `benefit` | string | yes |  |
 | `risk` | string | yes |  |
 
-## [policy_propose.json](../../supervisor/schemas/policy_propose.json)
+## [policy_propose.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/policy_propose.json)
 
 Structured Codex response schema.
 
@@ -156,7 +131,7 @@ Structured Codex response schema.
 | `evidence` | array of string | yes |  |
 | `metric` | enum packet_bytes | yes |  |
 
-## [preflight.json](../../supervisor/schemas/preflight.json)
+## [preflight.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/preflight.json)
 
 Structured Codex response schema.
 
@@ -179,7 +154,7 @@ Structured Codex response schema.
 | `binding.tree_id` | string | yes |  |
 | `binding.candidate_id` | string | yes |  |
 
-## [qa.json](../../supervisor/schemas/qa.json)
+## [qa.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/qa.json)
 
 Structured Codex response schema.
 
@@ -198,7 +173,7 @@ Structured Codex response schema.
 | `binding.tree_id` | string | yes |  |
 | `binding.candidate_id` | string | yes |  |
 
-## [repair.json](../../supervisor/schemas/repair.json)
+## [repair.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/repair.json)
 
 Structured Codex response schema.
 
@@ -235,7 +210,7 @@ Supervisor requirements ledger version 2
 | `$defs.definition.origin` | enum spec, task | yes |  |
 | `$defs.definition.invariant` | boolean | no |  |
 
-## [research.json](../../supervisor/schemas/research.json)
+## [research.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/research.json)
 
 Structured Codex response schema.
 
@@ -255,7 +230,7 @@ Structured Codex response schema.
 | `binding.tree_id` | string | yes |  |
 | `binding.candidate_id` | string | yes |  |
 
-## [review.json](../../supervisor/schemas/review.json)
+## [review.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/review.json)
 
 Structured Codex response schema.
 
@@ -283,7 +258,7 @@ Structured Codex response schema.
 | `binding.tree_id` | string | yes |  |
 | `binding.candidate_id` | string | yes |  |
 
-## [routed_qa.json](../../supervisor/schemas/routed_qa.json)
+## [routed_qa.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/routed_qa.json)
 
 Structured Codex response schema.
 
@@ -356,7 +331,7 @@ Supervisor state version 1
 | `$defs.identity.source_id` | string | yes | pattern=^[0-9a-f]{64}$ |
 | `$defs.identity.tree_id` | string | yes | pattern=^[0-9a-f]{64}$ |
 
-## [synthesize.json](../../supervisor/schemas/synthesize.json)
+## [synthesize.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/synthesize.json)
 
 Structured Codex response schema.
 
@@ -415,7 +390,7 @@ Supervisor task contract version 1
 | `task_revision` | ref #/$defs/hash | no |  |
 | `contract_hash` | ref #/$defs/hash | yes |  |
 
-## [verify.json](../../supervisor/schemas/verify.json)
+## [verify.json](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/schemas/verify.json)
 
 Structured Codex response schema.
 

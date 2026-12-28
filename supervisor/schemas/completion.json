@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "contract_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "approval_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "state_generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "candidate": {
+      "type": "object"
+    },
+    "delivery": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "sprints": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "integration": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "release": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "defects": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "reconciliation_required": {
+      "type": "boolean"
+    },
+    "completed_at": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "project_id",
+    "contract_sha256",
+    "approval_sha256",
+    "state_generation",
+    "candidate",
+    "delivery",
+    "sprints",
+    "criteria",
+    "integration",
+    "release",
+    "blockers",
+    "defects",
+    "reconciliation_required",
+    "completed_at"
+  ],
+  "additionalProperties": false
+}

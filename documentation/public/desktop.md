@@ -1,19 +1,17 @@
-# Configure desktop VMs
+# Windows and Linux application checks
 
-Windows and Linux desktop checks require configured native VM roles. Supply authorized installation media and pinned resources, sufficient disk space, QEMU tooling and host virtualization support. Windows setup requires a licensed interactive desktop. Linux setup requires a graphical system with the documented accessibility and isolation tools.
+Supervisor can implement and independently check an ordinary local CLI without a VM. Complex Windows or Linux application behavior may require an explicitly selected, registered native desktop provider. A working VM environment is separate from the application's actual acceptance.
 
-Use `python -B tools/native_setup.py --help` from the Supervisor checkout to inspect setup options. Follow `documentation/native-qa.md` for exact installation and repair commands. Installation can require host authorization and license acceptance.
+For the v0.4.0 core candidate, evaluate Windows and Linux application workloads using existing authorized VM resources. Other platform and Docker/web qualification remains future work. Supervisor's local operator dashboard only needs its Python service and browser.
 
-A registered VM role establishes platform readiness only. Product builds and acceptance checks still need their own evidence.
-
-For the pinned coordinator runtime, use an authorized Windows Python installer
-and its independently verified SHA-256. From the Supervisor checkout, provision
-into a new directory.
+Inspect an existing native installation without launching a product:
 
 ```powershell
-python -B tools/provision_runtime.py --installer INSTALLER --sha256 SHA256 --prefix RUNTIME_DIRECTORY
+python -B tools/native_setup.py status --root NATIVE_ROOT
 ```
 
-Supply that directory with `submit --runtime RUNTIME_DIRECTORY`. Install any
-product-specific dependencies in the approved runtime or pinned toolchain before
-launching work.
+A reviewed runtime profile can supply a pinned desktop recipe and exact native check bindings. Provide it during intake or exact approval using `--runtime-profile RUNTIME_PROFILE.json`. Specify the intended application target during intake, and review the exact generated criteria. An explicit native criterion without a compatible selected resource is an actionable prerequisite; a simple local criterion can still use approved local observation.
+
+If operator-owned VM resources need preparation, follow the native QA guide in `documentation/native-qa.md` in the Supervisor checkout. Creating or repairing a VM image is separately authorized and requires appropriate resources and licenses.
+
+Template registration and earlier neutral fixture evidence do not establish current complex product delivery.

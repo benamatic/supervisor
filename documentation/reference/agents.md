@@ -1,5 +1,32 @@
 # Agents and prompts
 
+## Current v0.4.0 boundary
+
+Supervisor owns deterministic project and evidence decisions; bounded departmental invocations supply reasoning and measured reports within their assigned scopes. The five presets are onboarding, investigation, engineering, qa and recovery. Codex is the current execution engine. Additional engines remain future v0.5.0 work. Preset overrides apply to subsequent invocations. Old area overrides migrate where consistent; conflicts use the default and are reported.
+
+| Department | Current invocation contract and responsibility |
+| --- | --- |
+| Onboarding | [project_intake._propose](../../supervisor/project_intake.py) uses the canonical [project contract](../../supervisor/schemas/project_contract.json) and measured context. It creates or revises the review, asks consequential questions and can request focused risk-directed expectation review. Exact approval is the operator's decision. |
+| Investigation | [project_intake.investigate](../../supervisor/project_intake.py) receives a source/focus and returns [intake_investigation](../../supervisor/schemas/intake_investigation.json) for read-only source investigation. Compatible observed source/attachment identity can reuse knowledge. |
+| Engineering | [engineering.txt](../../supervisor/templates/engineering.txt), [engineering_assignment](../../supervisor/schemas/engineering_assignment.json) and [engineering_result](../../supervisor/schemas/engineering_result.json). Implement the original sprint, choose internal technical approach, verify locally and report actual progress/candidate. The host measures stage identity. |
+| Independent QA | [functional_qa.txt](../../supervisor/templates/functional_qa.txt), [functional_qa_assignment](../../supervisor/schemas/functional_qa_assignment.json), [qa_observation_request](../../supervisor/schemas/qa_observation_request.json) and [functional_qa_result](../../supervisor/schemas/functional_qa_result.json). Select sufficient scoped independent observation; the host executes and admits verified receipts. |
+| Temporary Recovery | [blocker_recovery.txt](../../supervisor/templates/blocker_recovery.txt), [blocker_recovery_assignment](../../supervisor/schemas/blocker_recovery_assignment.json) and [blocker_recovery_result](../../supervisor/schemas/blocker_recovery_result.json). Investigate a specific actual block, perform permitted diagnostic/corrective actions, report readiness or an actionable operator request. |
+
+### Engineering constitution and autonomy
+
+The canonical [engineering constitution](../../supervisor/templates/engineering_constitution.md) version 1.0.0 contains six principles about required functionality, necessary complexity, focused responsibility, local reasoning, reuse and coherent evolution. Each Engineering invocation receives its exact text from the trusted runtime and the invocation receipt records its SHA-256. These are guiding principles rather than additional approval phases.
+
+Ordinary work can implement directly. Complex work can use research, design, internal review and scoped child tasks when useful. Engineering reports candidate readiness, progress, verified failures, blocks, a split proposal, continuation context and optional technical ordering proposal. The coordinator admits only the exact scoped original work. No agent can change approved outcomes or targets, authority, protected checks or acceptance evidence. A verified latest continuation handoff is granted as an individual read root.
+
+Steering remains in [sprint_steering](../../supervisor/sprint_steering.py). Its measured inputs can request safe checkpoint, split and behavior-first redesign for the original sprint. Independent QA admits exact current observation evidence; the deterministic final evaluator belongs to the coordinator. Recovery can act only on the actual blocked operation within allowed capabilities. Its diagnosis is not product acceptance.
+
+The host configures invocation, capture and scope in [sprint_runtime](../../supervisor/sprint_runtime.py), [codex_access](../../supervisor/codex_access.py), [engine_settings](../../supervisor/engine_settings.py) and [runner](../../supervisor/runner.py). See [contracts](contracts.md) and [execution](execution.md).
+
+## Historical v0.3.x reference
+
+The material below describes the pinned v0.3.x workflow and historical evidence. Use that compatible release for legacy execution.
+
+
 Supervisor invokes fresh Codex contexts for bounded phases. `codex_access.command` builds the CLI and permission profile. `agency.invoke` selects a template and output schema, captures JSONL events and validates the result. The host records observed thread identities and rejects unsafe reuse. Model settings are resolved per invocation.
 
 ## Phase responsibilities
@@ -19,7 +46,7 @@ Supervisor invokes fresh Codex contexts for bounded phases. `codex_access.comman
 | `routed_qa.txt` | Review routed candidate, protected assertions and evidence. |
 | `verify.txt` | Review repair, exact candidate and validation evidence. |
 | `close.txt` | Final evidence-bound coordinator review. |
-| `oversight_qa.txt` | Review immutable checkpoint, approved criteria and proof. Final review supplies per-criterion coverage. |
+| `oversight_qa.txt` | Historical role, retired in v0.4.0. Final completion uses the current evidence-bound completion path. |
 | `policy_propose.txt` | Propose bounded data-setting changes using recorded failure evidence. |
 | `policy_critic.txt` | Independently assess a policy proposal and its evidence. |
 

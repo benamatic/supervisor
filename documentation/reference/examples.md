@@ -1,25 +1,21 @@
 # Examples and artifacts
 
-## Fixtures
+## Source fixtures
 
 | Path | Purpose |
 | --- | --- |
-| `examples/calculator/source/calc.py` | Deliberately incorrect addition implementation used by the disposable demo. |
-| `examples/calculator/source/test_calc.py` | Regression assertion for the calculator. |
-| `examples/calculator/tasks.json` | Bounded task contract for the demo. Preparation copies it into a fresh workspace. |
-| `examples/adoption/reading-list/` | Small existing Python library, its test and a roadmap for removal behavior. The README is the intake brief. |
-| `examples/onboarding/plan.json` | Tally example of requirements, task mappings and restricted protected assertions. |
-| `examples/native-qa/commands.json` | Illustrative command, dependency and native web configuration. Placeholder image identities require replacement with authorized pinned resources. |
-| `examples/native-qa/mac-build.sb` | Starting sandbox profile for operator review on an enrolled Mac. The build process substitutes the workspace and pins the reviewed file. |
-| `examples/unified-qa/index.html` | Browser playback cancellation fixture. |
-| `examples/unified-qa/playback.js` | Shared playback state used by browser and component checks. |
+| [examples/calculator/source](../../examples/calculator/source) | Small deliberately incorrect calculator used in historical disposable repair experiments. |
+| [examples/adoption/reading-list](../../examples/adoption/reading-list) | Existing Python library, test and intake brief. |
+| [examples/unified-qa](../../examples/unified-qa) | Neutral static browser playback fixture from earlier native experiments. |
+| [examples/native-qa/commands.json](../../examples/native-qa/commands.json) | Historical native configuration illustration with placeholder resource identities. |
+| [examples/calculator/tasks.json](../../examples/calculator/tasks.json) and [examples/onboarding/plan.json](../../examples/onboarding/plan.json) | Legacy task/plan-format fixtures. |
 
-Use the [getting started guide](../getting-started.md) for a disposable calculator run. For adoption, provide the reading-list directory as source and its README as specification, with a separate control workspace. Copy fixtures before experimenting when their original contents must remain unchanged.
+For manual v0.4.0 adoption, use a **disposable copy** of a small fixture and provide a clear objective and relevant specification via the [current intake command](cli.md#direct-conversational-intake). For a new application provide a conversational objective with testable expected outcomes. Review and approve the generated contract. The historical tasks and plan JSON are examples of earlier formats, not the canonical v2 project contract.
 
-## Generated workspace
+## Generated project records
 
-Onboarding creates `agency/KICKOFF.md`, discovery and onboarding records, planning progress, the reviewed plan and, when applicable, a delegated approval record. Compilation produces the `compiled` inventory, requirements, tasks, checks and protected suite. Preparation creates `agency/profile/project.json`, pinned runtime and suite manifests, and state on execution.
+The control directory is separate from the product source. Under its agency directory, intake maintains immutable evidence references, an intake record, canonical project contract revisions and HTML reviews. Explicit approval produces an approval receipt and bound v2 profile. The [intake reference](intake.md) identifies the exact ownership and storage rules.
 
-The state directory contains `state.json`, `requirements.json`, `lifecycle.sqlite`, and per-cycle directories under `runs/`. A cycle may contain a stage, task contract, role output, command logs, candidate evidence and promotion journals. Some disposable stage content is eligible for retention pruning. Evidence remains bound to its original cycle. Native QA stores additional leases, receipts and artifacts beneath its state area.
+The profile's state directory contains `state.json`, the criterion ledger, lifecycle events and per-cycle records under `runs/`. Role assignments, invocation receipts, candidate identity, engineering reports, QA observation requests/results, independent evidence, progress/recovery and final completion records remain linked to original sprint, project, contract and operation identity. Disposable stages can be removed by the retention policy; retained evidence remains verifiable. Native QA adds resource identities, leases and receipt artifacts under its own state area.
 
-These files are produced by the coordinator and operator tools. Preserve them for recovery and audit. Treat logs and product copies as private. Do not commit runtime installations, credentials, private certificates or guest disks.
+These files are controlled by the coordinator and operator review flow. Preserve them for recovery and audit. Treat logs, product copies, runtime installations and enrollment records as private. Do not commit credentials, certificates, guest disks or private project state. See [configuration and contracts](contracts.md) and [migration procedure](cli.md#migration-from-v03x) for compatible handoff.

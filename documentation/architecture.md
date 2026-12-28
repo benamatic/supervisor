@@ -1,5 +1,69 @@
 # Architecture
 
+## One v2 project runtime
+
+Supervisor v0.4.0 turns an objective into a reviewed contract, executes one original sprint at a time, and verifies the delivered candidate. Python owns all admission, dispatch, promotion, recovery and completion decisions. Codex supplies bounded departmental reasoning.
+
+```mermaid
+flowchart TD
+  I[Conversational intake] --> R[Canonical JSON and review]
+  R -->|Exact approval| S[Single authoritative v2 state]
+  S --> E[One Engineering sprint]
+  E --> Q[Independent candidate QA]
+  Q -->|Measured defect| E
+  Q -->|Pass| P[Journaled promotion]
+  P --> S
+  S -->|Actual block| B[Bounded recovery]
+  B -->|Verified retry| S
+  B -->|Unresolved| U[Operator prerequisite and response]
+  U -->|Verified readiness and resume| S
+  S -->|All sprints accepted| F[Final evaluator]
+  F -->|Outstanding criteria| Q
+  F -->|Late defect| E
+  F -->|All proved| D[Completion record and delivery]
+```
+
+### Ownership
+
+| Component | Responsibility |
+| --- | --- |
+| [project_intake](../supervisor/project_intake.py) and [intake_assurance](../supervisor/intake_assurance.py) | Submit, inspect an existing source, pin references, construct and revise a project contract, review consequential risks and admit exact approval. |
+| [project_contract](../supervisor/project_contract.py) | Validate and canonicalize the v1 contract, enumerate original criterion/target identities and validate assignment/result identity. |
+| [sprint_state](../supervisor/sprint_state.py) and [sprint_loop](../supervisor/sprint_loop.py) | Own the v2 state, one active claim, dependency ordering, durable events, retries, promotion and reconciliation. |
+| [sprint_runtime](../supervisor/sprint_runtime.py) | Verify profile and approval inputs, bind stage/candidate identity, prepare trusted model invocations and exact receipt references. |
+| [engineering](../supervisor/engineering.py) | Construct the bounded assignment, validate the report and capture the actual stage. Engineering decides technical approach within scope and the [constitution](../supervisor/templates/engineering_constitution.md). |
+| [functional_qa](../supervisor/functional_qa.py) and [observation_evidence](../supervisor/observation_evidence.py) | Select, perform and verify independent observations. Trusted runtime executes valid requests and recomputes measured assertions. |
+| [sprint_steering](../supervisor/sprint_steering.py) | Pure, measured corrective decisions for continuing, splitting and redesigning the same original sprint. |
+| [blocker_recovery](../supervisor/blocker_recovery.py) | Temporary, bounded diagnosis and authorized recovery for a specific blocked operation. |
+| [completion](../supervisor/completion.py) | Pure decision from the approved contract, current state and current applicable proof; final delivery and common status projection. |
+| [local_service](../supervisor/local_service.py), [service_web](../supervisor/service_web.py) and [dashboard_data](../supervisor/dashboard_data.py) | Authenticated loopback control, operator jobs, browser UI and read-only projection. Service and direct CLI share the underlying project controller. |
+| [migrate_v03](../supervisor/migrate_v03.py) | Reviewed conversion and ownership transfer from a verified compatible v0.3.13 installation. |
+
+The existing source inventory, runner, source lock, isolated worker and provider primitives remain the trusted execution boundary.
+
+### Contract, stage and evidence flow
+
+1. Intake captures a goal, exact original requirement/criterion IDs, ordered sprints, explicit targets, pinned context, constraints and authority in normalized canonical JSON. Risk-directed independent review can prepare an expectation oracle before approval. The operator approves the current contract hash; the receipt separately binds the rendered HTML, context and source identity.
+2. Runtime constructs an operation/assignment binding and resolves operator-owned profile and runtime resources. The stage derives from the owned checkpoint or retained candidate. Every Engineering invocation receives the versioned constitution. Engineering may research, design, debug, use scoped internal child work and propose a validated scope-neutral ordering overlay.
+3. The host measures actual stage bytes. A candidate-ready report moves the original sprint to independent QA. Valid observation requests bind the candidate and exact criterion-target definitions. The host executes allowed commands or registered actions and retains recomputable effect evidence. Verified worker/provider teardown is part of admission.
+4. Passed sprint criteria allow journaled promotion of the exact candidate. A measured defect returns to the original sprint. A blocked operation freezes ordinary dispatch and can invoke bounded recovery. Safe retry retains the original operation with a new assignment/attempt. Interrupted ownership must reconcile first.
+5. Completion checks approved sprint/outcome coverage, exact live delivery, compatible current criterion evidence and explicit protected or external gates. Missing proof requests QA; a defect requests repair. CLI and dashboard report the same decision.
+
+### Boundaries
+
+Product source, control/state roots, protected expected behavior, runtime, provider resources and credentials stay within their authorized ownership. Engineering writes only its scoped stage. QA operates on an exact candidate and isolated disposable environments. Scope or authority change requires a new review; technical sequencing change may use the current validated overlay.
+
+The same host-driven workflow applies to ordinary and complex projects. Ordinary work does not require a VM or an extra standing architect, planner, review board or engine phase. Native effects require actual approved capability. Failed evidence remains visible and can be re-observed appropriately.
+
+The immediate goal is a local core candidate for owner-led manual evaluation. Subsequent complex application work focuses on Windows and Linux VMs. Available web and other provider paths do not imply qualified platform coverage. Additional engine integration is deferred to v0.5.0.
+
+See [sprint workflow](sprint-workflow.md), [contracts](reference/contracts.md), [execution](reference/execution.md), [module paths](reference/modules.md) and [implementation status](implementation-status.md).
+
+## Historical v0.3.x reference
+
+The material below describes the pinned v0.3.x workflow and historical evidence. Use that compatible release for legacy execution.
+
+
 The [core continuity reference](core-continuity.md) describes the shared task
 disposition, reviewed architectural recovery and independent proof boundaries.
 

@@ -1,5 +1,56 @@
 # Configuration and contracts
 
+## Current v0.4.0 boundary
+
+The operator approves a canonical v1 project contract and runs an associated v2 profile and v2 logical state. Model proposals, measured observations and the completion record each have their own schema. See [schema fields](schema-fields.md) for message families, [intake](intake.md) for review and [execution](execution.md) for admission.
+
+### Project contract and approval
+
+The [project contract](../../supervisor/schemas/project_contract.json) has five required fields.
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Literal 1. |
+| `project` | Name, new/existing mode, current state, reviewed root, repository/checkpoint details when applicable, intended delivery and optional assurance references. |
+| `objective` | Complete approved objective. |
+| `roadmap` | Earlier dependencies, stable sprint and outcome IDs, acceptance criteria with expected behavior, explicit target and checkpoint. |
+| `authority` | Local execution permission, editable/excluded paths, protected opaque tracked files, external/destructive operation and target grants, optional provable budget constraints. |
+
+Optional `context` entries are absolute pinned files with path, SHA-256, purpose and kind. Constraints, assumptions, unknowns and prerequisites record intended boundaries and their responsible owner. `project_contract.validate_contract` adds defaults, checks existing absolute root, validates canonical repository URL, enforces unique IDs/earlier dependencies, scope and criterion deferral rules. Criterion keys are canonical JSON pairs of the original criterion ID and target key. A platform-only `any` target uses target key `any`; other targets are digested. Criterion definition hashes bind the normalized expected definition and ancestry. A project cannot add outcomes or authority through an assignment.
+
+The [approval receipt](../../supervisor/schemas/approval_receipt.json) binds project/intake/request identity, canonical contract SHA-256, exact HTML review bytes, measured source root/identity, context manifest SHA-256 and approval actor/time. `project_intake.approve` admits the exact current digest and rejects stale or changed source, context or unresolved consequential unknowns. The canonical approval inputs are operator-owned outside editable product source.
+
+### v2 profile and resources
+
+The [profile schema](../../supervisor/schemas/project_profile.schema.json) requires `profile_version: 2`, `project_id`, absolute `source_root` and `state_dir`, hashed references `contract` and `approval`, `enabled`, and `protected_codex_permissions: true`. Source and control must be disjoint. The contract/review/approval and current context bytes are revalidated by `sprint_runtime.profile_inputs`. Linked roots and execution runtime roots overlapping project source or control are rejected.
+
+Optional fields include `source_exclusions`, `settings_root`, `toolchain_root`, `execution_worker`, `project_qa`, `protected_suite`, `native_qa`, `resource_bindings`, `references`, `dependency_caches`, `steering`, `recovery`, `operation_budgets` and `department_budgets`. Some resource objects have more stringent semantic validation in their owning provider and worker code than the profile's top-level structure. Do not hand-author a fabricated pin. Intake can take a separately reviewed resource profile and binds only compatible explicit runtime selections. Missing required typed Windows/Linux observations stay blocked or cannot be admitted. See [intake](intake.md), [native contracts](native-contracts.md) and [engine settings](engines.md).
+
+`department_budgets` sets positive ceilings in seconds for Engineering (up to 7200), QA (1800) and recovery (900); the runtime default for unset departments is 600 seconds. Existing `operation_budgets` bound particular provider/build/test/cleanup deadlines. The contract's optional project budget supports active and wall-time ceilings and named token/cost/provider launch/child concurrency ceilings. Current runtime cannot enforce all named hard reservations; `sprint_state.budget_hold` returns a precise prerequisite rather than accepting an unenforceable grant. Usage observations distinguish unknown or partially observed counters.
+
+### Assignment and state identity
+
+[assignment_binding.json](../../supervisor/schemas/assignment_binding.json) binds project, contract digest, original sprint, operation ID, attempt number, parent assignment, department, purpose, baseline, candidate, criterion keys, authority digest and workspace root. `project_contract.assignment_header/validate_result_binding` checks exact shared message fields, including candidate manifest SHA-256 when relevant. Operation identity survives a retry; the new bounded invocation has its own assignment/attempt identity.
+
+The [sprint state schema](../../supervisor/schemas/sprint_state.schema.json) holds generation, checkpoint manifest, original sprint dispositions, exact criterion records, one owned active claim, pending or blocked operation, processed results, optional ordering overlay and usage, and final completion reference. `sprint_state.commit` compares expected generation before atomically committing the next state. Exact duplicate result admission is idempotent; conflicting and stale results are rejected. Completed state requires all criteria passed, no pending operation, active claim, blocker or unreconciled ownership.
+
+### Result and observation protocol
+
+Engineering reports scoped progress and candidate/delivery metadata. The host independently captures actual stage inventory and validates artifacts. QA selects observations against exact approved criteria; host execution produces [qa_observation](../../supervisor/schemas/qa_observation.json), whose SHA-256 and embedded receipt identity bind the environment, definition, candidate, actual measured commands/assertions and underlying worker/provider references. QA results must match the current assignment and criterion-target set. Release of the real worker/provider boundary is required.
+
+A blocked operation has diagnostics, exact identity and applicable resources. Recovery may propose bounded actions through [recovery_action_request](../../supervisor/schemas/recovery_action_request.json). Operator responses are exact identity-bound receipts. Applicable nonsecret remedies can be persisted after an independently verified retry. Historical receipts stay available but must satisfy current candidate, configuration, criterion definition and oracle checks before acceptance.
+
+The [completion record](../../supervisor/schemas/completion.json) identifies the exact approved project, owned live candidate, all implemented outcomes, accepted criteria and actual delivery. Explicit integration and release requirements need applicable evidence. The same independent evaluator supplies CLI and browser status.
+
+### Compatibility
+
+A pinned compatible v0.3.x release retains its original contracts. Current v2 admission cannot resume a legacy format directly. The reviewed v0.3 conversion uses [migration_receipt.json](../../supervisor/schemas/migration_receipt.json) and requires a compatible quiescent profile, preserved original obligations/evidence, verified release and explicit ownership-transfer approval. Retain historical source/profile and receipts. Existing unverified effects remain pending. See [sprint workflow](../sprint-workflow.md).
+
+## Historical v0.3.x reference
+
+The material below describes the pinned v0.3.x workflow and historical evidence. Use that compatible release for legacy execution.
+
+
 An approved task can include `maintenance` with `kind` set to `architecture`
 and a substantive `rationale`. It uses the same task scope, dependencies,
 requirements and reviewed design controls as other architectural work.

@@ -20,6 +20,7 @@ from native_qa import integration as native, setup
 
 
 class UnifiedStrategyTest(unittest.TestCase):
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_cancellation_slice(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

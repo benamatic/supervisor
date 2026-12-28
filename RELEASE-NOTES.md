@@ -1,4 +1,21 @@
+# Supervisor v0.4.0 core candidate
+
+v0.4.0 reorganizes Supervisor around universal conversational intake, exact human approval and a small deterministic sprint coordinator.
+
+- Replace the required legacy plan/compiler sequence with one canonical project contract. Investigate existing source, retain original requirement/criterion identities, support attachments and references, and review an exact SHA-256-bound contract.
+- Dispatch one original sprint at a time. Engineering owns technical design and implementation, proportionate research, bounded child work and continuation context. Validated technical ordering changes preserve approved outcomes and authority.
+- Package the six-principle Engineering constitution v1.0.0 and explicitly deliver it with a trusted version and content-digest record. Use behavior-first simplification and actionable changed-area feedback where relevant.
+- Commission Independent QA on the actual staged candidate using restricted local commands, protected checks and reviewed provider observations. Bind original criterion, target, candidate and observed evidence. Support protected expected effects, negative observations and meaningful quality criteria when approved. Preserve independent acceptance authority.
+- Retain the explicit reviewed Windows/Linux native resource selection and exact typed check/criterion mapping through v2 intake, without forcing native execution for ordinary local CLI work.
+- Use measured corrective steering, bounded temporary recovery, compatible nonsecret recovery knowledge, cumulative resource observations and exact authenticated operator response for a verified retry of the same operation.
+- Supply one final evaluator, delivery record and shared lifecycle/QA/completion projection for the CLI and local operator dashboard. The dashboard supports current v2 state refresh, exact runtime/target selection, actionable bound blocker responses and real cycle evidence links. The core candidate's focused wiring checks did not require a live browser or VM. The dashboard and product provider capabilities are separate.
+- Preserve reviewed conversion and compatible pinned v0.3.x execution; eliminate the retired fixture/proposal/autonomous-policy dispatcher, compiled-plan onboarding and obsolete default guest-selection assets.
+
+Local package integrity, deterministic binding and scoped earlier functional demonstrations have been observed. The current priority is a core candidate for owner-led manual evaluation. Complex product testing focuses on Windows and Linux VMs; the Docker-dependent D6 trial and broader web/mobile/full-autonomy qualification remain deferred. The separate original snapshot obligations and approved project checkpoints remain preserved. Additional coding engines are v0.5.0 scope. External publication requires separate authorization. See [implementation status](documentation/implementation-status.md) and [capability status](documentation/public/capabilities.md) for current qualification limits.
+
 # Supervisor v0.3.13
+
+Previous entries retain their historical release and qualification context. The current additional engine integration target is v0.5.0.
 
 - Share continuation decisions across scheduling and status, and retain verified causal failure evidence through reviewed task revisions.
 - Execute bounded behavior-first architectural recovery through the existing departmental review and engineering workflow.

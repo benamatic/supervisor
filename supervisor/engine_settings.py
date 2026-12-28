@@ -7,7 +7,7 @@ from pathlib import Path
 import agent_settings
 import governance
 
-ROLES = ("onboarding", *agent_settings.AREAS)
+ROLES = tuple(agent_settings.AREAS)
 ENGINES = ("codex", "claude", "opencode", "copilot")
 EFFORTS_BY_ENGINE = {
     "codex": agent_settings.EFFORTS,
@@ -54,7 +54,11 @@ def catalog(root=None):
     providers = dict(PROVIDERS)
     for provider in discovered:
         providers[provider] = tuple(dict.fromkeys((*providers.get(provider, ()), "opencode")))
-    return {"engines": list(ENGINES), "providers": [
+    conflicts = []
+    if root is not None and _path(root).is_file():
+        raw = json.loads(_path(root).read_text(encoding="utf-8"))
+        _, conflicts = agent_settings.migrate_areas(raw.get("areas", {}))
+    return {"role_migration_conflicts": conflicts, "engines": list(ENGINES), "providers": [
         {"id": p, "engines": list(e), "discovered_models": discovered.get(p, [])} for p,e in providers.items()],
         "roles": list(ROLES), "efforts": list(agent_settings.EFFORTS), "efforts_by_engine": EFFORTS_BY_ENGINE}
 
@@ -214,9 +218,10 @@ def _preset(p):
     return result
 
 def validate(s):
-    if not isinstance(s,dict) or set(s) != {"default","areas"} or not isinstance(s["areas"],dict) or set(s["areas"])-set(ROLES):
+    if not isinstance(s,dict) or set(s) != {"default","areas"} or not isinstance(s["areas"],dict):
         raise ValueError("Expected default and role overrides")
-    return {"default":_preset(s["default"]),"areas":{k:_preset(v) for k,v in s["areas"].items()}}
+    areas, _ = agent_settings.migrate_areas(s["areas"])
+    return {"default":_preset(s["default"]),"areas":{k:_preset(v) for k,v in areas.items()}}
 
 def read_settings(root):
     p=_path(root)

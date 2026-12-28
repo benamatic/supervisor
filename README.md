@@ -1,43 +1,107 @@
 # Supervisor
 
-Supervisor helps your AI coding assistant finish software projects. It organizes the work, coordinates coding agents, and independently checks whether the software works.
+Supervisor is a local agentic software-engineering system that takes a project from a conversational objective to an independently verified deliverable. It coordinates coding agents, preserves the approved scope, and keeps work moving through implementation, verification, repair and recovery.
+
+## What Supervisor does
+
+- **Onboard a project.** Describe a new product or an existing project's remaining milestone. Supply specifications, acceptance criteria, repository locations and other relevant context. Supervisor investigates existing source and prepares a structured contract for review.
+- **Approve once, then execute.** Review the requirements, original sprints, acceptance criteria and scope. Approve the exact reviewed contract to start the authorized workflow.
+- **Engineer the product.** Engineering chooses an appropriate implementation approach, from a straightforward change to bounded parallel work. It follows the six-principle [Engineering constitution](supervisor/templates/engineering_constitution.md), centered on maximum required functionality with minimum necessary architectural complexity.
+- **Verify independently.** Independent QA selects the simplest sufficient trusted observation of actual approved behavior against the delivered candidate. It reports defects and missing prerequisites with evidence.
+- **Continue to completion.** The deterministic Supervisor dispatches one original sprint at a time, handles corrective steering and temporary recovery, and evaluates the final candidate against the approved contract.
 
 ## Get started
 
-On a Windows computer, install Git and Python 3.12 or later, and authenticate your chosen native coding CLI. Open a terminal in the folder containing your software project and run these two commands.
+### Prerequisites
+
+- Python and Git.
+- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.0.
+- A suitable local workspace and authorized runtime for the product you want to build. Windows is the currently exercised Supervisor coordinator environment. Windows and Linux are the focus of subsequent complex application testing, with existing approved VM resources when native verification is required.
+
+Supervisor's local operator dashboard runs on a Python loopback HTTP server and requires no Docker, frontend build or VM simply to open it.
+
+### Start from source
+
+From the Supervisor repository, open PowerShell and create a dedicated control anchor:
 
 ```powershell
-git clone https://github.com/benamatic/supervisor.git supervisor
-python -B supervisor/tools/supervisor.py serve
+New-Item -ItemType Directory -Path "D:/Projects/my-project-control" -Force
+python -B tools/supervisor.py serve --workspace "D:/Projects/my-project-control"
 ```
 
-This is Supervisor v0.3.10. Codex and Linux QEMU software emulation were verified for the recorded neutral workflows. Current Windows live dynamic acceptance requires a separately verified compatible resource. Review the [capability status](documentation/public/capabilities.md) before configuring execution.
+Open the private **Operator dashboard** link printed in the terminal. It is single-use and expires. Keep the control anchor separate from the product source. On Windows, Supervisor's default managed control data lives under `%LOCALAPPDATA%/Supervisor`; the product location and installation prefix can be on another drive. Size the actual control, staging and product storage before running a large project.
 
-Leave Supervisor running and open the **Operator dashboard** link printed in the terminal. The link is single use and expires after ten minutes. Run `python -B supervisor/tools/supervisor.py operator-link` from the same project folder to obtain another link. Keep the link private. Open your project in your coding assistant and give it a request like this.
+### Install from a sealed local distribution
 
-> Use Supervisor running for this project. Finish the remaining work on my roadmap and independently verify that the application works. Ask me if you need a decision or permission.
+From the extracted Supervisor release, create the control anchor as above and install into a separate directory:
 
-Supervisor will guide your AI through project setup, report any missing runtime or VM requirements, and show progress. You can review the plan or delegate the work, pause it, and resume later.
+```powershell
+python -B tools/supervisor.py install --prefix "C:/Tools/Supervisor"
+python -B "C:/Tools/Supervisor/supervisor.py" serve --workspace "D:/Projects/my-project-control"
+```
 
-## Supported platforms
+The installer verifies the exact release inventory and retains content-addressed release directories. Keep the installation separate from product workspaces. A compatible older release can remain available for a historical profile.
 
-| What you want to build | Support |
+## Use Supervisor
+
+1. Enter your objective in the **Onboarding** view. Optionally specify an existing local product root or HTTPS GitHub repository URL and attach supporting material. Specify a product location explicitly if it must live on a particular drive.
+2. Review the proposed requirements, sprint order, acceptance criteria, authorized scope and any missing prerequisites. Supply consequential clarifications when needed.
+3. Open the human-readable contract and approve its exact current hash. A correction creates a new review and requires its approval.
+4. Follow progress in **Supervisor**, **Engineering Teams** and **Independent QA**. You can pause, resume or stop work and resolve a genuine blocker through the scoped operator-response workflow.
+5. Review the completed deliverable, its launch/install instructions and its current independent acceptance evidence.
+
+If a dashboard link expires while the service is running, obtain a fresh one:
+
+```powershell
+python -B tools/supervisor.py operator-link --workspace "D:/Projects/my-project-control"
+```
+
+The same workflow is available through commands. With the local service running:
+
+```powershell
+python -B tools/supervisor.py submit --workspace "D:/Projects/my-project-control" --objective "Build a small local inventory application"
+python -B tools/supervisor.py status --workspace "D:/Projects/my-project-control"
+```
+
+After reviewing the actual intake ID and SHA-256, substitute the returned values in the approval command:
+
+```powershell
+python -B tools/supervisor.py approve --workspace "D:/Projects/my-project-control" --intake-id "ID" --sha256 "HASH"
+```
+
+Use the [command reference](documentation/reference/cli.md) for clarification, runtime selection, recovery, release-check and direct compatible-profile operation. For a headless workflow, see the [project guide](documentation/user-guide.md).
+
+## Architecture
+
+| Responsibility | Owner |
 | --- | --- |
-| Windows applications | Supported, with a configured Windows VM |
-| Linux applications | Supported, with a configured Linux VM |
-| Android and iOS applications | Experimental and incomplete |
+| Universal onboarding and contract review | Intake |
+| Scheduling, assignment identities, progress and final acceptance | Deterministic Python Supervisor |
+| Technical implementation and integration | Engineering |
+| Independent criterion-target observations | Independent QA |
+| Diagnosis and authorized recovery of a blocked operation | Temporary recovery agent |
 
-The supported coordinator host is Windows. Codex is the verified execution engine. Settings also expose experimental, unverified Claude Code, OpenCode and GitHub Copilot CLI routes. Provider availability depends on the selected engine, native authentication and model. Execution also requires a pinned Windows Python runtime and the relevant configured VM and toolchains. The Infrastructure view exposes owned VM and image controls when a native installation is configured.
+Engineering operates on a scoped candidate. Supervisor owns admission, promotion and state. QA independently evaluates the candidate. A failed observation returns the original sprint for repair; genuine blockers retain the work and require verified recovery or a precise operator response. Completion requires applicable independent evidence and a usable delivery record.
 
-The dashboard and control API share the Python service. Onboarding, Supervisor, Engineering Teams, Independent QA, Infrastructure and KPIs show project records. Use Settings to choose a default engine and model, configure named native connections or override individual roles. Review onboarding and approval requests before starting work. Live provider and VM readiness must be verified for your installation. See the release notes for the verified scope and remaining platform and recovery work.
+## v0.4.0 status and scope
 
-## Learn more
+v0.4.0 introduces the canonical project contract, exact-hash human approval, serial sprint controller, flexible Engineering department, independent functional QA, Engineering constitution, durable progress and handoffs, measured recovery and a shared completion evaluator. The v0.4.0 core candidate is intended for manual evaluation. Scoped local and native observations exist, while full autonomous complex-project qualification remains open.
 
-- [Quickstart and setup](documentation/public/quickstart.md)
-- [Project workflows](documentation/public/adopt.md)
-- [Windows and Linux VM setup](documentation/native-qa.md)
-- [All documentation](documentation/public/index.md)
+A simple local application can execute with ordinary local QA. Explicit Windows or Linux native behavior requires a compatible reviewed resource, real provider observations and the approved criterion/target mapping. Additional provider workloads and coding engines have separate qualification scope. Existing v0.3.x profiles require their compatible pinned release or an explicitly reviewed conversion.
 
-Released under the [MIT License](LICENSE).
+See [implementation status](documentation/implementation-status.md) for current evidence and [capabilities](documentation/public/capabilities.md) for scope and limitations.
 
-See [implementation status](documentation/implementation-status.md) for the current v0.3.10 verification scope and remaining prerequisites.
+## Documentation
+
+| Guide | Contents |
+| --- | --- |
+| [Quickstart](documentation/getting-started.md) | Install, run and begin a project |
+| [Project workflows](documentation/user-guide.md) | New and existing projects, review and approval |
+| [Operations and recovery](documentation/operations.md) | Status, control, blocked work and evidence |
+| [Windows and Linux native QA](documentation/native-qa.md) | Reviewed native resources and independent observations |
+| [Architecture](documentation/architecture.md) | Departments, state ownership and workflow |
+| [Technical reference](documentation/README.md) | Contracts, schemas, commands, source owners and dashboard |
+| [Roadmap](documentation/roadmap.md) | Core direction and future work |
+| [Release notes](RELEASE-NOTES.md) | Changes and release history |
+
+Licensed under [MIT](LICENSE).

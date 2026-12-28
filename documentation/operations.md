@@ -1,73 +1,130 @@
 # Operations and recovery
 
-## Observe a profile
+## Observe and control a project
 
-Run `python -B supervisor/agency.py --config PROFILE status` for recorded state and `inspect` for the current source identity, eligible work and bounded packet. Use `release-check` for the live, read-only completion gate. The dashboard is a projection of recorded state and can be stale. See [dashboard reference](reference/dashboard.md).
-
-The profile points at separate source and state directories. Preserve the profile, approved plan, compiled artifacts, pinned runtime manifests, state, evidence and any agent settings together. Protect backups as potentially private project data. Do not expose raw logs or credentials in issues or handoffs.
-
-## Stop and resume
+The normal v0.4.0 service is `tools/supervisor.py serve --workspace CONTROL`, or the matching installed launcher. Use the same existing control anchor and compatible release for all subsequent actions. Status projects current v2 state and final readiness. Keep the private operator link and service endpoint credentials out of public logs.
 
 ```powershell
-python -B supervisor/agency.py --config PROFILE pause
-python -B supervisor/agency.py --config PROFILE status
-python -B supervisor/agency.py --config PROFILE serve --resume
+python -B tools/supervisor.py status --workspace CONTROL --json
+python -B tools/supervisor.py release-check --workspace CONTROL
 ```
 
-Use `stop` for a stop request. Both signals prevent new cycles and request cancellation of owned work. Wait for the owner to exit. A source ownership lock excludes a second coordinator. If the process crashed, inspect state and the affected cycle before restarting.
+The profile is operator-owned and points to the immutable approved contract and approval receipt, product source, state directory and bound runtime. Preserve those identities, pinned context, previous checkpoints, state, candidates, leases, evidence and applicable settings together. Protect backups as private project data.
+
+The corresponding direct profile commands are useful for a read-only inspection without a running operator service.
+
+```powershell
+python -B supervisor/agency.py --config PROFILE status
+python -B supervisor/agency.py --config PROFILE inspect
+python -B supervisor/agency.py --config PROFILE release-check
+```
+
+For v2 these commands use the current project status and completion projection. A zero release-check exit code attests the approved project gate on current applicable evidence. A package inventory verification is a separate observation.
+
+## Pause, stop and resume
+
+```powershell
+python -B tools/supervisor.py pause --workspace CONTROL
+python -B tools/supervisor.py status --workspace CONTROL --json
+python -B tools/supervisor.py resume --workspace CONTROL
+```
+
+Use `stop --workspace CONTROL` to request a stop. Both signals prevent new work and request cancellation of owned work. Wait for the current owner to exit before resuming. The source ownership lock excludes a second coordinator. After a service restart, inspect the current job and exact admitted profile. Resume the existing project.
+
+The direct coordinator also accepts `pause`, `stop`, `resume` and `serve --resume` after `supervisor/agency.py --config PROFILE`. Continuous operation uses uncapped resume or serve. Reserve finite cycles for deliberately bounded experiments. A genuine blocker prevents ordinary new sprint dispatch.
 
 ## Reconcile uncertain effects
 
-Inspect the relevant `state_dir/runs/cycle-*/` evidence, promotion journal, backup and worker or lease records. A promotion may have changed files before the checkpoint was recorded. Compare the actual source with the journal and resolve any uncertain changes before acknowledging reconciliation.
+Inspect the actual source and recorded run, promotion journal, backup, worker or provider lease records when an owner or process might have been interrupted mid-effect. Resolve any actual uncertainty and wait for outstanding owned processes or leases to release before acknowledging reconciliation.
 
 ```powershell
 python -B supervisor/agency.py --config PROFILE reconcile --acknowledge
 python -B supervisor/agency.py --config PROFILE resume
 ```
 
-Acknowledgement records the operator's inspection. The command checks recorded boundaries and can refuse unsafe recovery. Never remove locks, edit evidence or delete a worker record to force progress. An OS-held lock releases when its owner exits. For native failures see [native QA](native-qa.md).
+Acknowledgement records the operator inspection and the controller checks the persisted boundaries. The command can reject unsafe recovery. Preserve locks, evidence and worker records. For native failures, see [native QA](native-qa.md).
 
-## Plan revision
+## Bounded blocker recovery
 
-Preserve the original approved artifacts. Prepare and review a separate revision with the intended changed requirements and checks. `tools/migrate_plan.py` takes the existing profile, revision workspace and approved hash. Its assertion-only option requires unchanged requirements, tasks and test identities. Stop and reconcile the existing profile first. Inspect help and the migration output before resuming. A changed gate requires fresh applicable verification.
+Supervisor treats a measured implementation defect as repair of the owning original sprint. When a required operation cannot proceed because a resource is unavailable or a capability fails, it records a blocker and stops ordinary dispatch. Enabled recovery selects a bounded named action, retains the original scope and validates measured readiness before retrying the same operation with a new attempt. Exhaustion or disabled recovery leaves an actionable blocker.
 
-Linked repairs can reuse a protected test identity across assertion-only revisions after the runner verifies the retained migration chain and both approved suites. The current suite must execute and pass the same named tests. Other plan changes require fresh review.
+A recovery request with status requiring user input includes an exact `blocker.user_request` in current project status. Inspect its stated prerequisite, affected original outcomes and expected impact. Verify that the requested action or resource is operator-authorized. Use the dashboard's current blocker response control when present, or copy the request identities into a nonsecret response document for the existing profile.
 
-Measured QA can route a criterion-specific candidate failure through bounded trusted reproduction even when the reviewer omits other criteria. Missing criteria cannot authorize acceptance. A retained engineering stage after this QA protocol failure is only a checked seed, and engineering and independent QA run again.
+The exact response structure contains the following keys. Replace values with those from the current request and choose a unique response identifier.
+
+```json
+{
+  "request_id": "CURRENT_REQUEST_ID",
+  "blocker_id": "CURRENT_BLOCKER_ID",
+  "contract_sha256": "CURRENT_CONTRACT_SHA256",
+  "operation_id": "CURRENT_OPERATION_ID",
+  "checkpoint_manifest_sha256": "CURRENT_CHECKPOINT_SHA256",
+  "candidate_manifest_sha256": null,
+  "response_id": "UNIQUE_OPERATOR_RESPONSE_ID",
+  "answer_or_resource_ref": "AUTHORIZED_NONSECRET_ANSWER_OR_REFERENCE"
+}
+```
+
+Copy the actual candidate digest if the request contains one, retaining null only if the request itself specifies null. Use protected resource references for credentials. The service expects these exact request identity fields and validates that the response is bounded. Record it using the dashboard's current bound blocker response or the existing authenticated workspace CLI.
+
+```powershell
+python -B tools/supervisor.py resolve-blocker --workspace CONTROL --response-file response.json
+python -B tools/supervisor.py resume --workspace CONTROL
+```
+
+The direct alternative uses the exact admitted profile.
+
+```powershell
+python -B supervisor/agency.py --config PROFILE resolve-blocker --response-file response.json
+python -B supervisor/agency.py --config PROFILE resume
+```
+
+The response receipt verifies the original request identity, current approval, checkpoint and quiescent ownership boundary. Readiness still requires the corresponding measured prerequisite check. A resource replacement uses an explicitly reviewed binding. Retain original blocker, candidate and operation identity, and respect the selected target.
+
+Compatible nonsecret recovery knowledge may inform later recovery. A remedy is established by verification of the actual retry. Operator responses, unknown usage and unresolved prerequisites remain visible.
+
+## Reviewed resource and objective changes
+
+The v2 project profile binds the approved source, contract, state and runtime resources. To replace authorized execution resources, inspect the corresponding exact profile, contract digest, checkpoint and resource fingerprints and prepare the reviewed resource document. Use the existing entry point after ownership is quiescent.
+
+```powershell
+python -B tools/bind_execution.py --profile PROFILE --review REVIEW.json
+```
+
+The v2 binding path validates the approved criterion targets and resource hashes. It can reject a mismatched, unavailable or unregistered capability. Keep the source, contract and approval intact and resume normally when readiness is verified. See [execution](reference/execution.md) and [contracts](reference/contracts.md).
+
+A validated technical ordering revision can preserve the approved original outcomes and accepted history. A changed objective, criterion or grant of authority requires separate review. Preserve immutable contracts and approval receipts.
+
+An explicitly approved native observation uses the matching registered Windows or Linux provider, exact typed check or guest mapping and approved recipe. The ordinary local CLI path is available without a VM where its definition permits. The actual approved target governs the test. Windows and Linux application workloads are the focus of the next manual validation phase.
 
 ## Troubleshooting
 
 | Symptom | Inspect and act |
 | --- | --- |
-| No eligible work | Inspect dependencies, prerequisites, task blocks and current requirement lifecycle. Unavailable work can coexist with other eligible work. |
-| Plan rejected | Inspect onboarding progress and review feedback. Verify the full objective, IDs and registered evidence paths. Continue the same workspace if inputs remain unchanged. |
-| Runtime or hash mismatch | Verify the operator-owned runtime and manifest. Restore the authorized pinned inputs or review a new profile. |
-| Isolation failure | Check Windows AppContainer, job objects, permissions and recorded pending worker boundaries. Reconcile uncertain effects. |
-| QA unavailable | Inspect the specific provider, build recipe, lease and latest receipt. Restore the authorized capability and reverify. |
-| Release denied | Inspect `release-check` reason, current source, ledger, gate identity and final audit coverage. A prior pass may have become stale. |
+| No local service | Start the compatible launcher with the actual existing control anchor. A direct profile status or release-check can inspect an approved project without the operator service. |
+| No approved profile | Inspect the current intake/job and complete the exact review and approval. |
+| Review rejected | Inspect the latest revision digest, validation and source/context identity. Apply a correction to the current review when needed, then explicitly approve the resulting hash. |
+| Runtime or hash mismatch | Verify operator-owned pinned runtime, manifests and resources, then restore pinned inputs or prepare a reviewed resource binding. |
+| Worker isolation or uncertain effect | Inspect recorded boundaries and reconcile released ownership. |
+| Native QA unavailable | Inspect the exact criterion, approved check mapping, registered provider/build recipe, lease and readiness receipt. Restore the authorized capability and reverify. |
+| Recovery needs user input | Inspect the bound request, record the nonsecret response and resume when readiness is verified. |
+| Release pending | Review the final decision, current source and candidate, current ledger and independent evidence applicability. |
+| Another coordinator active | Wait for ownership to release. Use normal pause or stop if authorized. |
 
-### QA-only recovery
+## Legacy v0.3.x conversion
 
-A deferred observation selection, collection or independent sufficiency failure
-can retain a staged candidate and its verified compatible checks. Inspect the
-cycle's `qa-checkpoint.json`, `staged-candidate.json`, local request diagnostics
-and local verification rows. A subsequent compatible retry links the originating
-cycle through `staged-reuse.json`; passing checks and exact local measurements
-retain original evidence locations and hashes. An operator can reopen a reviewed
-QA-only task block using `qa-recover --task ID --acknowledge` after stopping or
-reconciling active ownership. Resume normally. See the
-[execution reference](reference/execution.md#deferred-local-pytest-evidence).
+For an existing legacy profile, retain the compatible pinned release or explicitly inspect and transfer a quiescent profile. Use the old actual source and profile, its pinned installed/source release and a separate destination.
 
-A changed candidate can use earlier independently accepted criterion requests
-as fresh regression-probe hints when the required definition and execution
-configuration match the earlier verified receipts. The reviewer must measure
-and assess the full criterion on the new candidate before it receives credit.
+```powershell
+python -B tools/supervisor.py migrate-v03 inspect --legacy-release PINNED_RELEASE --profile OLD_PROFILE --destination NEW_CONTROL
+python -B tools/supervisor.py migrate-v03 migrate --legacy-release PINNED_RELEASE --profile OLD_PROFILE --destination NEW_CONTROL --approve REVIEW_HASH --transfer-ownership --legacy-service-stopped
+python -B tools/supervisor.py migrate-v03 validate --legacy-release PINNED_RELEASE --destination NEW_CONTROL
+```
 
-Historical omitted-local-observation failures are eligible for reviewed QA-only recovery. Keep the original rejection and task history. Inspect the current candidate and saved worker evidence before acknowledging recovery.
+Inspect the returned review and preserve the original requirements, acceptance targets, task lineage, exact source and old version. Unverifiable old claims remain pending. A reviewed rollback is available only for the compatible stopped imported checkpoint that has never dispatched v2 work. Preserve the original release and review.
 
-## Reviewed native plan migration
+```powershell
+python -B tools/supervisor.py migrate-v03 rollback --legacy-release PINNED_RELEASE --profile OLD_PROFILE --destination NEW_CONTROL --approve REVIEW_HASH --acknowledge-ownership-return
+```
 
-For a quiescent profile, use the reviewed plan migration command with `--native-policy PATH` when the new approved plan supplies native checks and the provider is already enrolled. The tool validates the plan and policy together before updating the profile. Preserve the migration records and resume through the normal service.
-### Automatic QA continuation
-
-Inspect the scheduler-owned continuation reason and original deadline in the cycle record. Resume normally if the service stopped. Operator-owned blocks, uncertain effects and exhausted allowances still require the recorded recovery action.
+Historical assertion-only plan migration, task-level QA recovery and v0.3.x checks retain their original context in the [pinned v0.3.13 operations guide](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/operations.md). The v0.4.0 controller uses the procedures above for its own profiles.

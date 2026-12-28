@@ -1,56 +1,62 @@
 # Getting started
 
+Supervisor v0.4.0 provides a local browser dashboard and CLI for one conversational intake, exact approval and independent sprint delivery. The currently prepared core candidate is intended for owner-led manual testing. [Implementation status](implementation-status.md) records demonstrated behavior and remaining qualification.
+
 ## Prerequisites
 
-The project execution path uses Windows, Git, Python 3.12 or later, an authenticated Codex CLI and a separately provisioned Python runtime. Project checks require executables inside the pinned runtime. Windows AppContainer and job-object support are validated at execution. The runtime must contain the dependencies needed by the product checks. Native environments have additional [setup requirements](native-qa.md).
+Use a Windows coordinator with Git, Python and an installed, authenticated Codex CLI. Model calls use the selected native account. Product checks require the appropriate pinned runtime, which can be supplied in an operator-owned runtime profile. Windows AppContainer and job-object support are validated when relevant to execution. Explicit native effects require a compatible managed Windows or Linux resource and actual independent observation. See [native QA](native-qa.md).
 
-Run the host check from the Supervisor checkout.
-
-```powershell
-python -B tools/onboard.py --doctor
-```
-
-This checks the host, Git, Codex and login status. It does not prove that isolation or a guest is ready. Codex calls use the authenticated account and may consume usage.
-
-## Existing project
-
-From the product root, clone Supervisor into a subdirectory.
+A read-only inspection of available host tools and any bound runtime is available from the Supervisor checkout.
 
 ```powershell
-git clone https://github.com/benamatic/supervisor.git supervisor
-python -B supervisor/tools/supervisor.py serve
+$Control = 'G:/Projects/reading-list-control'
+New-Item -ItemType Directory -Path $Control -Force
+python -B tools/supervisor.py onboard --workspace $Control --doctor
 ```
 
-Leave the service running. Open the product root in Codex and ask the session
-agent to complete the project and its full roadmap using Supervisor. The agent
-can inspect readiness with `python -B supervisor/tools/supervisor.py status --json`
-and submit the objective through the [local service](public/commands.md).
-The service starts without authorizing work.
+This observes the host and any approved runtime binding. It does not launch Codex, execute product checks or establish guest readiness.
 
-For direct operation from that same product root, supply the actual runtime and documents.
+## Start the local service
+
+From the reviewed Supervisor source checkout, start the loopback service against the existing control anchor.
 
 ```powershell
-$Runtime = 'C:/SupervisorTools/python'
-python -B supervisor/tools/onboard.py --mode adopt --objective 'Complete the product roadmap' --spec ./roadmap.md --runtime $Runtime --delegate
+python -B tools/supervisor.py serve --workspace $Control
 ```
 
-Omit `--spec` if the objective and available project evidence already express the milestone. Use `--acceptance-matrix PATH` for a JSON matrix with unique IDs and `--handoff PATH` for session context. Add `--reference PATH` for each targeted nonsecret document. Adoption of the current root selects a separate control directory under the user's Supervisor projects directory. The command prints its location. A nested Supervisor checkout is excluded from the editable inventory when safe to do so.
-
-For a product elsewhere, use `--workspace CONTROL --source PRODUCT` with adoption. Keep the control workspace outside the source. See [project workflows](user-guide.md) for approval and continuation.
-
-## Disposable calculator
-
-From the Supervisor checkout, choose a new directory outside the source and runtime.
+Open the private **Operator dashboard** link printed in the terminal. Links expire after ten minutes and can be used once. If needed, request another link in a second terminal.
 
 ```powershell
-$Runtime = 'C:/SupervisorTools/python'
-$Demo = 'C:/SupervisorWork/calculator-demo'
-python -B tools/prepare.py demo --workspace $Demo --runtime $Runtime
-python -B supervisor/agency.py --config "$Demo/project.json" inspect
-python -B supervisor/agency.py --config "$Demo/project.json" resume --cycles 1
-python -B supervisor/agency.py --config "$Demo/project.json" status
+python -B tools/supervisor.py operator-link --workspace $Control
 ```
 
-The demo copies the failing calculator and pins a protected check. A bounded cycle is useful for inspection. Use the normal onboarding workflow for a full roadmap.
+The service itself does not authorize engineering. It supports new and existing product requests through the same Onboarding view. Docker and VMs are unnecessary for the local dashboard.
 
-For Linux desktop acceptance, follow the [Debian 12 graphical base recipe](native-qa.md#debian-12-graphical-qemu-base) and select the verified installation with `--native-qa-root` during onboarding.
+## Use a verified local installation
+
+Extract the reviewed release-candidate source ZIP and install into an operator-selected directory outside the product source. Use a separate prefix for manual candidate evaluation.
+
+```powershell
+$Prefix = 'G:/Supervisor'
+python -B tools/install_supervisor.py --prefix $Prefix
+python -B "$Prefix/supervisor.py" serve --workspace $Control
+```
+
+The installer verifies the source release manifest, writes a content-addressed version and updates its current version pointer. Older installations remain available. The installed launcher accepts the same common commands as the source entry point. Keep an old project's compatible pinned release available until a reviewed migration is complete.
+
+## Submit, review and approve
+
+Enter the objective and optional location, target and references in the dashboard. Supply any selected reviewed runtime profile at approval. The CLI equivalent works from another terminal with the same control anchor.
+
+```powershell
+python -B tools/supervisor.py submit --workspace $Control --objective "Build a persistent reading list"
+python -B tools/supervisor.py status --workspace $Control --json
+```
+
+Use the returned job ID to inspect asynchronous intake work. Read the generated contract and HTML review before giving corrections or explicitly approving its latest hash. Approval starts the authorized original sprint workflow.
+
+Use `--location PATH_OR_GITHUB_URL` for an existing product and `--spec PATH` for a supplied specification. The [project workflows](user-guide.md) explain review, source scope, optional runtime inputs and continuation.
+
+The default control storage is `LOCALAPPDATA/Supervisor/projects/`, keyed by the anchor location. Product source and control records must stay disjoint. Selecting a G: product folder or installing the launcher on G: does not move the default control records off the system disk. Check space at all involved storage locations.
+
+Use [operations and recovery](operations.md) to inspect, pause or resume a project. Subsequent complex application testing focuses on Windows and Linux. Historical demonstrations are recorded in their own release and milestone evidence. Opening the Web UI is a local service operation.

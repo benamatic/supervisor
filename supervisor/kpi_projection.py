@@ -516,3 +516,26 @@ def operations(view, observation, native=None):
             len(rows) if native is not None else None, len(rows), len(rows), rows,
             "partial" if native and native.get("untimed_leases") else "observed")
     return with_scorecard(view)
+
+def sprint_v2_metrics(projection):
+    """Count the authoritative original sprint and criterion projection once."""
+    criteria = projection.get("criterion_projection", [])
+    sprints = projection.get("sprints", {})
+    delivered = sum(row["ledger"]["status"] == "passed" for row in criteria)
+    blocked = sum(row["ledger"]["status"] == "blocked" for row in criteria)
+    failed = sum(row["ledger"]["status"] == "failed" for row in criteria)
+    accepted = sum(row["disposition"] == "accepted" for row in sprints.values())
+    usage = projection.get("usage") or {}
+    return {
+        "completion": percentage(delivered, len(criteria)),
+        "requirements": len(criteria), "delivered": delivered, "blocked": blocked,
+        "regressed": failed, "pending": len(criteria) - delivered - blocked - failed,
+        "active_assignments": int(bool(projection.get("active"))),
+        "tasks": len(sprints), "completed_tasks": accepted,
+        "remaining_tasks": len(sprints) - accepted, "accepted_sprints": accepted,
+        "completed_sprints": accepted, "sprint": projection.get("cycle"),
+        "break_fix": sum(row.get("progress", {}).get("break_fix_rounds", 0)
+                         for row in sprints.values()),
+        "usage": dict(usage.get("totals") or {}),
+        "usage_observability": dict(usage.get("observability") or {}),
+    }

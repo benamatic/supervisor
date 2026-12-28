@@ -628,6 +628,7 @@ class NativeTests(unittest.TestCase):
             fresh = n.run_review(self.cfg, self.root, CANDIDATE, final=True)
             self.assertTrue(n.release_ready(self.cfg, self.root, CANDIDATE, fresh))
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_onboarding_generates_targeted_profile(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
         import onboard

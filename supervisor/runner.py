@@ -217,7 +217,7 @@ class OwnedProcess:
 
 def run_owned(argv: list[str], *, cwd: Path, stdin_path: Path | None, stdout_path: Path,
               stderr_path: Path, env: dict | None, should_stop: Callable[[], bool],
-              timeout: float | None = None) -> int:
+              timeout: float | None = None, process_record: Path | None = None) -> int:
     """Run one owned process tree, preserving output even when interrupted."""
     import contextlib
     timeout = 600 if timeout is None else timeout
@@ -229,8 +229,17 @@ def run_owned(argv: list[str], *, cwd: Path, stdin_path: Path | None, stdout_pat
         stderr = stack.enter_context(stderr_path.open("wb"))
         if should_stop():
             raise Interrupted("Control requested before launch")
+        record = None
+        if process_record is not None:
+            import governance
+            record = {"schema_version": 1, "state": "starting", "owner_pid": os.getpid(),
+                      "argv_sha256": governance.digest(argv), "cwd": str(cwd), "started_at": governance.utc()}
+            governance.atomic(process_record, record)
         owner = OwnedProcess(argv, cwd=str(cwd), stdin=stdin, stdout=stdout, stderr=stderr, env=env)
         start = time.monotonic()
+        if record is not None:
+            record.update(state="owned", pid=owner.process.pid)
+            governance.atomic(process_record, record)
         try:
             while owner.process.poll() is None:
                 if should_stop() or (timeout is not None and time.monotonic() - start > timeout):
@@ -243,3 +252,6 @@ def run_owned(argv: list[str], *, cwd: Path, stdin_path: Path | None, stdout_pat
             return owner.process.returncode
         finally:
             owner.close()
+            if record is not None:
+                record.update(state="released", finished_at=governance.utc(), exit_code=owner.process.returncode)
+                governance.atomic(process_record, record)

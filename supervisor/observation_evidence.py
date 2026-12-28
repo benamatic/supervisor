@@ -1,0 +1,243 @@
+"""Independent QA receipts and conservative candidate applicability."""
+import hashlib
+from pathlib import Path
+
+from supervisor import governance
+from supervisor.project_contract import read_json, validate_message
+
+
+def reference(path):
+    path = Path(path).resolve(strict=True)
+    return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def verify_receipt(ref, runtime):
+    path = Path(ref["path"])
+    if not runtime.verify_evidence(ref) or path.resolve(strict=True) != path or reference(path) != ref:
+        raise ValueError("Untrusted observation reference")
+    receipt = validate_message("qa_observation", read_json(path))
+    payload = dict(receipt)
+    identity = payload.pop("observation_id")
+    if identity != governance.digest(payload):
+        raise ValueError("Observation identity mismatch")
+    if not receipt["boundary_released"]:
+        raise ValueError("Observation boundary remains owned")
+    refs = [receipt["environment_ref"], *receipt["fixture_refs"], *receipt["evidence_refs"],
+            *receipt["worker_refs"], *receipt["native_refs"]]
+    for item in refs:
+        if not runtime.verify_evidence(item) or reference(item["path"]) != item:
+            raise ValueError("Invalid observation evidence")
+    for item in receipt["worker_refs"]:
+        worker = read_json(item["path"])
+        if worker.get("state") != "released" or worker.get("job_drained") is not True or worker.get("unsafe"):
+            raise ValueError("Worker boundary was not released and drained")
+    _verify_measurement(receipt, runtime)
+    return receipt
+
+
+def _verify_measurement(receipt, runtime):
+    from supervisor import functional_qa, project_runner
+    environment = read_json(receipt["environment_ref"]["path"])
+    if environment["configuration_sha256"] != receipt["configuration_sha256"] or environment["method"] != receipt["method"]:
+        raise ValueError("Observation environment differs")
+    if receipt["candidate"]["manifest_sha256"] != receipt["candidate_manifest_sha256"]:
+        raise ValueError("Observation candidate manifest differs")
+    # Native and protected checks retain their exact operator definition and
+    # independently verifiable underlying receipts.
+    request = receipt["assertion_request"]
+    if "approved_check_id" in request:
+        _verify_approved(receipt, runtime, environment)
+        return
+    if "dynamic_browser" in request:
+        _verify_dynamic_browser(receipt, runtime, environment)
+        return
+    scenario = request["scenario"]
+    if governance.digest(scenario) != receipt["assertion_sha256"] or scenario["method"] != receipt["method"]:
+        raise ValueError("Observation assertion definition changed")
+    actions = receipt["actions"]
+    measurements = request["measurements"]
+    if [step["id"] for step in scenario["steps"]] != [action["id"] for action in actions]:
+        raise ValueError("Observation action order differs")
+    criterion_keys = {(row["criterion_id"], row["target_key"]) for row in receipt["criterion_keys"]}
+    statuses, outputs = [], {}
+    for step, action in zip(scenario["steps"], actions):
+        resolved = functional_qa._resolve_step(step, outputs)
+        if (resolved["argv"][1:] != action["argv"][1:] or resolved["cwd"] != action["cwd"]):
+            raise ValueError("Measured command differs from resolved literal request")
+        log_ref = action["log_ref"]
+        if log_ref not in receipt["evidence_refs"]:
+            raise ValueError("Unbound measured observation log")
+        output = Path(log_ref["path"]).read_text(encoding="utf-8", errors="replace")
+        if functional_qa._access_denied_without_output(action["exit_code"], output):
+            raise ValueError("Windows execution access denial without product output is an infrastructure block, not a measured verdict")
+        for assertion in scenario["assertions"]:
+            if assertion["step_id"] != step["id"]:
+                continue
+            measurement = measurements[assertion["id"]]
+            source = assertion["source"]
+            hash_assertion = assertion["operator"] == "matches_sha256"
+            if source == "exit_code":
+                actual = action["exit_code"]
+            elif source == "stdout":
+                actual = log_ref["sha256"] if hash_assertion else output
+            else:
+                ref = measurement["value_ref"]
+                if ref not in receipt["evidence_refs"]:
+                    raise ValueError("Unbound measured observation output")
+                actual = ref["sha256"] if hash_assertion else Path(ref["path"]).read_text(encoding="utf-8", errors="replace")
+            expected = functional_qa._resolve_output_reference(assertion["expected"], outputs)
+            passed = functional_qa._assert_value(actual, assertion["operator"], expected)
+            if (actual != measurement["actual"] or expected != measurement.get("expected", assertion["expected"])
+                    or passed is not measurement["passed"]):
+                raise ValueError("Recomputed assertion differs")
+            if criterion_keys & functional_qa._keys(assertion["criterion_keys"]):
+                statuses.append(passed)
+        outputs[step["id"]] = output
+    if not statuses or receipt["status"] != ("passed" if all(statuses) else "failed"):
+        raise ValueError("Observation verdict differs from recomputed assertions")
+
+
+def _verify_approved(receipt, runtime, environment):
+    from supervisor.functional_qa import _approved_catalogue
+    request = receipt["assertion_request"]
+    if governance.digest(request) != receipt["assertion_sha256"]:
+        raise ValueError("Approved observation request changed")
+    check = _approved_catalogue(runtime.config).get(request["approved_check_id"])
+    if not check or governance.digest(check["definition"]) != request["definition_sha256"]:
+        raise ValueError("Approved check definition changed")
+    definition = check["definition"]
+    report = request["diagnostic"]
+    if receipt["method"] != check["method"] or environment["platform"] != check["platform"]:
+        raise ValueError("Approved check target differs")
+    if check["id"].startswith("protected:"):
+        from supervisor import project_runner
+        project_runner.verified_read_roots(runtime.config)
+        if report["expected_tests"] != definition["expected_tests"] or report["count"] != len(definition["expected_tests"]):
+            raise ValueError("Protected test floor changed")
+        if receipt["status"] == "passed" and (
+            not report["passed"] or report["identities"] != definition["expected_tests"] or not receipt["worker_refs"]
+        ):
+            raise ValueError("Protected test identities did not pass")
+        if receipt["status"] == "failed" and not report["failed_identities"]:
+            raise ValueError("Protected failure lacks measured identities")
+        return
+    _verify_native_report(receipt, runtime.config, check, report, environment)
+
+
+def _verify_dynamic_browser(receipt, runtime, environment):
+    from supervisor.functional_qa import _dynamic_static_context
+    from supervisor.project_contract import required_criteria, contract_sha256
+    request = receipt["assertion_request"]
+    if governance.digest(request) != receipt["assertion_sha256"]:
+        raise ValueError("Dynamic browser observation request changed")
+    contract = getattr(runtime, "contract", None)
+    if contract is None:
+        contract = read_json(runtime.config["contract"]["path"])
+    if contract_sha256(contract) != receipt["contract_sha256"]:
+        raise ValueError("Dynamic browser contract binding changed")
+    keys = {(key["criterion_id"], key["target_key"]): key["definition_sha256"]
+            for key in receipt["criterion_keys"]}
+    rows = [row for row in required_criteria(contract) if (row["id"], row["target_key"]) in keys]
+    if len(rows) != 1 or governance.digest(rows[0]) != keys[(rows[0]["id"], rows[0]["target_key"])]:
+        raise ValueError("Dynamic browser criterion binding changed")
+    scenario = request["dynamic_browser"]
+    requested_keys = {(key["criterion_id"], key["target_key"]) for key in scenario["criterion_keys"]}
+    if requested_keys != set(keys):
+        raise ValueError("Dynamic browser requested targets changed")
+    config, check = _dynamic_static_context(receipt, scenario, runtime.config, rows)
+    if (request["definition_sha256"] != governance.digest(check["definition"])
+            or receipt["method"] != check["method"] or environment["platform"] != "web"
+            or receipt["actions"] != check["definition"]["actions"]):
+        raise ValueError("Derived static browser observation changed")
+    _verify_native_report(receipt, config, check, request["diagnostic"], environment)
+
+
+def _verify_native_report(receipt, config, check, report, environment):
+    definition = check["definition"]
+    from native_qa import integration
+    root = Path(config["state_dir"])
+    native = integration.policy(config)
+    candidate = {key: receipt["candidate"][key] for key in ("source_id", "tree_id", "candidate_id")}
+    manager = integration.manager(root, native, readonly=True)
+    if "recovery" in definition:
+        from native_qa import recovery_bridge
+        provider = integration.environment(native, definition, candidate, root)
+        valid = receipt["status"] == "passed" and recovery_bridge.verify(config, native, root, candidate,
+            definition, provider, report, integration.test_identity(native, definition), integration.check_plan(definition))
+    else:
+        provider = manager.evidence_config(report["evidence"])
+        evidence_ids = report.get("reproduction") if receipt["status"] == "failed" else [report["evidence"]]
+        if not evidence_ids or receipt["native_refs"] != [reference(manager.root / (item + ".json")) for item in evidence_ids]:
+            raise ValueError("Native receipt references do not bind the measured provider records")
+        if receipt["status"] == "failed":
+            valid = integration.matches_failure(config, root, candidate, definition["id"], report.get("reproduction"), provider)
+        else:
+            valid = manager.verify(report["evidence"], project=native["project"], platform=definition["platform"],
+                candidate=candidate, config=provider, test_id=integration.test_identity(native, definition),
+                actions=integration.check_plan(definition))
+    if not valid or governance.digest(provider) != environment["provider_sha256"]:
+        raise ValueError("Native evidence or environment failed revalidation")
+
+
+def admit(assignment, ref, runtime):
+    receipt = verify_receipt(ref, runtime)
+    for key in ("assignment_id", "project_id", "contract_sha256", "sprint_id",
+                "operation_id", "candidate_manifest_sha256"):
+        if receipt[key] != assignment[key]:
+            raise ValueError("Observation binding mismatch: " + key)
+    expected = {(row["id"], row["target_key"]): governance.digest(row)
+                for row in assignment["criteria"]}
+    for key in receipt["criterion_keys"]:
+        if expected.get((key["criterion_id"], key["target_key"])) != key["definition_sha256"]:
+            raise ValueError("Observation criterion binding mismatch")
+    from supervisor.functional_qa import _allowed_local, _approved_catalogue, _approved_target
+    from supervisor.functional_qa import oracle_selection
+    oracle_ref = assignment.get("test_scope", {}).get("oracle_ref")
+    if oracle_ref:
+        request = receipt["assertion_request"]
+        scenario = request.get("scenario") or request.get("dynamic_browser")
+        if scenario:
+            binding = oracle_selection(assignment, scenario)
+        elif request.get("approved_check_id"):
+            from supervisor.functional_qa import approved_oracle_selection
+            check = _approved_catalogue(runtime.config).get(request["approved_check_id"])
+            keys = {(key["criterion_id"], key["target_key"]) for key in receipt["criterion_keys"]}
+            rows = [row for row in assignment["criteria"] if (row["id"], row["target_key"]) in keys]
+            if not check or set(check["requirements"]) != {row["id"] for row in rows}:
+                raise ValueError("Protected native check binding changed")
+            binding = approved_oracle_selection(assignment, check, rows)
+        else:
+            raise ValueError("Protected oracle lacks effect-bound observation")
+        if any(receipt.get(key) != value for key, value in binding.items()):
+            raise ValueError("Observation protected oracle binding mismatch")
+    for criterion in assignment["criteria"]:
+        if (criterion["id"], criterion["target_key"]) not in {
+            (row["criterion_id"], row["target_key"]) for row in receipt["criterion_keys"]
+        }:
+            continue
+        approved = receipt["assertion_request"].get("approved_check_id")
+        if approved:
+            check = _approved_catalogue(runtime.config).get(approved)
+            if not check or not _approved_target(criterion, check) or criterion["id"] not in check["requirements"]:
+                raise ValueError("Approved evidence target mismatch")
+        elif receipt["assertion_request"].get("dynamic_browser"):
+            from supervisor.functional_qa import _validate_dynamic_browser
+            _validate_dynamic_browser(receipt["assertion_request"]["dynamic_browser"], [criterion])
+        elif not _allowed_local(criterion, receipt["method"]):
+            raise ValueError("Local evidence does not satisfy criterion target")
+    return receipt
+
+
+def compatibility(receipt, criterion, candidate, *, configuration_sha256=None, oracle_sha256=None,
+                  oracle_observation_ids=None):
+    """Whole-candidate default; absent verified dependency closure never narrows scope."""
+    key = {"criterion_id": criterion["id"], "target_key": criterion["target_key"],
+           "definition_sha256": governance.digest(criterion)}
+    return (receipt["status"] == "passed" and receipt["boundary_released"]
+            and receipt["candidate_manifest_sha256"] == candidate["manifest_sha256"]
+            and configuration_sha256 is not None
+            and receipt["configuration_sha256"] == configuration_sha256
+            and (oracle_sha256 is None or receipt.get("oracle_sha256") == oracle_sha256)
+            and (oracle_observation_ids is None or set(oracle_observation_ids) <=
+                 set(receipt.get("oracle_observation_ids", [])))
+            and key in receipt["criterion_keys"])

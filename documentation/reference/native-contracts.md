@@ -1,188 +1,73 @@
 # Native configuration and actions
 
-## Managed setup receipts
+## Current contract boundary
 
-The existing `capabilities.json` remains the provider registry. Setup records
-resource identity, smoke and negative-control evidence, restricted job and build
-readiness, elapsed time and the setup input fingerprint. Desktop template receipts
-bind the prepared disk to the authorized backing chain and setup recipe.
-The installer checks existing evidence before another boot. A replacement
-template retains the prior image and receipt for existing leases. Windows image
-exports may use a standalone qcow2 disk; its copied enrollment metadata and
-disk hash identify it, while live smoke verification is still required for
-registration.
-Failures are retained under `setup-evidence/` and referenced by
-`setup-state.json` and the unavailable capability record.
+Native QA is an optional observation capability of the v0.4.0 sprint workflow. It executes typed, operator-reviewed checks against the actual candidate and produces independently verified receipts. For Windows/Linux desktop criteria, the approved runtime profile must select the exact applicable resources and criterion/check mappings. [Native QA](../native-qa.md) explains the operator workflow. See [configuration and contracts](contracts.md) for the common v2 approval and assignment formats.
 
-The [native example](../../examples/native-qa/commands.json) shows the shape of a commands file. Its image names and hashes are placeholders. Supply reviewed, installed resources. Keep certificates and private keys outside the product and restrict access to the control directory.
+The controlled native-intake binding check covers both Windows and Linux mappings and missing bindings without a guest launch. Broader actual application qualification remains pending.
 
-## Policy
+## Native policy
 
-| `native_qa` field | Use |
+`native_qa` belongs to an operator-owned reviewed runtime profile. The intake binder reconstitutes the policy for the admitted project/contract rather than adopting an arbitrary policy from product source.
+
+| Field | Purpose |
 | --- | --- |
-| `project` | Native project identifier. |
-| `install_root` | Operator installation containing `capabilities.json`. |
-| `max_active`, `max_memory_mb` | Lease concurrency and memory limits. Defaults are 2 and 8192. |
-| `builds` | Platform to approved build recipe mapping. Every check needs a recipe. |
-| `nodes` | Enrolled platform endpoints with TLS certificate paths. |
-| `checks` | Approved checks, supplied from the plan when bound. |
-| `required_platforms` | Requirement ID to required platform list. |
-| `guest_acceptance` | Approved requirement ID to desktop platform mapping for QA-selected observers. |
+| `project`, `contract_sha256` | Project and approved contract identity, assigned by the intake binder. |
+| `install_root` | Operator installation with registered capabilities and pinned resources. |
+| `max_active`, `max_memory_mb` | Provider capacity bounds (default limits depend on the selected policy). |
+| `builds` | Platform-keyed approved build and deployment recipes. |
+| `nodes` | Optional enrolled endpoints, TLS references and reviewed resource settings. |
+| `checks` | Reviewed native check definitions. |
+| `required_platforms` | Criterion ID to required platform list. |
+| `guest_acceptance` | Exact reviewed criterion ID to desktop platform mapping requiring a typed guest job. |
 
-Container builds specify a digest-pinned `image`, argv `command`, relative `output` and `deployment`. Web deployment includes `kind`, `runtime_image`, `entrypoint`, `browser_image` and target service/port. Static web uses its pinned local runtime. Desktop builds may use `guest_build` with a platform, VM, named contract and optional memory limit. The remote build path uses an authenticated endpoint and reviewed build contract. The implementation in `native_qa/build.py` verifies source hashes and publishes the artifact receipt last.
+A desktop build recipe identifies the deployment `kind`, corresponding operator-pinned VM and approved application metadata (`deployment.config.node_app` for guest acceptance). An optional `guest_build` specifies the platform, VM, named build contract, output and pinned toolchain. Build and observation recipes can select separate roles. The provider validates resource paths, template identity, registration, named build and isolation requirements. Keep image, toolchain and enrollment keys outside editable product source and control.
+
+The current `project_intake.runtime_pin` requires exact matching Windows/Linux criterion/platform resources in the selected runtime profile and exposes missing typed checks. `project_intake.approve` revalidates applicable persisted pins on interrupted initial admission. A criterion may be local when its target permits local observation. An explicit desktop/native target requires a compatible approved resource and actual native observation; an unbound native obligation remains open. Local CLI output or a substituted platform cannot satisfy that obligation.
 
 ## Check format
 
-Each check has an `id`, `platform`, `requirements` and source `paths`. Supply `actions` or a desktop `guest_job`. Optional verification metadata records fidelity and purpose. Optional fixture and diagnostic declarations constrain reuse and temporary observations.
+Each check has a unique `id`, `platform`, approved criterion IDs in `requirements`, candidate source patterns in `paths`, and reviewed `actions` or a desktop `guest_job`. Any optional diagnostic and fixture declarations remain constrained by the same reviewed scope.
 
-| Operation | Fields beyond `operation` |
+The exact check identity used in the v2 selection catalog is `native:<check-id>`. Requirements must exactly match the selected criterion IDs for that observation. Older outcome-level guest obligation mappings require a compatible reviewed conversion. Legacy checks that cannot be translated and verified remain pending.
+
+Desktop actions are bounded to the validated operations:
+
+| Operation | Required fields besides `operation` |
 | --- | --- |
 | `launch` | `app` identifier |
-| `windows`, `elements`, `screenshot`, `logs` | None, where supported |
+| `windows`, `elements`, `screenshot`, `logs` | None |
 | `click`, `state` | `selector` |
 | `type` | `selector`, `text` |
-| `scroll` | `selector`, `direction` of up, down, left or right |
-| `assert` | `selector`, `operator` and `expected` |
-| `navigate` | Application-relative `path` |
-| `http` | Application-relative `path`, `method` of GET |
-| `health`, `restart` | `service` identifier |
+| `scroll` | `selector`, `direction` |
+| `assert` | `selector`, `operator`, `expected` |
 
-Platform operations are enumerated in `native_qa/contracts.py`. Assertions support `equal`, `contains` and `not_equal`. Plans contain 1–50 actions and require an assertion. Receipts are checked in order and assertion verdicts are recomputed from observed values.
+Read [native_qa/contracts.py](../../supervisor/native_qa/contracts.py) for exact operation sets, field types and length bounds. A plan has 1–50 actions and requires a behavioral assertion. Expected text assertions use `equal`, `contains` or `not_equal`; the observed value and applicable predicate are independently checked.
 
-## Guest job
+## Typed desktop guest job
 
-Desktop guest jobs contain `files` with relative `path` and `content`, literal `argv`, `mode` of background or interactive, `timeout` of 1–300 seconds and an `observation` with `stream`, `operator` and `expected`. The stream is stdout, stderr or exit_code. An optional `probe` argv must invoke the installed candidate using `{app}`. Jobs are limited to 32 files and 1 MiB of source. The coordinator checks the job digest and authenticated receipt. A nonzero observer exit is inconclusive unless the observation explicitly tests exit code.
+[guest_jobs.py](../../supervisor/native_qa/guest_jobs.py) validates the job and independently recomputes its receipt verdict. A job contains:
 
-The guest substitutes `{job}`, `{app}` and `{python}` in argv. The observer can drive the application through the authorized guest interface. Its reviewed observation must distinguish the required behavior. A script that merely prints a success marker has no independent behavioral value. Guest jobs require the configured restricted account, protected build root and sentinel, Python, path and network probe.
+- `files`, bounded relative paths and reviewed source content (at most 32 files and 1 MiB total).
+- Literal `argv` and `timeout` (1–300 seconds).
+- `mode` of `background` or `interactive`.
+- `observation` containing `stream`, `operator` and `expected`. Permitted streams are `stdout`, `stderr` and `exit_code` with the validated comparison.
+- A reviewed isolated candidate `probe` using `{app}`, or a separately validated interactive `visual_actions` job. The host visual variant uses no job files/argv or probe and ends with an actual assertion linked to the recorded expected observation.
+
+The provider substitutes `{job}`, `{app}` and `{python}` where applicable. Text printed by an observer by itself cannot establish installed product behavior. The observation is bound to the candidate artifact, reviewed job digest, actual isolated observer/candidate invocation and authenticated receipt. Nonzero exits are inconclusive unless the expected observation explicitly tests an exit code.
 
 ## QA-selected acceptance
 
-An operator can set `native_qa.guest_acceptance` to a map of requirement IDs
-to desktop platforms, such as `{"SEARCH-001": "linux"}`. The matching build
-recipe supplies `guest_build` and a deployment with `node_app`. Independent QA
-selects the observer during execution. Supervisor builds the candidate in a
-disposable guest, installs the artifact in a fresh guest and records the
-observed output and cleanup. The receipt binds the job, artifact, candidate and
-provider configuration. Final review validates that receipt again.
+Independent QA receives the exact approved target and available check catalog. It can select a typed check using its pinned catalog ID; unreviewed desktop commands or a model-created substitute job cannot be promoted into an approved check. If an explicit desktop criterion has no applicable typed binding or registration, the coordinator reports the prerequisite and retains the pending criterion.
 
-Build and deployment recipes select their own VM identity. The build-only VM
-checks authenticated agent health and, on updated nodes, the advertised restricted
-build configuration and named contract digest without requiring an application
-lease. The actual build independently checks the approved command, isolated
-execution, toolchain and output. An older node can leave this health detail unknown
-until its real build runs.
+The provider builds and deploys the exact approved stage, invokes the actual permitted observation, and returns measurement and cleanup receipts. [observation_evidence.py](../../supervisor/observation_evidence.py) validates the receipt against its original assignment, candidate, expected criterion, approved provider and observation identity. Final completion rechecks applicability. A historical claim with incompatible or missing identity cannot pass a current criterion.
 
-A registered desktop action smoke has a passing and failing control. A separate
-restricted interactive role probe executes through `test_job` on the selected
-QA template and records a receipt. Setup stores its result as `guest_job` in
-the registration; legacy registrations are measured once through the project
-manager. The profile records the template/job binding and outcome in
-`state/native-qa/guest-role-PLATFORM.json`. Inconclusive or absent observations
-keep the role pending. The role probe uses a fixed fixture and establishes
-infrastructure readiness. Candidate-specific launch, inspection, input and
-behavioral receipts remain independently required.
-Linux QEMU uses virtio disk and network devices. Interactive guest jobs use the
-configured display environment or the node's session environment. An offline
-AppImage build needs an installed runtime as well as `appimagetool`.
+## Setup and recovery records
 
-## Diagnostics and evidence
+Setup records platform/provider registration, resource identity and independent smoke/readiness in the operator-owned installation. Guest registration includes authenticated role prerequisites where required. Candidate-specific build, installation and observation receipts remain independent of infrastructure readiness. The manager preserves owned leases, reservations and cleanup records and reconciles interrupted effects. Recovery operates within approved authority and current verified readiness.
 
-An approved check can provide a `diagnostic_actions` list and `diagnostic_assertions` keyed by requirement ID. QA can request a bounded sequence from that vocabulary. The coordinator validates the request and records a separate diagnostic receipt. A reproduced finding can bind a repair to the original sequence. Diagnostic evidence cannot supply final approved coverage.
+## Optional browser and other providers
 
-The manager records attempts before build and acquisition. It checks the latest relevant attempt when verifying a receipt. A failed or incomplete attempt can invalidate an earlier pass. Lease creation, readiness, execution, reset and cleanup have separate failure boundaries. Recovery acquires the recorded ownership lock before cleaning an abandoned lease. A failed cleanup remains visible for reconciliation.
+The code contains static and dynamic web paths and additional platform-specific operations. The static web provider packages inventoried assets and supports bounded DOM observations and same-origin GET HTTP assertions. Dynamic web recipes can support a digest-pinned provider, bounded same-origin requests with `GET`, `POST`, `PUT` or `DELETE`, JSON object bodies, test-only basic authentication, independent `json_contains` projections, two-to-four concurrent asserted requests, restart and reset in provider-owned deployment. Actual capability and target validation decide eligibility. Broad qualification of these existing paths is deferred; local dashboard use does not depend on them. Mobile and other providers likewise remain outside the current Windows/Linux complex-product testing focus. For separately reviewed work, inspect [contracts.action](../../supervisor/native_qa/contracts.py) and provider validation before using these operations.
 
-For remote Apple builds, `remote` names an authenticated endpoint, catalog name and matching build contract. The contract records command, output, toolchain version and sandbox hash, with an optional timeout. The enrolled host checks its pinned sandbox and prerequisites. See the [working native guide](../../docs/native-qa.md) for host-specific setup details.
-
-### Infrastructure selection
-
-The installer retains the previous verified registration and its historical
-receipt while a replacement is pending or failed. The requested inputs and
-failure remain in setup state. New onboarding selects only a verified
-registration compatible with the requested inputs. An explicit compatible
-old request may reuse the old registration while the replacement remains
-pending. Existing leases retain their original VM binding. Verification
-checks the immutable backing chain, template identity, and independent
-positive, negative and restricted-role evidence. Windows input identities use
-provider-scoped file and manifest dependencies with checkout-relative names.
-Historical Windows receipts are migrated only after compatibility and evidence
-checks. The imported checkpoint without a saved request is recognized by its
-exact historical registration and template receipt.
-
-Setup persists the requested probe configuration path and imported-role refresh
-setting with other resource inputs. Custom probe content is fingerprinted per
-platform. The Windows UI Automation script contributes only to Windows identity.
-A shared registry reader filters unverified or pending registrations for new
-selection. Setup operations use an installation-root lock and atomic registry
-and state publication; compatible historical receipts may be reused after their
-identity and evidence are verified.
-
-## Host capacity and guest observation isolation
-
-Managers share a per-user host capacity database. Set `SUPERVISOR_NATIVE_CAPACITY_DIR`, `SUPERVISOR_NATIVE_MAX_ACTIVE` and `SUPERVISOR_NATIVE_MAX_MEMORY_MB` consistently across processes to select an operator-owned broker and limits. Expired reservations remain charged until reconciled. Candidate archives and artifacts use bounded authenticated streaming with hash verification. Guest test archives can be reused within the same lease.
-
-Background product guest observations require a separate unprivileged
-observer account and a distinct candidate probe. Historical receipts without
-the required isolation cannot establish new product acceptance. Fixed role
-readiness remains separate from candidate acceptance.
-
-Windows QEMU supports reviewed visual actions through the host QMP channel.
-The host captures the owned guest display, uses Windows OCR, sends bounded
-input and retains content-addressed screenshots. Assertions are recomputed
-against the recorded observations. The guest cannot write host evidence.
-The host needs Windows OCR and the owned QEMU control channel. Unsupported
-input, ambiguous text, unavailable OCR or an incompatible provider blocks
-visual acceptance. Linux interactive isolation still requires a separately
-provisioned secure display and is not established by a shared X session.
-
-Linux QEMU visual observation requires a graphical session visible on
-the emulated display. The Debian 12 generic base recipe supplies Xorg,
-LightDM and Xfce, with QEMU Guest Agent available during role preparation.
-The managed request retains the base and tools identities for root-only
-repair. The Windows/WHPX host-QMP fixture passed on this base. Other hosts
-and product-specific checks require their own evidence.
-
-## Owned interruption recovery
-
-Console reconciliation holds the installation lock. For interrupted manual
-instances it verifies the recorded QEMU name and overlay, then checks QMP
-and authenticated health. A missing QMP endpoint alone never releases
-capacity. Process exit must be confirmed. Unknown ownership retains the charge.
-
-Prior isolated Linux lifecycle checks demonstrated lease cancellation and cleanup. Coordinator-driven drain and compatible historical rollback require live verification.
-
-## Restricted build errors
-
-The native client checks authenticated response status and content type
-before reading a binary header. It also recognizes older JSON error envelopes
-without a content type. Restricted build diagnostics retain the child exit
-or timeout and bounded, filtered output, along with the stage and command
-digest. Failed builds do not publish an artifact receipt. Successful transfers
-still verify the artifact digest and candidate/recipe binding. Build attempts
-and lease cleanup remain governed by the existing native evidence paths.
-
-An empty native verification group carries no native observations. An approved
-native obligation requires the mapped, verified candidate-bound receipt even
-when local observations of related behavior pass. Derived local engineering
-criteria and their original acceptance IDs retain distinct approved scope.
-
-Current release-owned verification measured both Windows and Linux restricted build roles and independent candidate-bound visual acceptance. Separate build and QA leases were closed and released. A derived Windows registration from an existing sealed base passed positive and negative smoke plus restricted guest readiness. The ordinary service selected both current and historical compatible versions and rejected an unavailable selection while retaining the active compatible registration.
-
-The current Windows scheduled-role failure fixture returned child exit 7 and bounded stderr after preparation of a derived role with matching existing enrollment. Existing registrations and backing files were preserved. A compatible historical selection and reactivation completed through the service control API; an unavailable version failed while retaining the selected registration.
-
-Guest acceptance requires explicit approved application metadata or a matching independently verified enrolled application descriptor. The built-in enrollment fixture can use its named application only when the stored smoke deployment receipt binds the known descriptor. Other missing executable identities report a resource prerequisite before build or guest selection.
-
-On Windows-hosted QEMU desktops, candidate readiness uses an independent host QMP/OCR observation and records the visible screen after restricted launch. The readiness receipt is diagnostic only. Independent product acceptance still requires a candidate-bound visual job or an appropriately isolated background observer. The unavailable in-guest cross-identity interactive broker remains explicitly unavailable.
-
-A real service pause drained a live release-owned coordinator lease. The coordinator and its recorded QEMU process exited, the lease closed and shared capacity was released. The unrelated pre-existing QEMU process remained alive. Normal resume continued the same approved profile.
-
-## Software emulation
-
-The QEMU provider supports an explicitly selected TCG accelerator. Its use establishes software-emulated behavior only. Backend, image, host and guest identities still require verified resource binding.
-
-A prepared guest lease is consumed once per platform. Further observations
-acquire their own lease. Final review can inspect the verified Python archive
-entry point and host-measured syntax structure alongside the native receipt.
-These excerpts do not replace behavioral observations or cleanup verification.
-## Shared native observations
-
-A declared guest observation may satisfy a mapped native obligation only when the approved job and current verified receipt match exactly. Distinct actions, negative controls, roles or freshness requirements retain separate executions.
+For previous provider experiments, recovery media and historical configuration names, see the [v0.3.13 native contract reference](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/reference/native-contracts.md).

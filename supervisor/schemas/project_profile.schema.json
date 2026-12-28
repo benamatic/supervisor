@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "profile_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "state_dir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "contract": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "approval": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "protected_codex_permissions": {
+      "const": true,
+      "type": "boolean"
+    },
+    "source_exclusions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "settings_root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "toolchain_root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "execution_worker": {
+      "type": "object"
+    },
+    "project_qa": {
+      "type": "object"
+    },
+    "protected_suite": {
+      "type": "object"
+    },
+    "native_qa": {
+      "type": "object"
+    },
+    "resource_bindings": {
+      "type": "object"
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "dependency_caches": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "operation_budgets": {
+      "type": "object"
+    },
+    "steering": {
+      "type": "object"
+    },
+    "recovery": {
+      "type": "object"
+    },
+    "department_budgets": {
+      "type": "object",
+      "properties": {
+        "engineering": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7200
+        },
+        "qa": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1800
+        },
+        "recovery": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 900
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "profile_version",
+    "project_id",
+    "source_root",
+    "state_dir",
+    "contract",
+    "approval",
+    "enabled",
+    "protected_codex_permissions"
+  ],
+  "additionalProperties": false
+}

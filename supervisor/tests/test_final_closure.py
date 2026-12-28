@@ -135,6 +135,7 @@ class FinalClosure(unittest.TestCase):
             measured = stages.operator_measurements(root / "agency", state_dir)
             self.assertEqual((measured["evidence_fresh"], measured["evidence_reused"]), (1, 0))
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_standalone_readiness_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

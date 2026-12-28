@@ -1,321 +1,38 @@
 # Repository file reference
 
-Public source paths by component. Generated state and credentials belong in operator-managed storage.
+## Current v0.4.0 boundary
 
-## Functional QA
+This is the current file ownership map for the deterministic v2 sprint workflow. Use the linked topical references for behavior and contracts. Product source, runtime assets and operator control files belong outside the Supervisor source tree. Prior v0.3.x files and generated plans are described by the [compatible historical reference](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/reference/files.md).
 
-`supervisor/qa_oversight.py` schedules independent functional testing and
-checks the current release binding. `supervisor/qa_coverage.py` indexes
-candidate-bound native observations. `supervisor/tests/test_functional_qa_policy.py`
-covers reviewed policy and readiness boundaries.
+| Responsibility | Current owner | Reference |
+| --- | --- | --- |
+| Common CLI and authenticated service | [tools/supervisor.py](../../tools/supervisor.py), [local_service.py](../../supervisor/local_service.py), [service_web.py](../../supervisor/service_web.py) | [CLI](cli.md), [dashboard](dashboard.md) |
+| Conversational intake and exact reviewed approval | [tools/onboard.py](../../tools/onboard.py), [project_intake.py](../../supervisor/project_intake.py), [intake_assurance.py](../../supervisor/intake_assurance.py), [project_contract.py](../../supervisor/project_contract.py) | [Intake](intake.md) |
+| Deterministic one-sprint progression and state | [agency.py](../../supervisor/agency.py), [sprint_loop.py](../../supervisor/sprint_loop.py), [sprint_state.py](../../supervisor/sprint_state.py), [sprint_steering.py](../../supervisor/sprint_steering.py) | [Architecture](../architecture.md), [execution](execution.md) |
+| Exact runtime, role invocation and scope | [sprint_runtime.py](../../supervisor/sprint_runtime.py), [project_runner.py](../../supervisor/project_runner.py), [codex_access.py](../../supervisor/codex_access.py), [project_scope.py](../../supervisor/project_scope.py), [project_scratch.py](../../supervisor/project_scratch.py) | [Execution](execution.md), [engines](engines.md) |
+| Engineering and constitution | [engineering.py](../../supervisor/engineering.py), [engineering template](../../supervisor/templates/engineering.txt), [constitution](../../supervisor/templates/engineering_constitution.md) | [Agent roles](agents.md) |
+| Independent functional QA | [functional_qa.py](../../supervisor/functional_qa.py), [functional QA template](../../supervisor/templates/functional_qa.txt), [local_observation.py](../../supervisor/local_observation.py), [observation_evidence.py](../../supervisor/observation_evidence.py) | [Contracts](contracts.md), [execution](execution.md) |
+| Temporary intelligent recovery | [blocker_recovery.py](../../supervisor/blocker_recovery.py), [blocker recovery template](../../supervisor/templates/blocker_recovery.txt), [sprint_loop.py](../../supervisor/sprint_loop.py) | [Sprint workflow](../sprint-workflow.md), [CLI](cli.md) |
+| Final evaluation and delivery | [completion.py](../../supervisor/completion.py), [observation_evidence.py](../../supervisor/observation_evidence.py) | [Execution](execution.md), [sprint workflow](../sprint-workflow.md) |
+| Journaled lifecycle and limits | [governance.py](../../supervisor/governance.py), [runner.py](../../supervisor/runner.py), [inventory.py](../../supervisor/inventory.py), [retention.py](../../supervisor/retention.py) | [Execution](execution.md), [operations](../operations.md) |
+| Dashboard and metrics | [dashboard_data.py](../../supervisor/dashboard_data.py), [kpi_projection.py](../../supervisor/kpi_projection.py), [service_web.py](../../supervisor/service_web.py), [app.js](../../supervisor/dashboard_static/app.js), [operations.html](../../supervisor/dashboard_static/operations.html) | [Dashboard](dashboard.md) |
+| Engine selections | [agent_settings.py](../../supervisor/agent_settings.py), [engine_settings.py](../../supervisor/engine_settings.py), [engines.py](../../supervisor/engines.py), [engine_probe.py](../../supervisor/engine_probe.py) | [Engines](engines.md) |
+| Explicit runtime binding and native QA | [tools/bind_execution.py](../../tools/bind_execution.py), [project_intake.py](../../supervisor/project_intake.py), [native_qa/integration.py](../../supervisor/native_qa/integration.py), [native_qa/manager.py](../../supervisor/native_qa/manager.py), [native_qa/guest_jobs.py](../../supervisor/native_qa/guest_jobs.py) | [Native QA](../native-qa.md), [native modules](native-modules.md) |
+| Reviewed legacy migration | [tools/migrate_v03.py](../../tools/migrate_v03.py), [migrate_v03.py](../../supervisor/migrate_v03.py), [migration receipt schema](../../supervisor/schemas/migration_receipt.json) | [CLI](cli.md#migration-from-v03x) |
+| Versioned installation | [tools/install_supervisor.py](../../tools/install_supervisor.py), [release inventory](../../.supervisor-release.json) | [CLI](cli.md#local-installation-and-supporting-tools) |
 
-## Runtime
+## Current contract schemas
 
-- [`supervisor/__init__.py`](../../supervisor/__init__.py)
-- [`supervisor/adapter.py`](../../supervisor/adapter.py)
-- [`supervisor/agency.py`](../../supervisor/agency.py)
-- [`supervisor/agent_settings.py`](../../supervisor/agent_settings.py)
-- [`supervisor/approved_plan.py`](../../supervisor/approved_plan.py)
-- [`supervisor/baseline_observation.py`](../../supervisor/baseline_observation.py)
-- [`supervisor/behavior_redesign.py`](../../supervisor/behavior_redesign.py)
-- [`supervisor/canonical_refresh.py`](../../supervisor/canonical_refresh.py)
-- [`supervisor/change_qa.py`](../../supervisor/change_qa.py)
-- [`supervisor/check_artifacts.py`](../../supervisor/check_artifacts.py)
-- [`supervisor/check_execution.py`](../../supervisor/check_execution.py)
-- [`supervisor/check_measurements.py`](../../supervisor/check_measurements.py)
-- [`supervisor/codex_access.py`](../../supervisor/codex_access.py)
-- [`supervisor/concurrent_engineers.py`](../../supervisor/concurrent_engineers.py)
-- [`supervisor/config/project.example.json`](../../supervisor/config/project.example.json)
-- [`supervisor/dashboard.py`](../../supervisor/dashboard.py)
-- [`supervisor/dashboard_data.py`](../../supervisor/dashboard_data.py)
-- [`supervisor/dashboard_static/app.js`](../../supervisor/dashboard_static/app.js)
-- [`supervisor/dashboard_static/dashboard.css`](../../supervisor/dashboard_static/dashboard.css)
-- [`supervisor/dashboard_static/dashboard.js`](../../supervisor/dashboard_static/dashboard.js)
-- [`supervisor/dashboard_static/index.html`](../../supervisor/dashboard_static/index.html)
-- [`supervisor/dashboard_static/operations.css`](../../supervisor/dashboard_static/operations.css)
-- [`supervisor/dashboard_static/operations.html`](../../supervisor/dashboard_static/operations.html)
-- [`supervisor/demo_deployment.py`](../../supervisor/demo_deployment.py)
-- [`supervisor/desktop_scope.py`](../../supervisor/desktop_scope.py)
-- [`supervisor/engine_probe.py`](../../supervisor/engine_probe.py)
-- [`supervisor/engine_settings.py`](../../supervisor/engine_settings.py)
-- [`supervisor/engines.py`](../../supervisor/engines.py)
-- [`supervisor/evaluation.py`](../../supervisor/evaluation.py)
-- [`supervisor/evaluation/scenarios.json`](../../supervisor/evaluation/scenarios.json)
-- [`supervisor/execution_readiness.py`](../../supervisor/execution_readiness.py)
-- [`supervisor/execution_reuse.py`](../../supervisor/execution_reuse.py)
-- [`supervisor/failure_probe.py`](../../supervisor/failure_probe.py)
-- [`supervisor/failure_reproduction.py`](../../supervisor/failure_reproduction.py)
-- [`supervisor/github_issues.py`](../../supervisor/github_issues.py)
-- [`supervisor/governance.py`](../../supervisor/governance.py)
-- [`supervisor/inventory.py`](../../supervisor/inventory.py)
-- [`supervisor/isolated_worker.py`](../../supervisor/isolated_worker.py)
-- [`supervisor/kpi_projection.py`](../../supervisor/kpi_projection.py)
-- [`supervisor/legacy_cycle.py`](../../supervisor/legacy_cycle.py)
-- [`supervisor/local_observation.py`](../../supervisor/local_observation.py)
-- [`supervisor/local_service.py`](../../supervisor/local_service.py)
-- [`supervisor/migrate_state.py`](../../supervisor/migrate_state.py)
-- [`supervisor/native_bridge.py`](../../supervisor/native_bridge.py)
-- [`supervisor/native_proposal.py`](../../supervisor/native_proposal.py)
-- [`supervisor/native_qa/.dockerignore`](../../supervisor/native_qa/.dockerignore)
-- [`supervisor/native_qa/Dockerfile.browser`](../../supervisor/native_qa/Dockerfile.browser)
-- [`supervisor/native_qa/__init__.py`](../../supervisor/native_qa/__init__.py)
-- [`supervisor/native_qa/appium/package-lock.json`](../../supervisor/native_qa/appium/package-lock.json)
-- [`supervisor/native_qa/appium/package.json`](../../supervisor/native_qa/appium/package.json)
-- [`supervisor/native_qa/archive_reader.py`](../../supervisor/native_qa/archive_reader.py)
-- [`supervisor/native_qa/archive_worker.py`](../../supervisor/native_qa/archive_worker.py)
-- [`supervisor/native_qa/atspi.py`](../../supervisor/native_qa/atspi.py)
-- [`supervisor/native_qa/binding.py`](../../supervisor/native_qa/binding.py)
-- [`supervisor/native_qa/bounded_nbd.py`](../../supervisor/native_qa/bounded_nbd.py)
-- [`supervisor/native_qa/browser_runner.py`](../../supervisor/native_qa/browser_runner.py)
-- [`supervisor/native_qa/build.py`](../../supervisor/native_qa/build.py)
-- [`supervisor/native_qa/capacity.py`](../../supervisor/native_qa/capacity.py)
-- [`supervisor/native_qa/console.py`](../../supervisor/native_qa/console.py)
-- [`supervisor/native_qa/contracts.py`](../../supervisor/native_qa/contracts.py)
-- [`supervisor/native_qa/coordinator.py`](../../supervisor/native_qa/coordinator.py)
-- [`supervisor/native_qa/desktop_node.py`](../../supervisor/native_qa/desktop_node.py)
-- [`supervisor/native_qa/desktop_prepare.py`](../../supervisor/native_qa/desktop_prepare.py)
-- [`supervisor/native_qa/enrollment.py`](../../supervisor/native_qa/enrollment.py)
-- [`supervisor/native_qa/extent_budget.py`](../../supervisor/native_qa/extent_budget.py)
-- [`supervisor/native_qa/filter_service.py`](../../supervisor/native_qa/filter_service.py)
-- [`supervisor/native_qa/guest_agent_bootstrap.ps1`](../../supervisor/native_qa/guest_agent_bootstrap.ps1)
-- [`supervisor/native_qa/guest_build.py`](../../supervisor/native_qa/guest_build.py)
-- [`supervisor/native_qa/guest_jobs.py`](../../supervisor/native_qa/guest_jobs.py)
-- [`supervisor/native_qa/guest_test.py`](../../supervisor/native_qa/guest_test.py)
-- [`supervisor/native_qa/hibernate_broker.py`](../../supervisor/native_qa/hibernate_broker.py)
-- [`supervisor/native_qa/host_ocr.ps1`](../../supervisor/native_qa/host_ocr.ps1)
-- [`supervisor/native_qa/host_visual.py`](../../supervisor/native_qa/host_visual.py)
-- [`supervisor/native_qa/image_activation.py`](../../supervisor/native_qa/image_activation.py)
-- [`supervisor/native_qa/integration.py`](../../supervisor/native_qa/integration.py)
-- [`supervisor/native_qa/key_media.py`](../../supervisor/native_qa/key_media.py)
-- [`supervisor/native_qa/lease_budget.py`](../../supervisor/native_qa/lease_budget.py)
-- [`supervisor/native_qa/legacy_manifest.json`](../../supervisor/native_qa/legacy_manifest.json)
-- [`supervisor/native_qa/linux-base.json`](../../supervisor/native_qa/linux-base.json)
-- [`supervisor/native_qa/linux_setup.sh`](../../supervisor/native_qa/linux_setup.sh)
-- [`supervisor/native_qa/local_web.py`](../../supervisor/native_qa/local_web.py)
-- [`supervisor/native_qa/locking.py`](../../supervisor/native_qa/locking.py)
-- [`supervisor/native_qa/logical.py`](../../supervisor/native_qa/logical.py)
-- [`supervisor/native_qa/mac_build.py`](../../supervisor/native_qa/mac_build.py)
-- [`supervisor/native_qa/manager.py`](../../supervisor/native_qa/manager.py)
-- [`supervisor/native_qa/manifest.json`](../../supervisor/native_qa/manifest.json)
-- [`supervisor/native_qa/media.py`](../../supervisor/native_qa/media.py)
-- [`supervisor/native_qa/mobile_node.py`](../../supervisor/native_qa/mobile_node.py)
-- [`supervisor/native_qa/node_server.py`](../../supervisor/native_qa/node_server.py)
-- [`supervisor/native_qa/pinned_media.py`](../../supervisor/native_qa/pinned_media.py)
-- [`supervisor/native_qa/qemu.py`](../../supervisor/native_qa/qemu.py)
-- [`supervisor/native_qa/qemu_manual.py`](../../supervisor/native_qa/qemu_manual.py)
-- [`supervisor/native_qa/recovery.py`](../../supervisor/native_qa/recovery.py)
-- [`supervisor/native_qa/recovery_bridge.py`](../../supervisor/native_qa/recovery_bridge.py)
-- [`supervisor/native_qa/remote.py`](../../supervisor/native_qa/remote.py)
-- [`supervisor/native_qa/requirements-browser.txt`](../../supervisor/native_qa/requirements-browser.txt)
-- [`supervisor/native_qa/setup.py`](../../supervisor/native_qa/setup.py)
-- [`supervisor/native_qa/store_verifier.py`](../../supervisor/native_qa/store_verifier.py)
-- [`supervisor/native_qa/store_worker.py`](../../supervisor/native_qa/store_worker.py)
-- [`supervisor/native_qa/uia.ps1`](../../supervisor/native_qa/uia.ps1)
-- [`supervisor/native_qa/vm.py`](../../supervisor/native_qa/vm.py)
-- [`supervisor/native_qa/web.py`](../../supervisor/native_qa/web.py)
-- [`supervisor/native_qa/windows_base.py`](../../supervisor/native_qa/windows_base.py)
-- [`supervisor/native_qa/windows_image/autounattend.xml.pkrtpl`](../../supervisor/native_qa/windows_image/autounattend.xml.pkrtpl)
-- [`supervisor/native_qa/windows_image/boot.ps1`](../../supervisor/native_qa/windows_image/boot.ps1)
-- [`supervisor/native_qa/windows_image/provision.ps1`](../../supervisor/native_qa/windows_image/provision.ps1)
-- [`supervisor/native_qa/windows_image/windows.pkr.hcl`](../../supervisor/native_qa/windows_image/windows.pkr.hcl)
-- [`supervisor/native_qa/windows_legacy_inputs.json`](../../supervisor/native_qa/windows_legacy_inputs.json)
-- [`supervisor/native_qa/windows_session.py`](../../supervisor/native_qa/windows_session.py)
-- [`supervisor/native_qa/windows_session_worker.py`](../../supervisor/native_qa/windows_session_worker.py)
-- [`supervisor/native_qa/windows_setup.ps1`](../../supervisor/native_qa/windows_setup.ps1)
-- [`supervisor/native_qa/write_quota.py`](../../supervisor/native_qa/write_quota.py)
-- [`supervisor/native_selection.py`](../../supervisor/native_selection.py)
-- [`supervisor/onboarding_stages.py`](../../supervisor/onboarding_stages.py)
-- [`supervisor/optional_policy.py`](../../supervisor/optional_policy.py)
-- [`supervisor/policy_evolution.py`](../../supervisor/policy_evolution.py)
-- [`supervisor/prerequisites.py`](../../supervisor/prerequisites.py)
-- [`supervisor/project_commands.py`](../../supervisor/project_commands.py)
-- [`supervisor/project_runner.py`](../../supervisor/project_runner.py)
-- [`supervisor/project_scope.py`](../../supervisor/project_scope.py)
-- [`supervisor/project_scratch.py`](../../supervisor/project_scratch.py)
-- [`supervisor/protected_assertions.py`](../../supervisor/protected_assertions.py)
-- [`supervisor/protected_blackbox.py`](../../supervisor/protected_blackbox.py)
-- [`supervisor/protected_rebind.py`](../../supervisor/protected_rebind.py)
-- [`supervisor/pytest_case_probe.py`](../../supervisor/pytest_case_probe.py)
-- [`supervisor/qa_coverage.py`](../../supervisor/qa_coverage.py)
-- [`supervisor/qa_oversight.py`](../../supervisor/qa_oversight.py)
-- [`supervisor/queue_measurements.py`](../../supervisor/queue_measurements.py)
-- [`supervisor/retention.py`](../../supervisor/retention.py)
-- [`supervisor/routed.py`](../../supervisor/routed.py)
-- [`supervisor/runner.py`](../../supervisor/runner.py)
-- [`supervisor/schemas/design_review.json`](../../supervisor/schemas/design_review.json)
-- [`supervisor/schemas/engineer.json`](../../supervisor/schemas/engineer.json)
-- [`supervisor/schemas/lifecycle-event.schema.json`](../../supervisor/schemas/lifecycle-event.schema.json)
-- [`supervisor/schemas/oversight_qa.json`](../../supervisor/schemas/oversight_qa.json)
-- [`supervisor/schemas/plan.json`](../../supervisor/schemas/plan.json)
-- [`supervisor/schemas/policy_critic.json`](../../supervisor/schemas/policy_critic.json)
-- [`supervisor/schemas/policy_propose.json`](../../supervisor/schemas/policy_propose.json)
-- [`supervisor/schemas/preflight.json`](../../supervisor/schemas/preflight.json)
-- [`supervisor/schemas/qa.json`](../../supervisor/schemas/qa.json)
-- [`supervisor/schemas/repair.json`](../../supervisor/schemas/repair.json)
-- [`supervisor/schemas/requirements-ledger.schema.json`](../../supervisor/schemas/requirements-ledger.schema.json)
-- [`supervisor/schemas/research.json`](../../supervisor/schemas/research.json)
-- [`supervisor/schemas/review.json`](../../supervisor/schemas/review.json)
-- [`supervisor/schemas/routed_qa.json`](../../supervisor/schemas/routed_qa.json)
-- [`supervisor/schemas/state.schema.json`](../../supervisor/schemas/state.schema.json)
-- [`supervisor/schemas/synthesize.json`](../../supervisor/schemas/synthesize.json)
-- [`supervisor/schemas/task-contract.schema.json`](../../supervisor/schemas/task-contract.schema.json)
-- [`supervisor/schemas/verify.json`](../../supervisor/schemas/verify.json)
-- [`supervisor/service_web.py`](../../supervisor/service_web.py)
-- [`supervisor/staged_candidate.py`](../../supervisor/staged_candidate.py)
-- [`supervisor/templates/break-fix.txt`](../../supervisor/templates/break-fix.txt)
-- [`supervisor/templates/close.txt`](../../supervisor/templates/close.txt)
-- [`supervisor/templates/guest-qa.md`](../../supervisor/templates/guest-qa.md)
-- [`supervisor/templates/guest_selection.txt`](../../supervisor/templates/guest_selection.txt)
-- [`supervisor/templates/integrate.txt`](../../supervisor/templates/integrate.txt)
-- [`supervisor/templates/integration.txt`](../../supervisor/templates/integration.txt)
-- [`supervisor/templates/linux-guest-qa.md`](../../supervisor/templates/linux-guest-qa.md)
-- [`supervisor/templates/oversight_qa.txt`](../../supervisor/templates/oversight_qa.txt)
-- [`supervisor/templates/plan.txt`](../../supervisor/templates/plan.txt)
-- [`supervisor/templates/policy_critic.txt`](../../supervisor/templates/policy_critic.txt)
-- [`supervisor/templates/policy_propose.txt`](../../supervisor/templates/policy_propose.txt)
-- [`supervisor/templates/preflight.txt`](../../supervisor/templates/preflight.txt)
-- [`supervisor/templates/qa.txt`](../../supervisor/templates/qa.txt)
-- [`supervisor/templates/repair.txt`](../../supervisor/templates/repair.txt)
-- [`supervisor/templates/research.txt`](../../supervisor/templates/research.txt)
-- [`supervisor/templates/review.txt`](../../supervisor/templates/review.txt)
-- [`supervisor/templates/routed_qa.txt`](../../supervisor/templates/routed_qa.txt)
-- [`supervisor/templates/synthesize.txt`](../../supervisor/templates/synthesize.txt)
-- [`supervisor/templates/verify.txt`](../../supervisor/templates/verify.txt)
-- [`supervisor/tests/check_unified_replay_fixture.py`](../../supervisor/tests/check_unified_replay_fixture.py)
-- [`supervisor/tests/fake_codex.py`](../../supervisor/tests/fake_codex.py)
-- [`supervisor/tests/fixture.py`](../../supervisor/tests/fixture.py)
-- [`supervisor/tests/test_adoption.py`](../../supervisor/tests/test_adoption.py)
-- [`supervisor/tests/test_agency_integration.py`](../../supervisor/tests/test_agency_integration.py)
-- [`supervisor/tests/test_atomic_job.py`](../../supervisor/tests/test_atomic_job.py)
-- [`supervisor/tests/test_change_qa.py`](../../supervisor/tests/test_change_qa.py)
-- [`supervisor/tests/test_check_artifacts.py`](../../supervisor/tests/test_check_artifacts.py)
-- [`supervisor/tests/test_dashboard.py`](../../supervisor/tests/test_dashboard.py)
-- [`supervisor/tests/test_demo_deployment.py`](../../supervisor/tests/test_demo_deployment.py)
-- [`supervisor/tests/test_efficiency.py`](../../supervisor/tests/test_efficiency.py)
-- [`supervisor/tests/test_efficiency_regressions.py`](../../supervisor/tests/test_efficiency_regressions.py)
-- [`supervisor/tests/test_event_stream.py`](../../supervisor/tests/test_event_stream.py)
-- [`supervisor/tests/test_final_corrections.py`](../../supervisor/tests/test_final_corrections.py)
-- [`supervisor/tests/test_github_issues.py`](../../supervisor/tests/test_github_issues.py)
-- [`supervisor/tests/test_governance.py`](../../supervisor/tests/test_governance.py)
-- [`supervisor/tests/test_guest_jobs.py`](../../supervisor/tests/test_guest_jobs.py)
-- [`supervisor/tests/test_guest_readiness.py`](../../supervisor/tests/test_guest_readiness.py)
-- [`supervisor/tests/test_intelligent_project.py`](../../supervisor/tests/test_intelligent_project.py)
-- [`supervisor/tests/test_native_coverage.py`](../../supervisor/tests/test_native_coverage.py)
-- [`supervisor/tests/test_native_qa.py`](../../supervisor/tests/test_native_qa.py)
-- [`supervisor/tests/test_onboarding.py`](../../supervisor/tests/test_onboarding.py)
-- [`supervisor/tests/test_onboarding_planner.py`](../../supervisor/tests/test_onboarding_planner.py)
-- [`supervisor/tests/test_packaging.py`](../../supervisor/tests/test_packaging.py)
-- [`supervisor/tests/test_policy_evolution.py`](../../supervisor/tests/test_policy_evolution.py)
-- [`supervisor/tests/test_promotion.py`](../../supervisor/tests/test_promotion.py)
-- [`supervisor/tests/test_protected_blackbox.py`](../../supervisor/tests/test_protected_blackbox.py)
-- [`supervisor/tests/test_qa_evidence.py`](../../supervisor/tests/test_qa_evidence.py)
-- [`supervisor/tests/test_qa_oversight.py`](../../supervisor/tests/test_qa_oversight.py)
-- [`supervisor/tests/test_release_boundaries.py`](../../supervisor/tests/test_release_boundaries.py)
-- [`supervisor/tests/test_routed.py`](../../supervisor/tests/test_routed.py)
-- [`supervisor/tests/test_state_schema.py`](../../supervisor/tests/test_state_schema.py)
-- [`supervisor/tests/test_supervisor.py`](../../supervisor/tests/test_supervisor.py)
-- [`supervisor/tests/test_unified_evidence.py`](../../supervisor/tests/test_unified_evidence.py)
-- [`supervisor/tests/test_unified_strategy.py`](../../supervisor/tests/test_unified_strategy.py)
-- [`supervisor/tests/test_windows_iac_selection.py`](../../supervisor/tests/test_windows_iac_selection.py)
-- [`supervisor/tests/test_windows_protected_worker.py`](../../supervisor/tests/test_windows_protected_worker.py)
-- [`supervisor/unittest_observation.py`](../../supervisor/unittest_observation.py)
-- [`supervisor/verification.py`](../../supervisor/verification.py)
+[supervisor/schemas](../../supervisor/schemas) contains the authoritative definitions. Key v2 schemas cover the project contract and profile, approval and assignment binding, sprint state, Engineering assignment/result, functional QA assignment/result and observation request/receipt, blocker recovery assignment/result and recovery action/knowledge, completion, migration receipt and intake investigation. See [schema fields](schema-fields.md) for exact names and structure. Legacy schemas retained in this directory do not define the new sprint coordinator.
 
-## Tools
+## Supporting paths
 
-- [`tools/adoption.py`](../../tools/adoption.py)
-- [`tools/benchmark_efficiency.py`](../../tools/benchmark_efficiency.py)
-- [`tools/benchmark_qa.py`](../../tools/benchmark_qa.py)
-- [`tools/deploy_demo.py`](../../tools/deploy_demo.py)
-- [`tools/install_apple_node.py`](../../tools/install_apple_node.py)
-- [`tools/install_supervisor.py`](../../tools/install_supervisor.py)
-- [`tools/migrate_plan.py`](../../tools/migrate_plan.py)
-- [`tools/native_companion.py`](../../tools/native_companion.py)
-- [`tools/native_node.py`](../../tools/native_node.py)
-- [`tools/native_setup.py`](../../tools/native_setup.py)
-- [`tools/native_static_smoke.py`](../../tools/native_static_smoke.py)
-- [`tools/native_web_smoke.py`](../../tools/native_web_smoke.py)
-- [`tools/onboard.py`](../../tools/onboard.py)
-- [`tools/onboarding_plan.py`](../../tools/onboarding_plan.py)
-- [`tools/prepare.py`](../../tools/prepare.py)
-- [`tools/product_discovery.py`](../../tools/product_discovery.py)
-- [`tools/provision_runtime.py`](../../tools/provision_runtime.py)
-- [`tools/supervisor.py`](../../tools/supervisor.py)
-
-## Documentation
-
-- [`docs/native-qa.md`](../../docs/native-qa.md)
-- [`docs/project-onboarding.md`](../../docs/project-onboarding.md)
-- [`documentation/README.md`](../README.md)
-- [`documentation/architecture.md`](../architecture.md)
-- [`documentation/development.md`](../development.md)
-- [`documentation/getting-started.md`](../getting-started.md)
-- [`documentation/implementation-status.md`](../implementation-status.md)
-- [`documentation/native-qa.md`](../native-qa.md)
-- [`documentation/operations.md`](../operations.md)
-- [`documentation/product-goals.md`](../product-goals.md)
-- [`documentation/reference/agents.md`](agents.md)
-- [`documentation/reference/cli.md`](cli.md)
-- [`documentation/reference/contracts.md`](contracts.md)
-- [`documentation/reference/core-modules.md`](core-modules.md)
-- [`documentation/reference/dashboard.md`](dashboard.md)
-- [`documentation/reference/examples.md`](examples.md)
-- [`documentation/reference/execution.md`](execution.md)
-- [`documentation/reference/files.md`](files.md)
-- [`documentation/reference/intake.md`](intake.md)
-- [`documentation/reference/modules.md`](modules.md)
-- [`documentation/reference/native-contracts.md`](native-contracts.md)
-- [`documentation/reference/native-modules.md`](native-modules.md)
-- [`documentation/reference/schema-fields.md`](schema-fields.md)
-- [`documentation/reference/tests.md`](tests.md)
-- [`documentation/reference/tools-modules.md`](tools-modules.md)
-- [`documentation/roadmap.md`](../roadmap.md)
-- [`documentation/technology-stack.md`](../technology-stack.md)
-- [`documentation/user-guide.md`](../user-guide.md)
-
-## Examples
-
-- [`examples/adoption/reading-list/README.md`](../../examples/adoption/reading-list/README.md)
-- [`examples/adoption/reading-list/reading_list.py`](../../examples/adoption/reading-list/reading_list.py)
-- [`examples/adoption/reading-list/test_reading_list.py`](../../examples/adoption/reading-list/test_reading_list.py)
-- [`examples/calculator/source/calc.py`](../../examples/calculator/source/calc.py)
-- [`examples/calculator/source/test_calc.py`](../../examples/calculator/source/test_calc.py)
-- [`examples/calculator/tasks.json`](../../examples/calculator/tasks.json)
-- [`examples/native-qa/commands.json`](../../examples/native-qa/commands.json)
-- [`examples/native-qa/mac-build.sb`](../../examples/native-qa/mac-build.sb)
-- [`examples/onboarding/plan.json`](../../examples/onboarding/plan.json)
-- [`examples/unified-qa/index.html`](../../examples/unified-qa/index.html)
-- [`examples/unified-qa/playback.js`](../../examples/unified-qa/playback.js)
-
-- [`tools/native_recovery_media.py`](../../tools/native_recovery_media.py)
-
-- [`requirements-native.txt`](../../requirements-native.txt)
+The [native module map](native-modules.md) covers provider setup, build and observation, native contracts, leases and optional recovery infrastructure. The [operator tools map](tools-modules.md) lists active and retained tool entry points. The [test reference](tests.md) identifies directly relevant focused checks. The [examples](examples.md) describe fixture material and private generated artifacts.
 
 ## Versioned installation
 
-- `tools/install_supervisor.py` verifies the content-addressed runtime manifest.
-- `tools/preprofile_binding.py` implements reviewed pre-profile native selection through `tools/onboard.py`.
-- `tools/bind_execution.py` records reviewed pinned runtime and toolchain changes.
-- `documentation/public/` and `mkdocs.yml` provide the curated public guides.
+The source inventory, installer and installed launcher are the content-addressed distribution boundary. A reviewed exact candidate and package evidence must agree. Package changes should update the manifest through the installer owner. A previous installed package retains its identity when a newer source checkout changes. The Git worktree is not the project's private control root.
 
-- `supervisor/onboarding_stages.py` — reviewed contract projection,
-  stage transition history and task-bound frozen reference excerpts.
+## Historical v0.3.x reference
 
-- [Focused release corrections](../../supervisor/tests/test_release_corrections.py) verifies plan resolution, readiness classification and selection boundaries.
-
-## v0.3.10 evidence helpers
-
-- supervisor/check_execution.py validates exact-candidate ordinary command reuse and records original receipt ancestry.
-- supervisor/execution_reuse.py locates reviewed native-only binding ancestry for compatible local proof.
-- supervisor/prerequisites.py supplies the typed task prerequisite disposition used by dispatch.
-## Acceptance closure helpers
-
-- `supervisor/check_measurements.py` projects fresh and retained check effort from unique worker identities.
-- `supervisor/check_execution.py` validates closed-input ordinary check reuse.
-
-- `supervisor/pytest_case_probe.py` records pytest phase outcomes for structured case verification in the restricted worker.
-# Core continuity
-
-See [core continuity](../core-continuity.md) for scheduling, architectural
-recovery and independent proof ownership.
-
+The retired fixture dispatcher, speculative proposal cycle, autonomous policy and compiled-plan approval are not entry points for the v2 workflow. Some reviewed older helpers and readers remain to support compatible profiles, evidence migration or controlled historical experiments. Use the pinned [v0.3.13 source map](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/reference/files.md) for exact historical paths and the original release for execution of compatible legacy projects.

@@ -1,49 +1,54 @@
 # Quickstart
 
-Install Git, Python 3.12 or later and an authenticated supported native coding CLI on a Windows host. Open a terminal in your product folder.
+## Install or run the local service
+
+Install Git, Python and an authenticated Codex CLI on the Windows coordinator. Use a reviewed Supervisor v0.4.0 source checkout or extract its verified release-candidate archive. Product execution may require an operator-owned pinned runtime and resources. The dashboard itself needs no Docker or VM.
+
+From the Supervisor checkout, choose an existing folder as a stable control anchor.
 
 ```powershell
-git clone https://github.com/benamatic/supervisor.git supervisor
-python -B supervisor/tools/supervisor.py serve
+$Control = 'G:/Projects/reading-list-control'
+New-Item -ItemType Directory -Path $Control -Force
+python -B tools/supervisor.py serve --workspace $Control
 ```
 
-Leave the service running and open the **Operator dashboard** link printed in the terminal. The link is single use and expires after ten minutes. Keep it private. To open another operator session from the same product folder, run
+Leave the service running and open the **Operator dashboard** link printed in the terminal. It is private, single use and expires in ten minutes. Request another link from a second terminal when needed.
 
 ```powershell
-python -B supervisor/tools/supervisor.py operator-link
+python -B tools/supervisor.py operator-link --workspace $Control
 ```
 
-Open the product folder in your coding assistant and ask it to use Supervisor to finish the remaining roadmap and independently verify the result. The service starts without authorizing work. Configure a pinned runtime and the required desktop VM before execution.
+The dashboard lets you describe an objective, enter an optional product location and application target, provide supporting context, review the generated contract and correct it conversationally. Confirm the authorized reviewed runtime-profile path on the approval panel when needed. Exact approval of the current review starts authorized work. Keep project source, control records, runtimes and credentials in their intended separate locations.
 
-Use Settings for default and role-specific engine, provider, model and reasoning selections. Configure named connections using native profile names and authenticate with the native CLI using its documented login mechanism. Check the saved role before execution. Review the plan in Onboarding before approval. The Infrastructure view requires a configured native installation.
+## Start a reviewed project
 
-Connection checks can use the selected provider account. Keep credentials in
-the native login or operator-owned environment reference. A catalog entry
-alone does not establish authenticated role readiness.
+Use Onboarding in the dashboard or submit from a second terminal.
 
-The same listener serves Onboarding, Supervisor, Engineering Teams, Independent QA, Infrastructure and KPIs. Keep the terminal open while using the dashboard or CLI. Stop the foreground service with Ctrl+C.
+```powershell
+python -B tools/supervisor.py submit --workspace $Control --objective "Build a persistent reading list"
+python -B tools/supervisor.py status --workspace $Control --json
+```
 
-Continue with [adoption](adopt.md).
+Submission returns a job ID. Use `job --workspace $Control --id JOB_ID` to inspect its result. Review the exact contract and current hash in the dashboard. [Adopt a project](adopt.md) covers source locations, optional runtime profiles and approval.
+
+An ordinary local CLI workload does not need a guest. Explicit native desktop acceptance requires a compatible registered resource, approved build and typed independent observation. The current focus is Windows and Linux application workloads. See [capability status](capabilities.md) and [desktop VM prerequisites](desktop.md).
+
+The service can be started without authorizing work. Select Codex in Settings and configure any role overrides needed by the project. The engine must already be authenticated. Model calls may consume account usage.
 
 ## Install a versioned local copy
 
-Extract the reviewed source ZIP, then run the installer from that extraction.
-Git metadata is unnecessary for archive installation.
+After extracting the reviewed release-candidate archive, run the installer from that extraction.
 
 ```powershell
-python -B SOURCE/tools/install_supervisor.py --prefix INSTALLATION
+$Prefix = 'G:/Supervisor'
+python -B tools/install_supervisor.py --prefix $Prefix
+python -B "$Prefix/supervisor.py" serve --workspace $Control
 ```
 
-The installer verifies the release file manifest and switches the installation
-pointer only after verification. To update an existing v0.2.0 installation,
-use its existing installation prefix with the new reviewed source extraction.
-Previous installed releases remain available on disk. Open the product folder
-and run `python -B INSTALLATION/supervisor.py serve`. Obtain an operator link
-with `python -B INSTALLATION/supervisor.py operator-link`.
+The installer verifies the release manifest, installs a content-addressed version and updates the installation pointer after verification. A new prefix is appropriate for isolated manual testing. Previous versions remain available at their installed paths. Keep the compatible pinned version for existing v0.3.x profiles or use their reviewed migration.
 
-For three-stage onboarding, use `onboard --workspace CONTROL --stage-status`
-to inspect the approved discovery contract and preparation state.
-`--continue-onboarding --prepare-only` prepares the same approved scope.
-`--continue-onboarding --readiness-only` measures the pinned resources and
-baseline checks before dispatch. A directly prepared profile also supports
-`--readiness-only`. Use the normal service or agency entry point to execute.
+Use the installed launcher in place of `tools/supervisor.py` for subsequent [commands](commands.md). Always supply the same control anchor to find the corresponding project service and records.
+
+The default control data is stored under the user's local application-data directory. Allow enough disk space there as well as at the product and runtime roots.
+
+Continue with [adoption](adopt.md).

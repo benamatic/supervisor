@@ -1,109 +1,32 @@
 # Native execution engines
 
-The service stores nonsecret engine settings in the project control directory
-under `agency/engine-settings.json`. Existing Codex area presets are read when
-no new settings file exists. The default and area overrides include onboarding.
-Changes take effect at the next invocation. Each invocation retains its selected
-settings and revision alongside observed session, model and usage when reported.
+## Current release scope
 
-## Routes
+Codex is the v0.4.0 execution engine for all active departments. The v2 runtime requires a Codex role selection and rejects other execution engines. Additional engines and harness qualification belong to v0.5.0. The engine catalog and retained provider adapters are groundwork for that expansion. Installed binaries, catalog entries or successful connection probes do not establish independent engineering, QA or completed projects.
 
-| Engine | Provider routes | Native interface |
-| --- | --- | --- |
-| Codex | OpenAI | Restricted `codex exec` with a fresh session |
-| Claude Code | Anthropic, Amazon Bedrock, Google Vertex | Headless Claude with tools disabled |
-| OpenCode | OpenAI, Anthropic, Copilot, Bedrock, Google, Vertex, Azure and discovered providers | Pure JSON run with permissions denied |
-| GitHub Copilot | GitHub Copilot | Headless Copilot with tool access restricted |
+| Department | Actual role |
+| --- | --- |
+| Onboarding and independent intake assurance | Gather evidence, propose the canonical project contract and verify consequential requirements. |
+| Engineering | Work on the trusted isolated stage, following the engineering constitution and existing approved ownership. |
+| Independent QA | Select an authorized observation; host-side tools measure and independently validate actual effects. |
+| Temporary blocker recovery | Investigate and correct specific evidenced blockers using bounded permitted actions. |
 
-VS Code users can initiate the same project through the shared CLI. The
-Copilot CLI account and model catalog determine availability. Configure
-credentials with the native CLI or its documented cloud credential chain.
-Bedrock requires model access and region, Vertex requires project and location
-with application default credentials, and Azure requires the native provider's
-endpoint and deployment configuration. The browser never accepts credentials.
-OpenCode catalog discovery reports installed catalog entries, which can include
-models without an authenticated connection.
+The deterministic Python coordinator owns approval, scheduling, evidence admission and final completion. Engineering receives the [six-principle constitution](../../supervisor/templates/engineering_constitution.md) through its actual prompt. The invocation receipt records the prompt identity and constitution version/hash. The selected model and effort may be configured in the local Codex settings.
 
-Settings provides an explicit bounded connection test for a saved selection.
-It sends a small native request and records its result locally. A successful
-connection test establishes a model response, without establishing product
-acceptance or unrestricted tool access. Unsupported models, reasoning options,
-missing accounts and failed runtime commands remain blockers.
+## Operator configuration
 
-## Role boundary
+The revisioned `agency/engine-settings.json` in the project control directory stores a default and department overrides. [agent_settings.py](../../supervisor/agent_settings.py) and [engine_settings.py](../../supervisor/engine_settings.py) recognize current roles and retain compatibility with earlier settings. Changes apply to subsequent invocations. A migration conflict in older area-specific presets must be reviewed.
 
-Codex retains the existing restricted permission profile. Other engines receive
-bounded, host-selected text and run with native tools disabled. Engineering
-returns a structured proposal containing text replacements. The trusted host
-checks the role result, approved path scope, link boundaries and original file
-hashes before applying replacements in the disposable stage. Binary changes,
-deletions and oversized scopes require Codex or a narrower assignment. Existing
-independent checks and promotion gates still decide acceptance.
+Configure authentication with the native Codex CLI. Named nonsecret connections may reference an existing developer account or operator-owned `CODEX_HOME`. The browser settings editor accepts the connection descriptor and environment variable **names**, never credential values. `provider-connections.json` is a revisioned registry mapping names to engine, provider and native profile with optional variable-name mappings. Actual credential values remain outside Supervisor's control documents and product source.
 
-The native bridge requires a successful terminal event and a fresh session
-identity. Reported model mismatches are rejected. Unknown usage and cost remain
-unknown. Native role support depends on the installed CLI's event format and
-permission flags and requires verification on that installation.
+The [dashboard](dashboard.md) exposes existing settings and explicit bounded connection tests. A connection check establishes only the recorded response of the selected engine. In v0.4.0 configure Codex for intake, Engineering, Independent QA and recovery.
 
-## Named connections
+## Invocation boundary
 
-The nonsecret `provider-connections.json` registry has version 1 and a
-`connections` object keyed by operator-chosen name. Each entry contains
-`engine`, `provider` and `native_profile`. A preset may refer to the name
-with its `connection` field. The selected route must match the registry.
-The resolved selection carries the profile and descriptor digest so a retry
-can retain the original selection. Registry updates use revision checks.
+[sprint_runtime.py](../../supervisor/sprint_runtime.py) builds the role invocation against the exact assignment, schema, candidate and permitted read roots. [codex_access.py](../../supervisor/codex_access.py) enforces the protected execution permission profile. [engines.py](../../supervisor/engines.py) constructs commands and parses terminal events. [engine_probe.py](../../supervisor/engine_probe.py) retains bounded connection-test results.
 
-Named connections can additionally include an `environment` object mapping
-native variable names to operator environment variable names. Values are
-resolved at invocation time and never written to the registry. For example,
-an OpenCode Gemini connection may map `GEMINI_API_KEY` to `WORK_GEMINI_KEY`.
-Codex uses an absolute existing `CODEX_HOME` directory. Claude supports
-Anthropic credentials and explicit Bedrock, Vertex and Foundry settings.
-Copilot accepts GitHub token variables. OpenCode accepts supported native
-provider variables or an explicitly provisioned `XDG_DATA_HOME` containing
-the native account. Missing variables and unsupported mappings fail before
-invocation. The legacy profile-only form supports AWS profiles and Cloud SDK
-configuration names. Vertex application default credentials remain separate
-from the Cloud SDK configuration. Configure credentials outside Supervisor.
-OpenCode V1 runs with a separate session
-database and a deny permission policy. V2 requires a separate permission
-implementation and is rejected by the bridge. A separate database does not
-copy credentials from the user's database, so V2 account migration is not
-performed.
+The trusted host verifies returned data, candidate identity and scope. An independently observed QA effect and current applicable receipts remain necessary. Reported model and usage, when available, are retained with the invocation; unknown token, cost or usage values remain unknown.
 
-## Local native evidence, 25 December 2026
+## Deferred engine integration
 
-A bounded actual Codex structured onboarding request returned `{"ok":true}`
-with a fresh session and a terminal
-completion. The requested model was `gpt-6-luna`. The CLI reported 12,266 input
-and 18 output tokens. It did not report the actual model, provider or cost.
-This is a connection check and does not establish a complete project run.
-
-OpenCode 1.19.4 `big-pickle` did not complete within the 45-second bounded
-request. Claude was absent from PATH. Copilot 1.0.109 was installed, with
-authentication previously unverified. Cloud routes require a configured
-native account, region or project, and model access. Alternate-only and mixed
-engine project completion remain unverified.
-
-OpenCode aliases resolve to the native Google or Azure provider ID. A
-named connection for an additional OpenCode provider requires discovery in
-the installed catalog and an explicit native data-home reference. These
-selectors still require a successful bounded role check before use.
-
-For v0.3.0, the approved supported engine scope is Codex. The alternate native CLI adapters and provider routes remain experimental and unverified.
-
-### Invocation protocol records
-
-Planning requires an observed terminal event. Engineering records the
-invocation disposition, including timeout, interruption, missing terminal and
-invocation error, alongside observed model/session/usage when supplied.
-A protocol failure is an infrastructure rejection. A task timeout retains
-its actual phase and reviewed recovery requirement. Readiness receipts and
-role results do not substitute for independently observed product outcomes.
-
-Guest-selection and guest-recovery calls use the same independent QA role,
-with a narrower final-result schema containing the assignment binding,
-context identity, disposition and guest observation requests. The bounded
-live context is included directly when it fits. Actual actions and evidence
-remain the responsibility of the existing trusted provider and runner.
+Claude Code, OpenCode and GitHub Copilot routes remain in the source for development and compatibility. Their catalog or legacy invocation examples do not establish supported v2 execution. VS Code/Cursor and other harness integrations are also future work. See the [multi-harness plan](../multi-harness-plan.md) for the intended expansion and the [historical v0.3.13 reference](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/reference/engines.md) for earlier adapter experiments.

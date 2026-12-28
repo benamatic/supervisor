@@ -1,4 +1,6 @@
 """Docker Compose provider. Only operator-pinned images are admitted."""
+import base64
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -35,7 +37,8 @@ class Compose:
 
     def create(self, lease):
         cfg = json.loads(lease["config"])
-        if set(cfg) != {"services", "browser_image", "target", "candidate", "build", "artifact_sha256"}:
+        if (set(cfg) - {"persistent_data"} != {"services", "browser_image", "target", "candidate", "build", "artifact_sha256"}
+                or type(cfg.get("persistent_data", False)) is not bool):
             raise ValueError("Invalid approved Compose configuration")
         if cfg["candidate"] != json.loads(lease["candidate"]):
             raise ValueError("Image attestation does not match candidate")
@@ -61,9 +64,24 @@ class Compose:
                  "security_opt": ["no-new-privileges:true"], "mem_limit": str(memory) + "m",
                  "pids_limit": 256, "tmpfs": ["/tmp"], "networks": ["isolated"]}
                  for name, image in images.items()}, "networks": {"isolated": {"internal": True}}}
+        if cfg.get("persistent_data"):
+            # Compose prefixes this named volume with the lease's project name.
+            spec["volumes"] = {"data": {}}
+            spec["services"][target["service"]]["volumes"] = ["data:/data"]
+        # Run the installed trusted adapter with the pinned browser toolchain.
+        # The image's client still transports actions to this lease-local server.
+        runner = (Path(__file__).parent / "browser_runner.py").read_bytes()
+        runner_sha = hashlib.sha256(runner).hexdigest()
+        loader = ("import base64,hashlib,os; "
+                  "s=base64.b64decode(os.environ.pop('SQA_RUNNER_SOURCE'),validate=True); "
+                  "assert hashlib.sha256(s).hexdigest()==os.environ.pop('SQA_RUNNER_SHA256'); "
+                  "exec(compile(s,'/opt/sqa/trusted-runner.py','exec'))")
+        spec["services"]["browser"]["entrypoint"] = ["python", "-c", loader]
+        spec["services"]["browser"]["command"] = ["serve"]
         spec["services"]["browser"]["environment"] = {
             "SQA_ORIGIN": "http://" + target["service"] + ":" + str(target["port"]),
-            "HOME": "/tmp"}
+            "HOME": "/tmp", "SQA_RUNNER_SOURCE": base64.b64encode(runner).decode("ascii"),
+            "SQA_RUNNER_SHA256": runner_sha}
         directory = self.location(lease)
         directory.mkdir(exist_ok=True)
         (directory / "compose.json").write_text(json.dumps(spec), encoding="utf-8")
@@ -73,7 +91,7 @@ class Compose:
             try:
                 self.compose(lease, ["exec", "-T", "browser", "python", "/opt/sqa/runner.py", "ping"], timeout=5)
                 return {"platform": "web", "artifact_sha256": cfg["artifact_sha256"],
-                        "images": images}
+                        "images": images, "runner_sha256": runner_sha}
             except (RuntimeError, subprocess.TimeoutExpired):
                 time.sleep(0.5)
         raise RuntimeError("Browser runner did not become healthy")
@@ -82,6 +100,10 @@ class Compose:
         cfg = json.loads(lease["config"])
         op = action["operation"]
         remaining = max(1, min(30, int(lease["expires"] - time.time())))
+        if op == "reset":
+            if not cfg.get("persistent_data"):
+                raise ValueError("Reset requires lease-owned persistent data")
+            return self.reset(lease)
         if op in ("health", "restart"):
             service = action["service"]
             if service not in cfg["services"]:
@@ -104,6 +126,11 @@ class Compose:
 
     def reset(self, lease):
         cfg = json.loads(lease["config"])
+        if cfg.get("persistent_data"):
+            # Named volumes survive restart. Reset explicitly removes this lease's volume.
+            self.compose(lease, ["down", "--volumes", "--remove-orphans"], timeout=60)
+            self.compose(lease, ["up", "--detach", "--pull", "never", "--no-build"], timeout=60)
+            return self.ready(lease)
         # Recreate application services to clear writable layers and anonymous volumes.
         self.compose(lease, ["up", "--detach", "--pull", "never", "--no-build",
                              "--force-recreate", "--renew-anon-volumes", "--no-deps",

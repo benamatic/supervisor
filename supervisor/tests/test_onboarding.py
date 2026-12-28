@@ -18,14 +18,18 @@ class OnboardingTest(unittest.TestCase):
     def test_compiled_inventory_is_bound_to_plan(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
-            subprocess.run([sys.executable, "-B", str(ROOT / "tools/onboard.py"),
-                            "--workspace", str(work)], check=True, capture_output=True)
             plan = work / "agency/plan.json"
+            plan.parent.mkdir()
             shutil.copyfile(ROOT / "examples/onboarding/plan.json", plan)
             digest = hashlib.sha256(plan.read_bytes()).hexdigest()
-            subprocess.run([sys.executable, "-B", str(ROOT / "tools/onboard.py"),
-                            "--workspace", str(work), "--approve", digest], check=True, capture_output=True)
             compiled = work / "agency/compiled"
+            # Historical compiled-plan byte verification remains an explicit
+            # migration boundary, independent of the retired onboarding CLI.
+            artifacts = approved_plan.render(json.loads(plan.read_bytes()), digest)
+            for name, content in artifacts.items():
+                target = compiled / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content.encode("utf-8"))
             approved_plan.verify(plan, digest, compiled)
             suite = compiled / "suite"
             extra = suite / "test_extra.py"
@@ -100,6 +104,7 @@ class OnboardingTest(unittest.TestCase):
                 self.assertEqual(result.passed, passed)
                 self.assertEqual(result.calls_by_test, {identity[0]: 1})
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_resume_and_approved_compile(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -133,6 +138,7 @@ class OnboardingTest(unittest.TestCase):
             self.assertEqual(config["approved_plan"]["sha256"], digest)
             approved_plan.verify_profile(config)
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_dependency_cycle_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

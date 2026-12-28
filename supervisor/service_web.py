@@ -32,6 +32,10 @@ def settings_root(root):
 
 
 def snapshot(source, root):
+    from local_service import compatibility_status
+    compatibility = compatibility_status(root)
+    if compatibility:
+        return {"prepared": True, **compatibility}
     profile = profile_for(root)
     if not profile.exists():
         state = root / "agency/onboarding.json"
@@ -64,20 +68,40 @@ def result_view(action, result):
         "clarify": ("id", "operation", "state", "created"),
         "approve": ("id", "operation", "state", "created"),
         "release-check": ("id", "operation", "state", "created"),
-        "qa-request": ("id", "operation", "state", "created"),
-        "resume": ("started_pid",),
+        "resume": ("started_pid", "state"),
+        "qa-request": ("state",),
+        "resolve-blocker": ("exit_code", "output"),
         "pause": ("exit_code",), "stop": ("exit_code",),
     }.get(action)
+    if action == "approve" and "admission" in result:
+        return {"state": result["state"], "intake_id": result["intake_id"], "profile": result["profile"],
+                "project_status": result["admission"]["status"], "start_required": result["start_required"]}
+    if action == "release-check" and "release_ready" in result:
+        return {key: result[key] for key in ("status", "release_ready", "reason", "exit_code")}
     if allowed:
         return {k: result[k] for k in allowed if k in result and k != "started_pid"} or {"state": "recorded"}
     return clean(result)
 
 
 def browser_status(source, root):
-    from local_service import read, observation, profile_context
+    from local_service import read, observation, profile_context, compatibility_status
+    compatibility = compatibility_status(root)
+    if compatibility:
+        return compatibility
     from onboarding_stages import project
     import hashlib
     profile_path, profile, intake_agency, agency, runtime = profile_context(root)
+    if profile.get("profile_version") == 2:
+        from supervisor.completion import project_status
+        from supervisor import project_intake
+        progress = project_status(profile)
+        observed = observation(root)
+        # The authenticated operator can inspect the delivery location and usage
+        # instructions of an admitted completion directly from its shared record.
+        return {"intake": project_intake.status(root), "progress": progress,
+                "status": progress["status"], "release_ready": progress["release_ready"],
+                "reason": progress["reason"], "completion": progress.get("completion"),
+                "jobs": clean(observed.get("jobs", [])), "observed_at": observed.get("observed")}
     plan = agency / "plan.json"
     state = read(agency / "onboarding.json", {})
     progress = read((profile_path.parent / profile["state_dir"]).resolve() / "state.json", {}) if profile.get("state_dir") else {}
@@ -106,7 +130,8 @@ def browser_status(source, root):
                 "state": "requires verification"})
     if state.get("stage") in ("approved", "prepared", "intake") and not runtime:
         prerequisites.append("Select the pinned runtime to continue preparation")
-    return {"source": Path(source).name, "stages": clean(project(intake_agency, service_root=root, profile_path=profile_path)),
+    from supervisor import project_intake
+    return {"intake": project_intake.status(root), "source": Path(source).name, "stages": clean(project(intake_agency, service_root=root, profile_path=profile_path)),
             "external_profile": profile_path != root / "agency/profile/project.json", "prerequisites": prerequisites, "onboarding": clean({k: state.get(k) for k in
             ("mode", "stage", "objective", "desktop_scope", "planning_accounting")}),
             "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else
@@ -170,6 +195,11 @@ def get(source, root, path):
         return browser_status(source, root)
     if route.path == "/api/snapshot":
         return snapshot(source, root)
+    if route.path in ("/api/kpis", "/api/history", "/api/agency-leases") or route.path.startswith("/api/evidence/"):
+        from local_service import compatibility_status
+        compatibility = compatibility_status(root)
+        if compatibility:
+            return compatibility
     if route.path == "/api/kpis":
         from local_service import observation
         from kpi_projection import native_operations, operations, project
@@ -235,7 +265,11 @@ def get(source, root, path):
 
 
 def mutate(source, root, action, data):
-    from local_service import dispatch
+    from local_service import dispatch, require_current_profile
+    if action in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
+                  "agency-lease-cancel", "settings", "provider-connections",
+                  "connection-test", "catalog-refresh"):
+        require_current_profile(root)
     if action == "catalog-refresh":
         if data:
             raise ValueError("Unexpected catalog request")
@@ -302,7 +336,7 @@ def mutate(source, root, action, data):
                 from engine_settings import RevisionConflict
                 raise RevisionConflict(str(exc)) from exc
             raise
-    if action not in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "job"):
+    if action not in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker", "job"):
         raise ValueError("Unknown action")
     if profile_for(root) != root / "agency/profile/project.json" and action in ("submit", "clarify", "approve"):
         if action != "submit" or not data.get("continue_onboarding") or not data.get("readiness_only"):
@@ -312,9 +346,23 @@ def mutate(source, root, action, data):
 
 def settings_view(root, module):
     import governance
+    import agent_settings
     settings = module.read_settings(root)
     registry = module.connections(root)
+    original = module._path(root)
+    if not original.is_file():
+        legacy = Path(root)
+        if legacy.is_dir() or (not legacy.suffix and legacy.name != "project.json"):
+            legacy = next((p for p in (legacy / "profile/project.json", legacy / "project.json")
+                           if agent_settings.path_for(p).is_file()), legacy / "profile/project.json")
+        original = agent_settings.path_for(legacy)
+    conflicts = []
+    if original.is_file():
+        raw = json.loads(original.read_text(encoding="utf-8"))
+        _, conflicts = agent_settings.migrate_areas(raw["areas"])
     return {"settings": settings, "revision": governance.digest(settings), **module.catalog(root),
+            "role_labels": {key: value[0] for key, value in agent_settings.AREAS.items()},
+            "migration_conflicts": conflicts,
             "connection_registry": registry, "connection_revision": governance.digest(registry)}
 
 

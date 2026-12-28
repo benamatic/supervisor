@@ -38,6 +38,36 @@ def project_profile(root):
     return Path(binding["profile"]) if binding.get("profile") else root / "agency/profile/project.json"
 
 
+LEGACY_NOTICE = ("This profile requires its compatible pinned v0.3.x release. "
+                 "Use migrate-v03 to inspect and explicitly review a separate v2 conversion.")
+
+
+def legacy_profile(root):
+    profile = project_profile(root)
+    if profile.is_file():
+        config = read(profile, {})
+        if config.get("profile_version") != 2:
+            return profile, config
+    return None
+
+
+def require_current_profile(root):
+    if legacy_profile(root):
+        raise ValueError(LEGACY_NOTICE)
+
+
+def compatibility_status(root):
+    legacy = legacy_profile(root)
+    if not legacy:
+        return None
+    profile, config = legacy
+    state_path = config.get("state_dir")
+    history = read((profile.parent / state_path).resolve() / "state.json", {}) if state_path else {}
+    return {"status": "legacy_compatible", "legacy_status": history.get("status"),
+            "profile": str(profile), "release_ready": False,
+            "compatibility_notice": LEGACY_NOTICE, "reason": LEGACY_NOTICE}
+
+
 def profile_context(root):
     """Resolve the active profile, revision and pinned runtime for both operator views."""
     from onboarding_stages import profile_directory
@@ -106,7 +136,7 @@ def write_endpoint(path, data):
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         else:
             tmp.chmod(0o600)
-        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode("utf-8"))
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -179,44 +209,39 @@ SUBMISSION_PATHS = ("spec", "handoff", "acceptance_matrix", "commands_file", "ru
 
 def validate(data):
     allowed = set(SUBMISSION_FLAGS) | set(SUBMISSION_PATHS) | {
-        "objective", "mode", "references", "target_platform", "allowed_platforms"}
+        "objective", "mode", "references", "attachments", "location", "source", "repository_ref",
+        "session_handoff", "target_platform", "allowed_platforms", "editable_paths", "runtime_profile"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("Unknown submission fields")
-    if not isinstance(data.get("objective"), str) or not 0 < len(data["objective"]) <= 32000:
+    if "runtime" in data:
+        if "runtime_profile" in data:
+            raise ValueError("Choose one runtime profile")
+        data = {**data, "runtime_profile": data["runtime"]}
+        del data["runtime"]
+    if not isinstance(data.get("objective"), str) or not 0 < len(data["objective"].strip()) <= 32000:
         raise ValueError("A nonempty objective is required")
-    for key in SUBMISSION_FLAGS:
-        if key in data and type(data[key]) is not bool:
-            raise ValueError("Expected boolean: " + key)
-    if data.get("mode", "adopt") not in ("adopt", "brief", "guided"):
-        raise ValueError("Invalid mode")
-    stages = {key for key in SUBMISSION_STAGES if data.get(key)}
-    if len(stages) > 1:
-        raise ValueError("Choose one bounded onboarding stage")
-    if data.get("continue_onboarding") and stages.isdisjoint({"prepare_only", "readiness_only"}):
-        raise ValueError("Saved onboarding continuation requires preparation or readiness")
-    if stages and not data.get("delegate"):
-        raise ValueError("Bounded delegated onboarding requires explicit delegation")
-    if data.get("target_platform") not in (None, "windows", "linux"):
-        raise ValueError("Invalid desktop target")
-    if "allowed_platforms" in data and (not isinstance(data["allowed_platforms"], list) or
-            not data["allowed_platforms"] or set(data["allowed_platforms"]) - {"windows", "linux"} or
-            data.get("target_platform") not in data["allowed_platforms"]):
-        raise ValueError("Invalid allowed desktop platforms")
-    for k in SUBMISSION_PATHS:
-        if k in data and (not isinstance(data[k], str) or not Path(data[k]).exists()):
-            raise ValueError("Missing path: " + k)
-    if not isinstance(data.get("references", []), list) or any(not isinstance(p, str) or not Path(p).is_file() for p in data.get("references", [])):
+    if any(data.get(key) for key in ("prepare_only", "readiness_only", "continue_onboarding")):
+        raise ValueError("Legacy preparation requires the compatible v0.3.x release")
+    for key in ("location", "source", "repository_ref", *SUBMISSION_PATHS, "session_handoff", "runtime_profile"):
+        if key in data and (not isinstance(data[key], str) or not data[key]):
+            raise ValueError("Invalid input: " + key)
+    if data.get("source") and data.get("location"):
+        raise ValueError("Choose one project location")
+    if not isinstance(data.get("references", []), list) or any(not isinstance(p, str) for p in data.get("references", [])):
         raise ValueError("Invalid references")
+    if not isinstance(data.get("attachments", []), list) or any(not isinstance(p, (str, dict)) for p in data.get("attachments", [])):
+        raise ValueError("Invalid attachments")
     return data
 
 
 def start_job(source, data, *, operation="submit"):
     source = Path(source).resolve(strict=True)
     if operation == "submit":
-        data = validate(data)
+        data = {**validate(data), "intake_id": uuid.uuid4().hex}
     elif operation not in ("clarify", "approve"):
         raise ValueError("Invalid job operation")
     root = control(source)
+    require_current_profile(root)
     root.mkdir(parents=True, exist_ok=True)
     reconcile_jobs(root)
     lock = root / "local-service-active"
@@ -291,6 +316,11 @@ def observation(root):
 def refresh_observation(root):
     import engines
     import shutil
+    if legacy_profile(root):
+        with _observation_lock:
+            _observations[str(root)] = {"jobs": [], "compatibility_notice": LEGACY_NOTICE,
+                                       "observed": time.time()}
+        return
     jobs = reconcile_jobs(root)
     try:
         from service_web import settings_root
@@ -337,68 +367,39 @@ def worker(source, jid):
     request_data = read(folder / "request.json")
     operation = request_data.get("operation", "submit")
     data = request_data.get("data", request_data)
+    if legacy_profile(root):
+        r.update(state="failed", error=LEGACY_NOTICE, exit_code=1, finished=time.time())
+        write(folder / "state.json", r)
+        lock = root / "local-service-active"
+        if read(lock / "job.json", {}).get("id") == jid:
+            (lock / "job.json").unlink(missing_ok=True)
+            lock.rmdir()
+        return
     r.update(state="running", pid=os.getpid(), process_identity=process_identity(os.getpid()))
     write(folder / "state.json", r)
-    mode = data.get("mode", "adopt")
-    workspace = source if mode == "adopt" else root
-    profile = project_profile(root)
-    if data.get("readiness_only") and data.get("continue_onboarding") and profile != root / "agency/profile/project.json":
-        if profile.parent.name != "profile" or profile.parent.parent.name != "agency":
-            raise ValueError("External profile has no compatible onboarding workspace")
-        workspace = profile.parent.parent.parent
-    argv = [sys.executable, "-B", str(ROOT / "tools/onboard.py"), "--workspace", str(workspace)]
-    if operation in ("release-check", "qa-request"):
-        argv = [sys.executable, "-B", str(ROOT / "supervisor/agency.py"),
-                "--config", str(project_profile(root)), operation]
-    elif operation in ("clarify", "approve"):
-        argv = [sys.executable, "-B", str(ROOT / "tools/onboard.py"), "--workspace", str(root)]
-        if operation == "clarify":
-            argv.extend(["--continue-onboarding", "--clarification", data["answer"]])
-        else:
-            argv.extend(["--approve", data["sha256"]])
-            runtime = read(root / "agency/runtime.json", {}).get("root")
-            if runtime:
-                argv.extend(["--runtime", runtime])
-    elif data.get("continue_onboarding"):
-        argv.extend(["--continue-onboarding", "--readiness-only" if data.get("readiness_only") else "--prepare-only"])
-        for key, flag in (("native_qa_root", "--native-qa-root"), ("runtime", "--runtime"),
-                          ("commands_file", "--commands-file")):
-            if data.get(key):
-                argv.extend([flag, data[key]])
-    else:
-        argv.extend(["--mode", mode, "--objective", data["objective"]])
-        for key, flag in (("delegate", "--delegate"), ("prepare_only", "--prepare-only"), ("plan_only", "--plan-only"),
-                          ("readiness_only", "--readiness-only"), ("opaque_tracked_secrets", "--opaque-tracked-secrets")):
-            if data.get(key):
-                argv.append(flag)
-        for key, flag in (("spec", "--spec"), ("handoff", "--handoff"), ("acceptance_matrix", "--acceptance-matrix"),
-                          ("native_qa_root", "--native-qa-root"), ("runtime", "--runtime"), ("commands_file", "--commands-file"),
-                          ("target_platform", "--target-platform")):
-            if data.get(key):
-                argv.extend([flag, data[key]])
-        for p in data.get("references", []):
-            argv.extend(["--reference", p])
-        if data.get("allowed_platforms"):
-            argv.extend(["--allowed-platforms", *data["allowed_platforms"]])
-    try:
-        with (folder / "worker.log").open("ab") as log:
-            child = subprocess.Popen(argv, cwd=source, stdin=subprocess.DEVNULL,
-                                     stdout=log, stderr=subprocess.STDOUT)
-            r["child_pid"] = child.pid
-            r["child_identity"] = process_identity(child.pid)
-            write(folder / "state.json", r)
-            code = child.wait()
-        r.update(state="completed" if code == 0 else "failed", exit_code=code)
-        if data.get("readiness_only"):
-            from onboarding_stages import profile_directory
-            directory = profile_directory(workspace / "agency", project_profile(root))
-            stage = read(directory / "onboarding-stages.json", {}).get("stages", {}).get("readiness", {})
-            r["readiness"] = {"status": stage.get("status", "unknown"),
-                              "identity": stage.get("identity"), "blockers": stage.get("blockers", []),
-                              "recorded_at": stage.get("recorded_at")}
-    except Exception as exc:
-        r.update(state="failed", error=type(exc).__name__, exit_code=1)
-    r["finished"] = time.time()
+    if operation in ("submit", "clarify", "approve"):
+        from supervisor import project_intake
+        try:
+            if operation == "submit":
+                r["intake"] = project_intake.submit(root, data)
+            elif operation == "clarify":
+                r["intake"] = project_intake.clarify(root, data.get("intake_id"), data["answer"], data.get("reviewed_sha256"))
+            else:
+                r["intake"] = project_intake.approve(root, data.get("intake_id"), data["sha256"], jid, runtime_profile=data.get("runtime_profile"))
+                if r["intake"]["start_required"]:
+                    r["launch"] = lifecycle(source, "resume", {})
+            r.update(state="completed", exit_code=0)
+        except Exception as exc:
+            r.update(state="failed", error=str(exc), exit_code=1)
+        r["finished"] = time.time()
+        write(folder / "state.json", r)
+        lock = root / "local-service-active"
+        if read(lock / "job.json", {}).get("id") == jid:
+            (lock / "job.json").unlink(missing_ok=True)
+            lock.rmdir()
+        return
+    r.update(state="failed", error="This former QA or governance job is retired; "
+             "the v2 coordinator commissions required QA automatically.", exit_code=1, finished=time.time())
     write(folder / "state.json", r)
     lock = root / "local-service-active"
     if read(lock / "job.json", {}).get("id") == jid:
@@ -406,25 +407,11 @@ def worker(source, jid):
         lock.rmdir()
 
 
-def start_governance_job(source, operation):
-    root = control(source)
-    if not project_profile(root).is_file():
-        raise ValueError("Prepare a profile before requesting governance checks")
-    jid = uuid.uuid4().hex
-    folder = root / "local-jobs" / jid
-    record = {"id": jid, "operation": operation, "state": "starting", "created": time.time()}
-    write(folder / "request.json", {"operation": operation, "data": {}})
-    write(folder / "state.json", record)
-    try:
-        proc = detached([sys.executable, "-B", str(ENTRY), "_worker", str(source), jid], folder / "worker.log")
-        return {**record, "pid": proc.pid}
-    except OSError:
-        write(folder / "state.json", {**record, "state": "failed", "finished": time.time()})
-        raise
-
-
 def status(source):
     root = control(source)
+    compatibility = compatibility_status(root)
+    if compatibility:
+        return compatibility
     jobs = root / "local-jobs"
     profile, config, intake, directory, runtime = profile_context(root)
     plan = directory / "plan.json"
@@ -435,7 +422,10 @@ def status(source):
     native = (config.get("native_qa") or {}).get("install_root")
     native = str((profile.parent / native).resolve()) if native else read(selection_path(root), {}).get("root")
     progress = None
-    if profile.exists():
+    if config.get("profile_version") == 2:
+        from supervisor.completion import project_status
+        progress = project_status(config)
+    elif profile.exists():
         try:
             result = subprocess.run([sys.executable, "-B", str(ROOT / "supervisor/agency.py"),
                 "--config", str(profile), "status"], capture_output=True, text=True, timeout=15)
@@ -452,7 +442,15 @@ def status(source):
                 ("Use a Windows coordinator for supported native workflows", os.name == "nt"),
                 ("Configure the pinned Windows runtime", bool(runtime and (Path(runtime) / "python.exe").is_file())),
                 ("Configure a native VM installation", bool(native and (Path(native) / "capabilities.json").is_file()))) if not ok]
-    return {"source": str(Path(source).resolve()), "control": str(root), "profile": str(profile) if profile.exists() else None,
+    from supervisor import project_intake
+    current_intake = project_intake.status(root)
+    if current_intake:
+        prerequisites = []
+    if config.get("profile_version") == 2:
+        return {"intake": current_intake, "profile": str(profile), "source_root": config["source_root"],
+                **progress, "progress": progress,
+                "jobs": [job_status(source, p.name) for p in sorted(jobs.iterdir()) if p.is_dir()] if jobs.exists() else []}
+    return {"intake": current_intake, "source": str(Path(source).resolve()), "control": str(root), "profile": str(profile) if profile.exists() else None,
             "plan": str(plan) if plan.exists() else None, "onboarding": state,
             "intake_plan": str(intake / "plan.json") if directory != intake else None,
             "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest() if plan.exists() else None,
@@ -464,36 +462,101 @@ def status(source):
                 (state_dir / "lifecycle.sqlite").exists() else None,
             "runtime": runtime, "native_installation": native,
             "native_readiness": "Verify selected role and current guest proof before execution",
-            "source_root": config.get("source_root") or state.get("source"),
+            "source_root": config.get("source_root") or (current_intake or {}).get("source_root") or state.get("source"),
             "source_id": state.get("source_id"),
             "jobs": [job_status(source, p.name) for p in sorted(jobs.iterdir()) if p.is_dir()] if jobs.exists() else [],
             "prerequisites": prerequisites}
 
 
+def blocker_response(value):
+    """Accept only bounded nonsecret operator input; credentials use protected references."""
+    fields = {"request_id", "blocker_id", "contract_sha256", "operation_id",
+              "checkpoint_manifest_sha256", "candidate_manifest_sha256",
+              "response_id", "answer_or_resource_ref"}
+    if not isinstance(value, dict) or set(value) != fields:
+        raise ValueError("An exact blocker response object is required")
+    for key, item in value.items():
+        if key == "candidate_manifest_sha256" and item is None:
+            continue
+        if not isinstance(item, str) or not item.strip() or len(item) > 4096:
+            raise ValueError("Invalid blocker response field: " + key)
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    if len(raw) > 16384:
+        raise ValueError("Blocker response is too large")
+    tools = str(ROOT / "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    import adoption
+    if adoption.evidence_text(raw) != raw.decode():
+        raise ValueError("Use a protected resource reference; do not submit credentials")
+    return raw
+
+
 def lifecycle(source, action, data):
     root = control(source)
+    require_current_profile(root)
     profile = project_profile(root)
     if action in ("clarify", "approve"):
         active = read(root / "local-service-active/job.json", {})
         if active and job_status(source, active["id"])["state"] in ("starting", "running"):
             raise ValueError("Wait for the active onboarding job")
     if action == "clarify":
-        if set(data) != {"answer"} or not isinstance(data["answer"], str) or not data["answer"]:
+        if set(data) - {"answer", "intake_id", "reviewed_sha256"} or not isinstance(data.get("answer"), str) or not data["answer"].strip():
             raise ValueError("An answer is required")
+        from supervisor import project_intake
+        from engine_settings import RevisionConflict
+        directory = project_intake.intake_dir(root, data.get("intake_id"))
+        current = project_intake.cc.read_json(directory / "intake.json")
+        expected = current.get("current_review_sha256")
+        if ((current.get("phase") == "review" and data.get("reviewed_sha256") != expected) or
+                (data.get("reviewed_sha256") and data["reviewed_sha256"] != expected)):
+            raise RevisionConflict("Stale review correction; inspect the current review")
         return start_job(source, data, operation="clarify")
     elif action == "approve":
-        if set(data) != {"sha256"} or len(data["sha256"]) != 64 or any(c not in "0123456789abcdef" for c in data["sha256"]):
-            raise ValueError("An exact plan SHA256 is required")
+        if set(data) - {"sha256", "intake_id", "runtime_profile"} or not isinstance(data.get("sha256"), str) or len(data["sha256"]) != 64 or any(c not in "0123456789abcdef" for c in data["sha256"]):
+            raise ValueError("An exact reviewed contract SHA256 is required")
+        from supervisor import project_intake
+        directory = project_intake.intake_dir(root, data.get("intake_id"))
+        current = project_intake.cc.read_json(directory / "intake.json")
+        if current.get("current_review_sha256") != data["sha256"] or current.get("phase") not in ("review", "approved"):
+            from engine_settings import RevisionConflict
+            raise RevisionConflict("Stale approval; inspect the current review")
+        if current["phase"] == "approved" and (directory / "profile/project.json").is_file():
+            approved_profile = read(directory / "profile/project.json")
+            if (Path(approved_profile["state_dir"]) / "state.json").is_file():
+                result = project_intake.approve(root, directory.name, data["sha256"],
+                                                runtime_profile=data.get("runtime_profile"))
+                if result["start_required"]:
+                    result["launch"] = lifecycle(source, "resume", {})
+                return result
         return start_job(source, data, operation="approve")
+    elif action == "resolve-blocker":
+        if not profile.is_file():
+            raise ValueError("Approve a project before resolving a blocker")
+        raw = blocker_response(data)
+        folder = root / "blocker-responses"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / (hashlib.sha256(raw).hexdigest() + ".json")
+        if path.exists():
+            if path.read_bytes() != raw:
+                raise ValueError("Blocker response identity changed")
+        else:
+            write_endpoint(path, raw)
+        argv = [sys.executable, "-B", str(ROOT / "supervisor/agency.py"), "--config",
+                str(profile), "resolve-blocker", "--response-file", str(path)]
     elif action in ("pause", "stop", "resume", "release-check", "qa-request"):
         if data:
             raise ValueError("Unexpected arguments")
         argv = [sys.executable, "-B", str(ROOT / "supervisor/agency.py"), "--config", str(profile), action]
-        if action in ("release-check", "qa-request"):
-            return start_governance_job(source, action)
-        if action == "resume":
+        if action == "release-check":
+            if not profile.is_file():
+                raise ValueError("Approve a project before checking release readiness")
+            from supervisor.completion import project_status
+            projection = project_status(read(profile))
+            return {**projection, "exit_code": 0 if projection["release_ready"] else 1}
+        if action in ("resume", "qa-request"):
             if not profile.exists():
-                raise ValueError("Prepare a profile before resuming")
+                raise ValueError("Approve a project before requesting project execution")
             from native_qa.locking import try_lock
             lock = try_lock(root / "agency-launch.lock")
             if lock is None:
@@ -501,6 +564,8 @@ def lifecycle(source, action, data):
             try:
                 prior = read(root / "agency-launch.json", {})
                 if prior.get("identity") and process_identity(prior.get("pid")) == prior["identity"]:
+                    if action == "qa-request":
+                        raise ValueError("Coordinator is already running; outstanding QA uses the same owned runtime")
                     config = read(profile)
                     state = (profile.parent / config["state_dir"]).resolve()
                     if read(state / "control.json", {}).get("signal", "run") != "run":
@@ -512,12 +577,16 @@ def lifecycle(source, action, data):
                 if owner_path.exists():
                     owner = try_lock(owner_path)
                     if owner is None:
+                        if action == "qa-request":
+                            raise ValueError("Coordinator ownership is active; outstanding QA cannot start concurrently")
                         return {"state": "running"}
                     owner.close()
-                argv[-1:] = ["serve", "--resume"]
+                if action == "resume":
+                    argv[-1:] = ["serve", "--resume"]
                 proc = detached(argv, root / "agency-service.log")
-                write(root / "agency-launch.json", {"pid": proc.pid, "identity": process_identity(proc.pid)})
-                return {"started_pid": proc.pid, "log": str(root / "agency-service.log")}
+                write(root / "agency-launch.json", {"pid": proc.pid, "identity": process_identity(proc.pid),
+                                                    "operation": action})
+                return {"started_pid": proc.pid, "state": "starting", "log": str(root / "agency-service.log")}
             finally:
                 lock.close()
     else:
@@ -543,6 +612,12 @@ def mutate_once(source, root, action, data, request_id):
     import re
     from native_qa.locking import try_lock
     from engine_settings import RevisionConflict
+    if action == "qa-request" and data:
+        raise ValueError("Unexpected arguments")
+    if action in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
+                  "agency-lease-cancel", "settings", "provider-connections",
+                  "connection-test", "catalog-refresh"):
+        require_current_profile(root)
     if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
         raise ValueError("Invalid request identity")
     folder = root / "control-requests"
@@ -648,6 +723,12 @@ def _serve(source, print_operator_link=True):
                     return self.reply(403, "text/plain", b"Open the dashboard first")
                 if self.path == "/api/session":
                     return self.reply(200, "application/json", json.dumps({"csrf": csrf_token}).encode())
+                if self.path.startswith("/api/intake-review?"):
+                    from urllib.parse import parse_qs, urlsplit
+                    from supervisor import project_intake
+                    data = parse_qs(urlsplit(self.path).query)
+                    report = project_intake.review(root, data["intake_id"][0], data["sha256"][0])
+                    return self.reply(200, "text/html; charset=utf-8", report)
                 body = json.dumps(service_web.get(source, root, self.path), ensure_ascii=False).encode()
                 return self.reply(200, "application/json; charset=utf-8", body)
             except (ValueError, OSError, KeyError, TypeError, ImportError) as exc:
@@ -675,7 +756,7 @@ def _serve(source, print_operator_link=True):
                 except (ValueError, KeyError, TypeError):
                     return self.send_error(400)
             machine = secrets.compare_digest(self.headers.get("Authorization", ""), "Bearer " + token)
-            browser = (self.path == "/api/control" and origin == "http://" + expected and
+            browser = (self.path in ("/api/control", "/api/intake-attachment") and origin == "http://" + expected and
                        secrets.compare_digest(self.headers.get("Cookie", ""), "supervisor_session=" + browser_token) and
                        secrets.compare_digest(self.headers.get("X-Supervisor-CSRF", ""), csrf_token))
             if host != expected or (origin is not None and origin != "http://" + expected) or not (machine or browser):
@@ -683,6 +764,16 @@ def _serve(source, print_operator_link=True):
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
+                if self.path == "/api/intake-attachment":
+                    from supervisor import project_intake
+                    from urllib.parse import unquote
+                    if not 0 < size <= project_intake.MAX_ATTACHMENT:
+                        raise ValueError("Attachment size exceeds limit")
+                    raw = self.rfile.read(size)
+                    if len(raw) != size:
+                        raise ValueError("Incomplete attachment")
+                    attachment_id = project_intake.store_attachment(root, unquote(self.headers.get("X-Attachment-Name", "")), raw)
+                    return self.reply(200, "application/json", json.dumps({"attachment_id": attachment_id}).encode())
                 if not 0 < size <= 65536 or self.path not in ("/control", "/api/control"):
                     raise ValueError("Invalid request")
                 req = json.loads(self.rfile.read(size))
@@ -765,20 +856,31 @@ def main(command, argv):
         p.add_argument("--no-operator-link", action="store_true", help=argparse.SUPPRESS)
     if command == "submit":
         p.add_argument("--objective", required=True)
-        p.add_argument("--mode", choices=("adopt", "brief", "guided"), default="adopt")
+        p.add_argument("--mode", choices=("adopt", "brief", "guided"))
+        p.add_argument("--location")
+        p.add_argument("--source")
+        p.add_argument("--repository-ref")
+        p.add_argument("--editable-path", dest="editable_paths", action="append")
+        p.add_argument("--attachment", action="append", default=[])
         for flag in ("delegate", "prepare-only", "plan-only", "readiness-only", "opaque-tracked-secrets", "continue-onboarding"):
             p.add_argument("--" + flag, action="store_true")
-        for flag in ("spec", "handoff", "acceptance-matrix", "native-qa-root", "runtime", "commands-file"):
+        for flag in ("spec", "handoff", "acceptance-matrix", "native-qa-root", "runtime", "runtime-profile", "commands-file"):
             p.add_argument("--" + flag, type=lambda v: str(Path(v).resolve()))
-        p.add_argument("--reference", action="append", default=[], type=lambda v: str(Path(v).resolve()))
+        p.add_argument("--reference", action="append", default=[])
         p.add_argument("--target-platform", choices=("windows", "linux"))
         p.add_argument("--allowed-platforms", nargs="+", choices=("windows", "linux"))
     if command == "job":
         p.add_argument("--id", required=True)
     if command == "clarify":
         p.add_argument("--answer", required=True)
+        p.add_argument("--intake-id")
+        p.add_argument("--reviewed-sha256")
     if command == "approve":
         p.add_argument("--sha256", required=True)
+        p.add_argument("--intake-id")
+        p.add_argument("--runtime-profile")
+    if command == "resolve-blocker":
+        p.add_argument("--response-file", type=Path, required=True)
     args = p.parse_args(argv)
     source = args.workspace.resolve()
     if command == "serve":
@@ -786,15 +888,29 @@ def main(command, argv):
         return
     data = {}
     if command == "submit":
-        data = {k: v for k, v in vars(args).items() if k not in ("workspace", "json", "reference") and v is not None}
+        data = {k: v for k, v in vars(args).items() if k not in ("workspace", "json", "reference", "attachment") and v is not None}
         data["references"] = args.reference
+        data["attachments"] = args.attachment
     elif command == "job":
         data = {"id": args.id}
     elif command == "clarify":
-        data = {"answer": args.answer}
+        data = {k: v for k, v in {"answer": args.answer, "intake_id": args.intake_id, "reviewed_sha256": args.reviewed_sha256}.items() if v is not None}
     elif command == "approve":
-        data = {"sha256": args.sha256}
+        data = {k: v for k, v in {"sha256": args.sha256, "intake_id": args.intake_id, "runtime_profile": args.runtime_profile}.items() if v is not None}
+    elif command == "resolve-blocker":
+        try:
+            if args.response_file.stat().st_size > 16384:
+                raise ValueError("Blocker response is too large")
+            data = json.loads(args.response_file.read_text(encoding="utf-8-sig"))
+            blocker_response(data)
+        except (ValueError, OSError) as exc:
+            p.exit(1, str(exc) + "\n")
     try:
-        print(json.dumps(request(source, command, data), indent=2, ensure_ascii=False))
+        result = request(source, command, data)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        if command == "release-check" and "exit_code" in result:
+            raise SystemExit(result["exit_code"])
+        if command == "resolve-blocker" and result.get("exit_code"):
+            raise SystemExit(result["exit_code"])
     except (ValueError, OSError, http.client.HTTPException) as exc:
         p.exit(1, str(exc) + "\n")

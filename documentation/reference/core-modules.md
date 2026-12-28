@@ -1,6 +1,32 @@
 # Coordinator and shared modules
 
-Source-linked interface inventory. Signatures and call names are taken from the inspected working tree. Calls are static references and may include conditional paths. See [architecture](../architecture.md) for flow and [contracts](contracts.md) for authority and data boundaries.
+## Current v0.4.0 ownership and entry points
+
+The following source-linked interfaces define current runtime authority. See the [architecture](../architecture.md), [contract reference](contracts.md) and [execution reference](execution.md) for invariants. The single coordinator owns lifecycle progression, independent of the number of internal Engineering steps.
+
+| Module | Owning interfaces and responsibilities |
+| --- | --- |
+| [project_intake.py](../../supervisor/project_intake.py) | `submit`, `status`, `clarify`, `investigate`, `review`, `render`, `runtime_pin`, `approve`. Prepare intake, gather source/intent, validate the immutable reviewed revision, optionally bind selected resource policy and admit the exact approved project. Interrupted approval checks retained provider readiness before first admission. |
+| [project_contract.py](../../supervisor/project_contract.py) | `validate_message`, `validate_contract`, `canonical_bytes`, `contract_sha256`, `required_criteria`, `criterion_key`, `assignment_header`, `validate_result_binding`. Authoritative validation and identity rules for project contracts and department boundaries. |
+| [intake_assurance.py](../../supervisor/intake_assurance.py) | `scope_digest`, `risk_factors`, `prepare`, `verify`. Retains risk-triggered intake coverage and independent expected-effect assurance. |
+| [sprint_state.py](../../supervisor/sprint_state.py) | `initialize`, `validate`, `load`, `commit`, `apply_event`, `execution_order`, `revise_execution`, `record_usage`, `budget_hold`. Single version 2 logical state, generation checks, original ledger and permitted deterministic transitions. Controls budget accounting and bounded technical overlays. |
+| [sprint_loop.py](../../supervisor/sprint_loop.py) | `accept_project`, `next_action`, `operation`, `run`, `reconcile`, `resolve_blocker`. Coordinates through one owned claim using `_claim_department`, admits measured results via `_engineering_result` and `_qa_result`, promotes through `_promote_candidate` and evaluates completion via `_final_evaluate`. |
+| [sprint_runtime.py](../../supervisor/sprint_runtime.py) | `profile_inputs`, `config`, `verified_ref`, `seal_snapshot`, `snapshot_for`, `verify_deliverable_artifact`, `approved_guest_job_ids`, `bind_qa_request_schema` and `Runtime.invoke`. Validates exact operator inputs, trusted files and receipts, prepares and binds actual candidate, and invokes authorized departments under measured execution. |
+| [engineering.py](../../supervisor/engineering.py) | `make_assignment`, `validate_result`, `admit_report`, `execute`. Adapts approved intent and candidate into an Engineering assignment; binds the constitution, admits measured candidate, artifact and strategy claims, and delegates internal engineering discretion. |
+| [functional_qa.py](../../supervisor/functional_qa.py) | `prepare_intake`, `validate_intake_oracle`, `oracle_selection`, `approved_oracle_selection`, `make_assignment`, `execute`, `validate_result`. Independent QA chooses the sufficient authorized observation via `_validate_selection` and uses `_approved_catalogue`, `_run_local`, `_run_native`, `_run_protected` and `_seal_approved` for real evidence. |
+| [observation_evidence.py](../../supervisor/observation_evidence.py) | `verify_receipt`, `admit`, `compatibility`. Independently reopens trusted observations, validates candidate, measurement, expected effect and configuration fingerprints, and determines applicable evidence. |
+| [sprint_steering.py](../../supervisor/sprint_steering.py) | `failure_key`, `advance_strategy`. Bounded deterministic routing of repeated defects, stalled progress, repair, split and rearchitecture. |
+| [blocker_recovery.py](../../supervisor/blocker_recovery.py) | `eligible`, `make_assignment`, `dispatch_action`, `validate_readiness`, `execute`, `user_request`, `validate_user_response`, `load_knowledge`, `append_knowledge`, `correction_count`. Temporary recovery diagnoses an exact pending operation, validates authorized corrective actions/readiness, and retains compatible knowledge only after a verified retry. |
+| [completion.py](../../supervisor/completion.py) | `evaluate`, `record_payload`, `render_delivery`, `inspect_profile`, `project_status`, `ProfileEvidenceReader`. Tests final current source and required evidence, delivery artifact and entry-point applicability against the original contract. Owns completion status and read-only projection. |
+| [migrate_v03.py](../../supervisor/migrate_v03.py) | `verify_release`, `inspect`, `map_contract`, `migrate`, `verify_migration_ownership`, `rollback`, `validate`. Explicit compatible release migration preserves source, maps original scope/evidence into v2 under separate reviewed ownership and records rollback boundaries. |
+| [local_service.py](../../supervisor/local_service.py), [service_web.py](../../supervisor/service_web.py) | `dispatch`, `lifecycle`, `mutate_once`, `serve` in the service and `projection`, `get`, `mutate` for browser integration. Both reach the same approved lifecycle. |
+| [dashboard_data.py](../../supervisor/dashboard_data.py) | `SnapshotReader.collect_v2`, `history_unchanged`. Read-only current state and bound sprint-cycle evidence, with a state signature consistency check before projection. |
+| [engine_settings.py](../../supervisor/engine_settings.py), [engines.py](../../supervisor/engines.py) | `resolve`, `read_settings`, `update_settings`, `build_command`, `parse_result`, `planning_request`. Owned role settings and actual Codex engine invocation. |
+| [agency.py](../../supervisor/agency.py), [adapter.py](../../supervisor/adapter.py), [inventory.py](../../supervisor/inventory.py), [staged_candidate.py](../../supervisor/staged_candidate.py), [runner.py](../../supervisor/runner.py), [native_qa](../../supervisor/native_qa/) | Retained trusted primitives for ownership, source inventory, stage and promotion, process execution, leases and protected provider operations. Reused by the new coordinator without introducing a second sprint scheduler. |
+
+## Historical v0.3.x source inventory
+
+The remaining inventory preserves the original inspection of the previous coordinator and its shared primitives. Names and line references reflect that prior source and are retained for migration and research context. Some corresponding modules are retained, while removed paths and superseded operational interfaces can be inspected in the published v0.3.13 release checkout. Use the table above for current lifecycle authority.
 
 <a id="supervisor-adapter-py"></a>
 ## [supervisor/adapter.py](../../supervisor/adapter.py)
@@ -453,28 +479,28 @@ Source description: Construct fail-closed Codex permission profiles for disposab
   - Explicit exceptions include `ValueError`.
 
 <a id="supervisor-concurrent-engineers-py"></a>
-## [supervisor/concurrent_engineers.py](../../supervisor/concurrent_engineers.py)
+## [supervisor/concurrent_engineers.py](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/concurrent_engineers.py)
 
 Prepares up to two independent engineering proposals and transfers completed proposals into serial verification.
 
 Source description: Bounded parallel engineering proposals, with serialized acceptance.
 
-- [15–28](../../supervisor/concurrent_engineers.py#L15) `clear_claim(a, root, state, tid, reason)`
+- [15–28](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/concurrent_engineers.py#L15) `clear_claim(a, root, state, tid, reason)`
   - Calls include `cycle.glob`, `gov.attempt_state`, `gov.atomic`, `a.write_json`, `a.register_observed`, `gov.finish`, `path.name.removesuffix`, `claim.get`, `a.sprint_metrics`.
   - Explicit exceptions include `ValueError`.
-- [31–37](../../supervisor/concurrent_engineers.py#L31) `recover(a, root, state, reason)`
+- [31–37](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/concurrent_engineers.py#L31) `recover(a, root, state, reason)`
   - Calls include `_jobs.pop`, `state.get`, `clear_claim`, `Path`.
-- [40–58](../../supervisor/concurrent_engineers.py#L40) `select(state, tasks)`
+- [40–58](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/concurrent_engineers.py#L40) `select(state, tasks)`
   - Chooses compatible ordinary assignments for bounded parallel preparation.
   - Dispatch ordinary assignments; complex repair lineage stays serial.
   - Calls include `t.get`, `first.get`, `a.rstrip`, `b.rstrip`, `a.endswith`, `b.startswith`, `b.endswith`, `a.startswith`, `next`.
-- [61–156](../../supervisor/concurrent_engineers.py#L61) `prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop, remaining)`
+- [61–156](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/concurrent_engineers.py#L61) `prepare(a, cfg, state, root, base, packet, run_id, tool_version, should_stop, remaining)`
   - Starts bounded independent proposals with ownership records and cancellation controls.
   - Calls include `state.setdefault`, `packet.get`, `routed.gate_identity`, `threading.Event`, `_jobs.get`, `inputs.get`, `a.sha_file`, `a.AgencyError`, `cfg.get`.
   - Explicit exceptions include `a.AgencyError`, `a.Rejected`.
-- [159–183](../../supervisor/concurrent_engineers.py#L159) `finish_ready(a, cfg, state, root, job, should_stop)`
+- [159–183](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/concurrent_engineers.py#L159) `finish_ready(a, cfg, state, root, job, should_stop)`
   - Calls include `futures.pop`, `a.sprint_metrics`, `a.write_json`, `_jobs.pop`, `future.result`, `time.time`, `gov.finish`, `claim.update`, `wait`.
-- [186–241](../../supervisor/concurrent_engineers.py#L186) `consume(a, cfg, state, root, base, task, stage, should_stop)`
+- [186–241](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/concurrent_engineers.py#L186) `consume(a, cfg, state, root, base, task, stage, should_stop)`
   - Reapplies a prepared proposal to the latest baseline for serial verification.
   - Prepare the current verification workspace from a completed proposal.
   - Calls include `gov.atomic`, `claim.get`, `a.load_json`, `a.snapshot`, `gov.finish`, `a.write_json`, `state.get`, `time.time`, `a.Rejected`.
@@ -600,22 +626,22 @@ Source description: A local, explicitly operator-invoked deployment adapter for 
   - Explicit exceptions include `ValueError`.
 
 <a id="supervisor-evaluation-py"></a>
-## [supervisor/evaluation.py](../../supervisor/evaluation.py)
+## [supervisor/evaluation.py](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/evaluation.py)
 
 Exercises deterministic policy gates against deliberately faulty scenarios and compares candidate policy results.
 
 Source description: Protected deterministic control-plane benchmark. No model responses are replayed.
 
-- [15–19](../../supervisor/evaluation.py#L15) `corpus()`
+- [15–19](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/evaluation.py#L15) `corpus()`
   - Calls include `CORPUS.read_bytes`, `json.loads`, `hashlib.sha256`, `ValueError`.
   - Explicit exceptions include `ValueError`.
-- [22–59](../../supervisor/evaluation.py#L22) `trial(policy, scenario, seed)`
+- [22–59](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/evaluation.py#L22) `trial(policy, scenario, seed)`
   - Exercise trusted gates with deterministic, deliberately faulty worker inputs.
   - Calls include `time.perf_counter`, `gov.canonical`, `gov.admission`, `context_history`, `round`, `ValueError`.
   - Explicit exceptions include `ValueError`.
-- [62–65](../../supervisor/evaluation.py#L62) `measure(policy)`
+- [62–65](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/evaluation.py#L62) `measure(policy)`
   - Calls include `corpus`, `trial`.
-- [68–92](../../supervisor/evaluation.py#L68) `compare(incumbent, candidate)`
+- [68–92](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/evaluation.py#L68) `compare(incumbent, candidate)`
   - Calls include `measure`, `ValueError`, `metrics`.
   - Explicit exceptions include `ValueError`.
 
@@ -843,51 +869,51 @@ Source description: Copy a quiescent v1 state to a new directory and add governa
   - Explicit exceptions include `ValueError`.
 
 <a id="supervisor-policy-evolution-py"></a>
-## [supervisor/policy_evolution.py](../../supervisor/policy_evolution.py)
+## [supervisor/policy_evolution.py](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py)
 
 Trusted policy registry. All proposals are data and have no execution authority.
 
-- [24–25](../../supervisor/policy_evolution.py#L24) `incumbent()`
-- [28–34](../../supervisor/policy_evolution.py#L28) `context_history(history, settings)`
+- [24–25](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L24) `incumbent()`
+- [28–34](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L28) `context_history(history, settings)`
   - Calls include `row.get`, `gov.digest`.
-- [37–54](../../supervisor/policy_evolution.py#L37) `proposal(parent, changes, rationale, evidence, metric)`
+- [37–54](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L37) `proposal(parent, changes, rationale, evidence, metric)`
   - Calls include `BOUNDS.items`, `gov.digest`, `ValueError`.
   - Explicit exceptions include `ValueError`.
-- [57–65](../../supervisor/policy_evolution.py#L57) `validate_candidate(candidate, parent)`
+- [57–65](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L57) `validate_candidate(candidate, parent)`
   - Calls include `ValueError`, `proposal`.
   - Explicit exceptions include `ValueError`.
-- [68–75](../../supervisor/policy_evolution.py#L68) `critic_check(critic, proposer_id, critic_id)`
+- [68–75](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L68) `critic_check(critic, proposer_id, critic_id)`
   - Calls include `ValueError`.
   - Explicit exceptions include `ValueError`.
-- [78–82](../../supervisor/policy_evolution.py#L78) `initial()`
+- [78–82](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L78) `initial()`
   - Calls include `incumbent`.
-- [93–113](../../supervisor/policy_evolution.py#L93) `load(root)`
+- [93–113](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L93) `load(root)`
   - Calls include `json.loads`, `state.get`, `path.exists`, `path.read_text`, `policy.get`, `canary.get`, `initial`, `ValueError`, `validate_candidate`.
   - Explicit exceptions include `ValueError`.
-- [116–118](../../supervisor/policy_evolution.py#L116) `save(root, state, event)`
+- [116–118](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L116) `save(root, state, event)`
   - Calls include `gov.atomic`, `gov.utc`, `Path`.
-- [121–123](../../supervisor/policy_evolution.py#L121) `active(root)`
+- [121–123](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L121) `active(root)`
   - Calls include `load`.
-- [126–129](../../supervisor/policy_evolution.py#L126) `due(root)`
+- [126–129](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L126) `due(root)`
   - Calls include `state.get`, `load`.
-- [132–135](../../supervisor/policy_evolution.py#L132) `evidence(root)`
+- [132–135](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L132) `evidence(root)`
   - Calls include `gov.read_events`.
-- [138–144](../../supervisor/policy_evolution.py#L138) `begin_review(root)`
+- [138–144](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L138) `begin_review(root)`
   - Calls include `state.get`, `load`, `save`, `due`, `ValueError`.
   - Explicit exceptions include `ValueError`.
-- [147–149](../../supervisor/policy_evolution.py#L147) `no_change(root, reason)`
+- [147–149](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L147) `no_change(root, reason)`
   - Calls include `load`, `save`.
-- [152–176](../../supervisor/policy_evolution.py#L152) `review(root, candidate, critic, proposer_id, critic_id, *, environment='live')`
+- [152–176](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L152) `review(root, candidate, critic, proposer_id, critic_id, *, environment='live')`
   - Run the trusted evaluator. The caller holds the supervisor ownership lock.
   - Calls include `evaluation.compare`, `load`, `validate_candidate`, `critic_check`, `save`, `ValueError`, `evidence`.
   - Explicit exceptions include `ValueError`.
-- [179–194](../../supervisor/policy_evolution.py#L179) `activate(root, version, *, environment, quiescent, enabled=False)`
+- [179–194](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L179) `activate(root, version, *, environment, quiescent, enabled=False)`
   - Calls include `evaluation.compare`, `load`, `validate_candidate`, `save`, `ValueError`.
   - Explicit exceptions include `ValueError`.
-- [205–227](../../supervisor/policy_evolution.py#L205) `completed(root, attempt_id, *, accepted, safe, quiescent)`
+- [205–227](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L205) `completed(root, attempt_id, *, accepted, safe, quiescent)`
   - Calls include `e.get`, `gov.utc`, `load`, `save`, `ValueError`.
   - Explicit exceptions include `ValueError`.
-- [230–243](../../supervisor/policy_evolution.py#L230) `rollback(root, *, quiescent)`
+- [230–243](https://github.com/benamatic/supervisor/blob/v0.3.13/supervisor/policy_evolution.py#L230) `rollback(root, *, quiescent)`
   - Calls include `state.get`, `load`, `save`, `ValueError`.
   - Explicit exceptions include `ValueError`.
 

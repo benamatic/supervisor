@@ -1,33 +1,38 @@
 # Supervisor documentation
 
-Supervisor is a Codex-powered software engineering agency governed by Python. Start with Getting started for setup and the project workflows guide for planning, execution, and release checks.
+## v0.4.0
 
-Start with the [public documentation](public/index.md), [capability status](public/capabilities.md) and [release notes](../RELEASE-NOTES.md).
+Supervisor's current workflow uses one canonical project contract, exact reviewed approval, deterministic serial sprint execution, constitution-guided Engineering, Independent QA, bounded recovery and final candidate acceptance. Start with the [sprint workflow](sprint-workflow.md) for the implemented lifecycle and [implementation status](implementation-status.md) for observed evidence and remaining qualification.
+
+The core candidate is intended for the owner's manual evaluation. Windows and Linux applications are the focus of future complex workload testing. The operator dashboard is a local browser interface. Additional product providers and coding-engine integrations have separate future qualification scope.
 
 ## Start here
 
 | Reader | Reading path |
 | --- | --- |
-| User | [Getting started](getting-started.md) · [Project workflows](user-guide.md) · [Dashboard](reference/dashboard.md) |
-| Developer | [Architecture](architecture.md) · [Technical reference](reference/contracts.md) · [Development](development.md) |
-| Operator | [Operations and recovery](operations.md) · [Native QA](native-qa.md) · [CLI](reference/cli.md) |
-| Coding agent | [Product goals](product-goals.md) · [Roadmap](roadmap.md) · [File reference](reference/files.md) |
+| New user | [Getting started](getting-started.md), [project guide](user-guide.md), [operator dashboard](reference/dashboard.md) |
+| Operator | [Operations and recovery](operations.md), [command reference](reference/cli.md), [native QA](native-qa.md) |
+| Developer | [Architecture](architecture.md), [development](development.md), [contracts](reference/contracts.md), [file reference](reference/files.md) |
+| Engineering agent | [Product goals](product-goals.md), [engineering constitution](../supervisor/templates/engineering_constitution.md), [agent roles](reference/agents.md), [roadmap](roadmap.md) |
 
-## Reference
+The curated [public documentation](public/index.md) provides the quickstart, how-to guides, state and command reference, [capability status](public/capabilities.md), and governance overview. See [release notes](../RELEASE-NOTES.md) for the change history.
 
-- [Configuration and contracts](reference/contracts.md)
-- [Execution and evidence](reference/execution.md)
-- [Intake and planning internals](reference/intake.md)
-- [Command reference](reference/cli.md)
-- [Schema fields](reference/schema-fields.md)
-- [Native contracts](reference/native-contracts.md)
-- [Examples and artifacts](reference/examples.md)
-- [Agent roles and prompts](reference/agents.md)
-- [Modules and execution](reference/modules.md)
-- [Dashboard and HTTP API](reference/dashboard.md)
-- [Repository file reference](reference/files.md)
-- [Technology stack](technology-stack.md)
+## Current technical reference
+
+- [Intake and exact approval](reference/intake.md)
+- [Contracts and configuration](reference/contracts.md) and [schema fields](reference/schema-fields.md)
+- [Execution, verification and evidence](reference/execution.md)
+- [Module ownership](reference/modules.md), [file map](reference/files.md), [core modules](reference/core-modules.md) and [operator tools](reference/tools-modules.md)
+- [QA and native contracts](reference/native-contracts.md), [native modules](reference/native-modules.md) and [native QA](native-qa.md)
+- [Dashboard and HTTP API](reference/dashboard.md), [execution engines](reference/engines.md)
+- [Examples and artifacts](reference/examples.md), [focused verification](reference/tests.md), [technology stack](technology-stack.md)
+
+## Historical and planning material
+
+Development checkouts contain the v0.4.0 re-architecture, detailed implementation plan, machine-readable acceptance matrix, engineering-constitution research, autonomous-project-completion research, and private handoffs. Their historical scope and evidence dispositions are preserved. The current core manual-candidate decision and later qualification scope are recorded in the implementation plan and status. These private development artifacts need not be present in an installed release.
+
+Use the documented compatible pinned v0.3.x release or the separately reviewed migration workflow for an older profile. Historical [core-continuity](core-continuity.md) observations retain the version and project boundary in which they were measured.
 
 ## Maintaining this collection
 
-Update the canonical reference when behavior changes and the file reference when paths move. Use generic examples in public documentation. Store project-specific plans, handoffs, test evidence, and local workspace details in the operator's private workspace.
+Update the canonical reference and evidence status alongside behavior changes. Refresh the file map when owners or paths move. Public examples use generic locations and no credentials, tokens or private project information. Store actual project plans, handoffs and proof in the operator's control workspace. Keep current instructions distinct from historical evidence. The site uses `mkdocs.yml` and the `documentation/public/` collection.

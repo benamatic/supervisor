@@ -1,35 +1,41 @@
 # Operate and recover
 
-Inspect the current status before resuming. Preserve the control directory, approved plan, requirements ledger, lifecycle state and evidence together. A checkpoint should record the source identity, plan hash, remaining requirements and next blocker.
+Supervisor admits one original sprint at a time. Engineering proposes a scoped candidate and Independent QA exercises the approved criterion targets. Promotion and completion follow trusted, applicable evidence. An actual blocker pauses ordinary dispatch while bounded recovery or an operator response addresses the same operation.
 
-After interruption, inspect the recorded job and reconcile it with the actual worker and lifecycle state. Resume the existing project when eligible. Keep blocked requirements visible and obtain any required approval before changing the plan.
+## Inspect and control the current project
 
-The repository's canonical operations guide is `documentation/operations.md`.
+Use the same control anchor and installed release as the service. The CLI below assumes `$Control` identifies that anchor and the terminal is in the source checkout.
 
-## Operate the local service
+```powershell
+python -B tools/supervisor.py status --workspace $Control --json
+python -B tools/supervisor.py pause --workspace $Control
+python -B tools/supervisor.py resume --workspace $Control
+python -B tools/supervisor.py release-check --workspace $Control
+```
 
-Start the service in the product folder and leave it running. Use
-`python -B supervisor/tools/supervisor.py status --json` from that same folder
-to inspect readiness. Submit the full objective with `submit --objective TEXT`.
-Use `--prepare-only` to stop after preparation. Use `--delegate` only when the
-user has authorized local execution. Inspect the job with `job --id ID`.
-Answer a pending question with `clarify --answer TEXT` and approve a reviewed
-plan with `approve --sha256 HASH`. The lifecycle commands are `pause`,
-`resume`, `stop` and `release-check`.
+Status reports recorded project progress, current obligations and the applicable gate disposition. Pause or stop requests prevent new cycles and request cancellation of owned work. Wait for the current owner to release its boundary before resuming. Use `stop` when deliberately ending the operation. After a service restart, inspect status and the current job before resuming.
 
-After a service restart, inspect status and the existing job before submitting
-new work. Retain the control workspace and its approval and evidence records.
+The release check evaluates the current approved product scope. A zero exit code means the release gate is satisfied at the current evidence boundary. Approval, a model claim and an engineering check alone are insufficient for completion.
 
-For a reviewed QA-only block, inspect the saved rejection and worker evidence, then use `python -B supervisor/supervisor/agency.py --config PROFILE qa-recover --task ID --acknowledge` at a reconciled boundary. Normal resume reruns incompatible verification. See the canonical operations guide for reviewed resource binding.
+## Respond to a blocker
 
-The stage-status command and Onboarding view show the recorded provisioning
-operations, local restricted resource evidence and baseline outcomes.
-Resource changes are reviewed against exact current input identities.
-A final independent review that could not establish a proof may be requested
-again through `qa-request`. A reviewed guest-selection timeout can be recovered
-with the exact rejection hash and a bounded retry or reviewed visual
-observation contract. Actual native observation and candidate-bound final QA
-remain mandatory.
-## Check continuation and reuse
+Inspect the active blocker and its request in the current status. If enabled, recovery uses bounded, named capabilities and measured readiness receipts before retrying the same operation. Correct only the authorized prerequisite. An explicit owner response is required when recovery asks for one.
 
-A safe read-only QA timeout can continue within the approved task budget using a verified retained stage. Inspect the recorded reason and owner in the cycle status. Retained check duration is shown separately from fresh work.
+For a blocker containing `user_request`, use the dashboard's current bound blocker request and nonsecret answer or resource-reference control. The CLI equivalent takes a response JSON with the exact request identities and a unique response ID. See [Commands and state](commands.md) for the fields.
+
+```powershell
+python -B tools/supervisor.py resolve-blocker --workspace $Control --response-file response.json
+python -B tools/supervisor.py resume --workspace $Control
+```
+
+The response is recorded against the quiescent current operation and revalidated during normal continuation. Resume still depends on verified readiness and released ownership.
+
+If a promotion or owned resource was interrupted, inspect the actual result and recorded journal, then acknowledge reconciliation through the direct profile command described in [Commands and state](commands.md). Preserve all source, approval, state and evidence records together.
+
+## Project and release compatibility
+
+Use the exact supported target and operator-owned resource. Review changes to the runtime binding, authority or product requirements before execution. Preserve independent QA evidence and its original identities. A prior pass can become inapplicable after a candidate or configuration changes.
+
+Existing legacy v0.3.x profiles use their compatible pinned release. The v0.4.0 `migrate-v03` workflow explicitly inspects a quiescent legacy profile, reviews a conversion hash and transfers ownership only after approval. See [Commands and state](commands.md).
+
+The repository's detailed operations guide is `documentation/operations.md`.

@@ -392,7 +392,12 @@ class Builds:
             return dict(common, artifact={"path": str(folder / "artifact"), "sha256": data["sha256"]},
                         runtime=deploy["runtime"])
         if deploy["kind"] == "web":
-            return dict(common, services=dict(deploy.get("services", {}), **{deploy["target"]["service"]: data["image"]}),
-                        browser_image=deploy["browser_image"], target=deploy["target"])
+            config = dict(common, services=dict(deploy.get("services", {}), **{deploy["target"]["service"]: data["image"]}),
+                          browser_image=deploy["browser_image"], target=deploy["target"])
+            if "persistent_data" in deploy:
+                if type(deploy["persistent_data"]) is not bool:
+                    raise ValueError("Invalid web data volume setting")
+                config["persistent_data"] = deploy["persistent_data"]
+            return config
         return dict(common, artifact={"path": str(folder / "artifact"), "sha256": data["sha256"]},
                     **deploy["config"])

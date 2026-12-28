@@ -132,80 +132,81 @@ def bind_codex_read_roots(cfg, previous, updated, additions):
     updated["codex_read_roots"] = existing + approved
 
 
+
+def apply_v2(profile, review):
+    from supervisor import sprint_state
+    from supervisor.project_contract import required_criteria, read_json
+    from supervisor.sprint_runtime import config, file_ref, profile_inputs, snapshot_for
+    previous = read_json(profile)
+    contract, approval = profile_inputs(previous)
+    cfg = config(previous)
+    root = Path(cfg["state_dir"])
+    request = read_json(review)
+    resources = request.get("resources")
+    permitted = {"execution_worker", "toolchain_root", "project_qa", "resource_bindings", "native_qa"}
+    with agency.ownership(cfg, root):
+        state = sprint_state.load(root / "state.json")
+        if state["active"] or state["reconciliation_required"] or agency.pending_worker_records(root):
+            raise ValueError("Reconcile active work before binding execution resources")
+        if state["approval_ref"] != previous["approval"] or not agency.same_tree(
+                agency.snapshot(cfg), snapshot_for(state["checkpoint"])):
+            raise ValueError("Approved source checkpoint changed")
+        history = root / ("execution-binding-" + gov.digest(request) + ".json")
+        if history.is_file():
+            record = read_json(history)
+            if record.get("new_profile_sha256") == file_ref(profile)["sha256"]:
+                gov.atomic(history, dict(record, status="bound"))
+                return history
+            if record.get("status") != "prepared" or record.get("prior_profile_sha256") != file_ref(profile)["sha256"]:
+                raise ValueError("Prior binding needs reconciliation")
+        if (not isinstance(resources, dict) or not resources or set(resources)-permitted
+                or request.get("profile_sha256") != file_ref(profile)["sha256"]
+                or request.get("contract_sha256") != state["contract_sha256"]
+                or request.get("checkpoint") != state["checkpoint"]
+                or request.get("resources_sha256") != gov.digest(resources)
+                or not str(request.get("reason", "")).strip()):
+            raise ValueError("Reviewed profile, contract, checkpoint or resource scope differs")
+        proposed = dict(previous, **resources)
+        if "native_qa" in resources:
+            before = previous.get("native_qa", {})
+            native = proposed["native_qa"]
+            if before and any(native.get(key, []) != before.get(key, []) for key in ("checks", "guest_acceptance", "required_platforms")):
+                raise ValueError("Native resource binding cannot change approved observations")
+            definitions = {row["id"]: row["target"] for row in required_criteria(contract)}
+            for check in native.get("checks", []):
+                if not check.get("requirements") or any(
+                    rid not in definitions or definitions[rid]["platform"] not in ("any", check["platform"])
+                    for rid in check["requirements"]):
+                    raise ValueError("Native check is outside the approved criterion scope")
+            native["contract_sha256"] = state["contract_sha256"]
+        profile_inputs(proposed)
+        checked = config(proposed)
+        project_runner.validate(checked)
+        if checked.get("execution_worker"):
+            readiness = execution_readiness.observe(checked, force=True)
+            if readiness.reason:
+                raise ValueError(readiness.reason)
+        if "native_qa" in resources:
+            from native_qa.integration import policy, check_capability
+            native = policy(checked)
+            for platform in {check["platform"] for check in native.get("checks", [])}:
+                check_capability(native, {"platform": platform})
+        new_hash = __import__("hashlib").sha256(gov.canonical(proposed) + b"\n").hexdigest()
+        record = {"review": request, "prior_profile_sha256": file_ref(profile)["sha256"],
+                  "new_profile_sha256": new_hash, "status": "prepared", "at": gov.utc()}
+        gov.atomic(history, record)
+        gov.atomic(profile, proposed)
+        gov.atomic(history, dict(record, status="bound"))
+        return history
+
+
 def apply(profile, review):
     profile = Path(profile).resolve(strict=True)
     review = Path(review).resolve(strict=True)
     request = json.loads(review.read_text(encoding="utf-8-sig"))
-    cfg = agency.config_from(profile)
-    root = Path(cfg["state_dir"])
-    with agency.ownership(cfg, root):
-        cfg = agency.config_from(profile)
-        state = agency.read_state(root)
-        if state.get("active") or state.get("engineering_claims") or state.get("reconciliation_required") or (state.get("independent_qa") or {}).get("active"):
-            raise ValueError("Reconcile active work before binding execution resources")
-        checkpoint = agency.identity(agency.snapshot(cfg))
-        resources = request.get("resources")
-        if (not isinstance(resources, dict) or not resources or set(resources) - ALLOWED
-                or request.get("profile_sha256") != sha(profile)
-                or request.get("gate") != routed.gate_identity(cfg)
-                or request.get("plan_sha256") != (cfg.get("approved_plan") or {}).get("sha256")
-                or request.get("checkpoint") != checkpoint
-                or state.get("checkpoint") != checkpoint
-                or request.get("resources_sha256") != gov.digest(resources)
-                or not str(request.get("reason", "")).strip()):
-            raise ValueError("Review identity, checkpoint or resource scope differs")
-        previous = agency.load_json(profile)
-        updated = copy.deepcopy(previous)
-        native_keys = set(resources) & {"native_resources", "native_policy", "native_metadata"}
-        if native_keys and len(resources) != 1:
-            raise ValueError("Review native resources separately from other changes")
-        updated.update({key: value for key, value in resources.items()
-                        if key not in native_keys and key != "codex_read_roots"})
-        if "codex_read_roots" in resources:
-            if "execution_worker" in resources:
-                raise ValueError("Review toolchain changes before adding Codex read roots")
-            bind_codex_read_roots(cfg, previous, updated, resources["codex_read_roots"])
-        if "native_policy" in resources:
-            updated = bind_native_policy(cfg, updated, resources["native_policy"])
-        if "native_resources" in resources:
-            bind_native_resources(cfg, updated, resources["native_resources"])
-        if "native_metadata" in resources:
-            bind_native_metadata(cfg, updated, resources["native_metadata"])
-        temporary = profile.with_name("execution-review-" + gov.digest(request)[:16] + ".json")
-        gov.atomic(temporary, updated)
-        try:
-            checked = agency.config_from(temporary)
-            project_runner.system_tools(checked)
-            if "codex_read_roots" in resources:
-                project_runner.validate(checked)
-            if "native_policy" in resources:
-                from native_qa.integration import policy, check_capability
-                project_runner.validate(checked)
-                native = policy(checked)
-                for platform in set(native["guest_acceptance"].values()):
-                    check_capability(native, {"platform": platform})
-            error = execution_readiness.probe(checked)
-            if error:
-                raise ValueError(error)
-            new_gate = routed.gate_identity(checked)
-            if ("native_resources" in resources or "native_policy" in resources) and (new_gate == request["gate"] or
-                    routed.gate_identity(checked, include_native=False) != routed.gate_identity(cfg, include_native=False)):
-                raise ValueError("Native review must change only the native resource identity")
-            record = {"review": request, "previous": previous, "new_gate": new_gate,
-                      "new_profile_sha256": sha(temporary), "status": "prepared"}
-            history = root / ("execution-binding-" + gov.digest(request) + ".json")
-            if history.exists():
-                raise ValueError("Execution binding already recorded")
-            gov.atomic(history, record)
-            temporary.replace(profile)
-            gov.atomic(history, dict(record, status="bound"))
-            directory = profile.parent.parent
-            if (directory / "project-contract.json").is_file():
-                import adoption
-                adoption.record_prepared(directory, profile)
-        finally:
-            temporary.unlink(missing_ok=True)
-    return history
+    if agency.load_json(profile).get("profile_version") == 2:
+        return apply_v2(profile, review)
+    raise ValueError("Legacy resource binding requires its compatible pinned Supervisor v0.3.x release")
 
 
 if __name__ == "__main__":

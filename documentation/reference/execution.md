@@ -1,5 +1,59 @@
 # Execution and evidence
 
+## Current v0.4.0 boundary
+
+Current admission and scheduling use [sprint_loop](../../supervisor/sprint_loop.py), with [sprint_state](../../supervisor/sprint_state.py) as the single durable logical state and [sprint_runtime](../../supervisor/sprint_runtime.py) as trusted stage, invocation and evidence boundary. Normal service `serve/resume` and direct `agency --config PROFILE resume` operate on the same controller.
+
+### Deterministic progression
+
+`sprint_loop.run` takes project/source ownership, verifies or reconciles retained effects, and uses `next_action` to choose the next operation. Integrity or unreconciled ownership wins over dispatch; pause/stop and active claims prevent another assignment; a real blocker freezes ordinary work until verified readiness or bounded recovery. Pending operation resumes with its identity. Otherwise the first original eligible unaccepted sprint is scheduled; all original sprints accepted routes to the final evaluator.
+
+`sprint_state.initialize/load/validate/commit/apply_event` enforce v2 state/generation, one active claim, exact original criterion-target ledger and result binding. Replaying an exact admitted result is idempotent; conflicting or stale results are unsafe. The optional technical overlay can reorder unstarted approved sprints and add dependencies through `revise_execution`, while retaining original scope and locking prior active/accepted positions. It cannot add a new requirement.
+
+`_claim_department` stages an approved baseline or retained candidate under ownership, records binding, starts the bounded invocation and admits a measured outcome. `_engineering_result` retains actual candidate or progress. The Engineering constitution version and byte digest are bound to the actual invocation. `_qa_result` writes each measured criterion result and routes product defects to the original sprint. All requested dependent sprint observations must pass before promotion.
+
+### Independent QA, observation and promotion
+
+`functional_qa` constructs candidate-bound assignment and selects a sufficient authorized observation. `_validate_selection` checks exact assigned criterion keys; approved-check selection must match the retained original definitions and typed provider requirements. Where an intake oracle is pinned, selected assertions must cover the protected independent expected effects. No provider availability claim or self-reported test pass establishes functionality.
+
+| Observation | Trusted execution |
+| --- | --- |
+| Local command/component | Bounded literal commands through the restricted project runner and disposable scratch. Assertions compare measured exit status, stdout or observed in-scope file values/hash; earlier bounded literal result fields can feed a later step. |
+| Protected approved check | Exact operator-owned check ID and independently verified underlying worker proof, preserving protected expected behavior. |
+| Native | Exact reviewed registered provider check or typed guest job, matching platform, criterion and candidate; real action and effect receipts required. A required guest job cannot be replaced by unrelated browser or host observations. |
+| Static web or dynamic service | A separately reviewed supported deployment and bounded real browser/API effects, tied to the approved provider. Static registrations remain read-only; dynamic service readiness requires pinned resources and isolated lease storage. Broad qualification is deferred. |
+
+`observation_evidence.verify_receipt` checks approved paths, exact referenced hashes and self-consistent observation digest; released/drained worker boundary; candidate and environment; measured assertion definition and actual recomputation or independently validated approved/native receipts. `admit` also checks assignment and original criterion semantic binding, protected oracle and permitted target method. Measured Windows execution access denial without application output is an infrastructure block. No candidate-owned verdict is sufficient.
+
+`_promote_candidate` independently rehashes the staged source against the observed identity, verifies exact staged criterion receipts and artifact bytes, and uses the journaled owned promotion path. Retained proof and the promoted checkpoint are separate sources of truth. A later modified tree or changed runtime, target, assertion, oracle or approval can invalidate applicability without deleting the historical observation.
+
+### Corrective steering and recovery
+
+`advance_strategy` in [sprint_steering.py](../../supervisor/sprint_steering.py) uses only admitted failure fingerprints, elapsed active intervals and measured progress rather than model confidence. Defaults are three distinct break-fix rounds, 7200 seconds of Engineering allowance, 1800 seconds without progress, a 120-second checkpoint grace period, 1800 seconds for a split trial and 3600 seconds for redesign trial; effective profile overrides can tighten or change the reviewed parameters. The first intervention requests decomposition and preservation of working functionality. Ineffective decomposition routes to behavior-first redesign with at most the configured distinct no-progress correction (default one). Otherwise a concrete blocker remains. Existing worker ownership must release or reconcile before changing strategy.
+
+The [Recovery adapter](../../supervisor/blocker_recovery.py) operates only on the exact blocked operation. Current bounds are two recovery attempts, two recovery retries, up to 900 seconds and three corrective actions, subject to narrower runtime/authority limits. Probe and diagnostic actions do not by themselves establish readiness. A permitted corrective action is host-validated and needs actual readiness proof plus boundary release. A verified retry carries the original operation identity and new attempt; a successful normal retry can support a persistent nonsecret remedy matched to current provider/toolchain and constraints. Disable or unresolved recovery leaves the block open. Later compatible readiness requires measured verification.
+
+When recovery requests user input, the current request has `request_id`, `blocker_id`, `contract_sha256`, `operation_id`, `checkpoint_manifest_sha256` and `candidate_manifest_sha256` plus the nonsecret question and affected outcomes. The response object repeats those six bound identity fields (including null candidate where applicable), with unique `response_id` and `answer_or_resource_ref`. Use `resolve-blocker --workspace CONTROL --response-file RESPONSE.json` through authenticated local service, or the raw agency equivalent bound to the actual profile. The controller requires a quiescent current stopped block, verifies unchanged approval/source and exact request identities, records an immutable receipt and keeps the blocker until readiness is verified. This is not a permission to bypass acceptance.
+
+Pause, stop and interruption never discard unresolved process, stage, promotion or provider lease state. `sprint_loop.reconcile` and the existing owned runtime primitives inspect the actual boundary; explicit acknowledgment is used only for the real reviewed reconciliation. The status projection must not silently repair or launch work.
+
+### Completion and evidence applicability
+
+`completion.evaluate` checks current canonical approval, exact sprint and criterion ledger, accepted original outcome coverage, owned exact delivery and explicit integration/release gates. It returns an engineering request for measured product defects or missing delivery, a QA request for outstanding current observations, a precise block, or a completed record. Its `ProfileEvidenceReader` recomputes applicability against the actual live candidate, current configuration and oracle/approved check binding. Whole-candidate compatibility is the conservative baseline. Earlier changed-candidate passes do not establish current acceptance. Exact typed guest checks must pass where required. No automatic external effect is authorized by final evaluation; actual requested release/deployment effect needs a verified applicable receipt.
+
+`sprint_loop` admits completion and writes delivery report; `project_status` serves CLI and dashboard through that same decision. A product's current passing observations cannot be inferred from a sealed archive or a previous milestone.
+
+### Durable records
+
+The v2 profile references approved contract/receipt and `state_dir`. In that state directory the coordinator atomically maintains `state.json`, initial and promoted candidate identities, generation and original criteria. Per-run records in `runs/cycle-.../` hold scoped staged candidate, assignment binding, invocation/schema/prompt/output/events, measured observations and promotion/continuation records. The operator-response directory holds exact immutable request/response receipts. Provider leases and independent worker references stay within their owned roots. Runtime and control roots are disjoint from the product. Usage observations are unique per recorded identity with known, unknown and partial counters. Never modify a receipt or a checkpoint in place to represent a different verdict.
+
+The immediate core package is for owner evaluation. Earlier actual scoped demonstrations maintain their original proof boundaries. New complex Windows/Linux application qualification and additional engine/provider work remain subsequent objectives. See [implementation status](../implementation-status.md).
+
+## Historical v0.3.x reference
+
+The material below describes the pinned v0.3.x workflow and historical evidence. Use that compatible release for legacy execution.
+
+
 ## Dispatch
 
 `agency.main` validates the profile, handles read-only commands and control signals, and takes ownership for execution. `run_agency` drives the coordinator. The source adapter enumerates files and hashes their contents. Project identities include a tree hash and a candidate ID derived from that hash. A Windows project snapshot uses one observed Git index to enumerate tracked names and executable modes, while independently hashing file contents on each snapshot. A Git working tree can include uncommitted and untracked files.

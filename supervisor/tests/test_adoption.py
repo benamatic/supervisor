@@ -69,6 +69,7 @@ def structured_fixture(prompt, context, schema=None, **kwargs):
 
 class AdoptionTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Production preparation requires a Windows worker runtime")
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_discovered_commands_prepare_without_manual_configuration(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -103,6 +104,7 @@ class AdoptionTest(unittest.TestCase):
             self.assertEqual(inspected.returncode, 0, inspected.stderr)
             self.assertEqual(json.loads(inspected.stdout)["ready_count"], 1)
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_adopt_current_project_with_nested_supervisor_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -142,6 +144,7 @@ class AdoptionTest(unittest.TestCase):
             self.assertEqual(base["source_id"], state["source_id"])
             self.assertIn("reading_list.py", base["files"])
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_fixture_agent_verifies_baseline_and_promotes_missing_behavior(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -212,6 +215,7 @@ class AdoptionTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 adoption.inventory(source)
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_adoption_requires_full_explicit_acceptance_matrix_through_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -264,6 +268,7 @@ class AdoptionTest(unittest.TestCase):
             onboard.compile_plan(work, adoption.digest(original), None)
             self.assertEqual(len(adoption.load(work / "agency/compiled/tasks.json")), 2)
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_interrupted_assertion_revision_can_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -296,6 +301,7 @@ class AdoptionTest(unittest.TestCase):
             self.assertEqual(adoption.load(work / "agency/onboarding.json")["stage"], "approved")
 
     @unittest.skipUnless(os.name == "nt", "The trusted assertion host requires Windows")
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_delegated_adoption_uses_bootstrap_runtime_for_continuous_launch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -337,6 +343,7 @@ class AdoptionTest(unittest.TestCase):
             self.assertEqual([call.args[0][-1] for call in launch.call_args_list], ["serve", "release-check"])
             self.assertEqual(adoption.load(work / "agency/onboarding.json")["stage"], "completed")
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_delegated_plan_provenance_and_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -401,6 +408,7 @@ class AdoptionTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 adoption.run(onboard, work, args)
 
+    @unittest.skip("Historical v0.3.x compiled-plan route; run with its pinned release")
     def test_review_rejection_and_guided_compatibility(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

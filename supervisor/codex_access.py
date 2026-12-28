@@ -348,6 +348,17 @@ def command(config, stage, *, writable=False, references=None, cycle_dir=None, p
     profile = {":root": "deny", ":minimal": "read",
                ":workspace_roots": {".": "write" if writable else "read",
                                     ".git": "read", ".codex": "deny"}}
+    if config.get("profile_version") == 2:
+        from project_scope import canonical_scope
+        workspace = profile[":workspace_roots"]
+        if writable and config.get("_role_scope"):
+            scope = canonical_scope(config["_role_scope"])
+            if "." not in scope:
+                workspace["."] = "read"
+                for value in scope:
+                    workspace[value.rstrip("/")] = "write"
+        for value in config.get("_role_excluded", []):
+            workspace[value.rstrip("/")] = "deny"
     for root in config.get("codex_read_roots", []):
         profile[str(Path(root).resolve(strict=True))] = "read"
     if not writable and config.get("protected_suite"):

@@ -2,35 +2,30 @@
 
 ## Layout and boundaries
 
-The Python entry points use the standard library and import sibling modules from the checkout. `tools/` contains setup and onboarding commands. `supervisor/` contains orchestration, trust boundaries, schemas, prompts, dashboard and tests. `examples/` contains disposable fixtures. See the [file reference](reference/files.md) for individual paths and [module reference](reference/modules.md) for source interfaces.
+Read [AGENTS.md](../AGENTS.md), [goals](product-goals.md), [roadmap](roadmap.md), [status](implementation-status.md) and the [file reference](reference/files.md). Trace the actual owning component. The v0.4.0 core uses the Python standard library, a unified command under `tools/supervisor.py`, an authenticated loopback service, a small deterministic sprint loop, separate departmental adapters and sealed evidence. See [architecture](architecture.md) and [module reference](reference/modules.md).
 
-Keep operator-owned contracts, runtime inventories and state outside editable source. Changes to prompts, schema or evidence formats can change gate identities. Preserve historical records and use the reviewed migration paths when needed. Do not infer new product goals from a legacy implementation detail.
+The [engineering constitution](../supervisor/templates/engineering_constitution.md) is universal construction guidance. The runtime injects the current version into Engineering prompts and records its exact byte digest. Avoid duplicate policy and new mandatory phases; preserve approved outcomes and evidence. Keep operator-owned contracts, credentials, runtime inventories, protected checks and state outside editable product source. Changes to prompts, schema and evidence bindings can affect receipt applicability. Preserve historical proof and use the applicable reviewed migration paths.
 
 ## Focused checks
 
-Follow the root AGENTS testing preference. Choose the smallest test relevant to the changed behavior. Examples from the checkout follow.
+Follow the root AGENTS testing preference. Choose the smallest relevant check. These are alternatives for affected seams from the checkout:
 
 ```powershell
-python -B -m unittest discover -s supervisor/tests -p test_onboarding_planner.py -v
-python -B -m unittest discover -s supervisor/tests -p test_qa_oversight.py -v
-python -B -m unittest discover -s supervisor/tests -p test_dashboard.py -v
+python -B -m unittest supervisor.tests.test_native_intake_pin
+python -B -m unittest supervisor.tests.test_intake_assurance
+python -B -m unittest supervisor.tests.test_continuation_core
+python -B -m unittest supervisor.tests.test_completion_projection
+python -B -m unittest supervisor.tests.test_qa_oracle
 ```
 
-These are alternatives for different changes. Many tests use fake Codex, local subprocesses or provider doubles. Windows protected-worker and native infrastructure checks require their actual environments. A fixture pass does not establish a live model or guest result. Diagnose a failed focused check and rerun that check after correction.
+No broad test suite, CI campaign or automatic provider/VM launch is necessary merely to update docs or correct an isolated defect. Fixtures can check contract validation, readiness, orchestration or projection. A fixture pass does not establish a live model, product or guest outcome. Diagnose a failed relevant check and rerun that check after correction.
 
-## CI
+The [implementation status](implementation-status.md) and [implementation plan](v0.4.0-rearchitecture-implementation-plan.md) distinguish the immediate core candidate from subsequent actual application qualification. Keep existing approved project acceptance requirements during supervised execution. Preserve existing project checkpoints and avoid unnecessary qualification runs or provisioning.
 
-`.github/workflows/regression.yml` defines the actual event triggers and selected checks. Read it before relying on hosted coverage. Do not launch broad CI or full local suites for routine documentation work.
+## Release and documentation discipline
 
-## Change discipline
+Inspect the checked-in CI workflow before relying on hosted coverage. Do not launch broad CI for routine documentation work. Update owning references, the file map and evidence status when behavior changes. Preserve historical handoffs, source and project checkpoints. Use generic examples in public material.
 
-Read [goals](product-goals.md), [roadmap](roadmap.md) and [status](implementation-status.md) before implementation. Trace the relevant entry point and evidence boundary. Update canonical documentation, the file reference and status when behavior or demonstrated results change. Preserve the user's working tree and historical handoffs. Record live verification separately from code inspection.
+A packaged build must reflect the actual committed files and current release inventory. Use existing installer and release manifest tools. Packaging evidence establishes byte identity, while live acceptance requires separate observations. See [implementation status](implementation-status.md) and [operations](operations.md).
 
-## Documentation builds
-
-From the repository root install the docs-only dependency with
-`python -m pip install -r requirements-docs.txt`. Run
-`python -m mkdocs build --strict` for a strict build or
-`python -m mkdocs serve` for local search. The public site includes only
-`documentation/public/`. Technical references, session handoffs and operator
-evidence stay in the repository outside the site.
+From the repository root install docs-only dependencies if needed with `python -m pip install -r requirements-docs.txt`. Use `python -m mkdocs build --strict` for a strict build or `python -m mkdocs serve` for local search. The public site includes only `documentation/public/`. Technical references, planning handoffs and operator evidence are separate from the public site.

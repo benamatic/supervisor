@@ -1,41 +1,30 @@
 # Product goals
 
-Supervisor is an intelligent AI development agency. The current execution engine is Codex. A user should be able to install Supervisor through their coding harness, open an existing or new project, speak to the current session agent, and ask it to finish the full roadmap. The session already has context. The agency should gather missing information, plan, implement, independently verify and continue until the approved outcomes are complete or genuinely blocked.
+Supervisor coordinates delivery through conversational intake and independently measured completion. The user supplies the intended objective, existing checkpoint if relevant, requirements, context and actual authority. Supervisor gathers missing information, presents a canonical review, executes eligible approved work, resolves concrete impediments and continues until the approved outcomes are complete or genuinely blocked.
 
-The target is a consistent workflow across Codex, Claude Code, OpenCode, VS Code with GitHub Copilot and Cursor, with each available as an actual agency execution engine. Users choose their preferred harness and model, and may select different engines for different roles. The same governance and independent acceptance requirements apply across engines. See the [native engine reference](reference/engines.md) for this planned expansion.
+Codex is the current execution engine. Later integrations aim to support other coding engines and harnesses under equivalent authority, worker and evidence boundaries.
 
 ## Responsibilities
 
-| Owner | Intended responsibility | Implementation entry |
+| Owner | Responsibility | Source |
 | --- | --- | --- |
-| Session agent | Supply the objective, checkpoint, evidence, constraints and authority from the current conversation and project | [Onboarding](user-guide.md) |
-| Intake | Collect missing consequential information and preserve the full milestone | `tools/adoption.py`, `tools/onboard.py` |
-| Planner | Translate intent into the existing executable plan, dependencies and acceptance criteria | `tools/onboarding_plan.py`, `supervisor/approved_plan.py` |
-| Engineering | Implement scoped assignments and repair confirmed failures | `supervisor/routed.py`, `supervisor/concurrent_engineers.py` |
-| Independent QA | Install and exercise usable milestone and final candidates against approved user outcomes | `supervisor/qa_oversight.py`, `supervisor/native_qa/` |
-| Python governance | Preserve approved objectives, constrain scope, track evidence and decide progression and completion | `supervisor/agency.py`, `supervisor/governance.py`, `supervisor/routed.py` |
-
-These are responsibilities within one system. Some are implemented as Python orchestration and model phases rather than separate persistent agents.
+| Session agent and operator | Supply the full objective and evidence, resolve consequential questions and approve the exact reviewed contract. | [User guide](user-guide.md) |
+| Intake and investigation | Canonical contract, stable original outcome/criterion IDs, pinned context, risk-directed expectations, precise prerequisites and review. | [project_intake](../supervisor/project_intake.py), [intake_assurance](../supervisor/intake_assurance.py) |
+| Supervisor | One-original-sprint dispatch, state and ownership, evidence admission, promotion, steering, recovery and final decision. | [sprint_loop](../supervisor/sprint_loop.py), [sprint_state](../supervisor/sprint_state.py), [completion](../supervisor/completion.py) |
+| Engineering | Technical research, design, implementation and local verification within the assigned scope. Choose bounded internal tasks when needed. | [engineering](../supervisor/engineering.py), [engineering constitution](../supervisor/templates/engineering_constitution.md) |
+| Independent QA | Actual approved criterion/target observations on the exact candidate through trusted execution and protected evidence. | [functional_qa](../supervisor/functional_qa.py), [observation_evidence](../supervisor/observation_evidence.py) |
+| Temporary Recovery | Diagnose a concrete blocked operation, perform permitted corrective actions, measure readiness and request user input when needed. | [blocker_recovery](../supervisor/blocker_recovery.py) |
 
 ## Definition of success
 
-The full requested milestone retains its original requirements and acceptance outcomes. Eligible work proceeds automatically after authorized approval. Changes remain scoped and independently checked against the candidate that will be delivered. Completion requires the current ledger and final QA evidence to satisfy the approved gates. Unavailable environments and unresolved intent remain visible.
+Every approved outcome retains its identity and scope. Technical work stays within approved authority and the working candidate is independently verified. The deterministic coordinator alone owns progression and completion. Missing resources, unresolved intent, unavailable observations and genuine blocked operations remain visible. Ordinary local decisions can be delegated; consequential new product intent or authority needs reviewed approval.
 
-Keep the implementation simple, reuse supplied information, avoid unnecessary model calls and extensive regression campaigns, and prioritize working end-to-end behavior. Ordinary local decisions may be delegated explicitly. Remote actions, destructive changes and consequential ambiguity require their own authority. A generated test, a model claim, or a passing mock alone does not establish a live application effect.
+Engineering applies the [constitution](../supervisor/templates/engineering_constitution.md) to deliver maximum required functionality with minimum necessary architectural complexity. The principles are included in the actual assignment prompt with a version and content digest. Independent QA measures approved behavior and explicit quality obligations. Model claims, candidate-owned checks or simulated effects cannot substitute for real independent observations of those obligations.
 
-The [status](implementation-status.md) records what has actually been demonstrated. The [roadmap](roadmap.md) records work still needed to establish the intended workflow.
+Keep the workflow simple, use the smallest sufficient implementation and observation method, and avoid standing reviews or unnecessary model calls. Provide more internal Engineering structure, continuation handoffs and independently measured checks when complexity calls for them. A validated technical ordering revision preserves original requirements, accepted history and one-active-sprint. A blocked operation retains its identity and pauses ordinary dispatch until a verified retry is possible.
 
-The v0.3.9 architecture separates scope approval, environment provisioning
-and measured execution readiness into resumable stages. The approved task
-and acceptance graph governs progression and retains pending live obligations.
+## Current scope and later qualification
 
-The three stages retain approved scope while recording current capability
-evidence and the work affected by missing resources. Independent QA remains
-responsible for measured candidate acceptance. Codex is the verified engine
-scope for v0.3.9.
+The immediate v0.4.0 goal is a usable core candidate for owner-led manual evaluation. Subsequent complex application qualification focuses on Windows and Linux VMs. Ordinary local projects remain provider-free where an applicable independent observation is available. Optional web, mobile and other provider code does not establish broader live support. The existing Docker-dependent demonstration and original snapshot milestone retain their authorization and acceptance evidence; core preparation does not require resuming them.
 
-## Complex-project execution
-
-Keep independently eligible work moving while a specific acceptance capability is unavailable. Retain the complete approved milestone and require current independent proof before promotion and release.
-
-Bounded recovery and validated dependency-scoped check reuse should preserve the complete approved milestone and independent final judgment.
+The [implementation status](implementation-status.md) records actual observations and unresolved boundaries. The [roadmap](roadmap.md) records future work including additional engine integration. [Architecture](architecture.md) and [sprint workflow](sprint-workflow.md) describe the current implementation.

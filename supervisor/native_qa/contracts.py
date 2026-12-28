@@ -8,7 +8,7 @@ PLATFORMS = ("windows", "linux", "web", "android", "ios")
 OPERATIONS = {
     "windows": {"launch", "windows", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
     "linux": {"launch", "windows", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
-    "web": {"navigate", "click", "type", "state", "screenshot", "logs", "assert", "http", "health", "restart"},
+    "web": {"navigate", "click", "type", "state", "screenshot", "logs", "assert", "http", "http_assert", "http_parallel_assert", "health", "restart", "reset", "authenticate"},
     "android": {"launch", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
     "ios": {"launch", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
 }
@@ -106,10 +106,21 @@ def recovery_contract(value):
     return dict(value)
 
 
+def validate_basic_auth(auth):
+    if (not isinstance(auth, dict) or set(auth) != {"username", "password"}
+            or any(not isinstance(v, str) or not 1 <= len(v) <= 256 or any(c in v for c in "\r\n\x00")
+                   for v in auth.values()) or ":" in auth["username"]):
+        raise ValueError("Invalid bounded local test credentials")
+
+
 def action(platform, value):
     """Validate bounded data before an adapter sees it."""
     if platform not in OPERATIONS or not isinstance(value, dict):
         raise ValueError("Invalid native action")
+    value = dict(value)
+    for key in ("json_body", "basic_auth", "method"):
+        if value.get(key) is None:
+            value.pop(key, None)
     op = value.get("operation")
     if op not in OPERATIONS[platform]:
         raise ValueError("Operation unavailable on this platform")
@@ -118,13 +129,42 @@ def action(platform, value):
         "type": {"selector", "text"}, "scroll": {"selector", "direction"},
         "state": {"selector"}, "screenshot": set(), "logs": set(),
         "assert": {"selector", "operator", "expected"}, "navigate": {"path"},
-        "http": {"path", "method"}, "health": {"service"}, "restart": {"service"},
+        "http": {"path", "method"}, "http_assert": {"path", "expected_status"},
+        "http_parallel_assert": {"requests"},
+        "health": {"service"}, "restart": {"service"}, "reset": set(), "authenticate": {"username", "password"},
     }[op]
+    if op == "http_parallel_assert":
+        requests = value.get("requests")
+        if (set(value) != {"operation", "requests"} or not isinstance(requests, list)
+                or not 2 <= len(requests) <= 4):
+            raise ValueError("Parallel HTTP requires two to four bounded assertions")
+        normalized = []
+        for request in requests:
+            if not isinstance(request, dict) or request.get("operation") != "http_assert":
+                raise ValueError("Parallel HTTP requires HTTP assertions")
+            normalized.append(action(platform, request))
+        return {"operation": op, "requests": normalized}
+    if op in ("http", "http_assert") and "basic_auth" in value:
+        fields |= {"basic_auth"}
+        validate_basic_auth(value["basic_auth"])
+    if op == "authenticate":
+        validate_basic_auth({key: value.get(key) for key in ("username", "password")})
+    if op == "http_assert" and "method" in value:
+        fields |= {"method"}
+    if op in ("http", "http_assert") and "json_body" in value:
+        fields |= {"json_body", "method"}
+    if op == "http_assert" and ("expected_body" in value or "operator" in value):
+        fields |= {"expected_body", "operator"}
     if set(value) != fields | {"operation"}:
         raise ValueError("Unexpected native action fields")
     for key in fields:
         v = value[key]
-        if not isinstance(v, str) or len(v) > 4096 or "\x00" in v:
+        if key == "basic_auth":
+            continue
+        if key == "expected_status":
+            if type(v) is not int or not 100 <= v <= 599:
+                raise ValueError("Invalid expected HTTP status")
+        elif not isinstance(v, str) or len(v) > 4096 or "\x00" in v:
             raise ValueError("Invalid native action value")
     if "selector" in value and not value["selector"]:
         raise ValueError("Selector required")
@@ -132,15 +172,35 @@ def action(platform, value):
         identifier(value["app"])
     if "service" in value:
         identifier(value["service"])
+    if "path" in value:
+        from urllib.parse import unquote, urlsplit
+        parts = urlsplit(value["path"])
+        decoded = unquote(parts.path)
+        if parts.scheme or parts.netloc or decoded.startswith("//") or "\\" in decoded or ".." in decoded:
+            raise ValueError("Only application-relative paths are permitted")
     if "path" in value and (not value["path"].startswith("/") or value["path"].startswith("//")
                             or "\\" in value["path"] or ".." in value["path"]):
         raise ValueError("Only application-relative paths are permitted")
     if op == "assert" and value["operator"] not in ("equal", "contains", "not_equal"):
         raise ValueError("Unsupported assertion")
+    if op == "http_assert" and "operator" in value:
+        if value["operator"] not in ("equal", "contains", "not_equal", "json_contains"):
+            raise ValueError("Unsupported HTTP assertion")
+        if value["operator"] == "json_contains":
+            if not _json_projection(value["expected_body"], expected=True):
+                raise ValueError("Expected a bounded nonempty JSON object projection")
     if op == "scroll" and value["direction"] not in ("up", "down", "left", "right"):
         raise ValueError("Unsupported scroll direction")
-    if op == "http" and value["method"] != "GET":
-        raise ValueError("Only approved read-only HTTP requests are supported")
+    if op in ("http", "http_assert") and "method" in value:
+        method = value["method"]
+        if method not in ("GET", "POST", "PUT", "DELETE") or (method in ("POST", "PUT") and "json_body" not in value):
+            raise ValueError("Unsupported bounded HTTP request")
+        if "json_body" in value:
+            if method not in ("POST", "PUT", "DELETE") or len(value["json_body"]) > 4096:
+                raise ValueError("Invalid HTTP request body")
+            parsed = json.loads(value["json_body"])
+            if not isinstance(parsed, dict):
+                raise ValueError("HTTP request body must be a JSON object")
     return dict(value)
 
 
@@ -148,9 +208,92 @@ def plan(platform, value):
     if not isinstance(value, list) or not 1 <= len(value) <= 50:
         raise ValueError("Native plans require 1 to 50 actions")
     result = [action(platform, item) for item in value]
-    if not any(item["operation"] == "assert" for item in result):
+    if not any(item["operation"] in ("assert", "http_assert", "http_parallel_assert") for item in result):
         raise ValueError("A behavioral assertion is required")
     return result
+
+
+def _json_projection(text, *, expected=False):
+    """Parse bounded JSON without duplicate keys or non-finite numbers."""
+    import math
+    if not isinstance(text, str) or len(text) > (4096 if expected else 16000):
+        return None
+    def pairs(items):
+        obj = {}
+        for key, value in items:
+            if key in obj:
+                raise ValueError("Duplicate JSON key")
+            obj[key] = value
+        return obj
+    def valid(value, depth=0):
+        if depth > 32:
+            return False
+        if isinstance(value, dict):
+            return all(valid(v, depth + 1) for v in value.values())
+        if isinstance(value, list):
+            return all(valid(v, depth + 1) for v in value)
+        return not isinstance(value, float) or math.isfinite(value)
+    try:
+        value = json.loads(text, object_pairs_hook=pairs)
+        if not isinstance(value, (dict, list)) or expected and not value or not valid(value):
+            return None
+        return value
+    except (ValueError, RecursionError, OverflowError):
+        return None
+
+
+def _json_contains(actual, expected):
+    if isinstance(expected, dict):
+        if isinstance(actual, list):
+            return any(_json_contains(item, expected) for item in actual if isinstance(item, dict))
+        return isinstance(actual, dict) and all(
+            key in actual and _json_contains(actual[key], value) for key, value in expected.items())
+    if isinstance(expected, list):
+        return isinstance(actual, list) and len(actual) == len(expected) and all(
+            _json_contains(a, e) for a, e in zip(actual, expected))
+    return type(actual) is type(expected) and actual == expected
+
+
+def http_assertion_result(item, result):
+    """Recompute a bounded same-origin GET assertion from actual HTTP fields."""
+    status = result.get("status")
+    if type(status) is not int or not 100 <= status <= 599 or result.get("error"):
+        return None
+    if "expected_body" not in item:
+        return status == item["expected_status"]
+    actual = result.get("body")
+    if not isinstance(actual, str) or result.get("body_complete") is not True:
+        return None
+    expected = item["expected_body"]
+    if item["operator"] == "json_contains":
+        actual_json, expected_json = _json_projection(actual), _json_projection(expected, expected=True)
+        if expected_json is None:
+            return None
+        return status == item["expected_status"] and actual_json is not None and _json_contains(actual_json, expected_json)
+    body_matches = {"equal": actual == expected, "contains": expected in actual,
+                    "not_equal": actual != expected}[item["operator"]]
+    return status == item["expected_status"] and body_matches
+
+
+def parallel_assertion_result(item, result):
+    observations = result.get("responses")
+    if not isinstance(observations, list) or len(observations) != len(item["requests"]):
+        return None
+    if any(not isinstance(response, dict) for response in observations):
+        return None
+    requests = item["requests"]
+    # Identical concurrent requests can finish in either order. Only in this
+    # case may their responses be matched as a multiset.
+    signatures = [{key: request.get(key) for key in ("path", "method", "json_body", "basic_auth")} for request in requests]
+    if all(signature == signatures[0] for signature in signatures):
+        from itertools import permutations
+        outcomes = [[http_assertion_result(request, response) for request, response in zip(requests, ordering)]
+                    for ordering in permutations(observations)]
+        if any(all(value is True for value in outcome) for outcome in outcomes):
+            return True
+        return None if any(all(value is not False for value in outcome) for outcome in outcomes) else False
+    verdicts = [http_assertion_result(request, response) for request, response in zip(requests, observations)]
+    return None if any(value is None for value in verdicts) else all(verdicts)
 
 
 def observed_results(actions, results, failed=False):
@@ -174,8 +317,19 @@ def observed_results(actions, results, failed=False):
             if result.get("passed") is not measured:
                 return False
             passed = measured
+        elif item["operation"] == "http_assert":
+            expected = {k: v for k, v in item.items() if k != "operation"}
+            measured = http_assertion_result(item, result)
+            if result.get("assertion") != expected or measured is None or result.get("passed") is not measured:
+                return False
+            passed = measured
+        elif item["operation"] == "http_parallel_assert":
+            measured = parallel_assertion_result(item, result)
+            if result.get("assertion") != item["requests"] or measured is None or result.get("passed") is not measured:
+                return False
+            passed = measured
         if failed and index == len(results) - 1:
-            return item["operation"] == "assert" and not passed
+            return item["operation"] in ("assert", "http_assert", "http_parallel_assert") and not passed
         if not passed:
             return False
     return not failed
@@ -189,7 +343,7 @@ def diagnostic_catalog(check):
     if not isinstance(actions, list) or len(actions) > 30 or not isinstance(assertions, dict):
         raise ValueError("Invalid native diagnostic catalog")
     for item in actions:
-        if action(platform, item)["operation"] in ("assert", "restart"):
+        if action(platform, item)["operation"] in ("assert", "http_assert", "http_parallel_assert", "restart", "reset"):
             raise ValueError("Diagnostic actions must be bounded navigation or interaction")
     for rid, items in assertions.items():
         if rid not in check["requirements"] or not isinstance(items, list) or not 1 <= len(items) <= 10:

@@ -163,15 +163,15 @@ def manager(root, p, readonly=False):
             if "static_web" in registered:
                 from .local_web import LocalWeb
                 providers["web"] = LocalWeb(location / "local-web")
-        elif "web" in registered:
+        elif "web" in p["builds"] and "web" in registered:
             providers["web"] = Compose(location / "compose")
         for platform in ("android", "ios"):
-            if (platform in registered and platform in p.get("nodes", {})
+            if (platform in p["builds"] and platform in registered and platform in p.get("nodes", {})
                     and registered[platform].get("endpoint") == c.digest(p["nodes"][platform])):
                 providers[platform] = Node(p["nodes"][platform], platform)
         if host() in ("windows", "linux"):
             for platform in ("windows", "linux"):
-                if platform in registered and (not p.get("desktop_scope") or
+                if platform in p["builds"] and platform in registered and (not p.get("desktop_scope") or
                         platform == p["desktop_scope"]["target"]):
                     from .vm import backend_for
                     recipe = p["builds"].get(platform, {}).get("deployment", {}).get("config", {}).get("vm", {})

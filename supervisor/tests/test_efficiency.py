@@ -7,7 +7,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "supervisor"), str(ROOT / "tools")]
 import adoption
-import concurrent_engineers
 import github_issues
 import governance as gov
 
@@ -16,13 +15,6 @@ class EfficiencyTests(unittest.TestCase):
     def test_discovery_uses_nonpackage_test_directory(self):
         commands = adoption.commands_for({"files": ["tests/test_example.py", "src/product.py"]})
         self.assertEqual(commands["test_commands"][0][-4:], ["discover", "-s", "tests", "-v"])
-
-    def test_scope_selection_skips_overlapping_directory(self):
-        tasks = [{"id": "A", "scope": ["src/"]},
-                 {"id": "B", "scope": ["src/file.py"]},
-                 {"id": "C", "scope": ["other.py"]}]
-        state = {"attempts": {}}
-        self.assertEqual([t["id"] for t in concurrent_engineers.select(state, tasks)], ["A", "C"])
 
     def test_issue_reads_are_deduplicated_by_number(self):
         config = {"mode": "fixture", "tasks_file": "unused", "github_issues": {

@@ -1,5 +1,34 @@
 # Intake and planning internals
 
+## Current v0.4.0 boundary
+
+The v2 workflow has a universal pre-approval intake in [project_intake.py](../../supervisor/project_intake.py). The service and onboarding CLI share the same review/admission logic. Use [project workflow](../sprint-workflow.md) and [CLI](cli.md) for command examples.
+
+### Evidence and contract generation
+
+- `submit(root, data)` creates an intake record under operator-managed control. `resolve_source` identifies a local project, a canonical GitHub HTTPS repository and revision, or a managed new source. Existing source is inspected read-only. `_source_evidence/investigate` use measured source identity and focused investigation; unchanged evidence with compatible identity can be reused.
+- `store_attachment/_pin/_verify_context` record and verify actual full accessible files by SHA-256. Preserve supplied request, milestone, acceptance definitions, references and session handoff. Excerpts are convenience; the pinned file defines the full input.
+- `_propose` requests the canonical v1 [project contract](../../supervisor/schemas/project_contract.json) and normalizes target capability labels. The host checks supplied scope and original acceptance IDs. Every sprint needs a sprint-time criterion. A final-only criterion needs a reason for deferral, and its optional `defer_until` names an existing eligible later/equal sprint.
+- `intake_assurance.risk_factors/prepare/verify` measure relevant risks, including data persistence/migration, consequential quality, interacting components, integration/external effects, dependent increments and explicit platform acceptance. When warranted, independent intake review produces pinned coverage and optional [independent oracle](../../supervisor/functional_qa.py) with required observation effects; these are bound to the exact scope digest computed without the assurance fields. Ordinary simple intake need not invoke an extra review. The approved contract binds the expectation references. Subsequent QA cannot replace the expected behavior with weaker effects.
+- `_save_review/render/review` preserve normalized canonical bytes and render the human-readable approved inputs to HTML. `clarify` accepts a current intake ID and exact review hash plus an answer/correction, then proposes a new review. It rejects stale inputs. `approve` accepts only the exact current contract digest, checks source/context identity, review bytes and consequential unknowns, and writes an immutable approval receipt and current v2 profile before calling `sprint_loop.accept_project`.
+
+### Existing runtime resources
+
+An explicitly selected operator-owned profile can be provided during submit/approval. `runtime_pin` binds pinned execution worker/toolchain references and applicable existing provider policy. Explicit Windows/Linux desktop/native/GUI capability aliases select the corresponding registered desktop recipes. Each such criterion must map to exactly one typed native guest check by criterion or outcome ID. The native installation root must be disjoint from the source and project control. Selected incomplete or unavailable runtime resources reject the pin before dispatch. If no runtime profile is selected, admission may retain unbound obligations that later block QA. `approve` retries interrupted first admission by checking retained policy and provider readiness; replay of an already admitted approval retains the original receipt.
+
+This read-only resource validation does not start a guest. A subsequent real native observation requires independently observed evidence. A generic OS target with eligible local CLI behavior may use the simpler provider-free path. The ordinary Supervisor dashboard needs no web service deployment provider. Broader optional provider qualification is future work.
+
+Approved scope and runtime prerequisites remain distinct. A resource replacement may use a verified, separately reviewed operator path when compatible; it must preserve current contract/approval, checkpoint, exact criterion mapping and resource identities. No later runtime edit grants new product scope. See [contracts](contracts.md) and [operations](../operations.md).
+
+### Post-approval technical order
+
+Engineering may submit a `plan_revision` in its report for the original approved roadmap. `sprint_state.revise_execution` checks the exact overlay base revision, full sprint ID inventory, earlier/acyclic dependencies and locked active or accepted sprint positions. Approved outcomes/criteria and authority are unchanged. A new consequential product requirement or changed authority needs a new review. A QA-only verification operation is not a new Engineering sprint.
+
+## Historical v0.3.x reference
+
+The material below describes the pinned v0.3.x workflow and historical evidence. Use that compatible release for legacy execution.
+
+
 ## Session handoff
 
 The session agent supplies the full objective and available evidence. A concise handoff records source identity, checkpoint, outstanding work, permissions, tooling and unknowns. Use `--spec` for the milestone, `--acceptance-matrix` for structured cases, and repeat `--reference` for targeted documents. Inputs must be nonsecret. The [user guide](../user-guide.md) covers invocation.
@@ -170,3 +199,14 @@ requirements pending until the approved native observations are verified.
 ## Ordinary command boundaries
 
 Targeted ordinary commands require reviewed command digests, requirement mappings and complete dependency scopes. Missing or uncertain mappings retain full execution. Plan revisions preserve original requirement definitions and dependency scope.
+# Explicit native runtime selection
+
+V2 approval binds explicitly selected Windows and Linux recipes and checks to
+the reviewed contract and criterion IDs. Native or desktop capability targets
+require a compatible selected check or typed guest binding. An OS label alone
+can use an eligible local CLI or component check. The selected installation and
+resource files must remain outside the product source and control workspace.
+First admission and interrupted admission validate the pinned resources.
+Unavailable registrations, missing typed checks and incompatible targets remain
+approval prerequisites. Repeated approval of an admitted project does not
+restart or alter its state.

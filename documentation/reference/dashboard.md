@@ -1,146 +1,57 @@
-﻿# Dashboard and HTTP API
+# Dashboard and HTTP API
 
-Start `python -B supervisor/tools/supervisor.py serve` in the product folder.
-Open the printed **Operator dashboard** link. It expires after ten minutes
-and can be used once. Run `python -B supervisor/tools/supervisor.py operator-link`
-to request another link from the running service. Keep these links private.
-Stop the foreground service with Ctrl+C. Legacy profile launchers attach to
-the same listener and retain the original profile and control state.
+## Current v0.4.0 boundary
 
-## Views
+Supervisor's browser dashboard is a local operator interface to the same deterministic project workflow that the CLI uses. It requires the local Python service and a browser. There is no Docker dependency for the dashboard.
 
-| View | Records and controls |
+```powershell
+python -B tools/supervisor.py serve --workspace CONTROL
+```
+
+The printed **Operator dashboard** link is private, expires after ten minutes, and is single-use. Request another with `python -B tools/supervisor.py operator-link --workspace CONTROL`. The foreground service can be stopped with Ctrl+C. The service anchor identifies the existing intake and profile; it is independent of the product source location.
+
+## Views and ownership
+
+| View | Current purpose |
 | --- | --- |
-| Onboarding | Objective, saved jobs, prerequisites, clarification and exact-plan approval |
-| Supervisor | Coordinator state, lifecycle controls, milestones and requirements |
-| Engineering Teams | Role assignments, task board and attempt evidence |
-| Independent QA | Requirement status, review requests and linked attempt evidence |
-| Infrastructure | Owned instances, lease cancellation, image inventory and recipe controls |
-| KPIs | Delivery series, metric samples and invocation cohorts |
-| Settings | Default and role overrides, named native connections and connection checks |
+| Onboarding | Conversational objective, optional local repository or GitHub source, nonsecret context and attachments, exact current review, correction and explicit approval. |
+| Supervisor | Current sprint and criteria, active operation, blockers, release-readiness reason, completion and delivery details, lifecycle controls. |
+| Engineering Teams | Scoped sprint progress and recorded assignment evidence. |
+| Independent QA | Current candidate and criterion-target observations, outstanding independent work and evidence references. |
+| Infrastructure | Inspect operator-owned native registrations and leases and manage separately authorized resources. |
+| KPIs | Recorded usage and metric observations where the relevant projection exists. |
+| Settings | Nonsecret default and departmental Codex engine selection, named connection and configuration. |
 
-Settings changes apply to subsequent invocations. Unsaved form edits are
-retained while navigating views. Record details and the evidence endpoints
-expose bounded summaries. Historical observations and current verification
-can differ after a candidate or gate changes. Unknown usage and costs remain
-unknown.
+All admission and progress decisions reside in the trusted coordinator. The shared v2 status and release projection is [completion.project_status](../../supervisor/completion.py). The state retains original sprint and criterion identity, effective current evidence, blocker and active operation. The UI uses the current projection instead of inferring delivery from historical accepted task counts. Evidence summaries and cycle identifiers must match retained records. Missing historical or v2 KPI measurements remain unavailable; no inferred resource totals.
 
-KPI filters select a UTC date window and a role, engine, provider, connection,
-model or settings revision. The chart and tables use the same filtered response.
-Named connections can reference operator environment variable names through
-the Settings editor. Never enter credential values in that editor.
+The core manual-test candidate exposes an optional requested application target on intake and an authorized reviewed runtime-profile path on the exact approval panel. Current blocker requests and bounded nonsecret responses are available from Onboarding and Supervisor. The v2 snapshot reader uses the state file signature to detect changes, and timeline evidence links resolve to real recorded cycle IDs where available. These targeted seams received focused source and deterministic checks during candidate preparation. A complete live-browser dashboard evaluation and owner manual application runs remain pending. The same authorized input can be supplied using the [common CLI](cli.md). See the [implementation status](../implementation-status.md).
 
 ## Routes
 
 | Route | Purpose |
 | --- | --- |
-| GET / | Read-only browser shell |
-| GET /api/status, /api/snapshot | Coordinator, onboarding and project projections |
-| GET /api/history?offset=0&limit=50 | Paginated cycle history |
-| GET /api/evidence/ID | Retained attempt evidence summary |
-| GET /api/kpis | Metric cohort projection |
-| GET /api/settings, /api/catalog | Revisioned settings and provider catalog |
-| GET /api/connections | Connection-test history |
-| GET /api/infrastructure, /api/agency-leases | Native inventory and actionable project leases |
-| GET /api/session | Local session information |
-| POST /api/control | Operator mutation |
-| POST /control | Bearer-authenticated machine control |
+| GET `/` | Operator browser shell. |
+| GET `/api/session` | Current operator session and CSRF information. |
+| GET `/api/status`, `/api/snapshot` | Current coordinator, intake and project projections. |
+| GET `/api/intake-review?intake_id=ID&sha256=HASH` | Exact human-readable review for the named intake and digest. |
+| GET `/api/history?offset=0&limit=50`, `/api/evidence/ID` | Available history and retained evidence summary, keyed by recorded cycle ID. |
+| GET `/api/kpis` | Recorded metric cohort projection, if available. |
+| GET `/api/settings`, `/api/catalog`, `/api/connections` | Nonsecret engine settings, catalog and connection-test history. |
+| GET `/api/infrastructure`, `/api/agency-leases` | Existing native registrations, readiness and owned leases. |
+| POST `/api/intake-attachment` | Bounded operator file upload. |
+| POST `/api/control` | Authenticated operator action. |
+| POST `/control` | Bearer-authenticated local machine control. |
 
-Browser mutations require an operator session, matching Origin and
-`X-Supervisor-CSRF`. Send JSON containing `action`, `data` and a unique
-32-character lowercase hexadecimal `request_id`. Reuse the same ID only for
-a retry of the identical request. Settings and infrastructure mutations bind
-to their displayed revision. Stale revisions return HTTP 409. Plan approval
-binds to the displayed plan hash. The dispatcher rejects unknown actions.
-Machine clients use the restricted endpoint file in the canonical control
-directory. Do not share its bearer token.
+Browser mutations require a valid operator session, matching loopback Origin and `X-Supervisor-CSRF`. Send an object containing `action`, `data` and a unique 32-character lowercase hexadecimal `request_id`. Reuse a request ID only for a retry of the identical request. Use the exact current digest for `approve` and the current review digest for a `clarify` correction. Stale revisions are rejected. Machine clients use the restricted service endpoint file in the canonical control directory. Keep its bearer token private.
 
-The KPI endpoint accepts `since`, `until`, `role`, `engine`, `provider`,
-`connection`, `model` and `settings_revision` as single-valued query
-parameters. The end date is exclusive. Resume requests made while a prior
-coordinator is draining must be retried after that process exits.
+Ordinary approved actions include `submit`, `clarify`, `approve`, `job`, `pause`, `resume`, `stop`, `release-check`, eligible `qa-request` and exact `resolve-blocker`. The latter receives the precise response object described in [command reference](cli.md#exact-blocker-responses). Submitting an operator response cannot itself manufacture readiness or acceptance.
 
 ## Implementation
 
-`local_service.py` owns the listener, discovery, jobs and lifecycle dispatch.
-`service_web.py` owns browser projections and mutation routing.
-`dashboard_data.py` projects lifecycle and evidence records. Static assets
-live in `dashboard_static/`. Settings are validated by `engine_settings.py`.
-Native operations use the operator-selected installation.
+- [service_web.py](../../supervisor/service_web.py) routes browser actions and read-only projections.
+- [local_service.py](../../supervisor/local_service.py) owns service discovery, jobs, authenticated lifecycle dispatch and approvals.
+- [dashboard_data.py](../../supervisor/dashboard_data.py) produces bounded read-only snapshots, retained evidence and metrics. [completion.py](../../supervisor/completion.py) owns the actual project verdict.
+- [dashboard_static/operations.html](../../supervisor/dashboard_static/operations.html) and [app.js](../../supervisor/dashboard_static/app.js) are the operator presentation.
+- [engine_settings.py](../../supervisor/engine_settings.py) verifies persisted settings and revisions.
 
-## KPI filters
-
-`/api/kpis` accepts UTC `since` and `until` bounds and optional
-`role`, `engine`, `provider`, `connection`, `model` and
-`settings_revision` values. Invocation filters apply to usage and cost
-cohorts. Current scope and platform coverage remain current. The end
-of a time window is exclusive. Missing usage and cost remain unknown.
-Observed blocker intervals are partial between scheduler observations.
-
-Task, queue, attempt and outcome filters select the historical cohort. Task
-and queue also constrain current scope. Revision history remains available
-for retry calculations when an attempt or outcome filter is selected.
-Service-level observations retain their separate service cohort.
-
-### QA observation diagnostics
-
-The cycle evidence projection includes the recorded QA rejection reason,
-local observation ID, measured disposition, original command exit code,
-workspace integrity reason and whether a result was reused. Collection and
-integrity failures are classified as unavailable checks in the current metric
-projection. A missing or invalid selection and incomplete independent review
-have their own blocker categories.
-
-The current candidate was exercised through neutral and prepared service views, desktop and narrow browser layouts, single-use operator authorization, CSRF and stale revision rejection, durable settings idempotency and restart. Image selection through the ordinary service recorded completed compatible rollback and a failed unavailable selection.
-
-Recorded model-invocation cohorts include interrupted invocations when their lifecycle records exist. Token and cost totals count only reported values; sample and coverage fields retain unknown usage. The model-start metric separately counts recorded starts.
-
-### Onboarding stage records
-
-The Onboarding view presents the approved discovery contract, provisioning
-checkpoint and local execution-readiness measurement with their dependencies
-and blockers. The existing operator-authorized submission path supports a
-bounded readiness-only continuation. The profile's normal independent QA
-and release gates retain their original authority.
-
-### Stage timing
-
-Stage measurements distinguish recorded running intervals from the wall
-interval between checkpoints. Unmeasured waits remain unknown. Review the
-current capability disposition before continuing a blocked readiness operation.
-
-## Native resource measurements
-
-Native acquisition timing uses durable lease identities. Historical leases without timestamps remain unknown and repeated status reads do not create activity.
-
-The current criterion projection and lifecycle history are derived separately
-from the same approved scope. Recorded control and binding receipts contribute
-to intervention counts, with duplicate receipts counted once.
-## Fresh and retained check effort
-
-Cycle resource details distinguish fresh check seconds, retained original seconds, fresh host batches and unique receipt counts. Unknown legacy measurements are reported separately. These values describe recorded work and can differ from elapsed wall time.
-
-## Operational scorecard
-
-The KPIs view and `/api/kpis` expose four categories of measurement over the
-same recorded cohort: code quality and maintainability, execution efficiency,
-independent QA efficiency and quality, and autonomous execution reliability.
-The response retains the metric dictionary, measurement window, filters,
-checkpoint and approved-plan hash, and reports unrecorded measurements as
-unavailable. Static source complexity and independently adjudicated defect
-measures require their own actual analysis evidence.
-
-For an approved supplied acceptance matrix, the response reports distinct
-original requirement coverage, platform obligation coverage, and derived
-engineering delivery separately. An original requiring two platforms is
-fully verified only when both associated platform rows have current verified
-proof. Approved native obligations remain attributed to their platforms even
-while a provider or other prerequisite is unavailable. These approved matrix
-totals describe the complete current plan, including when selecting a task
-or queue in the historical KPI filters.
-
-Both unified service status and its browser projection resolve the active
-profile's approved revision and configured runtime. After a reviewed migration,
-the command response provides the active plan path and the retained original
-intake plan path. The readiness projection continues to require verified
-runtime and native role evidence.
+Older stage projections, compiled-plan approval and historical QA-policy screens are available in the pinned [v0.3.13 reference](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/reference/dashboard.md). The current dashboard works with v2 approval and does not implicitly migrate a legacy profile.
