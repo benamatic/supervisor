@@ -458,6 +458,8 @@ def compiler():
 
 
 def speech_reference():
+    if os.name != "nt" or not os.environ.get("SystemRoot"):
+        return None
     folder = Path(os.environ["SystemRoot"]) / "Microsoft.NET/assembly/GAC_MSIL/System.Speech"
     matches = sorted(folder.glob("*/System.Speech.dll"))
     return matches[0] if len(matches)==1 else None

@@ -29,7 +29,7 @@ class OnboardingJobsTests(unittest.TestCase):
             directory = root / "agency/intakes" / iid
             directory.mkdir(parents=True)
             intake.governance.atomic(root / "agency/current-intake.json", {"intake_id": iid})
-            state = dict(intake_id=iid, mode="new", source_root=str(root / "product"),
+            state = dict(intake_id=iid, project_name="test", mode="new", source_root=str(root / "product"),
                          context=[], conversation=[], exclusions=[], opaque_tracked_secrets=False)
             events = []
 
@@ -38,7 +38,12 @@ class OnboardingJobsTests(unittest.TestCase):
                 self.assertGreater(status["step_started"], 0)
                 events.append((status["step"], status["review_pass"]))
                 if len(args) > 1 and "defects" in args[1]:
-                    return {"outcomes": [], "responses": [{"id": "gap", "correction": "Recheck"}]}
+                    self.assertEqual(args[1]["outcome_slots"], {"O1": "OA"})
+                    self.assertEqual(args[1]["defect_slots"], {"D1": "gap"})
+                    original = args[1]["reviewed_contract"]["roadmap"][0]["outcomes"][0]
+                    changed = {k: v for k, v in original.items() if k != "id"}
+                    changed["outcome"] = f"Revised outcome {len(events)}"
+                    return {"outcomes": {"O1": changed}, "responses": {"D1": "Clarified the outcome"}}
                 return intake.cc.validate_contract(contract())
 
             def check(*args, **kwargs):
