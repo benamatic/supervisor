@@ -75,7 +75,11 @@ def main():
     revision = subprocess.check_output(["git", "-C", str(COMPAT), "rev-parse", "HEAD"], text=True).strip()
     if revision != REVISION:
         raise RuntimeError("Wrong compatibility checkout")
-    sys.path[:0] = [str(TESTS), str(ROOT), str(ROOT / "supervisor"), str(ROOT / "tools")]
+    sys.path[:0] = [str(TESTS), str(ROOT), str(ROOT / "supervisor")]
+    # Resolve the namespace package before legacy tests add tools/supervisor.py.
+    import supervisor
+    if not hasattr(supervisor, "__path__"):
+        raise RuntimeError("Supervisor package shadowed by CLI")
     loader = unittest.TestLoader()
     selected = loader.loadTestsFromNames([*sys.argv[1:], *CURRENT])
     if loader.errors:
