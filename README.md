@@ -33,7 +33,7 @@ Open the private **Operator dashboard** link printed in the terminal. It is sing
 
 ### Install from a sealed local distribution
 
-From the extracted Supervisor release, create the control anchor as above and install into a separate directory:
+Download the [v0.4.0 release ZIP](https://github.com/benamatic/supervisor/releases/tag/v0.4.0), extract it, create the control anchor as above and install into a separate directory:
 
 ```powershell
 python -B tools/supervisor.py install --prefix "C:/Tools/Supervisor"
@@ -85,7 +85,7 @@ Engineering operates on a scoped candidate. Supervisor owns admission, promotion
 
 ## v0.4.0 status and scope
 
-v0.4.0 introduces the canonical project contract, exact-hash human approval, serial sprint controller, flexible Engineering department, independent functional QA, Engineering constitution, durable progress and handoffs, measured recovery and a shared completion evaluator. The v0.4.0 core candidate is intended for manual evaluation. Scoped local and native observations exist, while full autonomous complex-project qualification remains open.
+v0.4.0 introduces the canonical project contract, exact-hash human approval, serial sprint controller, flexible Engineering department, independent functional QA, Engineering constitution, durable progress and handoffs, measured recovery and a shared completion evaluator. The v0.4.0 core release is intended for manual evaluation. Scoped local and native observations exist, while full autonomous complex-project qualification remains open.
 
 A simple local application can execute with ordinary local QA. Explicit Windows or Linux native behavior requires a compatible reviewed resource, real provider observations and the approved criterion/target mapping. Additional provider workloads and coding engines have separate qualification scope. Existing v0.3.x profiles require their compatible pinned release or an explicitly reviewed conversion.
 

@@ -2,7 +2,7 @@
 
 Supervisor coordinates an approved software project from conversational intake through engineering, independent QA, recovery and delivery.
 
-The current v0.4.0 core candidate is intended for owner-led manual testing. Codex is the current execution engine. Windows and Linux application workloads are the focus of the next validation phase.
+The v0.4.0 core release is intended for owner-led manual testing. Codex is the current execution engine. Windows and Linux application workloads are the focus of the next validation phase.
 
 - [Quickstart](quickstart.md) starts the local service.
 - [Adopt a project](adopt.md) explains scope and approval.

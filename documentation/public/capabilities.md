@@ -1,8 +1,8 @@
 # Capability status
 
-## v0.4.0 core release candidate
+## v0.4.0 core release
 
-The local v0.4.0 core candidate implements reviewed intake, exact approval, one active original sprint, flexible Engineering, independent functional QA, measured corrective steering, bounded blocker recovery, final completion and compatible legacy migration. It is prepared for owner-led manual application testing. Full complex autonomous project qualification and public release remain open.
+The v0.4.0 core release implements reviewed intake, exact approval, one active original sprint, flexible Engineering, independent functional QA, measured corrective steering, bounded blocker recovery, final completion and compatible legacy migration. It is prepared for owner-led manual application testing. Full complex autonomous project qualification remains open.
 
 | Area | Current scope |
 | --- | --- |

@@ -1,4 +1,4 @@
-# Supervisor v0.4.0 core candidate
+# Supervisor v0.4.0
 
 v0.4.0 reorganizes Supervisor around universal conversational intake, exact human approval and a small deterministic sprint coordinator.
 
@@ -11,7 +11,7 @@ v0.4.0 reorganizes Supervisor around universal conversational intake, exact huma
 - Supply one final evaluator, delivery record and shared lifecycle/QA/completion projection for the CLI and local operator dashboard. The dashboard supports current v2 state refresh, exact runtime/target selection, actionable bound blocker responses and real cycle evidence links. The core candidate's focused wiring checks did not require a live browser or VM. The dashboard and product provider capabilities are separate.
 - Preserve reviewed conversion and compatible pinned v0.3.x execution; eliminate the retired fixture/proposal/autonomous-policy dispatcher, compiled-plan onboarding and obsolete default guest-selection assets.
 
-Local package integrity, deterministic binding and scoped earlier functional demonstrations have been observed. The current priority is a core candidate for owner-led manual evaluation. Complex product testing focuses on Windows and Linux VMs; the Docker-dependent D6 trial and broader web/mobile/full-autonomy qualification remain deferred. The separate original snapshot obligations and approved project checkpoints remain preserved. Additional coding engines are v0.5.0 scope. External publication requires separate authorization. See [implementation status](documentation/implementation-status.md) and [capability status](documentation/public/capabilities.md) for current qualification limits.
+Local package integrity, deterministic binding and scoped earlier functional demonstrations have been observed. This core release is intended for owner-led manual evaluation. Complex product testing focuses on Windows and Linux VMs; the Docker-dependent D6 trial and broader web/mobile/full-autonomy qualification remain deferred. The separate original snapshot obligations and approved project checkpoints remain preserved. Additional coding engines are v0.5.0 scope. See [implementation status](documentation/implementation-status.md) and [capability status](documentation/public/capabilities.md) for current qualification limits.
 
 # Supervisor v0.3.13
 

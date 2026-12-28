@@ -4,7 +4,7 @@ Supervisor's goal is to turn a conversational project request into complete, ind
 
 ## Immediate v0.4.0 priority
 
-Complete and maintain a small, usable core candidate for owner-led manual evaluation. The implemented v2 workflow uses universal intake, one exact approval, deterministic serial sprint scheduling, constitution-guided Engineering, Independent QA, bounded recovery and one final evaluator. Preserve these runtime and source/evidence boundaries. Resolve directly evidenced core logic and operator-interface defects and verify the exact local package with proportionate checks.
+Complete and maintain a small, usable core release for owner-led manual evaluation. The implemented v2 workflow uses universal intake, one exact approval, deterministic serial sprint scheduling, constitution-guided Engineering, Independent QA, bounded recovery and one final evaluator. Preserve these runtime and source/evidence boundaries. Resolve directly evidenced core logic and operator-interface defects and verify the exact local package with proportionate checks.
 
 Complex application testing after core delivery focuses on Windows and Linux VMs, using existing authorized, compatible resources. Local projects with suitable approved criteria can use ordinary local execution. Broad complex-project autonomy trials, other platform/provider qualification, Docker-dependent product demonstrations and historic profile re-observation remain deferred. An individual supervised project still requires every originally approved acceptance obligation.
 
@@ -41,7 +41,7 @@ The development checkout's v0.4.0 implementation plan and acceptance matrix dist
 | SUP-15 | P1 | Cross-platform Supervisor operation | Planned. Qualify Windows, Linux and macOS as coordinator hosts separately from product targets. |
 | SUP-16 | P1 | Public plugin distribution | Planned, subject to verified packages and authorized publication. |
 | SUP-19 | P0 | Desktop-first local onboarding | In progress. Use universal intake and reviewed native resources for Windows/Linux workloads with exact target identity and observable prerequisites. |
-| SUP-20 | P0 | v0.4.0 re-architecture | Core manual-test candidate implemented with focused source/package verification; broader required autonomy qualification remains open. |
+| SUP-20 | P0 | v0.4.0 re-architecture | Core release implemented with focused source/package verification; broader required autonomy qualification remains open. |
 
 ## Retained milestones and evidence
 

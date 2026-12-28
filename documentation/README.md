@@ -4,7 +4,7 @@
 
 Supervisor's current workflow uses one canonical project contract, exact reviewed approval, deterministic serial sprint execution, constitution-guided Engineering, Independent QA, bounded recovery and final candidate acceptance. Start with the [sprint workflow](sprint-workflow.md) for the implemented lifecycle and [implementation status](implementation-status.md) for observed evidence and remaining qualification.
 
-The core candidate is intended for the owner's manual evaluation. Windows and Linux applications are the focus of future complex workload testing. The operator dashboard is a local browser interface. Additional product providers and coding-engine integrations have separate future qualification scope.
+The v0.4.0 core release is intended for the owner's manual evaluation. Windows and Linux applications are the focus of future complex workload testing. The operator dashboard is a local browser interface. Additional product providers and coding-engine integrations have separate future qualification scope.
 
 ## Start here
 

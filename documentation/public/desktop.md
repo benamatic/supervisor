@@ -2,7 +2,7 @@
 
 Supervisor can implement and independently check an ordinary local CLI without a VM. Complex Windows or Linux application behavior may require an explicitly selected, registered native desktop provider. A working VM environment is separate from the application's actual acceptance.
 
-For the v0.4.0 core candidate, evaluate Windows and Linux application workloads using existing authorized VM resources. Other platform and Docker/web qualification remains future work. Supervisor's local operator dashboard only needs its Python service and browser.
+For the v0.4.0 core release, evaluate Windows and Linux application workloads using existing authorized VM resources. Other platform and Docker/web qualification remains future work. Supervisor's local operator dashboard only needs its Python service and browser.
 
 Inspect an existing native installation without launching a product:
 

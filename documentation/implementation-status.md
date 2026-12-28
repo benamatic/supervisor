@@ -1,8 +1,8 @@
 # Implementation status
 
-## v0.4.0 core candidate
+## v0.4.0 core release
 
-The owner-directed priority is a usable local Supervisor core for manual evaluation, followed by complex application testing on Windows and Linux VMs. Full autonomous complex-project qualification, broader platform/provider campaigns and external publication remain open. The [roadmap](roadmap.md) and [capabilities](public/capabilities.md) describe current scope.
+The owner-directed priority is a usable local Supervisor core for manual evaluation, followed by complex application testing on Windows and Linux VMs. Full autonomous complex-project qualification and broader platform/provider campaigns remain open. The [roadmap](roadmap.md) and [capabilities](public/capabilities.md) describe current scope.
 
 The integration history descends from the published v0.3.13 source. v0.4.0 introduces the canonical v2 project contract and exact reviewed approval, a deterministic one-active-sprint controller, Engineering and independent functional QA, corrective steering, bounded recovery and a shared final evaluator. The compact Engineering constitution v1.0.0 is packaged and delivered explicitly with a trusted prompt receipt. The installed package is content-addressed; previous compatible releases and project records remain intact.
 
@@ -30,7 +30,7 @@ The separate system snapshot milestone remains stopped at its original cycle 140
 
 ### Current evidence policy
 
-The local manual-test candidate requires the needed core logic correction and exact package identity, with only directly relevant focused verification. Broader autonomous product qualification is later owner-directed work. See the development checkout's implementation plan and acceptance matrix for C1/C2 core readiness, C3 subsequent owner manual evaluation and preserved RA/AC/AU evidence. Each actual supervised project independently retains its original approval, criteria, resource scope and final acceptance requirements.
+The core release requires the needed core logic correction and exact package identity, with only directly relevant focused verification. Broader autonomous product qualification is later owner-directed work. See the development checkout's implementation plan and acceptance matrix for C1/C2 core readiness, C3 subsequent owner manual evaluation and preserved RA/AC/AU evidence. Each actual supervised project independently retains its original approval, criteria, resource scope and final acceptance requirements.
 
 The most recent matched `d0ded60` measurements were cyclomatic complexity 17,465, cognitive complexity 18,156, SLOC 38,328 and 10 functions above CC100, compared with published v0.3.13 values 17,245, 18,730, 37,379 and 20. The earlier restricted CLI baseline did not complete, so no matched end-to-end speed improvement is established. Treat complexity measurements as diagnostic evidence and preserve functioning behavior.
 
