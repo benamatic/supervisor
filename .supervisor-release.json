@@ -1,5 +1,5 @@
 {
-  "version": "ffbe523773a778c6b3dee19a6ec40342819fb7cdcfdb1c80d04a783210298eaa",
+  "version": "facdc1418b5383598da7cee72b834b4ff8e39ae7085db99d0078856814d52cd5",
   "files": {
     "AGENTS.md": "ea94584985c157f55d315a60a0c4c4bf34eb92f41c0e5b97d4fa824ea8c790d3",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -73,8 +73,8 @@
     "supervisor/dashboard.py": "684d8c3a4564a534993f84de804dd6f418003c8f227bf47740219a1a8aca8f13",
     "supervisor/dashboard_data.py": "f8a83b2d8e7b6b151e4c4bb72675b2c8f13c6d30a18e5d6240495443d0c61025",
     "supervisor/dashboard_static/app.js": "8e11ee0f13385d0ab62b41775eb0dba915a587874ca4df584fac97eef1532722",
-    "supervisor/dashboard_static/dashboard.css": "32b9a7a6404413a7cba1ad4f170d05d08fd50cf7cf5b8df331f3fbd1bf164160",
-    "supervisor/dashboard_static/operations.css": "a9298d05293d996e9f7d35dfdbd2f8df8286cb38e7917b7abb61e801dad3f0d7",
+    "supervisor/dashboard_static/dashboard.css": "40a3ab8f119793bedb001500e2353f0ecca0df9b1008dc603af72d6366ad6d89",
+    "supervisor/dashboard_static/operations.css": "517205788dedef3f3d3085f4ffd02e38e247bf5025a5d353f0b4d4390730f669",
     "supervisor/dashboard_static/operations.html": "371a69da4c3d7d48cf4d4c16abd5afc4cf3f36c5cad9ab299378d30f8a0dc456",
     "supervisor/demo_deployment.py": "c8dd4f79b9c5b784298f63e3cccc1fad49a12dbab2e3160d25be9147fc34c8f5",
     "supervisor/department_prompts.py": "aec173201fbcb35e1ec0c1f4c94fb6a5dd4ebf5051aa9538083ed242980569d0",
