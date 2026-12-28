@@ -117,12 +117,18 @@ def check_configuration(config, *, reconciliation_runner_hashes=None):
         # V2 evidence depends on the independent selection contract and
         # measured receipt/admission implementation as well as worker code.
         directory = Path(__file__).resolve().parent
-        qa_files = ("final_qa.py", "functional_qa.py", "observation_evidence.py", "project_contract.py",
-                    "templates/functional_qa.txt", "schemas/assignment_binding.json",
+        qa_files = ("final_qa.py", "qa_batch.py", "schemas/qa_batch.json", "functional_qa.py", "observation_evidence.py", "project_contract.py",
+                    "department_prompts.py", "templates/qa_walk.txt", "templates/qa_interaction.txt",
+                    "templates/qa_behavior_review.txt", "templates/qa_gap_review.txt",
+                    "desktop_tools.py", "assisted_qa.py", "templates/qa_assisted.txt", "schemas/qa_assisted.json",
+                    "schemas/qa_interaction.json", "schemas/qa_walk.json", "templates/functional_qa.txt", "schemas/assignment_binding.json",
                     "schemas/functional_qa_assignment.json", "schemas/functional_qa_result.json",
                     "schemas/qa_observation_request.json", "schemas/qa_observation.json")
         qa_identity = {name: ((reconciliation_runner_hashes or {}).get(name)
                               or sha(directory / name)) for name in qa_files}
+        from supervisor import department_prompts
+        custom = department_prompts.overrides(department_prompts.location(config))
+        qa_identity["prompt_overrides"] = gov.digest({k: v for k, v in custom.items() if k.startswith("qa_")})
         if config.get("native_qa"):
             from native_qa.integration import gate_identity
             qa_identity["native_qa"] = gate_identity(config["native_qa"])

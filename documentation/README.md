@@ -1,5 +1,11 @@
 # Supervisor documentation
 
+See the [Windows QA execution plan and evidence](qa-execution-plan.md) for grouping, readiness, deployment and model-call limits.
+
+## v0.4.4 release
+
+Start with the [project picker](public/quickstart.md) or [shared infrastructure](infrastructure-042.md#shared-infrastructure-in-044). A project name is required on new submissions. Existing approvals remain valid under their original conditions.
+
 ## v0.4.2
 
 Start with [Infrastructure and final testing](infrastructure-042.md) for the dashboard, QEMU prerequisites, QA-only recovery and local delivery with testing gaps. The [implementation status](implementation-status.md) separates synthetic coverage from live qualification.
@@ -21,6 +27,7 @@ The v0.4.0 core release is intended for the owner's manual evaluation. Windows a
 | New user | [Getting started](getting-started.md), [project guide](user-guide.md), [operator dashboard](reference/dashboard.md) |
 | Operator | [Operations and recovery](operations.md), [command reference](reference/cli.md), [native QA](native-qa.md) |
 | Developer | [Architecture](architecture.md), [development](development.md), [contracts](reference/contracts.md), [file reference](reference/files.md) |
+| Onboarding decisions | [Agent-generated choices](reference/intake.md), [dashboard](reference/dashboard.md), [v0.5.0 acceptance](roadmap.md#v050-onboarding-acceptance) |
 | Engineering agent | [Product goals](product-goals.md), [engineering constitution](../supervisor/templates/engineering_constitution.md), [agent roles](reference/agents.md), [roadmap](roadmap.md) |
 
 The curated [public documentation](public/index.md) provides the quickstart, how-to guides, state and command reference, [capability status](public/capabilities.md), and governance overview. See [release notes](../RELEASE-NOTES.md) for the change history.
@@ -32,6 +39,7 @@ The curated [public documentation](public/index.md) provides the quickstart, how
 - [Execution, verification and evidence](reference/execution.md)
 - [Module ownership](reference/modules.md), [file map](reference/files.md), [core modules](reference/core-modules.md) and [operator tools](reference/tools-modules.md)
 - [QA and native contracts](reference/native-contracts.md), [native modules](reference/native-modules.md) and [native QA](native-qa.md)
+- [Reusable Independent QA tools and evidence limits](qa-toolset-status.md)
 - [Dashboard and HTTP API](reference/dashboard.md), [execution engines](reference/engines.md)
 - [Examples and artifacts](reference/examples.md), [focused verification](reference/tests.md), [technology stack](technology-stack.md)
 

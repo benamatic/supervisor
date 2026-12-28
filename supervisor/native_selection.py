@@ -4,6 +4,17 @@ from pathlib import Path
 import re
 
 
+def machine_dir(root):
+    """Share resources between local control anchors, never between OS identities."""
+    root = Path(root).resolve()
+    base = root.parent.parent if root.parent.name == "projects" else root
+    return base / "infrastructure"
+
+
+def machine_selection(root):
+    return machine_dir(root) / "selection.json"
+
+
 def selection_path(root):
     agency = Path(root) / "agency"
     progress = agency / "onboarding.json"
@@ -15,4 +26,7 @@ def selection_path(root):
             if not re.fullmatch(r"[0-9a-f]{64}", identity):
                 raise ValueError("Invalid native resource binding identity")
             return agency / "native-resource-bindings" / identity / "install.json"
-    return agency / "native-qa-install.json"
+    legacy = agency / "native-qa-install.json"
+    if legacy.is_file() and not json.loads(legacy.read_text(encoding="utf-8-sig")).get("use_machine"):
+        return legacy
+    return machine_selection(root)

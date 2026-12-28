@@ -23,7 +23,7 @@ def validate(job):
             raise ValueError("Invalid host visual job")
         for action in actions:
             c.action("windows", action)
-            if action["operation"] not in ("click", "type", "assert") or (
+            if action["operation"] not in ("click", "double_click", "right_click", "move", "scroll", "key", "drag", "type", "assert", "wait", "app_close") or (
                     action["operation"] == "assert" and action["selector"] != "screen"):
                 raise ValueError("Host visual jobs require visible text clicks and screen assertions")
         if actions[-1]["operation"] != "assert" or job["observation"]["stream"] != "stdout":
@@ -116,7 +116,7 @@ def measured(job, receipt, purpose="verification"):
             if (artifact.name != row["screenshot_sha256"] + ".ppm" or not artifact.is_file()
                     or artifact.stat().st_size > 64 * 1024 * 1024 or sha(artifact) != row["screenshot_sha256"]):
                 return None
-            if action["operation"] in ("click", "type"):
+            if action["operation"] != "assert":
                 if row.get("passed") is not True:
                     return None
                 continue

@@ -1,6 +1,6 @@
 # Agents and prompts
 
-## 0.4.2
+## 0.4.4
 
 Only Supervisor steers repairs, splits and redesign. The independent Recovery role is eligible only for QA operations. It can supply constrained replacement interaction code to a final QA assignment. It cannot change product behavior, assertions, acceptance or delivery. See [Infrastructure and final testing](../infrastructure-042.md).
 

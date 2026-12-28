@@ -18,7 +18,8 @@ class Compose:
     def __init__(self, root, docker="docker", run=subprocess.run):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        self.docker, self.run = docker, run
+        from .locations import docker as docker_cli
+        self.docker, self.run = docker_cli() if docker == "docker" and run is subprocess.run else docker, run
 
     def command(self, args, timeout=90, payload=None):
         result = self.run([self.docker, *args], input=payload, text=True, capture_output=True,

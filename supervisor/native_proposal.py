@@ -131,7 +131,9 @@ def apply(cfg, role, stage, task, prompt, *, should_stop=lambda: False, timeout=
     if evidence.is_relative_to(stage):
         raise ValueError("Proposal evidence must be outside stage")
     evidence.mkdir(parents=True, exist_ok=True)
-    files = collect_context(stage, scope)
+    from supervisor.agent_refs import References
+    refs = References()
+    files = refs.encode(collect_context(stage, scope))
     role_schema = json.loads(Path(schema_path).read_text(encoding="utf-8"))
     change_schema = {"type":"object","additionalProperties":False,
               "required":["path","before_sha256","content"],
@@ -141,8 +143,8 @@ def apply(cfg, role, stage, task, prompt, *, should_stop=lambda: False, timeout=
               "properties":{"result":role_schema,"changes":{"type":"array","items":change_schema}}}
     proposal_schema = evidence/"proposal.schema.json"
     output = evidence/"proposal.result.json"
-    proposal_schema.write_text(json.dumps(schema), encoding="utf-8")
-    request = (prompt + "\nReturn the role result and proposed text file replacements in the "
+    proposal_schema.write_text(json.dumps(refs.schema(schema)), encoding="utf-8")
+    request = (prompt + refs.hint + "\nReturn the role result and proposed text file replacements in the "
                "result and changes fields. Do not use tools. Each change requires path, "
                "before_sha256 (null for new files), and content. File deletion is prohibited. "
                "Restrict changes to this approved scope: " + json.dumps(scope)
@@ -155,7 +157,8 @@ def apply(cfg, role, stage, task, prompt, *, should_stop=lambda: False, timeout=
                      env=None, should_stop=should_stop, timeout=timeout)
     if code:
         raise RuntimeError("Native proposal failed; inspect " + str(err))
-    result = json.loads(output.read_text(encoding="utf-8"))
+    from supervisor.project_contract import read_json
+    result = refs.decode(read_json(output))
     if not isinstance(result, dict) or set(result) != {"result","changes"}:
         raise ValueError("Invalid native proposal envelope")
     validate_result(result["result"])

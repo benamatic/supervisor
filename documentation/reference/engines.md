@@ -1,5 +1,13 @@
 # Native execution engines
 
+## Shared settings in 0.4.4
+
+**This computer → Engine** stores role settings, named connection references, connection checks and the OpenCode catalog under `%LOCALAPPDATA%\Supervisor\engine` for the current Windows account. The first upgraded dashboard seeds this directory from its existing selection. Other workspaces cannot replace it on startup. Older settings files remain in place. Native providers retain credentials. Standalone profiles outside the managed control tree retain their original settings locations.
+
+The recovery model is shared. The **Independent QA** recovery switch is saved separately for each project.
+
+Changes apply to subsequent invocations across managed workspaces, including queued intake workers. Existing invocations retain their selections. Sharing agent preferences grants no additional project permissions and shares no conversations or attachments.
+
 ## Current release scope
 
 Codex is the v0.4.0 execution engine for all active departments. The v2 runtime requires a Codex role selection and rejects other execution engines. Additional engines and harness qualification belong to v0.5.0. The engine catalog and retained provider adapters are groundwork for that expansion. Installed binaries, catalog entries or successful connection probes do not establish independent engineering, QA or completed projects.

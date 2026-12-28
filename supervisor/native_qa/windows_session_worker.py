@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import traceback
 
 spec = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 result = Path(spec["result"])
@@ -27,8 +28,11 @@ try:
             ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", spec["observer"]],
             input=json.dumps(spec["payload"]), text=True, capture_output=True, timeout=25)
         if process.returncode:
-            publish({"error": "UI observer exited " + str(process.returncode) + ": " + process.stderr[-1000:]})
+            detail = "\n".join(part.strip() for part in (process.stderr, process.stdout) if part and part.strip())
+            publish({"error": "UI observer exited " + str(process.returncode) + ": " +
+                     (detail[-2000:] if detail else "no output on stdout or stderr")})
         else:
             publish(json.loads(process.stdout))
 except Exception as exc:
-    publish({"error": type(exc).__name__})
+    detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-2400:]
+    publish({"error": type(exc).__name__ + ": " + (str(exc) or "no exception message") + "\n" + detail})

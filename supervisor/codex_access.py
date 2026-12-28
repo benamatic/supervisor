@@ -361,6 +361,9 @@ def command(config, stage, *, writable=False, references=None, cycle_dir=None, p
             workspace[value.rstrip("/")] = "deny"
     for root in config.get("codex_read_roots", []):
         profile[str(Path(root).resolve(strict=True))] = "read"
+    if config.get("_engineering_python"):
+        root = Path(config["_engineering_python"]).parent
+        profile[str(root / "Lib" / "site-packages")] = "deny"
     if not writable and config.get("protected_suite"):
         from inventory import verify_inventory
         suite = config["protected_suite"]

@@ -11,8 +11,17 @@
           "type": "string",
           "enum": [
             "click",
+            "double_click",
+            "right_click",
+            "move",
+            "scroll",
+            "key",
+            "drag",
             "type",
-            "expect"
+            "expect",
+            "stop",
+            "wait",
+            "close"
           ]
         },
         "label": {
@@ -28,11 +37,49 @@
         "value"
       ],
       "additionalProperties": false
+    },
+    "replay": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "verb": {
+            "type": "string",
+            "enum": [
+              "click",
+              "double_click",
+              "right_click",
+              "move",
+              "scroll",
+              "key",
+              "drag",
+              "type",
+              "expect",
+              "wait",
+              "close"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb",
+          "label",
+          "value"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
     "finished",
-    "step"
+    "step",
+    "replay"
   ],
   "additionalProperties": false
 }

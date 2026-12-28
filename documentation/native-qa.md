@@ -1,5 +1,9 @@
 # Native QA
 
+## Grouped final desktop testing
+
+Use the [Windows QA execution guide](qa-execution-plan.md) for setup and evidence. The operator can stage the private Windows toolkit with the source runtime. Supervisor checks readiness and owns cleanup. QA can propose bounded scripts for up to eight compatible targets in one call. Evidence stays bound to each criterion. A failed prerequisite blocks dependent actions. An uncertain input is never automatically repeated.
+
 ## New in 0.4.2
 
 Use [guided setup and browser console](infrastructure-042.md) to connect or create an installation. The existing provider and command details below still apply. A desktop setup check can launch disposable fixtures. Passive inventory reads never start a guest.
@@ -23,7 +27,7 @@ python -B tools/native_setup.py status --root NATIVE_ROOT
 Supply a reviewed execution profile containing only the resources needed for the current scope to ordinary intake, either as `submit` or `onboard` input, or on explicit approval:
 
 ```powershell
-python -B tools/supervisor.py submit --workspace CONTROL --objective "Implement and verify the specified Windows behavior" --location PRODUCT_ROOT --target-platform windows --runtime-profile REVIEWED_RUNTIME.json
+python -B tools/supervisor.py submit --workspace CONTROL --name "My project" --objective "Implement and verify the specified Windows behavior" --location PRODUCT_ROOT --target-platform windows --runtime-profile REVIEWED_RUNTIME.json
 ```
 
 An OS label expresses intent; a native observation should have the applicable target plus an explicit `native` or `desktop` capability. An ordinary local CLI can target Windows without invoking a VM.

@@ -756,6 +756,28 @@ class SnapshotReader:
             native_view["required"] = [{"id": x["id"], "platform": x["platform"]} for x in native.get("checks", [])]
         return native_view
 
+    def older_exchanges(self):
+        """Read archived exchanges on demand without expanding the polling snapshot."""
+        from supervisor.supervisor_feed import exchange
+        config = obj(self.read(self.profile))
+        if config.get("profile_version") != 2:
+            return [], False
+        root = self.configured_path(config, "state_dir")
+        state = obj(self.state_file(root, "state.json", limit=LEDGER_LIMIT))
+        runs = root / "runs"
+        if not runs.is_dir() or runs.is_symlink():
+            return [], False
+        rows, incomplete = [], False
+        for folder in sorted(p for p in runs.iterdir() if p.is_dir() and CYCLE.fullmatch(p.name))[:-HISTORY_LIMIT]:
+            try:
+                assignment = obj(self.state_file(root, "runs", folder.name, "assignment.json"))
+                item = exchange(self, folder, assignment, state)
+                if item:
+                    rows.append(item)
+            except (OSError, ValueError, KeyError, TypeError):
+                incomplete = True
+        return rows, incomplete
+
     def collect_v2(self, config, root):
         """Transport presentation derived from the shared deterministic status."""
         from supervisor.completion import project_status
@@ -787,12 +809,23 @@ class SnapshotReader:
              "candidate": row["ledger"].get("candidate_manifest_sha256")}
             for row in criteria
         ]
+        from supervisor.supervisor_feed import exchange, position
         recorded_cycles = defaultdict(list)
+        state = obj(self.state_file(root, "state.json", limit=LEDGER_LIMIT))
+        messages = []
+        omitted = False
         runs = root / "runs"
         if runs.is_dir() and not runs.is_symlink():
             for directory in sorted((p for p in runs.iterdir() if p.is_dir() and CYCLE.fullmatch(p.name)),
                                     key=lambda p: p.name)[-HISTORY_LIMIT:]:
-                assignment = obj(self.state_file(root, "runs", directory.name, "assignment.json"))
+                try:
+                    assignment = obj(self.state_file(root, "runs", directory.name, "assignment.json"))
+                    item = exchange(self, directory, assignment, state)
+                    if item:
+                        messages.append(item)
+                except (OSError, ValueError, KeyError, TypeError):
+                    omitted = True
+                    continue
                 sprint_id = assignment.get("sprint_id")
                 assignment_id = assignment.get("assignment_id")
                 if (sprint_id in projection.get("sprints", {}) and
@@ -807,7 +840,9 @@ class SnapshotReader:
             for sprint in projection.get("roadmap", [])
         ]
         metrics = sprint_v2_metrics(projection)
-        return {**projection, "sprint_state": projection.get("sprints", {}),
+        return {**projection, "sprint_position": position(projection, state),
+                "agent_history": messages, "history_incomplete": omitted,
+                "sprint_state": projection.get("sprints", {}),
                 "sprints": sprints, "requirements": requirements, "qa_matrix": matrix,
                 "metrics": metrics, "tasks": [], "milestones": [], "roles": [],
                 "history": [], "evidence": {}, "native_qa": {}, "change_qa": {},

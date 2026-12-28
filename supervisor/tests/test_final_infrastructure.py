@@ -77,6 +77,25 @@ class InfrastructureTests(unittest.TestCase):
         save(get(),False)
         self.assertFalse(qa_activity.enabled(cfg))
 
+    def test_windows_python_source(self):
+        from native_qa import windows_source as ws
+        self.assertEqual(ws.entrypoint("& 'C:/Python/python.exe' -E -s -S -B -m demo"), "-m demo")
+        self.assertEqual(ws.entrypoint("py -3 main.py"), "main.py")
+        for line in ("python -c evil", "python ../main.py", "python -m demo && echo",
+                     "py -3.99 main.py", "python -x.py", "python3.99 main.py"):
+            self.assertIsNone(ws.entrypoint(line))
+        names = ["demo/__main__.py", "demo/view.py", "other/a.py", "demo/.env",
+                 "demo/venv/a.py", "demo/secrets.py", "demo/payload.exe"]
+        self.assertEqual(ws.sources("-m demo", names), names[:2])
+        for extra in ("demo/../other.py", "demo/CON.py", "demo/VIEW.py"):
+            with self.assertRaises(ValueError):
+                ws.sources("-m demo", names + [extra])
+        (self.root/"main.py").write_text("changed")
+        with patch.object(ws, "runtime_files", return_value={}), patch.object(ws.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "changed during staging"):
+                ws.stage(ws.recipe("main.py", {}), self.root, {"main.py":"0"*64}, self.root/"artifact", lambda:False)
+            run.assert_not_called()
+
     def test_setup_and_expiry(self):
         view = service_web.get(None,self.root,"/api/infrastructure")
         service_web.mutate(None,self.root,"infrastructure-installation",
@@ -95,7 +114,13 @@ class InfrastructureTests(unittest.TestCase):
              patch.object(readiness,"verify",return_value=reg), patch.object(readiness,"exercise",return_value={}):
             readiness.run(root,"infra.check",args,"check")
             self.assertEqual(readiness.inventory(root)["windows"]["status"],"ready")
+            with patch.object(readiness.time, "time", return_value=readiness.time.time()+3700):
+                expired = readiness.inventory(root)["windows"]
+                self.assertTrue(expired["check_due"])
+                self.assertFalse(expired["roles"])
+                self.assertNotEqual(expired["status"], "ready")
             reg["template"]="another"
+            self.assertFalse(readiness.inventory(root)["windows"]["check_due"])
             self.assertEqual(readiness.inventory(root)["windows"]["status"],"attention")
 
     def test_console(self):
@@ -119,6 +144,31 @@ class InfrastructureTests(unittest.TestCase):
                     browser_console.interact(root,request)
             self.assertEqual(qmp.call_count,3)
 
+    def test_source_preview_is_not_acceptance(self):
+        from native_qa import host_visual
+        from contextlib import nullcontext
+        runtime = SimpleNamespace(cycle=self.root, should_stop=lambda:False, config={"native_qa":{
+            "install_root":str(self.root), "builds":{"windows":{"provider":"windows_python_source"}}}})
+        manager = SimpleNamespace(lease=lambda lease:dict(cancelled=False, expires=float("inf")))
+        assignment = dict(delivery={},candidate_manifest_sha256="a"*64)
+        row = dict(id="a",target_key="windows",target=dict(platform="windows",capability="native"))
+        def decline(role, schema, prompt, packet):
+            self.assertEqual(packet["untrusted_initial_screen"], "Settings")
+            return dict(requires_interaction=False,steps=[])
+        runtime.invoke = decline
+        with patch.object(final_qa, "fresh_desktop", return_value=nullcontext((manager,1,{}))) as launch, \
+             patch.object(final_qa, "DesktopTools") as session, \
+             patch.object(host_visual,"observe",return_value=dict(text="Settings",screenshot_sha256="b"*64)), \
+             patch.object(readiness,"verify"), patch.object(final_qa.time,"sleep"):
+            discovery = session.return_value.__enter__.return_value.discover
+            discovery.return_value = dict(status="available", tools=["click"], diagnostics=["health"])
+            for _ in range(2):
+                self.assertEqual(final_qa.desktop(assignment,runtime,row,{})["status"], "blocked")
+            launch.assert_called_once()
+            discovery.assert_called_once()
+            with self.assertRaises(ValueError):
+                final_qa.source_preview(dict(assignment,candidate_manifest_sha256="c"*64),runtime,row)
+
     def test_interaction_repair(self):
         steps = [dict(verb="click",label="Apply",value=""),dict(verb="expect",value="Applied",label="")]
         repair = [dict(steps[0],label="Save"),steps[1]]
@@ -126,25 +176,88 @@ class InfrastructureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             final_qa.preserve_expectations(steps,[dict(steps[1],value="hello")])
         runtime = SimpleNamespace(config={"recovery":{"enabled":True},"native_qa":{"install_root":str(self.root)}},cycle=self.root,should_stop=lambda:False)
-        calls = []
-        def invoke(role,schema,prompt,packet):
-            calls.append(role)
-            if role=="qa":
-                return dict(requires_interaction=True,steps=steps)
-            return dict(diagnosis="wrong selector",steps=repair)
-        runtime.invoke=invoke
+        from contextlib import nullcontext
+        from supervisor import assisted_qa
         row=dict(id="a",target_key="windows",target=dict(platform="windows",capability="native"))
+        runtime.invoke=lambda *args: dict(requires_interaction=True,steps=steps)
         with patch.object(readiness,"verify"),patch.object(final_qa,"desktop_context",return_value=({},{})), \
-             patch.object(final_qa,"manual",side_effect=ValueError("control absent")), \
+             patch.object(final_qa,"manual",side_effect=ValueError("control absent")) as manual, \
+             patch.object(final_qa,"fresh_desktop",return_value=nullcontext(("owned",))) as fresh, \
+             patch.object(final_qa.time,"sleep"),patch.object(assisted_qa,"operate",return_value=repair) as driver, \
              patch.object(qa,"_run_native",side_effect=[RuntimeError("automation failed"),[{"status":"passed"}]]) as run:
-            self.assertEqual(final_qa.desktop({"delivery":{}},runtime,row,{})["status"],"passed")
+            def check():
+                return final_qa.desktop({"delivery":{}},runtime,row,{})["status"]
+            self.assertEqual(check(),"passed")
             self.assertEqual(run.call_count,2)
-            self.assertEqual(calls,["qa","recovery"])
-            calls.clear()
+            self.assertEqual(driver.call_args.args[-2],"automation failed")
+            manual.assert_not_called()
+            driver.reset_mock()
+            run.side_effect=[[{"status":"passed"}],[{"status":"failed"}]]
+            self.assertEqual(check(),"passed")
+            self.assertEqual(check(),"failed")
+            driver.assert_not_called()
+            runtime.invoke=lambda *args: dict(requires_interaction=False,coverage="noninteractive",steps=[])
+            self.assertEqual(check(),"blocked")
+            driver.assert_not_called()
+            runtime.invoke=lambda *args: dict(requires_interaction=False,coverage="explore",steps=[])
+            run.side_effect=[[{"status":"passed"}]]
+            self.assertEqual(check(),"passed")
+            driver.assert_called_once()
             runtime.config.pop("recovery")
-            run.side_effect = RuntimeError("automation failed")
-            self.assertEqual(final_qa.desktop({"delivery":{}},runtime,row,{})["status"],"blocked")
-            self.assertEqual(calls,["qa"])
+            driver.reset_mock()
+            self.assertEqual(check(),"blocked")
+            driver.assert_not_called()
+            manual.assert_called_once()
+
+    def test_assisted_input_boundary(self):
+        import time
+        from native_qa import host_visual
+        from supervisor import assisted_qa
+        frame=self.root/"frame.ppm"
+        frame.write_bytes(b"P6\n120 120\n255\n"+b"\x00"*43200)
+        observed=dict(screenshot_path=str(frame),screenshot_sha256=governance.digest("test"),
+                      text="Window",words=[],width=240,height=240)
+        cfg=dict(state_dir=str(self.root))
+        governance.atomic(self.root/"qa-recovery.json",True)
+        rt=SimpleNamespace(config=cfg,cycle=self.root,should_stop=lambda:False)
+        row=dict(id="CA",target_key="target",expected="Change a value",target=dict(platform="windows"))
+        assignment=dict(assignment_id="run",candidate_manifest_sha256="a"*64)
+        def attempt(control):
+            live=dict(state="ready",expires=time.time()+90,cancelled=False,project="trial",candidate="candidate",config="test")
+            provider=SimpleNamespace(directory=lambda _:self.root)
+            manager=SimpleNamespace(providers=dict(windows=provider),lease=lambda _:dict(live))
+            def decide(*args):
+                if control=="takeover":
+                    (self.root/"operator-request").write_text("test")
+                elif control=="cancel":
+                    live["cancelled"]=True
+                else:
+                    live["expires"]=0
+                return dict(action="click",x=10,y=10,label="")
+            with patch.object(host_visual,"observe",return_value=observed),patch.object(assisted_qa,"decide",side_effect=decide), \
+                    patch.object(browser_console,"transport") as transport, \
+                    patch.object(time,"sleep",side_effect=lambda _: (self.root/"operator-held").unlink(missing_ok=True)):
+                with self.assertRaises((RuntimeError,TimeoutError)):
+                    assisted_qa.operate(assignment,rt,row,[],control,(manager,"lease",{}))
+                transport.assert_not_called()
+                self.assertFalse((self.root/"visual-running").exists())
+        for control in ("cancel","expired","takeover"):
+            attempt(control)
+
+    def test_input_contract(self):
+        from native_qa import host_visual
+        from supervisor import assisted_qa
+        step=final_qa.normalize_step(dict(verb="expect",label="Record",value=""))
+        self.assertEqual(step["value"],"Record")
+        for value in ("","success","OK"):
+            with self.assertRaises(ValueError):
+                final_qa.compile_steps([dict(step,value=value)])
+        word=dict(text="Record",x=15,y=20,width=100,height=18)
+        self.assertEqual(len(host_visual.matches([word,word],"Record")),2)
+        self.assertEqual(len(host_visual.matches([word,dict(word,x=121,text="name")],"Record name")),1)
+        for point in ((-1,0),(40,400),(640,30),(True,40)):
+            with self.assertRaises(ValueError):
+                assisted_qa.position(point,640,400)
 
     def test_desktop_plan_and_replay(self):
         from native_qa import integration

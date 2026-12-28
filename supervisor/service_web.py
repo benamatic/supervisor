@@ -22,6 +22,11 @@ def profile_for(root):
 
 
 def settings_root(root):
+    import engine_settings
+    return engine_settings.machine_root(root) or previous_settings_root(root)
+
+
+def previous_settings_root(root):
     from local_service import read
     profile = profile_for(root)
     cfg = read(profile, {})
@@ -39,10 +44,14 @@ def snapshot(source, root):
     profile = profile_for(root)
     if not profile.exists():
         state = root / "agency/onboarding.json"
-        return {"prepared": False, "source": Path(source).name, "onboarding":
+        from supervisor.supervisor_feed import intake_history
+        return {"prepared": False, "source": Path(source).name, "agent_history": clean(intake_history(root)), "onboarding":
                 clean(json.loads(state.read_text(encoding="utf-8"))) if state.exists() else {}}
     view = projection(profile).snapshot()
     view.pop("evidence", None)
+    if "agent_history" in view and profile == root/"agency/profile/project.json":
+        from supervisor.supervisor_feed import intake_history
+        view["agent_history"] = intake_history(root) + view["agent_history"]
     return {"prepared": True, **clean(view)}
 
 
@@ -64,7 +73,10 @@ def result_view(action, result):
     if not isinstance(result, dict):
         return {"state": "recorded"}
     allowed = {
+        "queue-submit": ("id", "operation", "state", "created"),
         "submit": ("id", "operation", "state", "created"),
+        "local-plan": ("id", "operation", "state", "created"),
+        "decision-options": ("id", "operation", "state", "created"),
         "clarify": ("id", "operation", "state", "created"),
         "approve": ("id", "operation", "state", "created"),
         "release-check": ("id", "operation", "state", "created"),
@@ -182,7 +194,12 @@ def agency_leases(root):
 def console_request(root, request):
     from native_qa import browser_console
     if not request.get("agency"):
-        return browser_console.interact(native_root(root),request)
+        from supervisor import infrastructure
+        from supervisor.native_selection import selection_path, machine_selection
+        location = native_root(root)
+        if selection_path(root) == machine_selection(root):
+            browser_console.console.require_owner(location, request["instance"], infrastructure.scope(root))
+        return browser_console.interact(location,request)
     from local_service import read
     identity = browser_console.console._identity(request["instance"])
     if not any(
@@ -222,8 +239,26 @@ def cancel_agency_lease(root, data):
 
 def get(source, root, path):
     route = urlsplit(path)
+    if route.path == "/api/onboarding":
+        from supervisor import onboarding_queue
+        return onboarding_queue.view(root)
+    if route.path == "/api/workspaces":
+        from supervisor.workspaces import catalog
+        return catalog(root)
     if route.path == "/api/status":
         return browser_status(source, root)
+    if route.path == "/api/department-prompts":
+        from supervisor import department_prompts
+        from local_service import read
+        return department_prompts.view(read(profile_for(root), {}))
+    if route.path == "/api/chat-history":
+        from local_service import compatibility_status
+        from dashboard_data import SnapshotReader
+        profile = profile_for(root)
+        if compatibility_status(root) or not profile.exists():
+            return {"older": []}
+        rows, incomplete = SnapshotReader(profile).older_exchanges()
+        return {"older": [clean(row) for row in rows], "incomplete": incomplete}
     if route.path == "/api/snapshot":
         return snapshot(source, root)
     if route.path in ("/api/kpis", "/api/history", "/api/agency-leases") or route.path.startswith("/api/evidence/"):
@@ -260,7 +295,9 @@ def get(source, root, path):
         from supervisor import qa_activity
         from local_service import read
         profile = profile_for(root)
-        return qa_activity.history(projection(profile), read(profile, {}), parse_qs(route.query).get("run", [None])[0])
+        cfg = read(profile, {})
+        history = qa_activity.history(projection(profile), cfg, parse_qs(route.query).get("run", [None])[0])
+        return dict(history, qa_recovery=qa_activity.preference(cfg, root)[1])
     if route.path == "/api/settings":
         from supervisor import qa_activity
         from local_service import read
@@ -277,19 +314,29 @@ def get(source, root, path):
         return agency_leases(root)
     if route.path == "/api/infrastructure":
         from native_qa import console, readiness
+        from supervisor import infrastructure
         host = readiness.host(root)
+        locations = infrastructure.describe(source, root)
         try:
             installation = native_root(root)
-        except ValueError:
-            return {"host": host, "configured": False, "revision": installation_revision(root), "instances": [],
+        except (ValueError, FileNotFoundError):
+            return {**locations, "host": host, "configured": False, "revision": installation_revision(root), "instances": [],
                     "images": [], "jobs": [], "sources": [], "recipes": {}}
-        view = console.snapshot(installation)
+        view = console.snapshot(installation, owner=infrastructure.scope(root) if locations["shared"] else None)
+        view["revision"] = infrastructure.governance.digest([locations["selection_revision"],view["revision"]])
         view.update(host=host, installation=str(installation), inventory=readiness.inventory(installation))
+        for item in locations["discovered"]:
+            if item["path"] == str(installation):
+                for image in item["images"]:
+                    if image["missing"]:
+                        view["inventory"][image["platform"]].update(status="error",roles=[],
+                            reason="Missing disk dependencies. Open the installation details above to see the required paths.")
         from native_qa.setup import safe_detail
         view["jobs"] = [dict({k: clean(row.get(k)) for k in ("id", "action", "target", "state", "updated")},
-                             error=clean(safe_detail(json.loads(row["result"]).get("error","Operation failed"))) if row["state"] == "failed" else None)
+                             error=clean(safe_detail(json.loads(row["result"]).get("error","Operation failed"))) if row["state"] in ("failed","interrupted") else None,
+                             steps=readiness.steps(installation, row["id"]))
                         for row in view.get("jobs", [])]
-        return {"configured": True, **view}
+        return {**locations, "configured": True, **view}
     if route.path == "/api/history" or route.path.startswith("/api/evidence/"):
         from dashboard_data import SnapshotReader, CYCLE
         reader = projection(profile_for(root))
@@ -309,10 +356,24 @@ def get(source, root, path):
 
 def mutate(source, root, action, data):
     from local_service import dispatch, require_current_profile
-    if action in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
+    if action in ("submit", "clarify", "decision-options", "approve", "local-plan", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
                   "agency-lease-cancel", "qa-recovery", "settings", "provider-connections",
                   "connection-test", "catalog-refresh"):
         require_current_profile(root)
+    if action == "queue-set-aside" and set(data) == {"intake_id"}:
+        from supervisor import onboarding_queue
+        return onboarding_queue.set_aside(root, data["intake_id"])
+    if action == "queue-auto" and set(data) == {"intake_id", "enabled"}:
+        from supervisor import onboarding_queue
+        return onboarding_queue.set_auto(root, data["intake_id"], data["enabled"])
+    if action == "queue-submit":
+        from supervisor import onboarding_queue
+        return onboarding_queue.submit(root, data)
+    if action == "department-prompt":
+        require_current_profile(root)
+        from supervisor import department_prompts
+        from local_service import read
+        return department_prompts.save(read(profile_for(root), {}), data)
     if action == "qa-recovery":
         from supervisor import qa_activity
         from local_service import read
@@ -341,64 +402,34 @@ def mutate(source, root, action, data):
         import engine_settings
         return getattr(engine_settings, method)(settings_root(root), data[field], data["revision"])
     if action == "infrastructure-installation":
-        from engine_settings import RevisionConflict
-        from native_qa.locking import try_lock
-        from native_qa.setup import registered_capabilities, select_registration
-        import governance
-        if set(data) != {"root", "revision"} or not isinstance(data["root"], str):
-            raise ValueError("Select an existing managed installation")
-        directory = root / "agency"
-        directory.mkdir(parents=True, exist_ok=True)
-        lock = try_lock(directory / "native-selection.lock")
-        if lock is None:
-            raise RevisionConflict("Installation selection changed")
-        try:
-            if data["revision"] != installation_revision(root):
-                raise RevisionConflict("Installation selection changed")
-            create = data["root"] == "@managed"
-            path = (directory / "managed-native").resolve() if create else Path(data["root"]).resolve(strict=True)
-            from native_selection import selection_path
-            current = selection_path(root)
-            if current.exists() and json.loads(current.read_text(encoding="utf-8"))["root"] != str(path):
-                raise ValueError("Preserve the existing installation selection; use the reviewed onboarding workflow to change it")
-            if create:
-                if current != directory / "native-qa-install.json" or path != directory.resolve() / "managed-native":
-                    raise ValueError("Cannot change pinned installation")
-                path.mkdir(exist_ok=True)
-                marker = path / ".supervisor-native-qa"
-                if not marker.is_file():
-                    if any(path.iterdir()):
-                        raise ValueError("Managed directory already contains unrelated files")
-                    with marker.open("x", encoding="utf-8") as stream:
-                        stream.write("Supervisor native QA v1\n")
-                governance.atomic(current, {"root": str(path)})
-                return {"configured": True}
-            registered = registered_capabilities(path)
-            supported = [p for p in ("windows", "linux") if p in registered]
-            if not registered:
-                raise ValueError("No verified registration found")
-            for platform in supported:
-                select_registration(path, platform)
-            governance.atomic(current, {"root": str(path)})
-            return {"configured": True}
-        finally:
-            lock.close()
+        from supervisor import infrastructure
+        return infrastructure.connect(root, data, source)
     if action == "infrastructure":
         if set(data) != {"action", "payload", "revision"} or not isinstance(data["payload"], dict):
             raise ValueError("Invalid infrastructure request")
         from native_qa import console
         import uuid
         try:
-            return console.execute(native_root(root), data["action"], data["payload"], uuid.uuid4().hex,
-                                   expected_revision=data["revision"])
+            from supervisor import infrastructure
+            from supervisor.native_selection import selection_path, machine_selection
+            from engine_settings import RevisionConflict
+            token = infrastructure.revision(root)
+            installation = native_root(root)
+            rev = console.snapshot(installation)["revision"]
+            if (token != infrastructure.revision(root) or
+                    data["revision"] != infrastructure.governance.digest([token, rev])):
+                raise RevisionConflict("Infrastructure changed. Refresh and try again.")
+            owner = infrastructure.scope(root) if selection_path(root) == machine_selection(root) else None
+            return console.execute(installation, data["action"], data["payload"], uuid.uuid4().hex,
+                                   expected_revision=rev, owner=owner)
         except ValueError as exc:
             if str(exc).startswith("Infrastructure revision changed"):
                 from engine_settings import RevisionConflict
                 raise RevisionConflict(str(exc)) from exc
             raise
-    if action not in ("submit", "clarify", "approve", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker", "job"):
+    if action not in ("submit", "clarify", "decision-options", "approve", "local-plan", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker", "job"):
         raise ValueError("Unknown action")
-    if profile_for(root) != root / "agency/profile/project.json" and action in ("submit", "clarify", "approve"):
+    if profile_for(root) != root / "agency/profile/project.json" and action in ("submit", "clarify", "decision-options", "approve", "local-plan"):
         if action != "submit" or not data.get("continue_onboarding") or not data.get("readiness_only"):
             raise ValueError("External profile is already prepared; use its existing planning workflow")
     return dispatch(source, action, data)
@@ -436,10 +467,8 @@ def native_root(root):
 
 
 def installation_revision(root):
-    import governance
-    from local_service import read
-    from native_selection import selection_path
-    return governance.digest(read(selection_path(root), {}))
+    from supervisor.infrastructure import revision
+    return revision(root)
 
 
 def asset(path):

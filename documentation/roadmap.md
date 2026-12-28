@@ -1,5 +1,9 @@
 # Supervisor roadmap
 
+## Windows QA follow-up
+
+SUP-03 now includes [grouped desktop QA](qa-execution-plan.md). Verify the next multi-criterion production repair journey with protected per-target receipts. The controlled single-screen trial covered 38 tools. Multi-monitor transitions remain outside scope.
+
 ## 0.4.2 release
 
 The [Infrastructure and final QA workflow](infrastructure-042.md) needs live qualification on disposable Windows and Linux resources. Keep the existing Supervisor repair strategy. Keep Recovery separate and scoped to QA.
@@ -21,8 +25,9 @@ The development checkout's v0.4.0 implementation plan and acceptance matrix dist
 | v0.4.0 core | Canonical v2 contract, deterministic Supervisor, flexible Engineering, protected independent QA, scoped recovery and final delivery, compatible reviewed migration and installable local core. |
 | v0.4.1 (included in 0.4.2) | Shared intake rules, tracked independent corrections and protected implementation evidence. Focused synthetic checks precede owner evaluation. |
 | v0.4.2 | Guided infrastructure setup, VM console, independent final testing, optional QA recovery and explicit testing gaps. |
+| v0.4.4 | Grouped desktop QA, scoped repair, Windows source staging, shared workspaces and project prompt controls. |
 | Subsequent Windows/Linux qualification | Owner-led testing on actual application workloads. Fix concrete defects and verify affected behavior as needed. Preserve existing project checkpoints and approved criteria. |
-| v0.5.0 | Additional coding engines and harnesses using the established departmental interfaces. Retain exact scope, evidence, role isolation and acceptance requirements. |
+| v0.5.0 | Additional coding engines and harnesses using the established departmental interfaces. Require dynamic onboarding decisions and review continuity across supported onboarding engines (SUP-21). Retain exact scope, evidence, role isolation and acceptance requirements. |
 | Later platform qualification | Additional host and application environments, independent provider verification, infrastructure improvements and distribution as actual needs warrant. |
 
 ## Product backlog
@@ -48,6 +53,13 @@ The development checkout's v0.4.0 implementation plan and acceptance matrix dist
 | SUP-16 | P1 | Public plugin distribution | Planned, subject to verified packages and authorized publication. |
 | SUP-19 | P0 | Desktop-first local onboarding | In progress. Use universal intake and reviewed native resources for Windows/Linux workloads with exact target identity and observable prerequisites. |
 | SUP-20 | P0 | v0.4.0 re-architecture | Core release implemented with focused source/package verification; broader required autonomy qualification remains open. |
+| SUP-21 | P1 | Dynamic onboarding decisions and review continuity | Required for v0.5.0. The v0.4.4 implementation needs qualification with each supported onboarding engine. |
+
+### v0.5.0 onboarding acceptance
+
+For unrelated projects, each supported onboarding agent must generate the actual question, a project-specific recommendation with rationale and meaningful alternatives for every outstanding owner decision. Support a custom answer. Include questions raised by independent review and saved reviews without suggestions. Never infer options from topic keywords or grant permissions from a recommendation.
+
+Verify that submitting answers continues the same review at milestone 3, reuses unchanged verified source findings, rechecks changed inputs and requires explicit approval of the revised contract. Exercise malformed suggestions and confirm that retrying suggestions alone preserves the reviewed plan and owner answers.
 
 ## Retained milestones and evidence
 

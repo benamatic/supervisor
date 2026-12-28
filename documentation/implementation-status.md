@@ -1,5 +1,37 @@
 # Implementation status
 
+## Single-screen VM qualification, December 28
+
+The controlled Windows run recorded five first-attempt passes for each of 38 in-scope tools on one unchanged package. The 190 attempts took 224.26 seconds including setup and cleanup, with no retries or QA engine invocations. Multi-monitor handling was excluded by request. The [execution guide](qa-execution-plan.md) covers the isolated audio endpoint, file-based speech checks, distinct product receipts and rerun instructions. This supersedes the earlier seven-check guest baseline for the tested configuration only.
+
+The controlled two-criterion repair exercise passed. Two VM leases confirmed the persistence failure, while Cancel passed. Only the failing criterion entered repair. Both passed on the corrected candidate using fresh receipts. Each candidate required a single planning invocation and a single review. The fixture correction was scripted. Live Engineering and real-project acceptance are outside this evidence.
+
+## Windows source QA in 0.4.4
+
+Final QA can use an approved local Python module or script without an MSI on a verified managed Windows QEMU desktop. A fixed staging helper carries manifest-checked source and a private copy of Supervisor's x64 CPython with Tk and SQLite. It requires .NET Framework on the host. The limited guest account runs the application in a disposable overlay. The golden disk stays unchanged. Explicit provider policies and delivered packages take precedence.
+
+Use a self-contained package with a Python module entry point or a script with adjacent modules. External dependencies, arbitrary launch flags and installers are outside this route. Host screen observations can establish visible behavior only. Missing fixtures, independent traces and unobserved effects remain gaps.
+
+Windows Independent QA compiles a candidate-scoped helper for foreground click, double/right click, move, scroll, drag, a constrained key set, bounded text replacement and normal application close. The original restricted UI Automation runner rejected the helper selector. Subsequent external-process inspection showed a Pane without ValuePattern, and an explicit UIA provider produced a .NET startup dialog. The current source adds a dedicated unprivileged serial transport restricted to owned Windows source QA leases. At that checkpoint the nonce challenge and actual inputs were unverified. The December 28 synthetic journey subsequently exercised the challenge, click and text replacement. Host QMP visual replay remains available when the challenge fails before any input. Focused host checks passed native pixel conversion, anchored row selectors and bounded wait/close job construction. Optional pinned FlaUI wheel staging, guest speech diagnostics, protected loopback fixture and paused-overlay file/SQLite inspection are incomplete qualification work. See the [Windows QA guide](qa-execution-plan.md).
+
+An unchanged provider whose last successful check is at least one hour old shows **Connected · check due**. Choose **Check readiness** to renew it. Expired checks grant no fresh roles, and actual failures remain visible.
+
+Version 0.4.4 adds automatic rechecks for explicitly connected QEMU templates. Discovery is passive. Only fresh verified evidence can renew registration. See [Infrastructure](infrastructure-042.md).
+
+## v0.4.4 release
+
+The Supervisor editor scopes nine department functions to the current project. Engineering Teams holds the plan and requirements. Supervisor Chat provides newest-first project exchanges with reversible clearing. History and evidence remain intact.
+
+Engineering binds staged source references to the captured inventory, separately from command receipts and independent acceptance. Windows standard-library checks use an explicit interpreter in the protected Engineering profile.
+
+Focused checks cover shared Engine role selection, connection references, project-specific recovery settings, stale saves and isolated account directories. An earlier Windows desktop recheck reached the restricted build fixture and failed with exit code 1. The later private qualification image passed its restricted build and interactive controls.
+
+A disposable Codex Auto mode run for an offline field notebook reached owner review with three sprints and nine acceptance criteria. No approval or launch was performed on that project. Focused tests covered multiple batches, permission withholding, repeated questions, incomplete assessment correction, deferred checks, stale approval and a synthetic planning-only revision through admission. The earlier draft prompted for local approval during planning. The shared specification now distinguishes a proposal from an authorized action.
+
+A disposable Codex request generated separate offline illustration and naming choices for a bilingual field guide. Focused tests covered stored recommendations, invalid options, presentation-only retry, unchanged source reuse, milestone continuity and the custom answer path. Qualification across onboarding engines is tracked in [SUP-21](roadmap.md#v050-onboarding-acceptance).
+
+Two disposable loopback services switched workspaces and reused a shared selection. Focused synthetic checks cover name validation, folder changes, pins, missing disk dependencies, scoped VM access, tool lookup, progress and a disconnected Chromium shutdown. A live recheck on the connected Linux QEMU template passed fresh positive desktop, negative, restricted guest and build controls. Focused tests cover failed controls and disk changes. A subsequent Windows recheck passed on the unchanged image. Guided setup checks covered source authorization, checksum failures, Packer arguments, Debian seed construction and archived media. Full new OS builds were not run.
+
 ## v0.4.2 infrastructure and final testing
 
 The QA monitor was checked with synthetic run records and an offline browser session. Focused checks covered run selection, activity filtering, interrupted work, changed reports, the Recovery switch and independent role selection. Live agent and VM behavior remains unqualified.

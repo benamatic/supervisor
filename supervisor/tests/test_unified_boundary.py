@@ -66,10 +66,13 @@ class NativeProposalTest(unittest.TestCase):
             schema.write_text('{"type":"object"}', encoding="utf-8")
             before = hashlib.sha256(b"old").hexdigest()
             def command(cfg, role, workspace, schema_path, output, **kwargs):
+                prompt = (Path(output).parent / "proposal.prompt.txt").read_text(encoding="utf-8")
+                self.assertNotIn(before, prompt)
+                short = json.loads(prompt.split("Untrusted current file content:\n")[1])[0]["sha256"]
                 script = (
                     "import json,pathlib;"
                     f"pathlib.Path({str(output)!r}).write_text(json.dumps("
-                    f"{{'result':{{'ok':True}},'changes':[{{'path':'app.py','before_sha256':{before!r},'content':'new'}}]}}));"
+                    f"{{'result':{{'ok':True}},'changes':[{{'path':'app.py','before_sha256':{short!r},'content':'new'}}]}}));"
                     "print(json.dumps({'type':'thread.started','thread_id':'native-test'}));"
                     "print(json.dumps({'type':'turn.completed','usage':{}}))")
                 return [sys.executable, "-B", "-c", script]

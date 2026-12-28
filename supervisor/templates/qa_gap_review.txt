@@ -1,0 +1,1 @@
+No configured observer covers these targets. Inspect the candidate read-only against the criteria. Do not execute commands or claim verified behavior. Summarize visible problems, the limits of static inspection and what still needs testing.

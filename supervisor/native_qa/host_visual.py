@@ -96,7 +96,7 @@ def ppm_bitmap(source, destination):
     return hashlib.sha256(raw).hexdigest()
 
 
-def crop_bitmap(source, destination, box):
+def crop_bitmap(source, destination, box, *, pad=0):
     raw = source.read_bytes()
     width, height = struct.unpack_from("<ii", raw, 18)
     x, y, right, bottom = box
@@ -106,22 +106,58 @@ def crop_bitmap(source, destination, box):
     old_stride = (width * 3 + 3) & ~3
     w, h = right - x, bottom - y
     stride = (w * 3 + 3) & ~3
+    h += 2 * pad
+    blank = b"\xff" * (stride * pad)
     with destination.open("wb") as out:
         out.write(struct.pack("<2sIHHI", b"BM", 54 + stride * h, 0, 0, 54))
         out.write(struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, stride * h, 0, 0, 0, 0))
+        out.write(blank)
         for row in range(height - bottom, height - y):
             offset = 54 + row * old_stride + x * 3
             out.write(raw[offset:offset + w * 3])
             out.write(b"\xff" * (stride - w * 3))
+        out.write(blank)
 
 
-def observe(state, timeout=30, expected=None):
+def read_regions(bitmap, folder, report, recognize):
+    """Second OCR pass over overlapping bands of the same verified frame."""
+    width,height = report["width"],report["height"]
+    extra = []
+    for y in range(0,height,360):
+        if height-y < 60:
+            break
+        region = folder/"region.bmp"
+        # Windows OCR can return translated boxes for strips wider than 4:1.
+        # Supply the margins ourselves so coordinates map back to the frame.
+        band_height = min(420, height-y)
+        pad = max(0, ((width+3)//4 - band_height + 1)//2)
+        crop_bitmap(bitmap,region,(0,y,width,y+band_height),pad=pad)
+        for word in recognize(region)["words"]:
+            if word["y"] < pad or word["y"]+word["height"] > pad+band_height:
+                continue
+            word["y"] += y-pad
+            def overlaps(item):
+                return all(min(item[k]+item[size], word[k]+word[size]) > max(item[k],word[k])
+                           for k,size in (("x","width"),("y","height")))
+            if word["text"].strip() and not any(overlaps(w) for w in report["words"]):
+                report["words"].append(word)
+                extra.append(word["text"])
+    if extra:
+        report["text"] += "\n" + " ".join(extra)
+
+
+def observe(state, timeout=30, expected=None, *, selector=None, detail=False):
     """Read only the owned QEMU framebuffer with the host's Windows OCR engine."""
     with tempfile.TemporaryDirectory(prefix="supervisor-display-") as temp:
         ppm, bmp = Path(temp) / "screen.ppm", Path(temp) / "screen.bmp"
         qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
                  query="screendump", arguments={"filename": str(ppm)})
         digest = ppm_bitmap(ppm, bmp)
+        # The OCR bitmap is enlarged for recognition. Guest input is in native
+        # framebuffer pixels, while QMP uses normalized coordinates.
+        from .browser_console import png
+        frame_png = png(ppm.read_bytes())
+        frame_width, frame_height = struct.unpack(">II", frame_png[16:24])
         evidence_root = Path(state["visual_evidence_root"])
         evidence_root.mkdir(parents=True, exist_ok=True)
         target = evidence_root / (digest + ".ppm")
@@ -142,7 +178,12 @@ def observe(state, timeout=30, expected=None):
             if result.returncode:
                 raise RuntimeError("Host Windows OCR unavailable: " + result.stderr[-500:])
             return json.loads(result.stdout)
-        report = recognize(bmp)
+        try:
+            report = recognize(bmp)
+            if detail or (selector and not matches(report["words"],selector)):
+                read_regions(bmp, Path(temp), report, recognize)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError("Desktop OCR did not finish within its budget") from exc
         if not isinstance(report.get("text"), str) or not isinstance(report.get("words"), list):
             raise ValueError("Invalid host OCR result")
         if expected and expected not in report["text"] and len(expected) >= 5:
@@ -166,25 +207,171 @@ def observe(state, timeout=30, expected=None):
             word["y"] -= 32
         report["width"] -= 64
         report["height"] -= 64
-        return dict(report, screenshot_sha256=digest, screenshot_path=str(target))
+        return dict(report, frame_width=frame_width, frame_height=frame_height,
+                    screenshot_sha256=digest, screenshot_path=str(target))
+
+
+def field_right(report, word):
+    """Locate a single light edit box on the same row as a unique caption."""
+    raw = Path(report["screenshot_path"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != report["screenshot_sha256"]:
+        raise ValueError("Field frame changed")
+    from .browser_console import png
+    image = png(raw)
+    width, height = (int.from_bytes(image[i:i+4], "big") for i in (16,20))
+    scale = report["width"]/width
+    y = round((word["y"]+word["height"]/2)/scale)
+    left = round((word["x"]+word["width"])/scale)
+    pixels = raw[-width*height*3:]
+    def bright(x, dy):
+        start = ((y+dy)*width+x)*3
+        return min(pixels[start:start+3]) >= 248
+    if not 15 <= y < height-15:
+        raise ValueError("Caption out of range")
+    # Require a bounded horizontal run with contrasting surfaces above and below.
+    runs = []
+    start = None
+    for x in range(left+2,min(width,left+360)):
+        light = bright(x,0) and bright(x,-4) and bright(x,4)
+        if light and start is None:
+            start = x
+        if not light and start is not None:
+            if x-start >= 48 and not bright((x+start)//2,-14) and not bright((x+start)//2,14):
+                runs.append((x+start)/2)
+            start = None
+    if len(runs)!=1:
+        raise ValueError("No unique adjacent editable region")
+    return dict(x=runs[0]*scale, y=y*scale, width=0, height=0)
+
+
+def matches(words, selector):
+    """Require one complete, contiguous, same-line OCR phrase."""
+    tokens = selector.casefold().split()
+    if not tokens:
+        raise ValueError("Empty visual selector")
+    found = []
+    for i, first in enumerate(words):
+        group = words[i:i+len(tokens)]
+        if [w["text"].casefold() for w in group] != tokens:
+            continue
+        if any(abs(a["y"] - b["y"]) > max(a["height"], b["height"])*.6
+               or not -4 <= b["x"]-a["x"]-a["width"] <= 2*a["height"]
+               for a,b in zip(group,group[1:])):
+            continue
+        found.append(dict(first, width=group[-1]["x"]+group[-1]["width"]-first["x"]))
+    return found
+
+
+def native_point(report, word):
+    """Map OCR coordinates back to native framebuffer pixels."""
+    width, height = report["frame_width"], report["frame_height"]
+    if not report["width"] or not report["height"]:
+        raise ValueError("Invalid OCR frame dimensions")
+    x = round((word["x"] + word["width"]/2) * width / report["width"])
+    y = round((word["y"] + word["height"]/2) * height / report["height"])
+    if not 0 <= x < width or not 0 <= y < height-48:
+        raise ValueError("Guest input target is outside the application area")
+    return x, y
+
+
+def selector_label(selector):
+    selector = selector.removeprefix("replace:").removeprefix("right-of:")
+    if selector.startswith("row:"):
+        return selector[4:].split("|", 1)[-1]
+    return selector
+
+
+def resolve_selector(report, selector):
+    """Resolve literal OCR selectors or an explicitly anchored row."""
+    selector = selector.removeprefix("replace:")
+    if selector.startswith("row:"):
+        anchor, separator, label = selector[4:].partition("|")
+        if not separator or not anchor or not label:
+            raise ValueError("Row selector requires anchor and label")
+        anchors = matches(report["words"], anchor)
+        if len(anchors) != 1:
+            raise ValueError("Row anchor missing or ambiguous")
+        reference = anchors[0]
+        center = reference["y"] + reference["height"]/2
+        return [word for word in matches(report["words"],label)
+                if abs(word["y"]+word["height"]/2-center) <= max(word["height"],reference["height"])]
+    hits = matches(report["words"], selector_label(selector))
+    if selector.startswith("right-of:") and len(hits)==1:
+        return [field_right(report,hits[0])]
+    return hits
 
 
 def execute(state, action, deadline=None):
-    def capture(expected=None):
+    guard = state.get("input_guard", lambda: None)
+    def capture(expected=None,selector=None):
+        guard()
         remaining = 30 if deadline is None else deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Host visual observation deadline exceeded")
-        return observe(state, remaining, expected)
+        return observe(state, remaining, expected, selector=selector,
+                       detail=state.get("region_scan",False))
     operation = action["operation"]
+    guest_call = state.get("guest_tool_call")
+    def guest_point(word, report):
+        return native_point(report, word)
+    def guest_result(command):
+        guard()
+        reply=guest_call(command)
+        if reply != "sent":
+            raise ValueError("Restricted launcher tool did not complete: "+reply)
+        report=capture()
+        return {"passed":True,"tool_reply":"sent","input_backend":"guest_launcher","screenshot_sha256":report["screenshot_sha256"],
+                "screenshot_path":report["screenshot_path"]}
+    if operation == "wait":
+        until=time.monotonic()+int(action["seconds"])
+        if deadline is not None and until>=deadline:
+            raise TimeoutError("Wait exceeds remaining desktop budget")
+        while time.monotonic()<until:
+            guard()
+            time.sleep(min(.2,max(0,until-time.monotonic())))
+        report=capture()
+        return {"passed":True,"input_backend":"host_wait","screenshot_sha256":report["screenshot_sha256"],
+                "screenshot_path":report["screenshot_path"]}
+    if operation == "app_close":
+        lifecycle=state.get("guest_lifecycle_call")
+        if lifecycle is None:
+            raise ValueError("Normal application close unavailable")
+        guard()
+        if lifecycle("close")!="close requested":
+            raise ValueError("Normal close request was refused")
+        report=capture()
+        return {"passed":True,"input_backend":"guest_launcher","screenshot_sha256":report["screenshot_sha256"],
+                "screenshot_path":report["screenshot_path"]}
     if operation == "type":
+        if guest_call:
+            selector=action["selector"].removeprefix("replace:")
+            report=capture(selector=selector_label(selector))
+            words=resolve_selector(report,selector)
+            if len(words)!=1:
+                raise ValueError("Visible edit control is missing or ambiguous")
+            word=words[0]
+            x,y=guest_point(word,report)
+            return guest_result(f"type {x} {y} {action['text']}")
         codes = key_codes(action["text"])
-        clicked = execute(state, {"operation": "click", "selector": action["selector"]}, deadline)
+        selector = action["selector"]
+        replace = selector.startswith("replace:")
+        clicked = execute(state, {"operation": "click", "selector": selector.removeprefix("replace:")}, deadline)
+        if replace:
+            codes.insert(0, ["ctrl", "a"])
         for keys in codes:
+            guard()
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("Host visual typing deadline exceeded")
             qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]), query="send-key",
                      arguments={"keys": [{"type": "qcode", "data": key} for key in keys], "hold-time": 30})
-            time.sleep(0.04)
+            time.sleep(0.10)
+        # Moving after the last key clears the text pointer in the guest.
+        guard()
+        qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
+                 query="input-send-event", arguments={"events":[
+                     {"type":"abs","data":{"axis":"x","value":31000}},
+                     {"type":"abs","data":{"axis":"y","value":900}}]})
+        time.sleep(.3)
         return clicked
     if operation in ("assert", "state", "elements", "windows", "screenshot"):
         report = capture(action.get("expected") if operation == "assert" else None)
@@ -195,33 +382,117 @@ def execute(state, action, deadline=None):
                     "screenshot_path": report["screenshot_path"]}
         return {"passed": True, "actual": report["text"], "screenshot_sha256": report["screenshot_sha256"],
                 "screenshot_path": report["screenshot_path"]}
-    if operation == "click":
+    if operation in ("click", "double_click", "right_click", "move", "scroll", "key"):
         click_deadline = time.monotonic() + 15
         deadline = min(deadline, click_deadline) if deadline is not None else click_deadline
         while True:
-            report = capture()
-            words = [w for w in report["words"] if w["text"].casefold() == action["selector"].casefold()]
+            selector = action["selector"]
+            report = capture(selector=selector_label(selector))
+            words = resolve_selector(report, selector)
             if words or time.monotonic() >= deadline:
                 break
-            time.sleep(0.5)
+            # Retry between caret phases, not at the same phase each time.
+            time.sleep(.19)
         if len(words) != 1:
             raise ValueError("Visible click text is missing or ambiguous")
         word = words[0]
         x = round((word["x"] + word["width"] / 2) * 32767 / report["width"])
         y = round((word["y"] + word["height"] / 2) * 32767 / report["height"])
-        if not 0 <= x <= 32767 or not 0 <= y <= 32767:
+        if not 0 <= x <= 32767 or not 0 <= y < 32767*(1-96/report["height"]):
             raise ValueError("Invalid visible click position")
+        if guest_call:
+            px,py=guest_point(word,report)
+            if operation in ("click","double_click","right_click","move"):
+                verb={"double_click":"double","right_click":"right"}.get(operation,operation)
+                return guest_result(f"{verb} {px} {py}")
+            if operation == "scroll":
+                return guest_result(f"scroll {px} {py} {action['direction']}")
+            return guest_result(f"key {px} {py} {action['key']}")
         def send(events):
             qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
                      query="input-send-event", arguments={"events": events})
+        guard()
         send([{"type": "abs", "data": {"axis": "x", "value": x}},
-              {"type": "abs", "data": {"axis": "y", "value": y}},
-              {"type": "btn", "data": {"button": "left", "down": True}}])
+              {"type": "abs", "data": {"axis": "y", "value": y}}])
+        time.sleep(.25)
+        guard()
+        if operation in ("click", "double_click", "right_click", "scroll"):
+            button = "right" if operation == "right_click" else (
+                "wheel-up" if operation == "scroll" and action["direction"] == "up" else
+                "wheel-down" if operation == "scroll" else "left")
+            repeats = 2 if operation == "double_click" else 1
+            for _ in range(repeats):
+                guard()
+                send([{"type": "btn", "data": {"button": button, "down": True}}])
+                try:
+                    time.sleep(.08)
+                finally:
+                    send([{"type": "btn", "data": {"button": button, "down": False}}])
+                if operation == "double_click":
+                    time.sleep(.08)
+        if operation == "key":
+            mapping={"tab":["tab"],"enter":["ret"],"escape":["esc"],"backspace":["backspace"],
+                     "up":["up"],"down":["down"],"left":["left"],"right":["right"],
+                     "home":["home"],"end":["end"],"ctrl+a":["ctrl","a"],"ctrl+z":["ctrl","z"],
+                     "ctrl+y":["ctrl","y"],"shift+tab":["shift","tab"]}
+            keys=mapping.get(action["key"])
+            if not keys:
+                raise ValueError("Replay key is unavailable")
+            guard()
+            qemu.qmp(state["qmp_port"],state["name"],Path(state["disk"]),query="send-key",
+                     arguments={"keys":[{"type":"qcode","data":key} for key in keys],"hold-time":30})
+        if operation != "move":
+            guard()
+            send([{"type":"abs","data":{"axis":"x","value":32000}},
+                  {"type":"abs","data":{"axis":"y","value":1050}}])
+        time.sleep(.2)
+        result=capture()
+        return {"passed":True,"input_backend":"host_qmp","screenshot_sha256":result["screenshot_sha256"],
+                "screenshot_path":result["screenshot_path"]}
+    if operation == "drag":
+        deadline = min(deadline, time.monotonic()+15) if deadline is not None else time.monotonic()+15
+        source = capture(selector=selector_label(action["selector"]))
+        target = source
+        starts = resolve_selector(source, action["selector"])
+        ends = resolve_selector(target, action["destination"])
+        if len(starts) != 1 or len(ends) != 1:
+            raise ValueError("Drag source or destination is missing or ambiguous")
+        if source["width"] != target["width"] or source["height"] != target["height"]:
+            raise ValueError("Guest display changed during drag setup")
+        def point(word):
+            x = round((word["x"]+word["width"]/2)*32767/source["width"])
+            y = round((word["y"]+word["height"]/2)*32767/source["height"])
+            if not 0 <= x <= 32767 or not 0 <= y < 32767*(1-96/source["height"]):
+                raise ValueError("Drag point is outside the application area")
+            return x,y
+        start, finish = point(starts[0]), point(ends[0])
+        if guest_call:
+            a=guest_point(starts[0],source); b=guest_point(ends[0],target)
+            return guest_result(f"drag {a[0]} {a[1]} {b[0]} {b[1]}")
+        def send(x,y,down=None):
+            events=[{"type":"abs","data":{"axis":"x","value":x}},
+                    {"type":"abs","data":{"axis":"y","value":y}}]
+            if down is not None:
+                events.append({"type":"btn","data":{"button":"left","down":down}})
+            qemu.qmp(state["qmp_port"],state["name"],Path(state["disk"]),
+                     query="input-send-event",arguments={"events":events})
+        guard()
+        send(*start)
+        time.sleep(.25)
+        guard()
+        send(*start,True)
         try:
-            time.sleep(0.1)
+            for index in range(1,13):
+                guard()
+                x=start[0]+(finish[0]-start[0])*index//12
+                y=start[1]+(finish[1]-start[1])*index//12
+                send(x,y)
+                time.sleep(.035)
         finally:
-            send([{"type": "btn", "data": {"button": "left", "down": False}}])
-        time.sleep(1)
-        return {"passed": True, "screenshot_sha256": report["screenshot_sha256"],
-                "screenshot_path": report["screenshot_path"]}
+            send(*finish,False)
+        guard()
+        send(32000,1050)
+        result=capture()
+        return {"passed":True,"input_backend":"host_qmp","screenshot_sha256":result["screenshot_sha256"],
+                "screenshot_path":result["screenshot_path"]}
     raise ValueError("Host visual operation unavailable")

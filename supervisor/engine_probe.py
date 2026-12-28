@@ -25,7 +25,7 @@ def start(root, role):
               "state": "queued", "created": time.time()}
     record["tool_version"] = engines.tool_version(record["selection"])
     governance.atomic(folder / (identity + ".json"), record)
-    flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     try:
         subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), str(root), identity],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

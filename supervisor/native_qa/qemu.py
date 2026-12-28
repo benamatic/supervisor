@@ -19,7 +19,8 @@ def repository_serial(lease_id):
 
 def toolchain(root=None, accel=None):
     import shutil
-    root = root or os.environ.get("SUPERVISOR_QEMU_ROOT")
+    from .locations import find
+    root = root or find("qemu")
     if not root:
         exe = shutil.which("qemu-system-x86_64")
         root = Path(exe).parent if exe else None
@@ -158,6 +159,10 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
                "memory": memory, "cpu": cpu, "machine_type": "q35", "vcpus": 2,
                "system_disk_interface": interface, "network_device": network_device,
                "bootstrap": bootstrap_port is not None}
+    if (platform == "windows" and state.get("source_guest_tools") and not retained
+            and os.environ.get("SUPERVISOR_QA_LAB_DEVICES") in [str(p) for p in directory.resolve().parents]
+            and "supervisor-qa-lab" in directory.resolve().parts):
+        machine["lab_devices"] = True
     if retained:
         expected = directory.resolve() / "guest.qcow2"
         if (Path(state["disk"]).resolve() != expected or disk.resolve() != expected
@@ -225,6 +230,9 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
             "-device", network_device + ",netdev=net0",
             "-device", "qemu-xhci", "-device", "usb-tablet",
             "-qmp", f"tcp:127.0.0.1:{control_port},server=on,wait=off"]
+    if machine.get("lab_devices"):
+        argv += ["-audiodev","none,id=qa",
+                 "-device","ich9-intel-hda","-device","hda-output,audiodev=qa"]
     if recovery_boot:
         # IDE hard disks reject read-only block nodes. The Linux recovery
         # environment uses virtio for both platforms. Normal system boot
@@ -276,6 +284,15 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         argv += ["-device", "virtio-serial-pci", "-chardev",
                  f"socket,id=qga,host=127.0.0.1,port={bootstrap_port},server=on,wait=off",
                  "-device", "virtserialport,chardev=qga,name=org.qemu.guest_agent.0"]
+    if platform=="windows" and state.get("source_guest_tools") is True and bootstrap_port is None:
+        tools_port=port()
+        while tools_port in (guest_port,control_port):
+            tools_port=port()
+        state["guest_tool_port"]=tools_port
+        # A dedicated unprivileged serial endpoint. It is not QEMU Guest Agent
+        # and has no shell, filesystem or management command surface.
+        argv += ["-chardev", f"socket,id=sqatools,host=127.0.0.1,port={tools_port},server=on,wait=off",
+                 "-serial","chardev:sqatools"]
     if platform == "linux":
         argv += ["-serial", "file:" + str(directory / "serial.log")]
     if share.is_dir():

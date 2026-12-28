@@ -15,7 +15,7 @@ Supervisor is a local agentic software-engineering system that takes a project f
 ### Prerequisites
 
 - Python and Git.
-- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.2.
+- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.4.
 - A suitable local workspace and authorized runtime for the product you want to build. Windows is the currently exercised Supervisor coordinator environment. Windows and Linux are the focus of subsequent complex application testing, with existing approved VM resources when native verification is required.
 
 Supervisor's local operator dashboard runs on a Python loopback HTTP server and requires no Docker, frontend build or VM simply to open it.
@@ -33,7 +33,7 @@ Open the private **Operator dashboard** link printed in the terminal. It is sing
 
 ### Install from a sealed local distribution
 
-Download the [v0.4.2 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.2/supervisor-v0.4.2.zip), extract it, create the control anchor as above and install into a separate directory:
+Download the [v0.4.4 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.4/supervisor-v0.4.4.zip), extract it, create the control anchor as above and install into a separate directory:
 
 ```powershell
 python -B tools/supervisor.py install --prefix "C:/Tools/Supervisor"
@@ -43,6 +43,10 @@ python -B "C:/Tools/Supervisor/supervisor.py" serve --workspace "D:/Projects/my-
 The installer verifies the exact release inventory and retains content-addressed release directories. Keep the installation separate from product workspaces. A compatible older release can remain available for a historical profile.
 
 ## Use Supervisor
+
+Use **Onboarding** to start or queue a new project. Choose an existing project in **Workspace**. Enter a project name and an objective. A name is a display label, so two projects can share a name without sharing data. To find an older workspace, choose **Open control folder** and select its original control anchor. Switching never submits or approves an intake.
+
+Select **Auto mode** for hands-off planning up to final review. Supervisor uses reversible defaults and keeps restricted operations gated. A planning-only draft offers **Request local execution plan** for a fresh review. Starting work always requires your approval of the exact contract.
 
 1. Enter your objective in the **Onboarding** view. Optionally specify an existing local product root or HTTPS GitHub repository URL and attach supporting material. Specify a product location explicitly if it must live on a particular drive.
 2. Review the proposed requirements, sprint order, acceptance criteria, authorized scope and any missing prerequisites. Supply consequential clarifications when needed.
@@ -59,7 +63,7 @@ python -B tools/supervisor.py operator-link --workspace "D:/Projects/my-project-
 The same workflow is available through commands. With the local service running:
 
 ```powershell
-python -B tools/supervisor.py submit --workspace "D:/Projects/my-project-control" --objective "Build a small local inventory application"
+python -B tools/supervisor.py submit --workspace "D:/Projects/my-project-control" --name "Inventory" --objective "Build a small local inventory application"
 python -B tools/supervisor.py status --workspace "D:/Projects/my-project-control"
 ```
 
@@ -83,13 +87,13 @@ Use the [command reference](documentation/reference/cli.md) for clarification, r
 
 Engineering operates on a scoped candidate. Supervisor owns admission, promotion and state. QA independently evaluates the candidate. A failed observation returns the original sprint for repair; genuine blockers retain the work and require verified recovery or a precise operator response. Completion requires applicable independent evidence and a usable delivery record.
 
-## v0.4.2 status and scope
+## v0.4.4 status and scope
 
 Start with a short objective and references. Supervisor infers a product and independently reviews its proposed contract. You approve the exact scope and permissions before work begins.
 
-Open **Infrastructure** to configure QEMU, check readiness and observe a VM in the browser. New contracts run Independent QA on the integrated candidate. **Settings** can enable a separate QA recovery agent. Supervisor owns product repairs, smaller tasks and redesign.
+Open **Infrastructure** to configure QEMU, check readiness and observe a VM in the browser. New contracts run Independent QA on the integrated candidate. Compatible desktop checks share one plan and review. Each criterion has its own result and evidence. Optional Assisted QA is a project setting. See the [Windows QA guide](documentation/qa-execution-plan.md). Supervisor owns product repairs, smaller tasks and redesign.
 
-**Delivered** can include disclosed testing gaps when the approved policy allows them. **Completed** requires independent evidence. A missing test never grants release readiness. Existing contracts retain their approved checkpoints. Live VM setup and complex autonomous workloads still need qualification.
+**Delivered** can include disclosed testing gaps when the approved policy allows them. **Completed** requires independent evidence. A missing test never grants release readiness. Existing contracts retain their approved checkpoints. Single-screen Windows qualification passed 190 tool checks. Complex workloads still need project-specific verification.
 
 A simple local application can execute with ordinary local QA. Explicit Windows or Linux native behavior requires a compatible reviewed resource, real provider observations and the approved criterion/target mapping. Additional provider workloads and coding engines have separate qualification scope. Existing v0.3.x profiles require their compatible pinned release or an explicitly reviewed conversion.
 

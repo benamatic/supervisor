@@ -12,6 +12,7 @@ import uuid
 
 from . import contracts as c
 from .web import IMAGE
+from .locations import docker as docker_cli
 from .locking import try_lock
 
 
@@ -31,7 +32,7 @@ def sha(path):
 
 
 def docker(args, timeout=120):
-    p = subprocess.run(["docker", *map(str, args)], capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run([docker_cli(), *map(str, args)], capture_output=True, text=True, timeout=timeout)
     if p.returncode:
         raise RuntimeError("Docker build operation failed: " + p.stderr[-1000:])
     return p.stdout.strip()
@@ -46,7 +47,7 @@ def copy_executable(artifact, container, temporary):
         with artifact.open("rb") as stream:
             tar.addfile(info, stream)
     with archive.open("rb") as stream:
-        result = subprocess.run(["docker", "cp", "-", container + ":/app"], stdin=stream,
+        result = subprocess.run([docker_cli(), "cp", "-", container + ":/app"], stdin=stream,
                                 capture_output=True, timeout=120)
     if result.returncode:
         raise RuntimeError("Docker artifact copy failed")

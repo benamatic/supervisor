@@ -1,13 +1,36 @@
-# Infrastructure and final testing in 0.4.2
+# Infrastructure and final testing in 0.4.4
+
+## Windows source QA in 0.4.4
+
+Final QA can use an approved local Python module or script without an MSI on a verified managed Windows QEMU desktop. A fixed staging helper carries manifest-checked source and a private copy of Supervisor's x64 CPython with Tk and SQLite. It requires .NET Framework on the host. The limited guest account runs the application in a disposable overlay. The golden disk stays unchanged. Explicit provider policies and delivered packages take precedence.
+
+Use a self-contained package with a Python module entry point or a script with adjacent modules. External dependencies, arbitrary launch flags and installers are outside this route. Host screen observations can establish visible behavior only. Missing fixtures, independent traces and unobserved effects remain gaps.
+
+An unchanged provider whose last successful check is at least one hour old shows **Connected · check due**. Choose **Check readiness** to renew it. Expired checks grant no fresh roles, and actual failures remain visible.
+
+## Shared infrastructure in 0.4.4
+
+Open Infrastructure and check the detected QEMU folder and Docker CLI. Discovery checks configured locations, PATH and common install folders without starting a guest or the Docker engine. The CLI and the dashboard use the same selected tools. Browse opens a folder or file chooser on the service computer. Paste an absolute path when running without an interactive desktop.
+
+Choose **Use existing installation** for a managed image registry, or **Share this installation** for an older workspace setup. The active installation is shared by unpinned projects under the current OS account. Use **Create and connect** for a new installation. Its default is the managed folder under the local Supervisor infrastructure directory. An empty custom directory also works. Older explicit selections and pinned approvals retain their bindings. Switching the shared folder does not move disks or merge different registrations.
+
+Discovery lists registered golden images in known locations, including the CLI default, previously connected folders, managed workspace stores and conventional Supervisor installations beside a control folder. Missing parent disks are listed. Restore the chain before checking readiness. An overlay alone is insufficient. For a new image, browse to trusted media under Configure and review setup permissions. For a registered desktop, select Linux or Windows and choose **Connect and verify**. Supervisor checks that desktop automatically and remembers permission to recheck that same template when a service starts with expired or outdated verification. Discovering a folder alone never starts a VM. A failed check needs an explicit retry under **Summary → Reverify existing image**. You can also use that action for a previously connected installation.
+
+Reverification checks the registered tools, enrollment, disk chain and fixture. It runs disposable positive, negative, restricted guest and build controls before replacing the registration. The original image stays in place. If you select the same QCOW2 base or overlay in Setup without replacement tools, Supervisor recognizes the enrolled image and verifies it instead of reinstalling it. A different pending image must be resolved separately. Provider verification does not satisfy project acceptance criteria. Monitor and Events show stages, elapsed time and errors. A detected tool or file is never enough for green status.
+
+Project-specific state, QA leases, manual guest access and evidence remain separate. A shared installation gives another workspace access to provider capabilities, without permission to approve or operate a different project.
 
 ## Connect the first resource
 
-Open **Infrastructure** and choose **Create managed installation**. The service creates a dedicated directory under the control anchor. To reuse a verified installation, choose **Select installation** and enter its absolute directory. The Monitor tab shows the selected directory. A pinned selection cannot be silently switched.
+Open **Infrastructure** and expand the installation details. Choose an existing installation or **Create and connect** to start with an empty dedicated folder. The Monitor tab shows the selected directory. A pinned selection cannot be silently switched.
 
 1. Choose Windows or Linux in the inventory and open **Configure**. Check host memory, free space and acceleration. Use the detected QEMU folder or specify a portable installation containing both system and image executables. Windows hosts with WinGet offer an explicit install action. The [QEMU download page](https://www.qemu.org/download/) lists alternatives.
-2. Supply a trusted clean QCOW2 disk with the QEMU guest agent, or licensed Windows installation media and the correct edition index. Linux preparation needs a graphical guest and the Linux tools ZIP containing appimagetool unless already enrolled. The wizard does not manufacture Windows licenses, download a complete Debian desktop or enable host virtualization.
-3. Review permissions and licenses. **Set up and verify** hashes inputs and submits the existing native installer to a background worker. Keep the media and toolchain available. Setup logs live under the selected installation's `console-logs`. Correct the reported prerequisite on failure.
-4. Desktop verification rechecks the registered toolchain and evidence, exercises the known fixture in disposable guests, verifies a negative control and checks the restricted guest role. **Check readiness** repeats the checks. This can boot VMs. Merely opening the page does not. Green expires after an hour or a changed registration. A resource can be ready while its slots are occupied.
+2. For an unregistered desktop, choose a guided source or browse for local media.
+    - On Windows with WHPX, [register with Microsoft](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2022) before using the English x64 Server 2022 evaluation. The evaluation expires in 180 days. Confirm eligibility in Supervisor. The existing Packer recipe uses Desktop Experience at index 2 and 6 GiB of guest memory. For another licensed ISO, specify the correct edition index. A prepared QCOW2 needs QEMU Guest Agent.
+    - Linux downloads a pinned Debian 12 cloud disk, PyCdlib and appimagetool. A temporary VM with outbound package access installs XFCE and QEMU Guest Agent before enrollment. The local alternative requires a graphical QCOW2 with the guest agent and a tools ZIP containing appimagetool.
+    - Keep the managed folder's `setup-media` cache with its overlays. A mismatched download stops setup. If a vendor changes its release, use trusted local media or updated pins. An already registered desktop offers reverification first.
+3. Review permissions and licenses. The setup button hashes inputs and submits the existing native installer to a background worker. Keep the media and toolchain available. Setup logs live under the selected installation's `console-logs`. Correct the reported prerequisite on failure.
+4. Desktop verification rechecks the registered toolchain and evidence, exercises the known fixture in disposable guests, verifies a negative control and checks the restricted guest role. **Reverify existing image** repeats the desktop checks. This can boot VMs. Merely opening the page does not. Green expires after an hour or a changed registration. A resource can be ready while its slots are occupied.
 5. Use **Start VM** to create a disposable manual guest. Shut down and retain the overlay to restart it later, or explicitly discard it. Force stop requires the instance ID.
 
 Local Chromium setup can use an installed browser. Docker web and device providers retain their existing prerequisites, including appropriate engine, toolchain and node enrollment. Their inventory entries do not promise automatic project deployment. Use reviewed recipes for those targets.
@@ -24,7 +47,7 @@ Open **Independent QA** to see whether a run is active. Select a run to see its 
 
 The progress bar counts processed criterion and target pairs. A completed bar can include failures and untested checks. A check awaiting a verdict has activity but no admitted result yet. Interrupted runs and missing or changed reports cannot show a pass. Older runs may have only an assignment time and a report summary. **Current candidate evidence** always refers to the current build, even when viewing an earlier run.
 
-In **Settings** turn **QA recovery agent** on to allow separate help when QA gets stuck. The switch saves immediately and applies to new calls. It defaults to off unless the project explicitly enables Recovery. Under **Native role settings**, override **QA recovery** to choose a separate model and save the role settings. Leaving the override unchecked uses the default model. Choosing a model alone does not turn on the agent.
+**Assisted QA** in **Independent QA** is a project preference. The original on or off choice is retained. The default is off. Enabling it allows gpt-6.3-astra to receive assigned guest screenshots and choose bounded guest actions when the planner cannot produce a usable interaction or automation encounters an obstacle. Use only approved screen content and synthetic inputs. The run shows triggers, decisions, driver status and any admitted verdict. Control and cancellation invalidate interrupted attempts. Model or image access failure leaves the case unverified.
 
 ## Final QA and recovery
 
@@ -32,9 +55,11 @@ New reviews disclose `final_with_disclosed_gaps`. Exact approval binds the polic
 
 QA prefers direct checks when possible. An explicit runtime policy takes precedence. For a service-managed intake without one, the selected installation can supply static Chromium and a single delivered Linux AppImage or Windows MSI per target. Automatic MSI handling assumes the installed executable is the package stem plus .exe at the installation root. Other deployments require a compatible recipe. Visibility of a resource does not authorize arbitrary setup by QA.
 
-For an unbound desktop interaction test, QA proposes a bounded program of visible clicks, typing and expected text. A Windows host with OCR runs the program on QEMU. A failed automation attempt can trigger an adaptive walk using the visible screen text, followed by a clean replay. When enabled, Recovery can edit the interaction program for one live retry. All expectation strings must survive in order. Recovery has no general permission to edit the running service, the product, the independent verdict or evidence. Attempts, diagnostics and proposed repairs are retained under the cycle evidence directory. A missing independent trace still cannot be proven by a screenshot.
+For a Windows Python source delivery, QA can inspect the first guest screen and interface definitions before choosing a script, a live walkthrough, a useful subset or a concrete missing capability. The preview alone proves nothing. The first script can use the untouched preview lease. Walkthroughs must replay on a fresh overlay. Exact visible field contents can be selected and replaced. A unique adjacent label can locate a light edit box on its right. After a clean exit, Relaunch starts the pinned entry point in the same disposable overlay.
 
-Supervisor owns the product repair loop. Recovery only assists QA. Engineering, promotion, final evaluation and exhausted redesign blockers cannot dispatch the Recovery agent.
+When assistance is enabled, Astra replaces the ordinary walkthrough on an automation obstacle. Supervisor validates each structured response, rechecks ownership and frame state and operates the guest. Only actions reproducible by the independent observer can go to verdict admission. Gestures without a replay representation remain partial. Original assertions remain ordered. A missing trace, unsupported effect, altered screenshot or incomplete workflow cannot earn a pass. Two desktop failure receipts must show the same divergence. For protected behavioral plans, an independent reviewer must also confirm the measured contradiction.
+
+Supervisor owns the product repair loop. Assisted QA cannot edit the product, tests or approval. Engineering, promotion, final evaluation and exhausted redesign blockers cannot dispatch the Recovery agent.
 
 Measured product failures return to their original sprint. The existing repair limits, bounded split into smaller tasks, mini-rearchitecture and ineffective-redesign stop remain in force. An unavailable observer is not an Engineering failure. Product defects take precedence in mixed batches.
 

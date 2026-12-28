@@ -4,10 +4,12 @@ Use the [v0.4.0 workflow](../documentation/sprint-workflow.md) through the commo
 
 For a new or existing project, select a stable existing control anchor. Submit one conversational objective, optionally naming the project location as a local directory or canonical HTTPS GitHub repository URL. Intake investigates existing sources read-only. A new project may start without a location, in which case a managed source path is reserved. Source and control locations remain separate.
 
+Reviewers select the supplied source, outcome and criterion IDs. Supervisor resolves the target for each criterion and checks the response against the exact draft. Short references expire after each agent request. They cannot approve a contract. The host retains the full digests for review history, evidence verification and exact owner approval.
+
 The direct session command uses the same reviewed intake boundary as the local service.
 
 ```powershell
-python -B tools/supervisor.py onboard --workspace CONTROL --objective "Complete the requested milestone" --location PRODUCT --spec SPEC --acceptance-matrix MATRIX --handoff HANDOFF
+python -B tools/supervisor.py onboard --workspace CONTROL --name "My project" --objective "Complete the requested milestone" --location PRODUCT --spec SPEC --acceptance-matrix MATRIX --handoff HANDOFF
 ```
 
 Supply actual paths for optional inputs and omit those which do not apply. Use repeatable `--reference PATH_OR_HTTPS_URL` and `--attachment PATH` for relevant nonsecret context. If a compatible approved v2 project already exists, inspect the original contract, profile, checkpoint and unresolved criteria and resume it rather than starting another intake.

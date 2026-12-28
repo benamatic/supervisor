@@ -8,6 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
+from supervisor import department_prompts
 from supervisor import governance, sprint_state, qa_activity
 from supervisor.project_contract import (
     contract_sha256, criterion_key, required_criteria, validate_contract, validate_message, read_json, model_value, model_schema
@@ -166,7 +167,7 @@ def _repair_hold(state, pending, sid, reason, evidence):
 
 def _knowledge_fingerprint(cfg, contract, blocker):
     return {"signature": blocker["signature"], "capability": blocker["department"],
-            "supervisor_version": "0.4.2", "platform": platform.system().lower(),
+            "supervisor_version": "0.4.4", "platform": platform.system().lower(),
             "provider_fingerprint": governance.digest(cfg.get("native_qa", {})),
             "toolchain_fingerprint": governance.digest(cfg.get("recovery", {}).get("runtime_profile") or cfg.get("execution_worker", {})),
             "project_constraints_sha256": governance.digest({
@@ -399,9 +400,7 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
         state = _save(path, state)
         if pending["kind"] == "recovery":
             request = runtime.invoke("recovery", "recovery_action_request",
-                "Choose exactly one permitted bounded diagnostic action for the blocked operation. "
-                "If an authorized prepare_runtime action is offered for missing runtime, select it. Otherwise for a pinned runtime or executable issue select probe_runtime on pinned_runtime. "
-                "Use the immutable assignment header, an action ID and empty arguments.", assignment)
+                department_prompts.for_call(runtime, "recovery_action_request"), assignment)
             adapter.dispatch_action(assignment, request, runtime)
         if pending["kind"] == "qa" and pending["purpose"] == "final" and contract["project"].get("qa_policy"):
             from supervisor.final_qa import execute
@@ -814,6 +813,7 @@ def _retry_result_admission(agency, cfg, root, path, state, contract, stop):
     from supervisor import engineering
     blocker = state.get("blocker")
     if not blocker or blocker["reason"] not in ("Engineering evidence failed trusted verification",
+        "Engineering in_progress requires next_step",
         "Executed Engineering check must identify its measured command event",
         "Engineering check lacks actual matching command event",
         "check.outcome_ids: duplicate or unassigned outcome ID"):
@@ -845,6 +845,7 @@ def _retry_result_admission(agency, cfg, root, path, state, contract, stop):
         spec = read_json(Path(__file__).parent / "schemas" / "engineering_result.json")
         result = model_value(read_json(cycle / "engineering-1.result.json"), spec)
         try:
+            runtime.replay_engineering(assignment, invocation, result)
             admitted = engineering.admit_report(assignment, result, runtime)
         except ValueError as exc:
             governance.atomic(cycle / "evidence" / "report-readmission-rejected.json",
@@ -883,6 +884,7 @@ def _manual_engineering_report_readiness(agency, cfg, state, contract, root, sto
     if blocker["reason"] not in ("Executed Engineering check lacks measured evidence",
                                  "Engineering evidence failed trusted verification",
                                  "Engineering check lacks actual matching command event",
+                                 "Engineering in_progress requires next_step",
                                  "Engineering candidate workspace mismatch"):
         return None
     for cycle in sorted((root / "runs").glob("cycle-*"), reverse=True):
@@ -1273,7 +1275,7 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                 state["pending_operation"]["retry_of"] = manual
                 if manual_engineering:
                     state["pending_operation"]["instruction"] = {"action": "continue",
-                        "message": "Retain verified staged implementation. Correct the prior report using actual command event IDs; independent QA will test the original behavior."}
+                        "message": "Retain the staged implementation. Rerun relevant component tests using the available sandbox tools. Correct the report using measured source references and separate command evidence. Independent QA will test the original behavior."}
                 state["blocker"] = None
                 state["status"] = "running"
                 state = _save(path, state)

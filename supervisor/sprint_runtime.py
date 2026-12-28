@@ -239,6 +239,23 @@ def bind_qa_request_schema(spec, assignment, cfg):
     return spec
 
 
+def engineering_python(config, department):
+    """Use only Supervisor's own standard Windows CPython, never PATH or a project interpreter."""
+    if os.name != "nt" or department != "engineering" or config.get("execution_worker"):
+        return None
+    root = Path(sys.base_prefix)
+    exe = root / "python.exe"
+    if (sys.implementation.name != "cpython" or not exe.is_file()
+            or Path(sys.executable).resolve() != exe.resolve() or root.resolve() != root):
+        return None
+    entries = [exe, root / "Lib", root / "DLLs"]
+    if not all(path.exists() and path.resolve() == path for path in entries):
+        return None
+    entries.extend(p for p in root.glob("*.dll") if p.is_file() and p.resolve() == p
+                   and re.fullmatch(r"(python3[0-9]*t?|vcruntime140(_1)?)\.dll", p.name, re.I))
+    return exe, entries
+
+
 class ObserverUnavailable(RuntimeError):
     """The agent could not produce a result. Independent evidence remains mandatory for a pass."""
 
@@ -260,6 +277,57 @@ class Runtime:
         self.files = agency.snapshot(agency.stage_config(config, stage, baseline))["files"]
         self.calls = 0
         self.recovery_actions = []
+        self.measured_sources = {}
+
+    def replay_engineering(self, assignment, invocation, result):
+        """Restore host measurements only from an exact, released terminal response."""
+        from supervisor.agent_refs import References
+        def bound(key):
+            return verified_ref(invocation[key], [self.cycle])
+        if (invocation["assignment_id"] != assignment["assignment_id"] or not invocation["terminal"]
+                or invocation["exit_code"] or read_json(bound("process"))["state"] != "released"):
+            raise ValueError("Unreleased Engineering report")
+        message = None
+        for line in bound("events").read_text(encoding="utf-8").splitlines():
+            event = json.loads(line)
+            item = event.get("item", {})
+            if event.get("type") == "item.completed" and item.get("type") == "agent_message":
+                message = item.get("text")
+        if not message:
+            raise ValueError("Missing terminal Engineering report")
+        raw = json.loads(message)
+        schema = read_json(bound("schema"))
+        wire = json.loads(bound("prompt").read_text(encoding="utf-8").rsplit("\n\nASSIGNMENT:\n", 1)[-1])
+        measured = {}
+        def measure(name):
+            measured[name] = file_ref(self.agency.safe_path(self.stage, name))["sha256"]
+            return measured[name]
+        transport = References(candidate_hash=measure)
+        transport.prefix = schema["properties"]["assignment_id"]["enum"][0].rsplit("-", 1)[0] + "-"
+        spec = read_json(Path(__file__).parent / "schemas" / "engineering_result.json")
+        for key in ("assignment_id", "project_id", "contract_sha256", "operation_id",
+                    "sprint_id", "candidate_manifest_sha256"):
+            if key in spec["properties"]:
+                spec["properties"][key] = {"const": assignment[key]}
+        spec["properties"]["candidate"]["properties"]["workspace_ref"]["properties"] = {
+            key: {"const": value} for key, value in assignment["workspace"]["workspace_ref"].items()}
+        transport.schema(model_schema(spec))
+        transport.restore_assignment(assignment, wire)
+        if model_value(transport.decode(raw), spec) != result:
+            raise ValueError("Retained report differs from recorded Engineering response")
+        if "candidate" in result:
+            self.measured_sources = measured
+
+    def verify_source(self, ref, assignment):
+        """Only an implementation file, never a command, defect or QA receipt."""
+        name = ref.get("path")
+        if (self.binding["department"] != "engineering" or
+                assignment["assignment_id"] != self.binding["assignment_id"] or
+                not name or self.measured_sources.get(name) != ref.get("sha256") or
+                not ref.get("sha256")):
+            return False
+        path = self.agency.safe_path(self.stage, name)
+        return file_ref(path)["sha256"] == ref["sha256"]
 
     def verify_evidence(self, ref, assignment=None):
         roots = [Path(self.config["state_dir"]), Path(self.config["contract"]["path"]).parent]
@@ -308,6 +376,17 @@ class Runtime:
                  Path(name).suffix.casefold() in (".py", ".js", ".ts", ".exe", ".cs", ".rs", ".go", ".java",
                   ".html", ".htm", ".css", ".json", ".mjs", ".cjs", ".sh", ".ps1", ".rb", ".php", ".sql")]
         commands = []
+        # A stated Python invocation must match its arguments, not just any
+        # file mentioned by a successful shell command earlier in the run.
+        def python_args(text):
+            text = text.replace(chr(92) + '"', '"').replace(chr(92)*2, chr(92))
+            match = re.search(r"\bpython(?:\.exe)?['\"]?\s+(?:-[A-Za-z]+\s+)*?(-[mc]\s+.+)", text)
+            if match:
+                return match[1].split("; exit ")[0].strip()
+        reported = python_args(check["description"])
+        description = check["description"].casefold().replace(chr(92), "/")
+        parser_files = [name for name in names if name.endswith(".ps1") and name in description
+                        and "parser" in description and "powershell" in description]
         for invocation_path in sorted(self.cycle.glob("engineering-*.invocation.json")):
             invocation = read_json(invocation_path)
             if invocation["assignment_id"] != assignment["assignment_id"]:
@@ -322,13 +401,26 @@ class Runtime:
                 command = item.get("command", "")
                 lower = command.casefold()
                 mentioned = any(name in lower for name in names)
+                discovery = re.search(r"\bpython(?:\.exe)?['\"]?\s+(?:-[bes]\s+)*-m\s+unittest\s+discover\s+-s\s+['\"]?([\w./-]+)", lower.replace("\\", "/"))
+                if discovery:
+                    directory = discovery[1].removeprefix("./").rstrip("/") + "/"
+                    mentioned = any(name.casefold().startswith(directory) and
+                                    Path(name).match("test*.py") for name in actual["files"])
                 candidate_command = mentioned and bool(
                     re.search(r"python(?:\.exe)?[\s'\"-]|node(?:\.exe)?[\s'\"-]|dotnet|cargo|go test|java|pytest|unittest", lower))
                 static_inspection = (mentioned and "static" in check.get("limitation", "").casefold()
                                      and bool(re.search(r"get-content|\bcat\b|\btype\b", lower)))
                 if ids and item["id"] not in ids:
                     continue
-                if not ids and not (candidate_command or static_inspection):
+                if parser_files:
+                    if ("system.management.automation.language.parser]::parsefile" not in lower
+                            or not any(name in lower for name in parser_files)):
+                        continue
+                elif reported:
+                    args = python_args(command)
+                    if not args or (discovery and not mentioned) or not reported.startswith(args):
+                        continue
+                elif not ids and ("@'" in command or not (candidate_command or static_inspection)):
                     continue
                 if (check["result"] == "passed") != (item["exit_code"] == 0):
                     continue
@@ -336,7 +428,7 @@ class Runtime:
                                  "event_sha256": governance.digest(event), "events": invocation["events"]})
         if not commands:
             raise ValueError("Engineering check lacks actual matching command event")
-        record = {"assignment_id": assignment["assignment_id"], "observed_commands": commands,
+        record = {"assignment_id": assignment["assignment_id"], "observed_commands": commands[-1:] if reported or parser_files else commands,
             "reported_check_description": check["description"],
             "scope": "Engineering internal execution; independent QA is required"}
         evidence = self.cycle / "evidence" / ("command-" + governance.digest(record) + ".json")
@@ -367,6 +459,8 @@ class Runtime:
             for name in self.agency.snapshot_changes(self.baseline, target)
         ):
             raise ValueError("candidate changes excluded paths")
+        if any(target["files"].get(name) != digest for name, digest in self.measured_sources.items()):
+            raise ValueError("Engineering source evidence changed before candidate capture")
         return seal_snapshot(target, self.cycle / "evidence" / "candidate.json")
 
     def verify_artifact(self, artifact, assignment, candidate):
@@ -486,10 +580,7 @@ class Runtime:
     def invoke(self, department, schema, prompt, assignment):
         import codex_access, engine_settings, engines
         from runner import run_owned
-        if department != self.binding["department"] and not (
-                department == "recovery" and schema == "qa_script_repair"
-                and self.binding["department"] == "qa" and self.binding["purpose"] == "final"
-                and self.contract["project"].get("qa_policy")):
+        if department != self.binding["department"] or schema in ("qa_script_repair","qa_assisted"):
             raise ValueError("department mismatch")
         self.calls += 1
         label = f"{department}-{self.calls}"
@@ -529,11 +620,32 @@ class Runtime:
                 return node
             spec = bind_refs(spec)
             spec["properties"]["retry"]["properties"]["method_override"] = {"type": "null"}
+        if schema == "qa_batch":
+            cases = spec["properties"]["cases"]
+            ids = [case["case_id"] for case in assignment["cases"]]
+            cases["minItems"] = cases["maxItems"] = len(ids)
+            cases["items"]["properties"]["case_id"]["enum"] = ids
+        if schema == "qa_behavior_review":
+            judgments = spec["properties"]["judgments"]["items"]["properties"]
+            judgments["measurement_id"] = {"type": "string", "enum": [
+                row["measurement_id"] for row in assignment["measurements"]]}
+            if len(assignment["measurements"]) == 1 and "defect_trials" in assignment["measurements"][0]:
+                judgments["obligations"]["items"]["properties"]["id"] = {
+                    "type": "string", "enum": ["confirmed-defect"]}
         for name in ("assignment_id", "project_id", "contract_sha256", "operation_id",
                      "sprint_id", "candidate_manifest_sha256"):
             if name in spec["properties"]:
                 spec["properties"][name] = {"const": assignment[name]}
-        governance.atomic(schema_file, model_schema(spec))
+        from supervisor.agent_refs import References
+        source_hashes = {}
+        def candidate_hash(name):
+            if not isinstance(name, str) or not name or Path(name).is_absolute():
+                raise ValueError("Expected candidate-relative evidence path")
+            source_hashes[name] = file_ref(self.agency.safe_path(self.stage, name))["sha256"]
+            return source_hashes[name]
+        transport = References(candidate_hash=candidate_hash if schema == "engineering_result" else None)
+        governance.atomic(schema_file, transport.schema(model_schema(spec)))
+        prompt += transport.hint
         prompt_file = self.cycle / (label + ".prompt.txt")
         web = (self.config.get("native_qa") or {}).get("builds", {}).get("web", {})
         static_only = web.get("deployment", {}).get("kind") == "static_web" and department == "qa" and bool(assignment.get("test_scope", {}).get("static_browser_bound")) and all(
@@ -545,6 +657,12 @@ class Runtime:
                        "Do not inspect, install or execute the provider or runtime; submit the bounded browser/API action request directly.")
             assignment = {**assignment, "test_scope": {key: value for key, value in assignment["test_scope"].items()
                                                         if key != "runtime"}}
+        python = engineering_python(self.config, department)
+        if python:
+            prompt += ("\nFor offline Python component tests inside this sandbox, use PowerShell "
+                       "& '" + str(python[0]).replace("'", "''") + "' -E -s -S -B -m unittest discover "
+                       "-s <test-directory> -v; exit $LASTEXITCODE in a dedicated command. "
+                       "This is the host standard library only. Do not use py or assume Python is on PATH.")
         constitution = None
         if department == "engineering":
             policy = Path(__file__).parent / "templates" / "engineering_constitution.md"
@@ -562,8 +680,8 @@ class Runtime:
                        "but the implementation and runnable delivery are ready for the independent "
                        "restricted QA capability, report the limitation as a check not_run. "
                        "Do not create a product file pretending to be a host verification receipt.")
-        prompt_file.write_bytes((prompt + "\n\nASSIGNMENT:\n").encode("utf-8") + governance.canonical(assignment))
-        output = self.cycle / (label + ".result.json")
+        prompt_file.write_bytes((prompt + "\n\nASSIGNMENT:\n").encode("utf-8") + governance.canonical(transport.encode(assignment)))
+        output = self.cycle / (label + ".response.json")
         events = self.cycle / (label + ".events.jsonl")
         errors = self.cycle / (label + ".stderr.log")
         selection = engine_settings.resolve(engines.settings_root(self.config), department)
@@ -582,6 +700,9 @@ class Runtime:
             str(self.cycle / "evidence" / "progress.json"), self.binding["baseline"]["identity_file"],
             *[item["path"] for item in self.contract["context"]]
         ]
+        if python:
+            invocation_cfg["codex_read_roots"].extend(map(str, python[1]))
+            invocation_cfg["_engineering_python"] = str(python[0])
         if department == "engineering" and (self.cycle / "evidence" / "checkpoint-request.json").is_file():
             invocation_cfg["codex_read_roots"].append(str(self.cycle / "evidence" / "checkpoint-request.json"))
         if department == "engineering" and assignment.get("latest_handoff_ref"):
@@ -592,7 +713,7 @@ class Runtime:
             if oracle != self.contract["project"].get("assurance", {}).get("oracle_ref"):
                 raise ValueError("QA oracle is not bound to the approved contract")
             invocation_cfg["codex_read_roots"].append(str(verified_ref(oracle, [Path(oracle["path"]).parent])))
-        if department == "recovery" and schema != "qa_script_repair":
+        if department == "recovery":
             if schema == "blocker_recovery_result":
                 prompt_file.write_text(prompt_file.read_text(encoding="utf-8") +
                     "\nPreserve the exact original method. Set method_override to null; "
@@ -602,7 +723,7 @@ class Runtime:
                 if self.verify_evidence(ref))
             prompt_file.write_text(prompt_file.read_text(encoding="utf-8") +
                                    "\nMEASURED ACTION RECEIPTS:\n" +
-                                   governance.canonical(self.recovery_actions).decode("utf-8"), encoding="utf-8")
+                                   governance.canonical(transport.encode(self.recovery_actions)).decode("utf-8"), encoding="utf-8")
         if self.config.get("execution_worker") and department != "recovery" and not static_only:
             import project_runner
             pinned_runtime = project_runner.runtime(self.config)
@@ -658,6 +779,10 @@ class Runtime:
             raise RuntimeError(f"department invocation failed: {errors}")
         if read_json(self.cycle / (label + ".process.json"))["state"] != "released":
             raise ValueError("Engine process ownership remains unresolved")
-        result = model_value(read_json(output), spec)
+        result = model_value(transport.decode(read_json(output)), spec)
         validate_message(schema, result)
+        if schema == "engineering_result" and "candidate" in result:
+            # Only candidate-relative hashes measured on this response qualify.
+            self.measured_sources = source_hashes
+        governance.atomic(self.cycle / (label + ".result.json"), result)
         return result

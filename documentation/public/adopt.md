@@ -1,6 +1,6 @@
 # Adopt or start a project
 
-Supervisor v0.4.2 uses one conversational intake for a new product, an existing local directory or a GitHub repository. The session should supply the complete milestone, acceptance criteria, known progress, constraints and relevant project evidence. Use the real product path. Intake can investigate an existing source read-only and fingerprint accessible nonsecret context files.
+Supervisor v0.4.4 uses one conversational intake for a new product, an existing local directory or a GitHub repository. The session should supply the complete milestone, acceptance criteria, known progress, constraints and relevant project evidence. Use the real product path. Intake can investigate an existing source read-only and fingerprint accessible nonsecret context files.
 
 The control anchor identifies the Supervisor service and durable control records. Keep its managed control data, source inventory, runtime and credentials separate. Approval authorizes work only within the reviewed project scope.
 
@@ -9,7 +9,7 @@ The control anchor identifies the Supervisor service and durable control records
 Start the local service as described in [Quickstart](quickstart.md). In another terminal, send the objective and supplied context.
 
 ```powershell
-python -B tools/supervisor.py submit --workspace $Control --location "G:/Projects/product" --objective "Complete the roadmap and verify the delivered functionality" --spec roadmap.md --acceptance-matrix acceptance.json
+python -B tools/supervisor.py submit --workspace $Control --location "G:/Projects/product" --name "My project" --objective "Complete the roadmap and verify the delivered functionality" --spec roadmap.md --acceptance-matrix acceptance.json
 ```
 
 Supply real paths and omit optional flags when there is no corresponding file. Additional nonsecret session context uses `--handoff PATH`. Focused supporting files or accessible HTTPS references use repeated `--reference`, and local uploads use repeated `--attachment`. Use `--editable-path` to state narrower relative editable scope when appropriate.
@@ -21,7 +21,7 @@ A canonical URL such as `https://github.com/OWNER/REPOSITORY` is accepted in `--
 Omit the location to use managed workspace allocation, or give the intended new product directory.
 
 ```powershell
-python -B tools/supervisor.py submit --workspace $Control --location "G:/Projects/new-product" --objective "Build the specified product" --spec specification.md
+python -B tools/supervisor.py submit --workspace $Control --location "G:/Projects/new-product" --name "My project" --objective "Build the specified product" --spec specification.md
 ```
 
 A new product may have an explicit empty or nonexistent source directory. Supervisor admits the source under the approved project identity. With no location, it reserves a managed source location.

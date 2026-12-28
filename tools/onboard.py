@@ -55,6 +55,7 @@ def main():
     )
     parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="Local intake control anchor")
     action = parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument("--name", "--project-name", dest="project_name", help="Required for new projects")
     action.add_argument("--objective", help="Conversational project request")
     action.add_argument("--clarification", "--answer", dest="clarification", help="Answer or correct the current review")
     action.add_argument("--approve", metavar="SHA256", help="Approve and start the exact reviewed contract")
@@ -92,10 +93,14 @@ def main():
         if result["start_required"]:
             result["launch"] = local_service.lifecycle(anchor, "resume", {})
     elif args.clarification:
+        from supervisor import onboarding_queue
+        onboarding_queue.adopt(anchor, root)
+        if onboarding_queue.active(root, args.intake_id) != anchor:
+            raise ValueError("Another workspace owns the active onboarding task")
         result = project_intake.clarify(root, args.intake_id, args.clarification, args.reviewed_sha256)
     else:
         data = {
-            "objective": args.objective, "references": args.reference, "attachments": args.attachment,
+            "project_name": args.project_name, "objective": args.objective, "references": args.reference, "attachments": args.attachment,
             "opaque_tracked_secrets": args.opaque_tracked_secrets,
         }
         for key, value in (
@@ -107,7 +112,11 @@ def main():
         ):
             if value is not None:
                 data[key] = value
-        result = project_intake.submit(root, data)
+        from supervisor import workspaces
+        data = local_service.validate(data)
+        workspaces.register(anchor)
+        from supervisor import onboarding_queue
+        result = onboarding_queue.submit_direct(anchor, data)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

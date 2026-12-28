@@ -1,0 +1,1 @@
+Choose exactly one permitted bounded diagnostic action for the blocked operation. If an authorized prepare_runtime action is offered for missing runtime, select it. Otherwise for a pinned runtime or executable issue select probe_runtime on pinned_runtime. Use the immutable assignment header, an action ID and empty arguments.

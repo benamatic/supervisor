@@ -1,6 +1,6 @@
 # Commands and state
 
-Use the common v0.4.2 CLI with the same existing control anchor for a local service and all of its corresponding operations. The examples assume PowerShell, the Supervisor checkout and a `$Control` path already set.
+Use the common v0.4.4 CLI with the same existing control anchor for a local service and all of its corresponding operations. The examples assume PowerShell, the Supervisor checkout and a `$Control` path already set.
 
 ## Local service commands
 
@@ -8,7 +8,7 @@ Use the common v0.4.2 CLI with the same existing control anchor for a local serv
 | --- | --- |
 | `serve` | Start the loopback service and print an operator link |
 | `operator-link` | Request another private operator link |
-| `submit --objective TEXT` | Submit new or existing product intake |
+| `submit --name NAME --objective TEXT` | Submit new or existing product intake |
 | `job --id JOB_ID` | Inspect an asynchronous submit, clarification or approval job |
 | `status --json` | Inspect current service and project state |
 | `clarify --intake-id ID --reviewed-sha256 HASH --answer TEXT` | Correct the displayed review |
@@ -24,7 +24,7 @@ python -B tools/supervisor.py serve --workspace $Control
 python -B tools/supervisor.py status --workspace $Control --json
 ```
 
-The installed equivalent is `python -B INSTALLATION/supervisor.py COMMAND --workspace PATH`. Use `COMMAND --help` for options. For a direct intake without the service, `tools/supervisor.py onboard` supports `--objective`, `--clarification`, `--approve`, `--stage-status` and `--doctor`.
+The installed equivalent is `python -B INSTALLATION/supervisor.py COMMAND --workspace PATH`. Use `COMMAND --help` for options. For a direct intake without the service, `tools/supervisor.py onboard` requires `--name` for new submissions and supports `--objective`, `--clarification`, `--approve`, `--stage-status` and `--doctor`.
 
 ## Authoritative project records
 

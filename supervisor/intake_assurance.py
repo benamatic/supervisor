@@ -84,10 +84,15 @@ def validate_coverage(record, contract, entries):
     return record
 
 
-SPEC = """Supervisor intake specification 0.4.1
+SPEC = """Supervisor intake specification 0.4.4
 Infer a coherent, substantial first product from the request, reference ideas and priorities.
 Preserve useful inferred functionality. Document ordinary assumptions without asking for a feature checklist.
 Never infer permission for external or destructive effects. Clarify only material intent or authority.
+Review a PROPOSAL. local_execution=true and editable_paths describe the local work requested at
+final approval. They grant nothing now. Do not ask for owner approval inside intake, or flag the
+absence of that approval as a defect. A planning-only request must stay planning-only. Missing
+future permissions are closed gates. Keep the functionality and specify refusal until consent.
+Do flag an actual scope violation, missing refusal or unauthorized action.
 Define now each journey, outcome, exact target, success control, failure and measurable invariant.
 A no-op must fail. Require the intended selected-target change separately from zero unrelated input.
 For overlapping revocation require both timely responses and ordered dispatch correlated with target,
@@ -109,7 +114,7 @@ class Revision(ValueError):
         self.history = {"findings": findings, "previous_contract": contract,
                         "previous_scope_digest": scope_digest(contract)}
         self.stalled = stalled
-        issues = [f"{f['id']} {f['criterion_id']} [{f['target_key']}]: {f['reason']}. Next: {f['action']}"
+        issues = [f"{f['id']} {f['criterion_id']}: {f['reason']}. Next: {f['action']}"
                   for f in findings if f["status"] in BLOCKING]
         super().__init__(("No review progress. " if stalled else "Contract correction required. ") + " | ".join(issues))
 
@@ -135,6 +140,17 @@ BEHAVIOR = record(criterion_id=TEXT, requires_change={"type": "boolean"},
 COVERAGE = record(source_ref_or_request_excerpt=TEXT, outcome_ids=array(TEXT),
                   criterion_ids=array(TEXT), disposition={"enum": ["covered"]}, justification=TEXT)
 REVIEW = record(scope_digest=TEXT, findings=array(FINDING), coverage=array(COVERAGE), criteria=array(BEHAVIOR))
+
+
+def allowed_statuses(previous=None):
+    """Use the same transitions in the reviewer response schema and admission check."""
+    if previous is None:
+        return ["defect", "decision", "deferred", "advice"]
+    if previous in BLOCKING:
+        return ["resolved", "defect", "decision"]
+    if previous == "deferred":
+        return ["deferred"]
+    return [previous, "reopened"]
 
 
 def assess(result, contract, history):
@@ -170,33 +186,33 @@ def assess(result, contract, history):
             raise InvalidReview("Missing specific owner question: " + key)
         old = previous.get(key)
         if not old:
-            if status in ("resolved", "reopened"):
+            if status not in allowed_statuses():
                 raise InvalidReview("Unknown prior finding: " + key)
             continue
         if old["criterion_id"] != cid or old["target_key"] != f["target_key"]:
             raise InvalidReview("Changed finding identity: " + key)
-        if old["status"] in BLOCKING:
-            if status not in ("resolved", "defect", "decision"):
+        if status not in allowed_statuses(old["status"]):
+            if old["status"] in BLOCKING:
                 raise InvalidReview("A defect needs independent resolution: " + key)
+            raise InvalidReview("Retain prior disposition or reopen with evidence: " + key)
+        if old["status"] in BLOCKING:
             if status == "resolved" and (unchanged(cid) or f["reason"] == old["reason"]):
                 raise InvalidReview("Explain the changed obligation resolving " + key)
-        elif status == "reopened" and old["status"] != "deferred":
+        elif status == "reopened":
             if f["reason"].strip().casefold() == old["reason"].strip().casefold():
                 raise InvalidReview("Reopening requires new evidence and a counterexample: " + key)
-        elif status != old["status"]:
-            raise InvalidReview("Retain prior disposition or reopen with evidence: " + key)
         # Keep the original obligation even if the reviewer paraphrased it.
         f["invariant"] = old["invariant"]
     missing = previous.keys() - seen
     if missing:
         raise InvalidReview("Missing independent disposition for " + ", ".join(sorted(missing)))
     questions = [f for f in findings if f["status"] == "decision"]
-    if questions:
+    defects = [f for f in findings if f["status"] in BLOCKING]
+    if questions and not defects:
         for f in questions:
             contract["unknowns"].append({"owner": "operator", "description": f["action"],
                                         "consequential": True, "applies_to": [f["criterion_id"]]})
         return False
-    defects = [f for f in findings if f["status"] in BLOCKING]
     if defects:
         stalled = all(f["id"] in previous and previous[f["id"]]["status"] in BLOCKING
                       and unchanged(f["criterion_id"]) for f in defects)
@@ -215,6 +231,8 @@ def prepare(directory, contract, state, fixed, settings_root, *, findings=None, 
         risks.append("existing source and behavior")
     if fixed:
         risks.append("authoritative acceptance matrix")
+    if package and package["payload"].get("previously_assessed"):
+        risks.append("previously reviewed scope")
     if not risks and not findings:
         return contract
     digest = scope_digest(contract)

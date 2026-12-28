@@ -398,8 +398,13 @@ class Manager:
                     from pathlib import Path
                     with tempfile.TemporaryDirectory() as temp:
                         bundle = guest_jobs.source_bundle(source, files, Path(temp) / "source.zip")
+                        from .vm import VM
                         receipt = provider.execute_job(self.lease(lease_id), actions, bundle=bundle, purpose=purpose,
-                                                       **({"already_launched": True} if prepared_visual else {}))
+                                                       **({"already_launched": True} if prepared_visual else {}),
+                                                       **({"interrupted": lambda: stop() or self.lease(lease_id)["cancelled"]
+                                                           or time.time() >= lease["expires"]}
+                                                          if isinstance(provider, VM)
+                                                          and actions.get("visual_actions") else {}))
                     if receipt.get("files_sha256") != (c.digest(files) if bundle else None):
                         raise ValueError("Guest source receipt differs")
                     live = self.lease(lease_id)

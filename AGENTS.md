@@ -13,7 +13,7 @@ issue ledger, prior checkpoint and handoff before creating or changing a profile
 
 The current session owns project context. Locate the actual product from its manifests, repository files and the user's instructions. Use the current product root when Supervisor is cloned inside it. Keep the control anchor and product source disjoint, and provide the actual milestone brief, acceptance matrix, nonsecret session handoff and targeted references.
 
-- Submit one conversational objective through `tools/supervisor.py onboard --workspace CONTROL --objective TEXT`. For an existing product add `--location ROOT_OR_GITHUB_URL`; omit the location for a new managed source. Support complete `--spec`, `--acceptance-matrix`, `--handoff`, repeated `--reference` and optional attachments. Use an explicitly reviewed `--runtime-profile` when available.
+- Submit one conversational objective through `tools/supervisor.py onboard --workspace CONTROL --name NAME --objective TEXT`. For an existing product add `--location ROOT_OR_GITHUB_URL`; omit the location for a new managed source. Support complete `--spec`, `--acceptance-matrix`, `--handoff`, repeated `--reference` and optional attachments. Use an explicitly reviewed `--runtime-profile` when available.
 - Reconcile the generated canonical contract, original IDs and criterion targets, roadmap and full context against the requested milestone. Answer corrections from the conversation and project evidence first using `--intake-id ID --reviewed-sha256 HASH --clarification TEXT`. Ask only for consequential unresolved intent or authority.
 - Explicitly approve the exact current reviewed hash using `--intake-id ID --approve HASH`. The approval starts the ordinary local workflow only within authorized scope. A changed review requires fresh approval.
 - Resume an existing compatible v2 profile through the normal service or raw agency boundary. For a v0.3.x profile use its pinned compatible release or a separately reviewed `migrate-v03` conversion; preserve original milestone obligations and history.
@@ -27,7 +27,7 @@ Apply the [engineering constitution](supervisor/templates/engineering_constituti
 to Supervisor development and Engineering assignments. Maintain the deterministic
 one-active-sprint coordinator, exact approval, independent criterion-target QA,
 verified recovery and final evidence boundary. See the [sprint workflow](documentation/sprint-workflow.md) and [final testing guide](documentation/infrastructure-042.md).
-The current release is v0.4.2. Complex
+The current release is v0.4.4. Complex
 application validation focuses on Windows and Linux VMs when actual
 approved behavior requires them. Codex is the current engine; additional engine
 and broader platform qualification are deferred. Do not provision or launch

@@ -17,7 +17,7 @@ AREAS = {
     "investigation": ("Source investigation", ("investigation",)),
     "engineering": ("Sprint Engineering", ("engineering",)),
     "qa": ("Independent functional QA", ("qa", "routed_qa")),
-    "recovery": ("QA recovery", ("recovery",)),
+    "recovery": ("Blocker recovery", ("recovery",)),
 }
 PHASE_AREAS = {phase: area for area, (_, phases) in AREAS.items() for phase in phases}
 LEGACY_AREAS = {"planning": "onboarding", "research": "investigation",

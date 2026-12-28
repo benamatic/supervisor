@@ -27,6 +27,15 @@ def review(scope, sources, findings):
                                literals=["EXACT"] if "EXACT" in r["expected"] else []) for r in rows])
 
 
+def agent_review(scope, sources, findings):
+    value = review(scope, sources, findings)
+    return dict(findings=[{k:v for k,v in f.items() if k not in ("id","target_key")} for f in findings],
+                coverage={f"S{i}":dict(criterion_ids=r["criterion_ids"], justification=r["justification"])
+                          for i,r in enumerate(value["coverage"],1)},
+                criteria={f"C{i}":{k:v for k,v in r.items() if k!="criterion_id"}
+                          for i,r in enumerate(value["criteria"],1)})
+
+
 class ReviewTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -37,7 +46,7 @@ class ReviewTests(unittest.TestCase):
         ref = self.root / "ideas.txt"
         ref.write_text("Voice, background and private modes, offline plans and history.")
         self.data = dict(location=str(self.root / "product"), references=[str(ref)],
-                         objective="Build a fresh assistant from these ideas. Reliability first.")
+                         project_name="Assistant", objective="Build a fresh assistant from these ideas. Reliability first.")
 
     def simulate(self, stall=False):
         draft = contract()
@@ -52,20 +61,33 @@ class ReviewTests(unittest.TestCase):
             if "defects" in data:
                 defect, = data["defects"]
                 if not stall:
-                    target = a if defect["id"] == "A7" else b
+                    target = a if defect["criterion_id"] == "A7" else b
                     target["expected"] += ". " + defect["action"]
                 changes = [o for sprint in data["reviewed_contract"]["roadmap"] for o in sprint["outcomes"]
                            if o["acceptance"][0]["id"] == defect["criterion_id"]]
                 if not stall:
                     changes = deepcopy(changes)
                     changes[0]["acceptance"][0]["expected"] = target["expected"]
-                return dict(outcomes=changes, responses=[dict(id=defect["id"], correction=target["expected"]
-                            if not stall else "No change")])
+                return dict(outcomes={"O1": {k:v for k,v in changes[0].items() if k!="id"}},
+                            responses={"D1": target["expected"] if not stall else "No change"})
             if "scope_digest" not in data:
                 return deepcopy(draft)
             scope = data["contract"]
             first, second, _ = cc.required_criteria(scope)
             history = data["previous_review_findings"]
+            fields = args[0]["properties"]
+            statuses = fields["findings"]["items"]["properties"]["status"]["enum"]
+            self.assertEqual(set(statuses), {"advice", "defect", "decision", "deferred"})
+            if not history:
+                self.assertNotIn("dispositions", fields)
+            else:
+                slots = fields["dispositions"]["properties"]
+                for key, prior in zip(data["prior_slots"],history["findings"]):
+                    allowed = slots[key]["properties"]["status"]["enum"]
+                    if prior["status"] == "deferred":
+                        self.assertEqual(allowed, ["deferred"])
+                    if prior["status"] == "defect":
+                        self.assertIn("resolved", allowed)
             if history:
                 self.assertTrue(history["responses"])
             issues = [finding(first, "defect", "Sequential denial misses overlapping revocation",
@@ -78,14 +100,24 @@ class ReviewTests(unittest.TestCase):
                 issues.append(finding(second, "defect", "A no-op passes privacy", "Require selected-window change"))
                 if "selected-window" in second["expected"]:
                     issues[-1].update(status="resolved", reason="Selected-window control now mandatory")
-                    self.assertIn("monitor", [f["id"] for f in history["findings"]])
-            return review(scope, data["source_ids"], issues)
+                    self.assertIn("F2", [f["id"] for f in history["findings"]])
+            for i,item in enumerate(issues,1):
+                item["id"] = f"F{i}"
+                del item["target_key"]
+            slots = data.get("prior_slots", {})
+            by_id = {f["id"]: f for f in issues}
+            reply = agent_review(scope, data["source_ids"], [f for f in issues if f["id"] not in slots.values()])
+            if slots:
+                reply["dispositions"] = {key: {k: by_id[fid][k] for k in ("status", "reason", "action")}
+                                         for key, fid in slots.items()}
+            return reply
         with patch.object(intake.adoption, "codex_request", side_effect=model):
             return intake.submit(self.control, self.data)
 
     def test_disposable_submit_three_passes(self):
         result = self.simulate()
         self.assertEqual(result["phase"], "review")
+        self.assertEqual(result["project_name"], "Assistant")
         self.assertIsNone(result["approval_path"])
         directory = intake.intake_dir(self.control)
         self.assertEqual(len(list(directory.glob("assurance-reviews/*.json"))), 3)
@@ -93,7 +125,7 @@ class ReviewTests(unittest.TestCase):
         digest = result["current_review_sha256"]
         html = intake.review(self.control, result["intake_id"], digest)
         self.assertIn(b"offline planning", html)
-        self.assertIn(b"finding:monitor", html)
+        self.assertIn(b"finding:F2", html)
         with self.assertRaisesRegex(ValueError, "Stale"):
             intake.approve(self.control, result["intake_id"], "0" * 64)
         scope = cc.read_json(intake._revision(self.control, digest) / "contract.json")
@@ -102,7 +134,7 @@ class ReviewTests(unittest.TestCase):
         row = cc.required_criteria(scope)[1]
         assignment = {"criteria": [row], "test_scope": {"oracle_ref": ref}}
         scenario = dict(criterion_keys=[{"criterion_id": "A8", "target_key": row["target_key"]}],
-                        oracle_observation_ids=["criterion:A8", "finding:monitor"], method="component")
+                        oracle_observation_ids=["criterion:A8", "finding:F2"], method="component")
         with self.assertRaisesRegex(ValueError, "method"):
             qa.oracle_selection(assignment, scenario)
         with self.assertRaisesRegex(ValueError, "registered"):
@@ -149,17 +181,33 @@ class ReviewTests(unittest.TestCase):
     def test_independent_authority_question(self):
         self.data["objective"] = "Build a persistent service with optional publishing"
         def model(prompt, data, *args, **kwargs):
+            if "questions" in data:
+                return {"Q1": dict(question="Where should the build go?", recommended="Prepare locally.",
+                                   reason="The destination is unconfirmed.", alternatives=["Prepare a staging plan."])}
             if "scope_digest" not in data:
                 return contract()
             row = cc.required_criteria(data["contract"])[0]
-            return dict(scope_digest=data["scope_digest"], coverage=[], criteria=[], findings=[
-                finding(row, "decision", "Destination authority absent", "May delivery publish to the named host?")])
+            question = finding(row, "decision", "Destination authority absent", "May delivery publish to the named host?")
+            del question["target_key"]
+            return dict(coverage=None, criteria=None, findings=[{k:v for k,v in question.items() if k!="id"}])
         with patch.object(intake.adoption, "codex_request", side_effect=model):
             result = intake.submit(self.control, self.data)
         self.assertEqual(result["phase"], "clarification")
         self.assertIn("publish", result["question"])
+        self.assertEqual(result["questions"], ["May delivery publish to the named host?"])
+        self.assertEqual(result["decisions"][0]["recommended"], "Prepare locally.")
         with self.assertRaises(ValueError):
             intake.approve(self.control, result["intake_id"], result["current_review_sha256"])
+
+    def test_decision_cannot_hide_a_contract_defect(self):
+        scope = cc.validate_contract(contract())
+        a,b,_ = cc.required_criteria(scope)
+        items = [finding(a,"decision","Two possible formats","Which format?"),
+                 finding(b,"defect","A no-op meets the requirement","Require an effect")]
+        with self.assertRaises(ia.Revision) as blocked:
+            ia.assess(review(scope,[],items),scope,None)
+        self.assertEqual(blocked.exception.history["findings"],items)
+        self.assertFalse(scope["unknowns"])
 
     def test_stale_malformed_and_disappearing_issues(self):
         scope = cc.validate_contract(contract())

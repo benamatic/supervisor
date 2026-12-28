@@ -228,18 +228,7 @@ def requested(root):
     return json.loads(path.read_text(encoding="utf-8")).get("id") if path.exists() else None
 
 
-def _diagnostic_followup(a, cfg, active, root, cycle, envelope, stage, stop, index,
-                         index_hash, *, native=False):
-    """Retired legacy scheduling entry point."""
-    raise ValueError(LEGACY_EXECUTION_NOTICE)
-
-
 def _worker(a, cfg, root, cycle, active, current, context, stop, available_definitions):
-    """Retired legacy scheduling entry point."""
-    raise ValueError(LEGACY_EXECUTION_NOTICE)
-
-
-def _functional_worker(a, cfg, root, cycle, active, current, context, stop, definitions):
     """Retired legacy scheduling entry point."""
     raise ValueError(LEGACY_EXECUTION_NOTICE)
 

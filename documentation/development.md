@@ -6,12 +6,18 @@ Read [AGENTS.md](../AGENTS.md), [goals](product-goals.md), [roadmap](roadmap.md)
 
 The [engineering constitution](../supervisor/templates/engineering_constitution.md) is universal construction guidance. The runtime injects the current version into Engineering prompts and records its exact byte digest. Avoid duplicate policy and new mandatory phases; preserve approved outcomes and evidence. Keep operator-owned contracts, credentials, runtime inventories, protected checks and state outside editable product source. Changes to prompts, schema and evidence bindings can affect receipt applicability. Preserve historical proof and use the applicable reviewed migration paths.
 
+## Release CI
+
+Push and pull-request jobs run on Windows and Ubuntu. The [regression runner](https://github.com/benamatic/supervisor/blob/v0.4.4/.github/regression.py) loads the selected cases from the current checkout. It also exercises the v2 coordinator, grouped QA, onboarding, project settings and a clean install. Cases that invoke retired v0.3 task, demo or QA execution APIs run separately on the pinned v0.3.13 source commit. Both suites must succeed. Retain the historical Git tags for compatibility. Manual Windows discovery includes the broader historical test archive.
+
+Regenerate the content inventory with `python -B tools/install_supervisor.py --write-manifest` from a clean source tree. Build the ZIP from the manifest and its listed files. Exclude tests, temporary trials and local credentials. Verify an installation from the extracted ZIP.
+
 ## Focused checks
 
 Follow the root AGENTS testing preference. Choose the smallest relevant check. These are alternatives for affected seams from the checkout:
 
 ```powershell
-python -B -m unittest supervisor.tests.test_native_intake_pin
+python -B -m unittest supervisor.tests.test_qa_batch
 python -B -m unittest supervisor.tests.test_intake_assurance
 python -B -m unittest supervisor.tests.test_continuation_core
 python -B -m unittest supervisor.tests.test_completion_projection

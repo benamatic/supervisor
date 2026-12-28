@@ -76,7 +76,8 @@ def refresh_catalog(root):
             env = os.environ.copy()
             env["OPENCODE_DB"] = str(Path(folder) / "catalog.db")
             result = subprocess.run([executable, "models", "--pure"], capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace", timeout=20, env=env)
+                                    encoding="utf-8", errors="replace", timeout=20, env=env,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("OpenCode catalog discovery failed; check the local installation") from exc
     if result.returncode:
@@ -91,7 +92,48 @@ def refresh_catalog(root):
     governance.atomic(_path(root).with_name("opencode-catalog.json"), models)
     return catalog(root)
 
+def machine_root(root):
+    """Only Supervisor-managed controls share settings under the current OS account."""
+    import os
+    base = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local/share")).resolve() / "Supervisor"
+    path = Path(root).resolve()
+    return base / "engine" if path.is_relative_to(base / "projects") else None
+
+
+def initialize(control, previous):
+    """Seed once from the active dashboard. Leave original files and other projects alone."""
+    import tempfile
+    from native_qa.locking import try_lock
+    target = machine_root(control)
+    if not target or target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock = try_lock(target.parent / "engine-init.lock")
+    if not lock:
+        return
+    with lock:
+        if target.exists():
+            return
+        source = _local_path(previous)
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            stage = Path(tmp) / "engine"
+            stage.mkdir()
+            for name in ("opencode-catalog.json", "provider-connections.json", "engine-settings.json"):
+                file = source.with_name(name)
+                if file.is_file():
+                    governance.atomic(stage / name, json.loads(file.read_text(encoding="utf-8")))
+            if not source.exists():
+                governance.atomic(stage / source.name, _legacy(previous))
+            read_settings(stage)
+            connections(stage)
+            stage.rename(target)
+
+
 def _path(root):
+    return _local_path(machine_root(root) or root)
+
+
+def _local_path(root):
     p = Path(root).resolve()
     if p.name == "project.json" and p.parent.name == "profile":
         p = p.parent.parent
@@ -227,6 +269,10 @@ def read_settings(root):
     p=_path(root)
     if p.exists():
         return validate(json.loads(p.read_text(encoding="utf-8")))
+    return _legacy(machine_root(root) or root)
+
+
+def _legacy(root):
     legacy=Path(root)
     if legacy.is_dir() or (not legacy.suffix and legacy.name != "project.json"):
         legacy=next((p for p in (legacy/"profile"/"project.json",legacy/"project.json")

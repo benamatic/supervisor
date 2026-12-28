@@ -1,6 +1,6 @@
 # Native QA modules
 
-## 0.4.2
+## 0.4.4
 
 [readiness.py](../../supervisor/native_qa/readiness.py) connects installation jobs to existing providers. [browser_console.py](../../supervisor/native_qa/browser_console.py) handles owned QMP frames, input, monitoring and timed visual-test handoff. See [Infrastructure and final testing](../infrastructure-042.md).
 

@@ -1,3 +1,48 @@
+# Supervisor v0.4.4
+
+- Plan up to eight compatible desktop cases together. Check VM readiness before planning, collect separate evidence per criterion and require a second independent observation before routing a desktop defect for repair.
+- Run bounded desktop actions locally. Group semantic review and cap optional Assisted QA decisions across the assignment.
+- Support an optional pinned Windows toolkit built from the source checkout. The single-screen VM exercise passed 190 of 190 checks across 38 tools without retries. A controlled save defect triggered one scoped repair. Both criteria passed on the corrected candidate.
+- Recheck managed VM readiness after upgrading. The release ZIP contains the installer and runtime. The source tag retains regression tests and optional toolkit build tools.
+
+## Changes since v0.4.2
+
+- Plan desktop checks from the observed interface and preserve partial results as gaps. Recheck native failure observations, support field replacement and allow a clean Windows source relaunch in the same overlay. Changed provider code requires fresh verification.
+- Replace the final QA script repair path with optional Assisted QA using gpt-6.3-astra. Preserve project choices and the Supervisor repair loop. See the implementation status for trial limits.
+
+- Preserve the Independent QA page position, history list and activity log while live results arrive.
+- Run supported Python desktop source directly in a managed Windows QEMU guest during final QA. Preserve package precedence, independent evidence checks and disclosed gaps.
+- Show **Connected · check due** when an unchanged registration outlives its successful readiness check. Failed checks and changed images still require attention.
+
+- Add project-specific department prompt editing and restore defaults. Consolidate sprint plans and requirements on Engineering Teams and compact the workspace sidebar and chat.
+- Move agent history into Supervisor Chat. Show newest replies first and allow reversible, project-specific clearing without deleting records.
+- Separate source references in handoff limitations from actual test receipts. Bind PowerShell parser reports to the matching script and parser invocation.
+- Reuse an explicit continuation action and checked outcome files for an incomplete sprint handoff without upgrading readiness.
+- Verify staged run and build instructions against the candidate and recheck relative build recipes at delivery.
+- Revalidate retained Engineering reports against recorded responses and staged context files. Match reported Python module and inline checks to their own commands.
+- Fix Engineering source evidence admission for host-measured hashes and supply Windows Engineering with a read-only standard-library Python runtime when no worker is configured.
+
+- Show the current sprint, assignment and blocker on Supervisor and Engineering Teams. Separate planned work from attempts, expose sprint checks and avoid duplicate project validation on ordinary workspace tab changes.
+
+- Move the QA recovery switch to Independent QA and isolate it by project. Restrict reviewer choices to valid finding transitions, including the first assessment after an owner reply.
+- Persist Engine settings, named connections and catalog across managed projects for the current OS account. Explain automatic desktop checks in Infrastructure. Recover missing optional suggestions after a dashboard upgrade.
+- Carry per-project Auto mode across planning revisions. Keep permissions closed and final approval manual. Pause repeated decisions and stalled defects with an explanation.
+- Give independent reviewers and planners fixed forms for coverage, behavior, prior findings and corrections. Assign finding IDs and scope bindings in Supervisor. Correct malformed forms on the same assessment.
+- Detect planning-only contracts before approval. Offer a separate request for a local execution proposal, with fresh review and exact approval.
+- Separate Onboarding and Infrastructure from the project picker. Queue fresh onboarding sessions in submission order, keeping one active review. Move Engine under This computer with one row per role and provider connection.
+- Generate project-specific questions, recommendations, explanations and alternatives through the onboarding agent. Keep custom answers and continue at milestone 3 with verified source reuse. Sending answers leaves approval and project start separate.
+- Preserve prior finding identities when a newly added criterion explains a resolution. Retry an invalid assessment at the same review pass with its saved revision history.
+- Use short request-local references in agent messages. Intake reviewers choose supplied criterion IDs. Supervisor binds targets, verifies evidence and retains full hashes for approval and replay.
+- Show sprint position, implementation progress, verification and filterable agent exchanges on Supervisor.
+- Choose a project below the logo or start a separate workspace. New dashboard and CLI intakes require a project name.
+- Accept multiple intake references separated by commas or new lines. Background updates keep unchanged views, open sections and active forms in place.
+- Reuse an infrastructure installation across projects on this computer under one OS account. Preserve existing project pins and isolate manual VM access.
+- Discover QEMU, Docker and managed golden images. Browse for alternate folders and media. Report missing backing disks before setup.
+- Connect and verify an enrolled QEMU desktop without rerunning setup. Recheck the same authorized template on service startup when its proof expires or verification changes. Preserve the last registration when a check fails.
+- Guide new Windows installations through the existing Packer workflow with registered Server 2022 evaluation media or an operator ISO. Prepare a Debian XFCE desktop from pinned downloads. Reuse cached inputs and existing registered desktops.
+- Keep background dashboard workers, status commands and their Windows console helpers hidden. The file chooser and browser console remain interactive.
+- Show inline setup validation, timestamped stages and actionable errors. Wait for owned Chromium workers to exit after shutdown disconnects.
+
 # Supervisor v0.4.2
 
 - Follow Independent QA with live status, selectable runs, a progress bar and timestamped logs. Turn optional QA recovery on or off in Settings and choose a separate model if needed.

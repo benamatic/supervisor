@@ -397,7 +397,11 @@ def preflight_guest_roles(cfg, root, stop=lambda: False):
 
 def environment(p, check, candidate, root, source=None, files=None, stop=lambda: False):
     check_capability(p, check)
-    return Builds(root).resolve(candidate, p["builds"][check["platform"]], source, files, stop)
+    recipe = p["builds"][check["platform"]]
+    if check["platform"] == "windows" and recipe.get("provider") == "windows_python_source":
+        from .windows_source import SourceBuilds
+        return SourceBuilds(root).resolve(candidate, recipe, source, files, stop)
+    return Builds(root).resolve(candidate, recipe, source, files, stop)
 
 
 @contextmanager
@@ -754,25 +758,6 @@ def guest_identity(p, request, check, job):
     return c.digest(["diagnostic", test_identity(p, check), job])
 
 
-def visual_selection_option(definition, report, candidate):
-    """Offer a bounded proposal for independent selection from current facts."""
-    intent = visual_intent(definition, allow_reordered=True)
-    if not intent:
-        return None
-    expected, control = intent
-    job = {"files": [], "argv": [], "probe": [], "mode": "interactive", "timeout": 45,
-           "observation": {"stream": "stdout", "operator": "contains", "expected": expected},
-           "visual_actions": [
-               {"operation": "assert", "selector": "screen", "operator": "contains", "expected": control},
-               {"operation": "click", "selector": control},
-               {"operation": "assert", "selector": "screen", "operator": "contains", "expected": expected}]}
-    try:
-        validate_guest_selection({"job": job}, report, definition, candidate)
-    except ValueError:
-        return None
-    return job
-
-
 def select_declared_guest(p, required, reports, candidate, definitions=None):
     """Select only an unambiguous, already approved typed guest job."""
     requests = []
@@ -1031,12 +1016,14 @@ def matches_failure(cfg, root, candidate, check_id, evidence, config=None):
 def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=False, only=None,
                impact=None, source=None, files=None, definitions=None, purpose="verification",
                expected_config=None, diagnostic=None, check_override=None, prepared_lease=None,
-               preserve_leases=(), retain_on_miss=False, guest_rows=()):
+               preserve_leases=(), retain_on_miss=False, guest_rows=(), prepared_owner=None):
     p = policy(cfg)
     if not p:
         return []
     ordinary = purpose == "verification"
-    m = manager(root, p)
+    m = prepared_owner or manager(root, p)
+    if prepared_owner and (not prepared_lease or m.root != Path(root)/"native-qa"):
+        raise ValueError("Unexpected prepared desktop owner")
     shared = {}
     if guest_rows and ordinary and definitions is not None and verify_guest_acceptance(
             cfg, root, candidate, guest_rows, definitions):
@@ -1137,7 +1124,7 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                 using_prepared = bool(prepared_lease)
                 if prepared_lease:
                     prepared = m.lease(prepared_lease)
-                    if (prepared["state"] != "ready" or prepared["platform"] != check["platform"]
+                    if (prepared["project"] != p["project"] or prepared["state"] != "ready" or prepared["platform"] != check["platform"]
                             or json.loads(prepared["candidate"]) != candidate
                             or json.loads(prepared["config"]) != config):
                         raise ValueError("Prepared guest lease differs from selected candidate or environment")

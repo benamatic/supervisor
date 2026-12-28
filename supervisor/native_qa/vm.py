@@ -89,6 +89,8 @@ class VM:
         directory = self.directory(lease)
         directory.mkdir()
         state = {"name": "sqa-" + lease["id"], "endpoint": vm["guest"]}
+        if self.platform=="windows" and cfg.get("node_app",{}).get("executable")=="SupervisorSource.exe":
+            state["source_guest_tools"]=True
         state_path = directory / "vm.json"
         state_path.write_text(json.dumps(state), encoding="utf-8")
         if self.backend == "qemu" and vm.get("qemu"):
@@ -166,7 +168,7 @@ class VM:
             return host_visual.execute(state, action)
         return Node(state["endpoint"], self.platform).execute(lease, action)
 
-    def execute_job(self, lease, job, bundle=None, purpose="verification", already_launched=False):
+    def execute_job(self, lease, job, bundle=None, purpose="verification", already_launched=False, interrupted=lambda: False):
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
         if job.get("visual_actions"):
             from . import guest_jobs, host_visual
@@ -184,34 +186,65 @@ class VM:
                     raise ValueError("Restricted candidate launch failed")
             from .browser_console import pause_point
             folder = self.directory(lease)
+            def guard():
+                pause_point(folder, deadline)
+                if interrupted() or time.monotonic() >= deadline:
+                    raise TimeoutError("Guest input interrupted")
+            state["input_guard"] = guard
+            if (self.platform == "windows" and cfg.get("node_app", {}).get("executable") == "SupervisorSource.exe"):
+                from supervisor.desktop_tools import LauncherClient
+                client = LauncherClient(node, lease, state)
+                if client.discover()["status"] == "available":
+                    state["guest_tool_call"] = client.call
+                    state["guest_lifecycle_call"] = client.diagnostic
             (folder/"visual-running").touch()
-            results = []
-            for action in job["visual_actions"]:
-                pause_point(folder,deadline)
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("Host visual observation deadline exceeded")
-                result = host_visual.execute(state, action, deadline)
-                # Linux AppImage launch returns before its GTK window is mapped.
-                # Wait for the initial visible assertion within the job budget.
-                if self.platform == "linux" and not results and action["operation"] == "assert":
-                    visible_deadline = min(deadline, time.monotonic() + 15)
-                    while time.monotonic() < visible_deadline:
-                        actual, expected = result["actual"], action["expected"]
-                        if {"equal": actual == expected, "contains": expected in actual,
-                                "not_equal": actual != expected}[action["operator"]]:
-                            break
-                        time.sleep(0.5)
+            try:
+                results = []
+                for action in job["visual_actions"]:
+                    pause_point(folder,deadline)
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("Host visual observation deadline exceeded")
+                    # Adjacent screen assertions can share a single measurement.
+                    # Never reuse an observation across any input or state transition.
+                    previous = results[-1] if results and "actual" in results[-1] else None
+                    positive = action["operation"] == "assert" and action["operator"] == "contains"
+                    if positive and previous and action["expected"] in previous["actual"]:
+                        result = dict(previous)
+                    else:
                         result = host_visual.execute(state, action, deadline)
-                result["action_sha256"] = c.digest(action)
-                results.append(result)
-                if action["operation"] == "assert":
-                    actual, expected = result["actual"], action["expected"]
-                    passed = {"equal": actual == expected, "contains": expected in actual,
-                              "not_equal": actual != expected}[action["operator"]]
-                    result["passed"] = passed
-                    if not passed:
-                        break
-            (folder/"visual-running").unlink(missing_ok=True)
+                    if positive or (action["operation"] == "assert" and action["operator"] == "equal"):
+                        visible_deadline = min(deadline, time.monotonic() + (9 if results else 15))
+                        tries = 0
+                        expected = action["expected"]
+                        typed = any(a["operation"]=="type" and a["text"]==expected
+                                    for a in job["visual_actions"][:len(results)])
+                        while time.monotonic() < visible_deadline:
+                            actual = result["actual"]
+                            if (actual == expected or (positive and expected in actual and
+                                    (not typed or " " in expected or expected in actual.split()))):
+                                break
+                            # Vary sampling to avoid consistently capturing the caret.
+                            time.sleep((.09,.33,.57)[tries % 3])
+                            tries += 1
+                            result = host_visual.execute(dict(state,region_scan=tries==5),action,deadline)
+                        if typed and " " not in expected and expected in result["actual"] and expected not in result["actual"].split():
+                            raise ValueError("Typed value not independently resolved")
+                    result["action_sha256"] = c.digest(action)
+                    results.append(result)
+                    if action["operation"] == "assert":
+                        actual, expected = result["actual"], action["expected"]
+                        passed = {"equal": actual == expected, "contains": expected in actual,
+                                  "not_equal": actual != expected}[action["operator"]]
+                        result["passed"] = passed
+                        if not passed:
+                            if len(results)>1 and job["visual_actions"][len(results)-2]["operation"]=="type":
+                                raise ValueError("Typed input could not be independently read back")
+                            if not any(a["operation"] in ("click","double_click","right_click","drag","type","key","app_close","scroll")
+                                       for a in job["visual_actions"][:len(results)-1]):
+                                raise ValueError("Initial application screen not observed")
+                            break
+            finally:
+                (folder/"visual-running").unlink(missing_ok=True)
             pause_point(folder,deadline)
             if time.monotonic() >= deadline:
                 raise TimeoutError("Host visual observation deadline exceeded")

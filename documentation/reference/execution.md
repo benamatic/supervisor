@@ -1,6 +1,6 @@
 # Execution and evidence
 
-## 0.4.2
+## 0.4.4
 
 New approval binds final-only QA. A current unavailable-test report can yield local delivery with explicit gaps. It cannot satisfy a criterion or grant release readiness. The coordinator keeps the existing split and rearchitecture policy. All older checkpoint obligations remain in force. See [Infrastructure and final testing](../infrastructure-042.md).
 

@@ -52,17 +52,20 @@ usable implementation of all assigned outcomes, and delivery must describe
 the actual launch/install/use entry point or artifact. For an ordinary runnable
 source CLI, give the command in entrypoint, usable instructions, and an empty
 artifacts array. Source files themselves are not build artifacts. For a real
-separate built artifact, supply its exact measured file digest and candidate
-manifest hash only if already known; otherwise use null for the candidate
-manifest hash, which the trusted runtime binds after capture. A tree
+separate built artifact, give its candidate-relative path and set sha256
+and candidate_manifest_sha256 to null. Supervisor measures both. A tree
 artifact must use kind tree_manifest and name a candidate-relative JSON
 manifest outside the artifact subtree. The manifest has exactly two fields,
 root (the candidate-relative subtree path) and files (an object mapping each
 subtree-relative file path to its measured SHA-256). Include every actual
-file of the subtree, with no extras, and use the manifest file's byte digest
-as the artifact SHA-256; all paths and bytes must agree with the measured
+file of the subtree, with no extras. All paths and bytes must agree with the measured
 candidate inventory. Reference the supplied workspace_ref exactly; trusted
 runtime captures its contents and identity.
+For outcome evidence_refs on a candidate, cite actual staged source files
+using forward-slash relative paths and null sha256. Supervisor measures the
+bytes and checks the candidate inventory. These files cannot prove a test ran.
+Run each test command separately and propagate its exit code. Never append
+checkpoint reads or file listings that could mask a failed command.
 Record relevant checks with the actual command, output and observed result
 in the description. Every check.outcome_ids entry must be an assigned
 original outcome ID (for example R1), not an acceptance criterion ID
@@ -77,8 +80,11 @@ A ready candidate still needs at least one check linked to its sprint outcomes.
 Never invent
 receipt identities, event IDs, hashes, or outcomes. Independent QA establishes acceptance; your claims are implementation
 reports only. A product defect is a failed implementation; a missing prerequisite
-or execution impediment is blocked, with concrete diagnostics. If continuing,
-return a specific next step and retained checkpoint when present. If proposing
+or execution impediment is blocked, with concrete diagnostics. Use in_progress only for unfinished implementation work. Include next_step
+with description and progress_evidence_refs, and retain the candidate. When all
+implementation work is complete and only independent testing remains, use
+candidate_ready with implemented outcomes and report unexecuted checks as
+not_run with limitations. Do not treat an unimplemented feature as a testing gap. If proposing
 a split, give unique tasks with original outcome links, acyclic dependencies,
 and demonstrations covering all remaining outcomes. When executing a split
 instruction, report the actual internal child tasks, dependencies and measured

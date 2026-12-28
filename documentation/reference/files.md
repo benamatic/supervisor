@@ -1,8 +1,18 @@
 # Repository file reference
 
-## 0.4.2
+The following source links describe the development checkout. The installed ZIP excludes the test harnesses and optional kit builder.
 
-[qa_activity.py](../../supervisor/qa_activity.py) records QA activity and resolves the optional recovery setting. [final_qa.py](../../supervisor/final_qa.py) owns final test selection and interaction recovery. [readiness.py](../../supervisor/native_qa/readiness.py) owns setup and health checks. [browser_console.py](../../supervisor/native_qa/browser_console.py) owns QEMU console transport and operator handoff. See [Infrastructure and final testing](../infrastructure-042.md).
+[Desktop batches](../../supervisor/qa_batch.py) own compatible case planning and checkpoint reporting. [The response contract](../../supervisor/schemas/qa_batch.json) binds case programs. [The offline builder](https://github.com/benamatic/supervisor/blob/v0.4.4/tools/pack_windows_qa.py) packages [Windows tools](https://github.com/benamatic/supervisor/tree/v0.4.4/tools/windows_qa/) for [the source launcher](../../supervisor/native_qa/windows_source.py). [QA lab](https://github.com/benamatic/supervisor/blob/v0.4.4/tools/qa_lab.py) runs the disposable demonstration. The [PowerShell wrapper](https://github.com/benamatic/supervisor/blob/v0.4.4/tools/qa_windows_batch.ps1) verifies the toolkit pin and restores the calling environment. [Audio preparation](https://github.com/benamatic/supervisor/blob/v0.4.4/tools/qa_prepare_hardware.py) owns the private test image. [The repair trial](https://github.com/benamatic/supervisor/blob/v0.4.4/tools/qa_repair_lab.py) runs final QA and checks repair routing. [The index generator](https://github.com/benamatic/supervisor/blob/v0.4.4/tools/qa_trial_index.py) summarizes diagnostic and scored trials. See [Windows QA execution](../qa-execution-plan.md).
+
+## 0.4.4
+
+[Desktop tools](../../supervisor/desktop_tools.py) owns the capability catalogue, guest sessions, constrained input and compilation of replay actions. [Final QA](../../supervisor/final_qa.py) routes planning, fallback and replay. [Assisted QA](../../supervisor/assisted_qa.py) validates Astra image calls and guest actions. See [qualification](../implementation-status.md). The optional adapters are `native_qa/flaui_stage.py`, `native_qa/flaui_probe.py`, `native_qa/provider_fixture.py`, `native_qa/provider_fixture_worker.py`, `native_qa/storage_observer.py` and `tools/qa_disk_reader.py`.
+
+[Workspace catalog](../../supervisor/workspaces.py) resolves control anchors and opens a selected project. [Infrastructure](../../supervisor/infrastructure.py) discovers managed registrations and connects shared storage. [Tool locations](../../supervisor/native_qa/locations.py) resolves QEMU and Docker. [Location picker](../../supervisor/location_picker.py) handles the optional local browse dialog.
+
+## 0.4.4
+
+[qa_activity.py](../../supervisor/qa_activity.py) records QA activity and resolves the per-project Assisted QA preference. [final_qa.py](../../supervisor/final_qa.py) owns final test selection and routing. [readiness.py](../../supervisor/native_qa/readiness.py) owns setup and health checks. [browser_console.py](../../supervisor/native_qa/browser_console.py) owns QEMU console transport and operator handoff. See [Infrastructure and final testing](../infrastructure-042.md).
 
 ## Current v2 boundary
 

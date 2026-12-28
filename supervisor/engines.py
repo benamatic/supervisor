@@ -10,6 +10,11 @@ def settings_root(cfg):
     if isinstance(cfg, (str, Path)):
         p=Path(cfg).resolve()
     else:
+        for key in ("_config_path", "state_dir", "state_root"):
+            if cfg.get(key):
+                shared = engine_settings.machine_root(cfg[key])
+                if shared:
+                    return shared
         if cfg.get("engine_settings_root"):
             return Path(cfg["engine_settings_root"]).resolve()
         p=Path(cfg.get("_config_path") or cfg.get("state_root") or ".").resolve()

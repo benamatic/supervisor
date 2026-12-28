@@ -1,6 +1,24 @@
 # Intake and planning internals
 
-## 0.4.2
+## 0.4.4
+
+The dashboard counts five milestones, including submission and owner approval. The normal agent work is drafting and, for higher-risk work, an independent assessment. Existing projects also need source investigation. A verified investigation can be reused while its inputs match. Only actual contract defects trigger scope corrections. New findings can be defects, decisions, deferred checks or advice. Only tracked findings have resolution or reopening choices. The response schema and admission checks use the same allowed transitions.
+
+Once all consequential questions are known, a single read-only onboarding request generates choices for the whole set. Supervisor validates one response per question and stores the suggestions against the exact review. Reloading the page reuses those suggestions. A missing or malformed response leaves the draft available for custom answers or a separate retry. The simple path makes no suggestion call.
+
+Auto mode processes successive decisions for one intake, using its checked review and preserving proposed authority, outcomes, criterion identities and targets. Recommendations stay separate from owner messages. Missing classification or required consent keeps actions disabled. Auto mode pauses if questions repeat, three batches introduce further questions, or a checked proposal cannot be generated. Genuine stalled defects remain blocking.
+
+Supervisor supplies source, identity, verification and permission fields. Planning describes the product and proposes either local work after final approval or a planning-only scope when explicitly requested. The independent reviewer completes one slot per source, criterion and prior finding. Supervisor assigns new finding IDs, attaches targets and binds the scope. A malformed form can be corrected once on the same review pass in Auto mode. Validation still applies in full. Scope corrections use one slot per affected outcome and one explanation per defect. Mixed reports resolve defects before presenting decisions.
+
+A saved plan that excludes local execution cannot be approved to start. An explicit request for a local execution plan checks the previous review, source and context, preserves other boundaries and commissions a new assessment. Only the new exact contract can then be approved.
+
+Answering a question pins the correction to the existing intake. Supervisor checks the source identity, file hashes and pinned context before reusing prior discovery. Changes to other inputs trigger a new investigation. Independent checks and exact approval still apply to the revised plan.
+
+The reviewer selects supplied criterion IDs, maps sources to criteria and explains coverage. Supervisor derives each target and parent outcome from the draft. It resolves short references within one invocation and validates the full records before using them. The same rule applies to Engineering, QA measurements and recovery. File contents, product literals and exact-byte assertions retain their original meaning.
+
+An invalid independent response can be recommissioned by the local worker at the same pass against its saved draft. Later passes require intact prior review history. The reviewer supplies one disposition per prior finding. Supervisor retains each original criterion and target. A new criterion that explains a resolution belongs in the reason. New defects remain separate. The worker checks the current intake, rejection, draft, pinned context and source identity. Rejected findings remain leads for independent assessment. This does not create a clarification, grant permissions or approve anything.
+
+## 0.4.4
 
 New contracts bind `project.qa_policy` to `final_with_disclosed_gaps` in owner review. Sprint checkpoint labels guide Engineering. Independent testing occurs on the integrated candidate. No existing approval is rewritten. See [Infrastructure and final testing](../infrastructure-042.md).
 

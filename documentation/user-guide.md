@@ -1,6 +1,6 @@
 # Project workflows
 
-Supervisor v0.4.2 uses the [sprint workflow](sprint-workflow.md) for one conversational intake, exact approval, continuous original sprint delivery, independent QA, optional QA recovery and final acceptance.
+Supervisor v0.4.4 uses the [sprint workflow](sprint-workflow.md) for one conversational intake, exact approval, continuous original sprint delivery, independent QA, optional Assisted QA and final acceptance.
 
 ## Submit one project objective
 
@@ -27,7 +27,7 @@ For a product elsewhere, use its actual source location. A new project can speci
 The session agent should read the full milestone, existing plan, checkpoint, issue ledger, acceptance matrix and relevant history before submission. Preserve every applicable requirement and acceptance outcome. Supply a concise nonsecret handoff carrying actual progress, constraints, available tooling and unresolved consequential intent. Resolve ordinary technical questions using the available project evidence.
 
 ```powershell
-python -B tools/supervisor.py submit --workspace $Control --location "G:/Work/product" --objective "Complete the remaining product milestone" --spec "G:/Work/roadmap.md" --acceptance-matrix "G:/Work/acceptance.json" --handoff "G:/Work/handoff.md"
+python -B tools/supervisor.py submit --workspace $Control --location "G:/Work/product" --name "My project" --objective "Complete the remaining product milestone" --spec "G:/Work/roadmap.md" --acceptance-matrix "G:/Work/acceptance.json" --handoff "G:/Work/handoff.md"
 ```
 
 Use repeated `--reference PATH_OR_HTTPS_URL` and supported nonsecret `--attachment PATH` options for targeted evidence. Use the actual document paths and omit any optional input that does not exist. `--editable-path` narrows editable scope. The owner can state a Windows or Linux application target and use `--target-platform windows|linux`, or explicitly include the allowed platforms when supplied. A platform name alone does not imply a native guest requirement.

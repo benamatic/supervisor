@@ -50,7 +50,10 @@ def powershell(script, **values):
                          "$ErrorActionPreference='Stop'; " + script], env=env,
                         capture_output=True, text=True, timeout=30)
     if p.returncode:
-        raise RuntimeError("Interactive task operation failed: " + p.stderr[-500:])
+        detail = "\n".join(part.strip() for part in (p.stderr, p.stdout) if part and part.strip())
+        if not detail:
+            detail = "PowerShell returned no diagnostic text"
+        raise RuntimeError(f"Interactive task operation failed (exit {p.returncode}): " + detail[-1500:])
     return p.stdout.strip()
 
 

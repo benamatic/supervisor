@@ -330,8 +330,10 @@ class ProfileEvidenceReader:
                 return []
             delivery = {"target": "local", "entrypoint": "index.html", "artifacts": [],
                         "instructions": "Open index.html in a browser. Serve this directory over local HTTP for same-origin requests."}
-        if delivery.get("build_recipe_ref") and not self.verify_evidence(delivery["build_recipe_ref"]):
-            return []
+        recipe = delivery.get("build_recipe_ref")
+        if recipe and not self.verify_evidence(recipe):
+            if not verified_recipe(recipe, root, files):
+                return []
         artifacts = delivery.get("artifacts", [])
         if artifacts:
             from supervisor.sprint_runtime import verify_deliverable_artifact
@@ -407,6 +409,21 @@ def external_delivery_requirements(contract):
         return [{"operation": g["operation"], "target": g["target"]} for g in grants] or [
             {"operation": form, "target": ", ".join(targets) or "unspecified destination"}]
     return [deepcopy(g) for g in grants if g["target"] in targets]
+
+
+def verified_recipe(ref, root, files):
+    """A relative build recipe must still match both inventory and delivered bytes."""
+    from supervisor.sprint_runtime import file_ref
+    try:
+        name = ref["path"]
+        if not files.get(name) or files[name] != ref["sha256"]:
+            return False
+        path = root / name
+        if not path.is_relative_to(root) or path.resolve(strict=True) != path:
+            return False
+        return path.is_file() and file_ref(path)["sha256"] == files[name]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def _entrypoint_file(command, files):

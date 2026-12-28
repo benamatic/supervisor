@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "click",
+        "type",
+        "expect",
+        "keys",
+        "scroll",
+        "drag",
+        "wait",
+        "finish",
+        "stop"
+      ]
+    },
+    "x": {
+      "type": "integer"
+    },
+    "y": {
+      "type": "integer"
+    },
+    "end_x": {
+      "type": "integer"
+    },
+    "end_y": {
+      "type": "integer"
+    },
+    "label": {
+      "type": "string"
+    },
+    "value": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "x",
+    "y",
+    "end_x",
+    "end_y",
+    "label",
+    "value",
+    "reason"
+  ],
+  "additionalProperties": false
+}

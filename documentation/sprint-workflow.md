@@ -1,8 +1,8 @@
-# Supervisor v0.4.2 sprint workflow
+# Supervisor v0.4.4 sprint workflow
 
-## 0.4.2 policy for new reviews
+## 0.4.4 policy for new reviews
 
-[Final QA](infrastructure-042.md) follows integrated Engineering checkpoints. Supervisor owns the existing repair loop and its limits. Independent Recovery assists QA only. Existing sprint acceptance contracts keep their checkpoint requirements. The earlier workflow below describes those contracts.
+[Final QA](infrastructure-042.md) follows integrated Engineering checkpoints. Supervisor owns the existing repair loop and its limits. Optional Assisted QA operates a disposable guest during final testing. Existing sprint acceptance contracts keep their checkpoint requirements. The earlier workflow below describes those contracts.
 
 ## Start a project
 
@@ -15,7 +15,7 @@ python -B tools/supervisor.py serve --workspace G:/Projects/control
 Use the private, single-use operator dashboard link printed by the service, or run the commands below in another terminal while the service is running.
 
 ```powershell
-python -B tools/supervisor.py submit --workspace G:/Projects/control --objective "Build a persistent reading list"
+python -B tools/supervisor.py submit --workspace G:/Projects/control --name "Reading list" --objective "Build a persistent reading list"
 python -B tools/supervisor.py status --workspace G:/Projects/control
 python -B tools/supervisor.py clarify --workspace G:/Projects/control --intake-id ID --reviewed-sha256 HASH --answer "Also accept a quoted title"
 python -B tools/supervisor.py approve --workspace G:/Projects/control --intake-id ID --sha256 NEW_HASH
@@ -34,6 +34,12 @@ The five mandatory v1 contract fields are `schema_version`, `project`, `objectiv
 Intake prepares a focused independent review of consequential risks and expectations when warranted. Coverage and oracle files are measured references bound to the proposed scope. The approval receipt links canonical contract bytes, HTML bytes, context and source identity. The v2 operator-owned profile binds that receipt to the source, state and optional reviewed resources. See [intake internals](reference/intake.md) and [contracts](reference/contracts.md).
 
 ## Execution and observed progress
+
+Candidate outcome references use stage-relative files measured after worker release and checked again against the captured inventory. They establish file identity only. Executed checks still require separate evidence. The same measurement covers staged context updates, continuation notes about testing limitations, continuation references and build or run instructions. Relative build recipes must also match the delivered bytes. On resume, the recorded terminal message, assignment, released process and current bytes must reproduce the retained report before reuse. Otherwise a fresh Engineering assignment may be required.
+
+On Windows without a configured execution worker, Engineering can use the running Supervisor CPython installation read-only for standard-library checks in its existing sandbox. Site packages are excluded. A configured worker takes precedence. Run test commands separately and preserve their exit code.
+
+A partial candidate with an explicit continuation action and outcome evidence can reuse them as the next step. This preserves partial status and requires further Engineering work.
 
 One original sprint is active at a time. Engineering receives the packaged [constitution](../supervisor/templates/engineering_constitution.md) version 1.0.0 in its assignment prompt. It decides technical approach, local verification and any bounded child work in the scoped stage. A normal sprint may deliver a candidate directly. More complex work can report progress, split proposals, continuation context or a technical ordering revision within the existing approved outcomes and authority.
 

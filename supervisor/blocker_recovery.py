@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import re
 
+from supervisor import department_prompts
 from supervisor import governance, project_contract
 
 READ_ONLY = {"inspect_diagnostics", "probe_runtime", "probe_provider", "diagnostic_observe"}
@@ -243,7 +244,7 @@ def validate_readiness(assignment, result, runtime):
 
 def execute(assignment, runtime):
     """Invoke one bounded recovery department, returning its unchanged result."""
-    prompt = (Path(__file__).parent / "templates" / "blocker_recovery.txt").read_text(encoding="utf-8")
+    prompt = department_prompts.for_call(runtime, "blocker_recovery_result")
     project_contract.validate_message("blocker_recovery_assignment", assignment)
     result = runtime.invoke("recovery", "blocker_recovery_result", prompt, assignment)
     ready = validate_readiness(assignment, result, runtime)

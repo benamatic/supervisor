@@ -38,6 +38,52 @@ def verify_receipt(ref, runtime):
     return receipt
 
 
+def screens(receipt, plan):
+    """Review the full observed text, including surrounding negations and failed controls."""
+    ref, = receipt["native_refs"]
+    if reference(ref["path"]) != ref:
+        raise ValueError("Desktop evidence changed")
+    result, = read_json(ref["path"])["results"]
+    readings = result["receipt"]["visual_results"]
+    visible = [dict(index=i, text=item["actual"], screenshot=item["screenshot_sha256"])
+               for i,item in enumerate(readings) if "actual" in item]
+    if not visible or (plan["requires_change"] and not any(
+            a["text"] != b["text"] and a["screenshot"] != b["screenshot"] and
+            any(step["operation"] in ("click","double_click","right_click","drag","type","key","app_close","scroll") for step in receipt["actions"][a["index"]+1:b["index"]])
+            for a in visible for b in visible if a["index"] < b["index"])):
+        raise ValueError("Visible evidence does not establish a changed state")
+    return visible
+
+
+def failure_screens(receipt):
+    """Demand the same measured divergence on two different overlays."""
+    trials = []
+    leases = set()
+    for ref in receipt["native_refs"]:
+        if reference(ref["path"]) != ref:
+            raise ValueError("Changed desktop failure evidence")
+        result, = read_json(ref["path"])["results"]
+        job = result["receipt"]
+        leases.add(job["lease"])
+        rows = job["visual_results"]
+        if not rows or rows[-1].get("passed") is not False or not any(
+                a["operation"] in ("click","double_click","right_click","drag","type","key","app_close","scroll") for a in receipt["actions"][:len(rows)-1]):
+            raise ValueError("No measured desktop interaction before the divergence")
+        trial = []
+        for i, reading in enumerate(rows):
+            action = receipt["actions"][i]
+            frame = dict(index=i, action=action, screenshot=reading["screenshot_sha256"])
+            if action["operation"] != "assert":
+                frame["guest_input_sent"] = reading["passed"]
+            else:
+                frame["text"] = reading["actual"]
+            trial.append(frame)
+        trials.append(trial)
+    if len(leases) != 2 or len(trials) != 2 or len(trials[0]) != len(trials[1]):
+        raise ValueError("Desktop failure did not repeat at the same action")
+    return trials
+
+
 def require_judgment(review, identity, ids):
     matches = [r for r in review["judgments"] if r["measurement_id"] == identity]
     if len(matches) != 1 or sorted(o["id"] for o in matches[0]["obligations"]) != sorted(ids):
@@ -66,21 +112,25 @@ def verify_plan(receipt, contract, runtime):
     if (len(rows) != 1 or len(keys) != 1 or receipt["contract_sha256"] != cc.contract_sha256(contract)
             or receipt.get("oracle_sha256") != ref["sha256"]):
         raise ValueError("Protected evidence binding changed")
-    if plan["schema_version"] == 3 and receipt["status"] == "passed":
+    desktop_failure = receipt["status"] == "failed" and "dynamic_desktop" in receipt["assertion_request"]
+    if plan["schema_version"] == 3 and (receipt["status"] == "passed" or desktop_failure):
         payload = dict(receipt)
         payload.pop("observation_id")
         decision = payload.pop("behavior_review", None)
         if not decision or not runtime.verify_evidence(decision) or reference(decision["path"]) != decision:
             raise ValueError("Missing or changed independent QA assessment")
         review = validate_message("qa_behavior_review", read_json(decision["path"]))
-        require_judgment(review, governance.digest(payload), receipt.get("oracle_observation_ids", []))
+        ids = receipt.get("oracle_observation_ids", [])
+        if desktop_failure:
+            failure_screens(receipt)
+            ids = ["confirmed-defect"]
+        require_judgment(review, governance.digest(payload), ids)
     assignment = {"criteria": rows, "test_scope": {"oracle_ref": ref}}
     request = receipt["assertion_request"]
     if "dynamic_desktop" in request:
         from supervisor.final_qa import desktop_context
         _, check = desktop_context(receipt, request["dynamic_desktop"], runtime.config, rows)
         if receipt["status"] == "passed":
-            from supervisor.final_qa import screens
             screens(receipt, next(p for p in plan["criteria"] if p["criterion_id"] == rows[0]["id"]))
         binding = qa.approved_oracle_selection(assignment,check,rows)
         if binding.get("oracle_observation_ids") != request["dynamic_desktop"]["oracle_observation_ids"]:

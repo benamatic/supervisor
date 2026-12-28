@@ -6,7 +6,7 @@ Supervisor runs one original sprint at a time and manages product repair, task s
 
 Select **Independent QA** to see the current status. Choose a run for its timestamped log and individual checks. The progress bar counts processed checks, including failures and untested items. Choose **View live run** to return to current activity.
 
-Turn on **QA recovery agent** in **Settings** to allow help with testing problems. The switch defaults to off unless explicitly configured. A separate model can be selected under **Native role settings**.
+Enable **Assisted QA** in **Independent QA** for each project that may share guest screenshots with gpt-6.3-astra for bounded interaction. The default is off. Existing preferences carry forward. Only independently verified observations count.
 
 When the approved policy allows local delivery with testing gaps, inspect the missing checks, restore the resource and retry outstanding QA. Those checks remain unverified and release readiness stays false.
 
@@ -44,6 +44,6 @@ If a promotion or owned resource was interrupted, inspect the actual result and 
 
 Use the exact supported target and operator-owned resource. Review changes to the runtime binding, authority or product requirements before execution. Preserve independent QA evidence and its original identities. A prior pass can become inapplicable after a candidate or configuration changes.
 
-Existing legacy v0.3.x profiles use their compatible pinned release. The v0.4.2 `migrate-v03` workflow explicitly inspects a quiescent legacy profile, reviews a conversion hash and transfers ownership only after approval. See [Commands and state](commands.md).
+Existing legacy v0.3.x profiles use their compatible pinned release. The v0.4.4 `migrate-v03` workflow explicitly inspects a quiescent legacy profile, reviews a conversion hash and transfers ownership only after approval. See [Commands and state](commands.md).
 
 The repository's detailed operations guide is `documentation/operations.md`.

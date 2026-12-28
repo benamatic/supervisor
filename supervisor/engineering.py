@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 import re
 
+from supervisor import department_prompts
 from supervisor import governance, project_contract, project_scope
 
 
@@ -115,6 +116,14 @@ def _refs(refs, assignment, runtime):
         _ref(ref, assignment, runtime)
 
 
+def _source_refs(refs, assignment, result, runtime):
+    for ref in refs:
+        if ("candidate" in result and hasattr(runtime, "verify_source")
+                and runtime.verify_source(ref, assignment)):
+            continue
+        _ref(ref, assignment, runtime)
+
+
 def _conditional(value, required, optional=()):
     if not isinstance(value, dict):
         raise ValueError("Invalid Engineering conditional result")
@@ -169,7 +178,7 @@ def validate_result(assignment, result, runtime):
     remaining = {item["id"] for item in result["outcomes"]
                  if item["status"] != "implemented"}
     for outcome in result["outcomes"]:
-        _refs(outcome["evidence_refs"], assignment, runtime)
+        _source_refs(outcome["evidence_refs"], assignment, result, runtime)
     for check in result["checks"]:
         _ids(check["outcome_ids"], allowed, "check.outcome_ids", nonempty=False)
         if not check["outcome_ids"] and not check.get("limitation"):
@@ -205,7 +214,7 @@ def validate_result(assignment, result, runtime):
         if not (delivery.get("entrypoint") or delivery["artifacts"]):
             raise ValueError("Engineering delivery requires runnable entrypoint or artifact")
         if "build_recipe_ref" in delivery:
-            _ref(delivery["build_recipe_ref"], assignment, runtime)
+            _source_refs([delivery["build_recipe_ref"]], assignment, result, runtime)
     if status == "candidate_ready":
         if remaining or not any(check["outcome_ids"] for check in result["checks"]):
             raise ValueError("Ready Engineering candidate requires relevant checks and every implementation outcome")
@@ -215,7 +224,7 @@ def validate_result(assignment, result, runtime):
                for check in result["checks"]):
             raise ValueError("Blocked independent or deferred check needs explanation")
     if "next_step" in result:
-        _refs(result["next_step"]["progress_evidence_refs"], assignment, runtime)
+        _source_refs(result["next_step"]["progress_evidence_refs"], assignment, result, runtime)
     if "failure" in result:
         failure = result["failure"]
         _conditional(failure, ("category", "description", "outcome_ids", "evidence_refs", "reproduction"),
@@ -241,26 +250,39 @@ def validate_result(assignment, result, runtime):
             raise ValueError("Blocker lacks measured evidence")
     if "split" in result:
         _validate_split(result["split"], allowed, remaining)
-    _refs(result.get("context_updates", []), assignment, runtime)
+    _source_refs(result.get("context_updates", []), assignment, result, runtime)
     if "continuation" in result:
         continuation = result["continuation"]
         _text(continuation["next_action"], "continuation.next_action")
         for decision in continuation["decisions"]:
             _text(decision["topic"], "continuation.decision.topic")
             _text(decision["text"], "continuation.decision.text")
-            _refs(decision["evidence_refs"], assignment, runtime)
+            _source_refs(decision["evidence_refs"], assignment, result, runtime)
         for failure in continuation["known_failures"]:
             _text(failure["hypothesis"], "continuation.failure.hypothesis")
             _text(failure["observation"], "continuation.failure.observation")
-            _refs(failure["evidence_refs"], assignment, runtime)
-        _refs(continuation["context_refs"], assignment, runtime)
+            # A handoff note can point to the scope of a test file. It does
+            # not confer an executed result or authorize a failure transition.
+            _source_refs(failure["evidence_refs"], assignment, result, runtime)
+        _source_refs(continuation["context_refs"], assignment, result, runtime)
         if "run_recipe_ref" in continuation:
-            _ref(continuation["run_recipe_ref"], assignment, runtime)
+            _source_refs([continuation["run_recipe_ref"]], assignment, result, runtime)
     if "plan_revision" in result:
         _refs(result["plan_revision"]["evidence_refs"], assignment, runtime)
         if not result["plan_revision"]["evidence_refs"]:
             raise ValueError("Technical plan revision needs measured evidence")
     return result
+
+
+def complete_handoff(report):
+    """Reuse a supplied continuation without changing readiness or claiming new evidence."""
+    if (report.get("status") != "in_progress" or "next_step" in report
+            or not report.get("candidate")):
+        return
+    action = (report.get("continuation") or {}).get("next_action")
+    refs = [ref for row in report.get("outcomes", []) for ref in row.get("evidence_refs", [])]
+    if isinstance(action, str) and action.strip() and refs:
+        report["next_step"] = {"description": action, "progress_evidence_refs": deepcopy(refs)}
 
 
 def admit_report(assignment, raw_report, runtime):
@@ -273,6 +295,7 @@ def admit_report(assignment, raw_report, runtime):
     # Keep the model response separately immutable. Only the trusted host may
     # add receipt identities which were unavailable inside the worker.
     report = deepcopy(raw_report)
+    complete_handoff(report)
     outcomes = assignment["sprint"]["outcomes"]
     allowed = {outcome["id"] for outcome in outcomes}
     criterion_owners = {}
@@ -319,6 +342,6 @@ def admit_report(assignment, raw_report, runtime):
 def execute(assignment, runtime):
     """Run one department assignment and admit its immutable response."""
     project_contract.validate_message("engineering_assignment", assignment)
-    prompt = (Path(__file__).parent / "templates" / "engineering.txt").read_text(encoding="utf-8")
+    prompt = department_prompts.for_call(runtime, "engineering_result")
     raw_report = runtime.invoke("engineering", "engineering_result", prompt, assignment)
     return admit_report(assignment, raw_report, runtime)

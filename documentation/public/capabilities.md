@@ -1,8 +1,8 @@
 # Capability status
 
-## v0.4.2 release
+## v0.4.4 release
 
-The v0.4.2 release implements reviewed intake, exact approval, one active original sprint, flexible Engineering, independent functional QA, measured corrective steering, optional QA recovery, final completion and compatible legacy migration. It is prepared for owner-led manual application testing. Full complex autonomous project qualification remains open.
+The v0.4.4 release implements reviewed intake, exact approval, one active original sprint, flexible Engineering, independent functional QA, measured corrective steering, optional QA recovery, final completion and compatible legacy migration. It is prepared for owner-led manual application testing. Full complex autonomous project qualification remains open.
 
 | Area | Current scope |
 | --- | --- |
@@ -12,6 +12,8 @@ The v0.4.2 release implements reviewed intake, exact approval, one active origin
 | Windows applications | Current native validation focus with a reviewed compatible Windows VM, registered provider and actual typed observation |
 | Linux applications | Current native validation focus with a reviewed compatible Linux VM, registered provider and actual typed observation |
 | Other coding engines | Additional live engine integration is v0.5.0 scope |
+
+A controlled Windows VM run passed 190 single-screen checks across 38 tools. A two-criterion final QA exercise confirmed a save defect twice, routed only that defect for a scripted fix and verified both criteria again. The agent action set depends on the selected provider.
 
 Existing local restricted command, protected blackbox and persistence/repair workflows have scoped observations on earlier v0.4.2 candidates. Earlier Windows and Linux neutral desktop fixtures established limited native provider behavior. Focused deterministic checks in the core candidate covered exact Windows and Linux typed check-to-criterion mapping, missing platform prerequisites, state-driven dashboard refresh, recorded-cycle-only evidence links and the authenticated nonsecret blocker response shape. The checks used isolated resource registration and did not launch a VM, service, browser, application or provider. Live operator and application qualification remains for manual evaluation.
 

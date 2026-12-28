@@ -21,6 +21,9 @@ def host():
 
 
 def run(args, *, env=None, input=None, timeout=300):
+    if args[0] == "docker":
+        from .locations import docker
+        args = [docker(), *args[1:]]
     try:
         p = subprocess.run([str(a) for a in args], input=input, env=env, text=True,
                            errors="replace", capture_output=True, timeout=timeout, check=False)
@@ -115,7 +118,8 @@ def diagnostics(root, qemu_root=None, components=None):
             continue
         report["capabilities"][name] = capability_version(command)
     report["capabilities"]["kvm"] = {"available": system == "linux" and os.access("/dev/kvm", os.R_OK | os.W_OK)}
-    report["capabilities"]["docker_cli"] = {"available": bool(shutil.which("docker"))}
+    from .locations import find
+    report["capabilities"]["docker_cli"] = {"available": bool(find("docker"))}
     if components is None or "android" in components:
         for name, command in {"adb": ["adb", "version"], "emulator": ["emulator", "-version"],
                               "qemu_img": ["qemu-img", "--version"]}.items():
@@ -171,7 +175,8 @@ def docker_install(system, authorize, installer=None, installer_sha=None):
     if system == "windows":
         run(["winget", "install", "--id", "Docker.DockerDesktop", "--exact", "--version",
              MANIFEST["docker"]["windows_desktop"], "--accept-source-agreements",
-             "--accept-package-agreements"], timeout=1800)
+             "--accept-package-agreements", *(
+                 ["--location", os.environ["SUPERVISOR_DOCKER_INSTALL"]] if os.environ.get("SUPERVISOR_DOCKER_INSTALL") else [])], timeout=1800)
     elif system == "linux":
         release = platform.freedesktop_os_release()
         if os.geteuid() != 0 or release.get("ID") != "ubuntu" or release.get("VERSION_ID") != "24.04":
@@ -643,14 +648,18 @@ def enrolled_probe(root, platform, args):
               "artifact": {"path": str(artifact), "sha256": sha}, "template": "base", "app": "fixture"}
     if vm:
         config["vm"] = vm
-    actions = [{"operation": "launch", "app": "fixture"},
+    actions = desktop_actions(platform)
+    return {"project": "setup", "endpoint": endpoint, "config": config, "actions": actions,
+            "build_role": build_role,
+            "memory_mb": 4096, "managed_node": True}
+
+
+def desktop_actions(platform):
+    return [{"operation": "launch", "app": "fixture"},
                {"operation": "click", "selector": "Cancel" if platform == "linux" else "cancel"},
                {"operation": "assert", "selector": "Cancelled" if platform == "linux" and host() != "windows" else "screen",
                 "operator": "equal" if platform == "linux" and host() != "windows" else "contains",
                 "expected": "Cancelled"}]
-    return {"project": "setup", "endpoint": endpoint, "config": config, "actions": actions,
-            "build_role": build_role,
-            "memory_mb": 4096, "managed_node": True}
 
 
 def build_role_probe(node, platform, vm):
@@ -734,8 +743,19 @@ def static_browser(root, browser=None):
         candidate = {"source_id": c.digest(files), "tree_id": c.digest(files), "candidate_id": "setup-smoke"}
         recipe = {"provider": "static_web", "deployment": {"kind": "static_web", "runtime": runtime}}
         config = Builds(temp).resolve(candidate, recipe, source, files)
-        provider = LocalWeb(temp / "leases")
+        provider = LocalWeb(root / "static-smoke" / "leases")
         manager = Manager(root / "static-smoke", {"web": provider})
+        # Earlier versions put leases in a per-run temporary directory.
+        for item in manager.status()["leases"]:
+            identity = item["id"]
+            if item["state"] == "closed" or provider.directory(item).exists():
+                continue
+            old = list(root.glob("tmp*/leases/" + c.identifier(identity)))
+            if len(old) != 1 or not (old[0]/"closed").is_file() or old[0].resolve() != old[0]:
+                raise ValueError("An earlier Chromium test still owns a lease. Reconcile it before retrying.")
+            old[0].rename(provider.directory(item))
+        if manager.recover():
+            raise ValueError("A previous Chromium test could not be closed. Inspect static-smoke before retrying.")
         for path, expected in (("/", True), ("/bad.html", False)):
             actions = [{"operation": "navigate", "path": path},
                        {"operation": "click", "selector": "role:button:Cancel"},
@@ -751,7 +771,7 @@ def static_browser(root, browser=None):
 
 
 def provider_names(component):
-    shared = {"contracts.py", "build.py", "manager.py", "capacity.py", "host_visual.py", "host_ocr.ps1",
+    shared = {"contracts.py", "locations.py", "build.py", "manager.py", "capacity.py", "host_visual.py", "host_ocr.ps1",
               "locking.py", "integration.py",
               "guest_jobs.py", "guest_build.py", "guest_test.py", "desktop_node.py",
               "enrollment.py", "remote.py", "node_server.py"}
@@ -1147,7 +1167,7 @@ def verification_identity(component):
     from .contracts import digest
     functions = [smoke_platform, negative_control]
     if component in ("windows", "linux"):
-        functions += [enrolled_probe, restricted_job, restricted_job_probe, build_role_probe, reusable]
+        functions += [enrolled_probe, desktop_actions, restricted_job, restricted_job_probe, build_role_probe, reusable]
     elif component == "static_web":
         functions += [static_browser, web_receipts_reusable, reusable]
     elif component == "web":
@@ -1419,6 +1439,12 @@ def _main(parser, args, root):
     state_path = root / "setup-state.json"
     state = {"version": MANIFEST["version"], "components": {}, "errors": {}, "failures": {}, "requests": {}}
     capabilities_path = root / "capabilities.json"
+    def report_stage(label):
+        job = os.environ.get("SUPERVISOR_SETUP_JOB", "")
+        if len(job) == 32 and all(c in "0123456789abcdef" for c in job):
+            from .readiness import progress
+            progress(root, job, label)
+
     previous = json.loads(capabilities_path.read_text(encoding="utf-8")) if capabilities_path.exists() else {}
     prior_state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     if prior_state.get("version") == MANIFEST["version"]:
@@ -1562,6 +1588,7 @@ def _main(parser, args, root):
                         if (args.windows_install_iso or args.vm_disk) and not args.guest_python_zip:
                             from .windows_base import resources, resource, PIN
                             operation = "acquire pinned Windows resources"
+                            report_stage("Checking pinned Windows runtime, drivers and guest agent")
                             virtio, python = resources(root, args.windows_virtio_iso) if args.windows_install_iso else (None, None)
                             if python is None:
                                 python = resource(root, "python.zip", PIN["python_url"], PIN["python_sha256"])
@@ -1573,6 +1600,7 @@ def _main(parser, args, root):
                             virtio = root / "windows-resources" / "virtio-win.iso"
                             if not virtio.is_file():
                                 virtio = resource(root, "virtio-win.iso", PIN["virtio_url"], PIN["virtio_sha256"], args.windows_virtio_iso)
+                            report_stage("Checking the cached Windows base and running Packer if needed")
                             base = install_base(root, args, virtio)
                             args = copy(args)
                             args.vm_disk, args.vm_sha256 = Path(base["disk"]), base["sha256"]
@@ -1581,11 +1609,13 @@ def _main(parser, args, root):
                         operation = "prepare desktop template and enroll roles"
                         from .desktop_prepare import prepare_desktop
                         from copy import copy
+                        report_stage("Enrolling desktop roles on a disposable overlay")
                         prepared = prepare_desktop(root, args, component)
                         guest_args = copy(args)
                         guest_args.vm_disk = Path(prepared["disk"])
                         guest_args.vm_sha256 = prepared["sha256"]
                         guest_args.vm_chain = prepared["backing_chain"]
+                        report_stage("Testing guest authentication and restricted build")
                         probes[component] = enrolled_probe(root, component, guest_args)
                 if component == "ios" and component not in probes and args.ssh_target:
                     operation = "install authenticated Apple node over SSH"
@@ -1604,6 +1634,7 @@ def _main(parser, args, root):
                                      ". Run enroll and install the companion as documented in docs/native-qa.md, "
                                      "or supply an operator-managed --probe-config.")
                 operation = "verify positive, negative and restricted roles"
+                report_stage("Running desktop interaction, negative and restricted guest checks")
                 state["components"][component] = smoke_platform(root, component, probes[component])
                 if component == "android" and probes[component].get("managed_node"):
                     from .enrollment import android_startup

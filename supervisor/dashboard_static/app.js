@@ -1,8 +1,9 @@
 "use strict";
-const sections = ["Onboarding","Supervisor","Engineering Teams","Independent QA","Infrastructure","KPIs","Settings"];
+const sections = ["Onboarding","Infrastructure","Engine","Supervisor Chat","Supervisor","Engineering Teams","Independent QA","KPIs"];
 function route(){
   const [name,query=""]=location.hash.slice(1).split("?");
-  return {section:decodeURIComponent(name||"Onboarding"),record:new URLSearchParams(query).get("record")};
+  const section=decodeURIComponent(name||"Onboarding");
+  return {section:section==="Settings"?"Engine":section,record:new URLSearchParams(query).get("record")};
 }
 let selected = route().section, snap = {}, statusData = {};
 let dirty=false;
@@ -19,12 +20,16 @@ async function act(action,data={}) {
   try {
     const session=await api("/api/session");
     const request_id=crypto.randomUUID().replaceAll("-","");
-    const options={method:"POST",headers:{"Content-Type":"application/json","X-Supervisor-CSRF":session.csrf},body:JSON.stringify({action,data,request_id})};
+    const options={method:"POST",headers:{"Content-Type":"application/json","X-Supervisor-CSRF":session.csrf},body:JSON.stringify({action,data,request_id,queue:selected==="Onboarding"})};
+    if(action==="department-prompt"&&new TextEncoder().encode(options.body).length>65536)
+      throw Error("Prompt is too large for a single save. Shorten the text and try again.");
     let v;
     try { v=await api("/api/control",options); }
     catch(e){if(!(e instanceof TypeError))throw e;v=await api("/api/control",options);}
-    dirty=false;
-    byId("message").textContent=["submit","clarify","approve"].includes(action)?"":"Request recorded: "+JSON.stringify(v);
+    workspaceRead=null;
+    if(action!=="queue-auto")dirty=false;
+    lastPaint="";
+    byId("message").textContent=["local-plan","queue-auto","queue-submit","submit","clarify","approve","decision-options","department-prompt"].includes(action)?"":"Request recorded: "+JSON.stringify(v);
     await refresh(); return v;
   } catch(e){byId("message").textContent=e.message; throw e;}
 }
@@ -52,38 +57,160 @@ function rows(title,items,formatter) {
   filter.oninput=()=>{try{localStorage.setItem(filterKey,filter.value);}catch(e){}show();};show();
   return p;
 }
+async function operatorPost(path,data){
+  const session=await api("/api/session");
+  return api(path,{method:"POST",headers:{"Content-Type":"application/json","X-Supervisor-CSRF":session.csrf},body:JSON.stringify(data)});
+}
+async function projects(){
+  const select=byId("projectPicker");
+  if(!select||select.disabled||document.activeElement===select)return;
+  const list=await api("/api/workspaces");
+  if(!list.projects||select.disabled||document.activeElement===select)return;
+  const signature=JSON.stringify(list);
+  if(select.signature===signature)return;
+  select.signature=signature;
+  select.replaceChildren();
+  const option=(id,label)=>{const o=node("option",label);o.value=id;select.append(o);};
+  for(const p of list.projects){
+    const duplicate=list.projects.some(other=>other.id!==p.id&&other.name===p.name);
+    option(p.id,p.name+(duplicate?" · "+p.anchor+" · "+p.id.slice(0,5):""));
+  }
+  option("browse","Open control folder…");
+  select.value=list.current;
+  select.title=select.selectedOptions[0]?.textContent||"Choose project";
+  select.onchange=async()=>{
+    const id=select.value;
+    if((dirty||drafts.size)&&!confirm("Switch projects and discard unsaved form edits?")){select.value=list.current;return;}
+    select.disabled=true;
+    try{
+      byId("message").textContent="Opening workspace…";
+      const r=await operatorPost("/api/workspace",{id});
+      if(r.url&&/^http:\/\/127\.0\.0\.1:\d+\/#operator=[\w-]+$/.test(r.url)){location.assign(r.url+"&view=Supervisor");return;}
+      byId("message").textContent="";
+    }catch(e){byId("message").textContent=e.message;}
+    select.disabled=false;select.value=list.current;
+  };
+}
+
 function nav() {
-  const n=byId("navigation");n.replaceChildren();
-  n.append(node("div","Workspace","nav-label"));
-  const icons=["◈","▦","⌘","✓","▤","▥","⚙"];
+  const n=byId("navigation");
+  if(n.dataset.page===selected)return;
+  const picker=byId("projectPicker").parentElement;
+  n.dataset.page=selected;n.replaceChildren();
+  n.append(node("div","This computer","nav-label"));
+  const icons=["◈","▤","⚙","☵","▦","⌘","✓","▥"];
   sections.forEach((s,i)=>{
-    if(s==="Settings")n.append(node("div","Administration","nav-label nav-group"));
+    if(s==="Supervisor Chat")n.append(node("div","Workspace","nav-label nav-group"),picker);
     const b=node("button",null,"nav-button"+(s===selected?" selected":""));
     b.append(node("span",icons[i]),document.createTextNode(s));
     if(s===selected)b.setAttribute("aria-current","page");
     b.onclick=()=>{location.hash=s;};n.append(b);
   });
 }
+let lastPaint="",polling=false;
+function paintSignature(value){
+  return JSON.stringify(value,(key,item)=>key==="observed_at"?undefined:item);
+}
+// Finish asynchronous reads before touching the visible view. Synchronous edits
+// then paint together. Keep the same DOM on ticks with no meaningful change.
+function beginView(generation,model){
+  if(generation!==renderGeneration||dirty)return false;
+  const root=byId("content"), key=JSON.stringify([selected,route().record,selected==="Infrastructure"?[infraResource,infraTab]:null]);
+  const signature=paintSignature([key,model]);
+  const same=root.dataset.view===key;
+  if(same&&signature===lastPaint)return false;
+  const active=document.activeElement;
+  if(same&&root.contains(active)&&active.matches("input,textarea,select")&&!active.dataset?.chat)return false;
+  const panels=new Map();
+  if(same)for(const d of root.querySelectorAll("details"))panels.set(d.querySelector("summary")?.textContent,d.open);
+  const offsets=same?[...root.querySelectorAll(".table-scroll,.infra-layout aside")].map(el=>[el.scrollTop,el.scrollLeft]):[];
+  const previous=same&&root.querySelector(".agent-thread");
+  const scroll=previous?previous.scrollTop:null;
+  const position=window.scrollY;
+  const focused=same&&root.contains(active)&&active.matches("button,summary")?active.textContent:null;
+  root.dataset.view=key;lastPaint=signature;
+  root.replaceChildren();
+  queueMicrotask(()=>{
+    if(generation!==renderGeneration||!same)return;
+    for(const d of root.querySelectorAll("details")){
+      const label=d.querySelector("summary")?.textContent;
+      if(panels.has(label))d.open=panels.get(label);
+    }
+    root.querySelectorAll(".table-scroll,.infra-layout aside").forEach((el,i)=>{
+      if(offsets[i])[el.scrollTop,el.scrollLeft]=offsets[i];
+    });
+    const chat=root.querySelector(".agent-thread");
+    if(chat&&scroll!==null)chat.scrollTop=scroll;
+    if(focused)[...root.querySelectorAll("button,summary")].find(el=>el.textContent===focused)?.focus({preventScroll:true});
+    if(window.scrollY!==position)window.scrollTo({top:position,behavior:"instant"});
+  });
+  return true;
+}
+async function poll(){
+  if(!operatorReady||document.hidden||polling||(dirty&&selected!=="Onboarding"))return;
+  polling=true;
+  try{await refresh();}finally{polling=false;}
+}
+function referenceList(value){
+  const refs=[];
+  let field="",quoted=false;
+  for(let i=0;i<value.length;i++){
+    const ch=value[i];
+    if(ch==='"'){
+      if(quoted&&value[i+1]==='"'){field+='"';i++;}
+      else quoted=!quoted;
+    }else if((ch===","||ch==="\n")&&!quoted){
+      if(field.trim())refs.push(field.trim());
+      field="";
+    }else field+=ch;
+  }
+  if(quoted)throw Error("Close the quotation mark around the reference.");
+  if(field.trim())refs.push(field.trim());
+  return refs;
+}
+
+// A sprint snapshot already includes the validated project projection. Share
+// concurrent reads, but never reuse a settled promise for another poll.
+let workspaceRead=null;
+async function workspaceView(){
+  if(workspaceRead)return workspaceRead;
+  const read=(async()=>{
+    const view=await api("/api/snapshot");
+    if(view.sprint_position&&!view.stale&&!view.sprint_position.final&&
+        !view.release_ready&&!view.completion&&!view.blocker?.user_request&&
+        !["completed","delivered"].includes(view.status)){
+      return [{progress:view,source:view.project},view];
+    }
+    // Preserve live delivery validation, full owner requests and legacy fields.
+    return [await api("/api/status"),view];
+  })();
+  workspaceRead=read;
+  try{return await read;}finally{if(workspaceRead===read)workspaceRead=null;}
+}
+
 async function refresh(){
   const generation=++renderGeneration;
   try {
-    const data=await Promise.all([api("/api/status"),api("/api/snapshot")]);
+    const globalPage=["Onboarding","Infrastructure","Engine"].includes(selected);
+    const data=globalPage?[selected==="Onboarding"?await api("/api/onboarding"):{},{}]:
+      await workspaceView();
     if(generation!==renderGeneration)return;
     [statusData,snap]=data;
+    projects().catch(e=>byId("message").textContent=e.message);
     lastStatusAt=Date.now()/1000;
-    if(!location.hash && snap.prepared)selected="Supervisor";
+
     const progress=statusData.progress||{};
-    const job=latestOnboardingJob(statusData.jobs);
-    const summary=selected==="Onboarding" && job ?
-      "Onboarding "+job.state : progress.status||"Not running";
-    byId("freshness").textContent=[statusData.source||"Local project",summary,
-      progress.cycle!=null?"Checkpoint "+progress.cycle:null,"Updated "+new Date().toLocaleTimeString(),
+    byId("freshness").textContent=selected==="Onboarding"?
+      "Onboarding may take several minutes. Some issues may need your approval below.":
+      [globalPage?"This computer":statusData.source||"Local project",
+      globalPage?null:progress.status||"Not running",
+      progress.cycle!=null?"Cycle "+progress.cycle:null,"Updated "+new Date().toLocaleTimeString(),
       snap.stale?"Records stale":null].filter(Boolean).join(" · ");
     if(!dirty){
       if(drafts.has(selected)){
         const fragment=drafts.get(selected);drafts.delete(selected);
         nav();byId("heading").textContent=selected;byId("crumb").textContent=selected;
-        byId("content").replaceChildren(fragment);dirty=true;
+        lastPaint="";delete byId("content").dataset.view;byId("content").replaceChildren(fragment);dirty=true;
       } else await render(generation);
     }
     if(generation!==renderGeneration)return;
@@ -95,13 +222,16 @@ async function refresh(){
     if(record && selected==="Engineering Teams"){
       const evidence=await api("/api/evidence/"+encodeURIComponent(record));
       if(generation!==renderGeneration)return;
-      for(const old of byId("content").querySelectorAll("[data-evidence-panel]"))old.remove();
-      const p=panel("Evidence "+record);p.dataset.evidencePanel="true";details(p,"Candidate evidence",evidence);
+      const old=byId("content").querySelector("[data-evidence-panel]");
+      if(old&&old.signature===paintSignature(evidence))return;
+      old?.remove();
+      const p=panel("Evidence "+record);p.signature=paintSignature(evidence);p.dataset.evidencePanel="true";details(p,"Candidate evidence",evidence);
     }
   }catch(e){byId("message").textContent=e.message;}
 }
 for(const event of ["input","change"])byId("content").addEventListener(event,e=>{
-  if(selected!=="Independent QA"||e.target.type!=="search")dirty=true;
+  if(e.target.dataset.prompt||e.target.dataset.autoTask||e.target.dataset.chat||e.target.type==="search")return;
+  dirty=true;
 });
 window.addEventListener("hashchange",()=>{
   if(dirty){
@@ -109,14 +239,21 @@ window.addEventListener("hashchange",()=>{
     while(byId("content").firstChild)fragment.append(byId("content").firstChild);
     drafts.set(selected,fragment);
   }
-  dirty=false;selected=route().section;refresh();
+  dirty=false;lastPaint="";selected=route().section;
+  if(sections.includes(selected)&&byId("navigation").dataset.page!==selected){
+    nav();byId("heading").textContent=selected;byId("crumb").textContent=selected;
+    byId("freshness").textContent="Loading "+selected+"…";
+    const content=byId("content");delete content.dataset.view;content.replaceChildren();
+  }
+  refresh();
 });
 let operatorReady=false;
 async function startOperatorSession(){
   const params=new URLSearchParams(location.hash.slice(1));
   const capability=params.get("operator");
   if(capability){
-    history.replaceState(null,"",location.pathname);
+    selected=params.get("view")==="Supervisor"?"Supervisor":"Onboarding";
+    history.replaceState(null,"",location.pathname+"#"+encodeURIComponent(selected));
     try{
       const response=await fetch("/api/bootstrap",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({capability})});
@@ -130,11 +267,14 @@ async function startOperatorSession(){
   await refresh();
 }
 startOperatorSession();
-setInterval(()=>{
-  if(operatorReady && !document.hidden && (!dirty || selected==="Onboarding"))refresh();
-},15000);
+setInterval(poll,15000);
 setInterval(()=>{
   if(!document.hidden && selected==="Onboarding")updateIntakeTime();
+  if(!document.hidden&&selected==="Infrastructure"&&byId("content").dataset.pollInfra){
+    const elapsed=byId("content").querySelector("[data-job-started]");
+    if(elapsed)elapsed.textContent="Elapsed "+duration(Math.max(0,Date.now()/1000-elapsed.dataset.jobStarted));
+    poll();
+  }
 },1000);
 let readingQA=false;
 setInterval(async()=>{
@@ -150,7 +290,7 @@ function badge(value) {
   return node("span",s,"status-pill "+(/fail|block|regress|stop/i.test(s)?"bad":/deliver|accept|pass|ready|verified/i.test(s)?"good":""));
 }
 function latestOnboardingJob(jobs=[]) {
-  return jobs.find(j=>["submit","clarify","approve"].includes(j.operation));
+  return jobs.find(j=>["submit","clarify","approve","retry-review","decision-options","auto-plan","local-plan"].includes(j.operation));
 }
 function duration(seconds) {
   const total=Math.max(0,Math.floor(seconds));
@@ -170,28 +310,47 @@ function updateIntakeTime() {
     step?"Last step change "+duration(now-step)+" ago":"";
   detail.classList.toggle("stale",stale);
 }
-function onboardingProgress(intake,jobs=[],card=null) {
-  const job=latestOnboardingJob(jobs);
+function onboardingStage(intake,job) {
+
   const running=["starting","running"].includes(job?.state);
   const failed=["failed","interrupted"].includes(job?.state);
   const preparing=job?.operation==="submit" && job.intake_id && job.intake_id!==intake.intake_id;
   const steps={source:[1,"Inspecting source and context"],draft:[2,"Drafting project contract"],
-    checks:[3,"Checking scope and acceptance criteria"],revising:[3,"Revising the draft after review"]};
-  const phases={clarification:[3,"Waiting for clarification"],review:[4,"Ready for your review"],
+    updating:[3,"Checking the saved review and source"],amending:[3,"Applying your answers to the plan"],
+    rechecking:[3,"Rechecking changed source or context"],options:[3,"Preparing choices for your review"],
+    correcting:[3,"Correcting the independent review form"],checks:[3,"Checking scope and acceptance criteria"],revising:[3,"Revising the draft after review"]};
+  const phases={clarification:[3,intake.auto_pending?"Preparing automatic planning choices":"Your answers are needed"],review:[4,"Ready for your review"],
     approved:[5,"Onboarding complete"]};
   let [value,label]=phases[intake.phase] || steps[intake.step] || [0,"Ready to start"];
+  if(!running&&intake.planning_only&&intake.phase==="review")return {value:4,label:"Planning only · Local execution excluded",preparing,running,stopped:false,failed:false};
   if(preparing && (running||failed)) [value,label]=[0,"Preparing project"];
   else if(running && job.operation==="approve") [value,label]=[4,"Applying approval"];
+  else if(running && job.operation==="decision-options") [value,label]=[3,"Preparing choices for your review"];
+  else if(running && job.operation==="local-plan") [value,label]=[3,"Reviewing proposed local execution"];
+  else if(running && job.operation==="auto-plan") [value,label]=[3,"Checking the recommended plan"];
+  else if(running && job.operation==="clarify" && intake.current_review_sha256 &&
+          (intake.phase!=="investigating" || value<3)) [value,label]=[3,"Updating your existing review"];
   else if(running && intake.phase!=="investigating") [value,label]=[1,"Preparing review"];
   else if(intake.phase==="error" && !intake.step) label="Preparing review";
   if(!preparing && intake.review_pass && intake.review_limit && ["checks","revising"].includes(intake.step))
     label+=" · Pass "+intake.review_pass+" of "+intake.review_limit;
   const stopped=failed || (!running && intake.phase==="error");
   if(stopped){
-    if(job?.operation==="approve") [value,label]=[4,"Applying approval"];
+    if(job?.operation==="approve") [value,label]=[4,"Approval did not complete"];
     label="Stopped · "+label;
   }
-  const p=card||panel("Onboarding");
+  return {value,label,preparing,running,stopped,failed};
+}
+function onboardingProgress(intake,jobs=[],card=null) {
+  const job=latestOnboardingJob(jobs);
+  const {value,label,preparing,running,stopped,failed}=onboardingStage(intake,job);
+  const signature=paintSignature([intake,job]);
+  if(card&&card.signature===signature){
+    const clock=byId("intake-time");
+    if(clock)clock.dataset.observed=statusData.observed_at??lastStatusAt;
+    updateIntakeTime();return;
+  }
+  const p=card||panel("Onboarding");p.signature=signature;
   p.id="onboarding-progress";
   if(card)p.replaceChildren(node("h3","Onboarding"));
   const status=node("div",null,"intake-status");
@@ -293,18 +452,119 @@ function readable(value){
   return value;
 }
 const colId=["ID",r=>r.id], colTitle=["Description",r=>readable(r.title||r.text||r.summary)], colStatus=["Status",r=>badge(r.status)];
-async function render(generation){
-  if(selected==="Independent QA"&&!statusData.compatibility_notice){
-    nav();byId("heading").textContent=selected;byId("crumb").textContent=selected;
-    if(!byId("content").querySelector(".qa-live"))byId("content").replaceChildren();
-    return qaView(generation);
+function reviewDecisions(plan,intake){
+  const questions=intake.questions?.length?intake.questions:[intake.question];
+  const suggestions=intake.decisions;
+  const form=node("form",null,"review-decisions");
+  if(suggestions){
+    form.append(node("p","The onboarding agent recommends one answer per decision. Change any selection before sending."));
+  }else{
+    plan.append(node("p",intake.decision_error||"This saved review has no suggested answers yet."));
+    button(plan,"Ask the onboarding agent for options",()=>act("decision-options",{
+      intake_id:intake.intake_id,reviewed_sha256:intake.current_review_sha256}));
   }
-  byId("content").replaceChildren();
-  nav();byId("heading").textContent=selected;byId("crumb").textContent=selected;
-  if(selected==="Settings"){await settingsView(generation);return;}
-  if(selected==="Infrastructure"){await infrastructureView(generation);return;}
+  const answers=questions.map((question,index)=>{
+    const suggestion=suggestions?.[index];
+    const title=suggestion?.question||question;
+    const choices=suggestion?[suggestion.recommended,...suggestion.alternatives]:[];
+    const group=node("fieldset"),legend=node("legend");
+    legend.append(node("span",index+1,"decision-index"),document.createTextNode(title));
+    group.append(legend);
+    if(title!==question){
+      const context=node("details");
+      context.append(node("summary","Why this came up"),node("p",question));
+      group.append(context);
+    }
+    if(suggestion)group.append(node("p",suggestion.reason,"decision-reason"));
+    const custom=node("textarea");
+    custom.placeholder="Describe your preference without passwords or keys";
+    custom.setAttribute("aria-label","Custom answer for "+title);
+    custom.hidden=!!suggestion;custom.required=!suggestion;
+    custom.oninput=()=>custom.setCustomValidity("");
+    const options=[...choices,"Write my own answer"].map((label,i)=>{
+      const row=node("label",null,"decision-option"),radio=node("input");
+      radio.type="radio";radio.name="decision-"+index;radio.value=String(i);
+      radio.checked=i===0;
+      radio.onchange=()=>{
+        custom.hidden=i!==choices.length;
+        custom.required=!custom.hidden;
+        custom.setCustomValidity("");
+        if(!custom.hidden)custom.focus();
+      };
+      row.append(radio,node("span",label));
+      if(suggestion&&i===0)row.append(node("small","Recommended"));
+      if(suggestion)group.append(row);
+      return radio;
+    });
+    group.append(custom);form.append(group);
+    return ()=>{
+      const i=options.findIndex(r=>r.checked);
+      if(i===choices.length&&!custom.value.trim()){
+        custom.setCustomValidity("Enter your answer or select an option.");
+        custom.reportValidity();
+        return null;
+      }
+      return (index+1)+". "+(choices[i]??custom.value.trim());
+    };
+  });
+  const extra=node("details"),notes=node("textarea");
+  notes.setAttribute("aria-label","Other corrections");
+  extra.append(node("summary","Add other corrections (optional)"),notes);
+  const send=node("button","Send answers for review","primary");
+  send.type="submit";
+  const notice=node("p","Supervisor will update the plan for your review. This does not approve the project, start work or grant access.");
+  const error=node("p",null,"intake-error");error.setAttribute("role","alert");
+  form.append(extra,notice,send,error);
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(send.disabled)return;
+    const lines=answers.map(read=>read());
+    if(lines.includes(null)||!lines.length)return;
+    if(notes.value.trim())lines.push("Other corrections\n"+notes.value.trim());
+    send.disabled=true;error.textContent="";
+    try{
+      await act("clarify",{intake_id:intake.intake_id,reviewed_sha256:intake.current_review_sha256,
+        answer:"Planning preferences only. No new permissions. Answers to the current review, in order\n"+lines.join("\n")});
+    }catch(e){send.disabled=false;error.textContent=e.message;}
+  };
+  plan.append(form);
+}
+function autoMode(parent,item){
+  const label=node("label",null,"auto-mode"),box=node("input");
+  box.type="checkbox";box.checked=item?.auto===true;
+  label.append(box,node("strong","Auto mode"));parent.append(label);
+  if(item){
+    box.dataset.autoTask=item.intake_id;
+    box.setAttribute("aria-label","Auto mode for "+item.name);
+    box.onchange=async()=>{
+      box.disabled=true;
+      try{await act("queue-auto",{intake_id:item.intake_id,enabled:box.checked});}
+      catch(e){box.checked=!box.checked;}
+      finally{box.disabled=false;}
+    };
+  }
+  return box;
+}
+async function render(generation){
   if(!sections.includes(selected))selected="Onboarding";
-  nav();byId("heading").textContent=selected;byId("crumb").textContent=selected;byId("content").replaceChildren();
+  if(byId("navigation").dataset.page!==selected){
+    nav();byId("heading").textContent=selected;byId("crumb").textContent=selected;
+  }
+  if(selected==="Engine")return settingsView(generation);
+  if(selected==="Infrastructure")return infrastructureView(generation);
+  if(!statusData.compatibility_notice){
+    if(selected==="Independent QA")return qaView(generation);
+    if(selected==="KPIs")return kpiView(generation);
+  }
+  const prompts=selected==="Supervisor"&&snap.sprint_position?await api("/api/department-prompts"):null;
+  if(generation!==renderGeneration)return;
+  const model=selected==="Onboarding"?[statusData.intake,statusData.jobs,statusData.queue,statusData.compatibility_notice]:
+    [prompts?.revision,snap,statusData.progress===snap?null:statusData.progress,statusData.completion,statusData.compatibility_notice,statusData.intake?.error];
+  if(!beginView(generation,model)){
+    const card=byId("onboarding-progress");
+    if(selected==="Onboarding"&&card)onboardingProgress(statusData.intake||{},statusData.jobs,card);
+    return;
+  }
   const m=snap.metrics||{};
   if(statusData.compatibility_notice){
     const compatibility=panel("Compatible release required");
@@ -315,70 +575,109 @@ async function render(generation){
   if(selected==="Onboarding"){
     const intake=statusData.intake||{};
     onboardingProgress(intake,statusData.jobs);
-    const p=panel("Project intake");
-    const form=node("form",null,"form-grid");
+    const deciding=intake.phase==="clarification"&&!!intake.current_review_sha256;
+    const busy=["starting","running"].includes(latestOnboardingJob(statusData.jobs)?.state);
+    const queue=statusData.queue||[],active=queue[0];
+    const resolving=deciding&&!busy&&active?.auto;
+    const p=panel(active?"Onboarding queue":"Start a new project");
+    p.append(node("p","Auto mode works through planning and review. Restricted actions stay disabled. Only you can approve and start the project."));
+    let mount=p;
+    if(active){
+      const list=node("ol",null,"onboarding-queue");
+      queue.forEach((item,index)=>{
+        const row=node("li");
+        row.append(node("strong",item.name),node("span",index?"Waiting · "+index+" ahead":"Current"));
+        if(index||!["review","approved","error"].includes(intake.phase))autoMode(row,item);
+        list.append(row);
+      });
+      p.append(list,node("p","One project at a time. The next starts after approval. Each project has its own workspace and review."));
+      if(!busy&&deciding&&active.notice)p.append(node("p",active.notice));
+      if(!busy&&(intake.phase==="error"||(!intake.intake_id&&["failed","interrupted"].includes(latestOnboardingJob(statusData.jobs)?.state)))){
+        button(p,"Set failed task aside",()=>confirm("Keep the failed records and continue to the next project?")&&
+          act("queue-set-aside",{intake_id:active.intake_id}));
+      }
+      mount=node("details");mount.append(node("summary","＋ Add a project to the queue"));p.append(mount);
+    }
+    const form=node("form",null,"form-grid"),sessionId=crypto.randomUUID().replaceAll("-","");
+    const projectName=node("input");projectName.required=true;projectName.maxLength=80;projectName.placeholder="Project name";
     const objective=node("textarea"); objective.required=true;
-    const locationField=node("input"), references=node("input"), attachments=node("input"), target=node("select");
+    const locationField=node("input"), references=node("textarea"), attachments=node("input"), target=node("select");
     for(const [value,label] of [["","No additional target"],["windows","Windows"],["linux","Linux"],["any","Any platform"]]){
       const option=node("option",label);option.value=value;target.append(option);
     }
+    references.placeholder='Separate paths or URLs with commas or new lines. Quote a path that contains a comma.';
+    references.rows=2;
+    references.addEventListener("input",()=>{
+      try{referenceList(references.value);references.setCustomValidity("");}
+      catch(e){references.setCustomValidity(e.message);}
+    });
     attachments.type="file";attachments.multiple=true;
-    for(const [title,input] of [["What would you like to build?",objective],["Local root or GitHub repository URL (optional)",locationField],["Requested application target (optional)",target],["Reference path or URL (optional)",references],["Supporting files (optional)",attachments]]){
+    for(const [title,input] of [["Project name",projectName],["What would you like to build?",objective],["Local root or GitHub repository URL (optional)",locationField],["Requested application target (optional)",target],["Reference paths or URLs (optional)",references],["Supporting files (optional)",attachments]]){
       const l=node("label",title);l.append(input);form.append(l);
     }
-    const submit=node("button","Submit intake","primary");submit.type="submit";form.append(submit);p.append(form);
+    const auto=autoMode(form);
+    const submit=node("button",active?"Add to queue":"Submit intake","primary");submit.type="submit";form.append(submit);mount.append(form);
     form.onsubmit=async e=>{
-      e.preventDefault();submit.disabled=true;
+      e.preventDefault();
+      if(!projectName.value.trim()){projectName.value="";projectName.reportValidity();return;}
+      submit.disabled=true;
       try{
+        const refs=referenceList(references.value);
         const session=await api("/api/session"), uploads=[];
         for(const file of attachments.files){
-          uploads.push(await api("/api/intake-attachment",{method:"POST",headers:{"X-Supervisor-CSRF":session.csrf,"X-Attachment-Name":encodeURIComponent(file.name)},body:file}));
+          uploads.push(await api("/api/intake-attachment",{method:"POST",headers:{"X-Supervisor-CSRF":session.csrf,"X-Onboarding-Session":sessionId,"X-Attachment-Name":encodeURIComponent(file.name)},body:file}));
         }
-        await act("submit",{objective:objective.value,...(locationField.value?{location:locationField.value}:{}),
+        await act("queue-submit",{session_id:sessionId,auto:auto.checked,project_name:projectName.value.trim(),objective:objective.value,...(locationField.value?{location:locationField.value}:{}),
           ...(target.value?{target_platform:target.value}:{}),
-          references:references.value?[references.value]:[],attachments:uploads});
+          references:refs,attachments:uploads});
       }catch(e){byId("message").textContent=e.message;submit.disabled=false;}
     };
     if(intake.current_review_sha256){
-      const plan=panel("Project review");
-      plan.append(node("p","Exact reviewed contract: "+intake.current_review_sha256));
-      const link=node("a","Open contract review");link.href="/api/intake-review?intake_id="+encodeURIComponent(intake.intake_id)+"&sha256="+encodeURIComponent(intake.current_review_sha256);
-      link.target="_blank";link.rel="noopener";plan.append(link);
-      if(intake.phase==="review"){
+      const count=intake.questions?.length||1;
+      const plan=panel(deciding&&!busy&&!resolving?count+(count===1?" decision":" decisions")+" to review · "+intake.project_name:"Project review");
+      if(deciding)plan.append(node("p",intake.objective,"review-objective"));
+      if(intake.auto_answers?.length){
+        plan.append(node("h4","Auto mode suggestions for your review"));
+        for(const row of intake.auto_answers)plan.append(node("p",row.question+" "+row.preference));
+      }
+      const link=node("a","Open contract review");link.href="/api/intake-review?queue=1&intake_id="+encodeURIComponent(intake.intake_id)+"&sha256="+encodeURIComponent(intake.current_review_sha256);
+      link.target="_blank";link.rel="noopener";link.className="review-link";plan.append(link);
+      const identity=node("details",null,"review-identity");
+      identity.append(node("summary","Review fingerprint"),node("p",intake.current_review_sha256));plan.append(identity);
+      if(resolving)plan.append(node("p","Auto mode will apply planning defaults and send the revision for checking. Turn it off to answer manually."));
+      if(deciding&&!busy&&!resolving)reviewDecisions(plan,intake);
+      if(intake.phase==="review"&&!busy&&intake.planning_only){
+        plan.append(node("p","This draft excludes local execution. No approval was recorded. Request a new review that proposes local development after approval. All other restrictions stay in place."));
+        button(plan,"Request local execution plan",()=>act("local-plan",{intake_id:intake.intake_id,reviewed_sha256:intake.current_review_sha256}));
+      }else if(intake.phase==="review"&&!busy){
+        plan.append(node("p","Approval authorizes local work within this exact contract. Review its scope and permissions before starting."));
         const runtime=node("input");runtime.placeholder="Authorized reviewed runtime profile path (optional)";
         runtime.setAttribute("aria-label",runtime.placeholder);const runtimeLabel=node("label","Confirm runtime profile when required");runtimeLabel.append(runtime);plan.append(runtimeLabel);
         button(plan,"Approve and Start Project",()=>act("approve",{intake_id:intake.intake_id,sha256:intake.current_review_sha256,
           ...(runtime.value?{runtime_profile:runtime.value}:{})}));
       }
     }
-    if(intake.intake_id&&intake.phase!=="approved"){
-      const c=panel("Corrections and clarification"), answer=node("textarea");answer.placeholder="Correct or clarify the project";
+    if(intake.intake_id&&!deciding&&!busy&&["review","error"].includes(intake.phase)){
+      const c=panel("Request changes"), answer=node("textarea");answer.placeholder="Correct or clarify the project";
       answer.setAttribute("aria-label","Correction or clarification");
       if(intake.question)c.append(node("p",intake.question));
       c.append(answer);
-      button(c,"Update review",()=>act("clarify",{intake_id:intake.intake_id,answer:answer.value,
+      button(c,"Send corrections for review",()=>act("clarify",{intake_id:intake.intake_id,answer:answer.value,
         ...(intake.current_review_sha256?{reviewed_sha256:intake.current_review_sha256}:{})}));
     }
     table("Persistent jobs",statusData.jobs,[colId,["Operation",r=>r.operation],["Status",r=>badge(r.state)]],inspectRow);
-    const blocker=statusData.progress?.blocker;
-    if(blocker?.user_request){
-      const p=panel("Current blocker request");details(p,"Bound request",blocker.user_request);
-      const response=node("input");response.placeholder="Nonsecret answer or protected resource reference";
-      response.setAttribute("aria-label",response.placeholder);p.append(response);
-      button(p,"Resolve this blocker",()=>act("resolve-blocker",{
-        request_id:blocker.user_request.request_id,blocker_id:blocker.user_request.blocker_id,
-        contract_sha256:blocker.user_request.contract_sha256,operation_id:blocker.user_request.operation_id,
-        checkpoint_manifest_sha256:blocker.user_request.checkpoint_manifest_sha256,
-        candidate_manifest_sha256:blocker.user_request.candidate_manifest_sha256??null,
-        response_id:crypto.randomUUID().replaceAll("-",""),answer_or_resource_ref:response.value
-      }));
-    }
+  } else if(selected==="Supervisor Chat"){
+    agentHistory();
   } else if(selected==="Supervisor"){
-    stats([["Completion",m.completion==null?null:m.completion+"%","Verified requirements"],["Requirements",m.requirements],["Tasks",m.tasks],["Completed tasks",m.completed_tasks]]);
-    const applicability=panel("Current gate applicability");
+    if(snap.prepared&&!snap.sprint_position)stats([["Completion",m.completion==null?null:m.completion+"%","Verified requirements"],["Requirements",m.requirements],[snap.sprint_position?"Sprints":"Tasks",m.tasks],[snap.sprint_position?"Accepted sprints":"Completed tasks",m.completed_tasks]]);
+    const applicability=sprintPanel();
     if(statusData.progress?.release_ready!==undefined){
-      applicability.append(node("p",statusData.progress.release_ready?"Release ready":statusData.progress.status==="delivered"?"Delivered with testing gaps":"Release pending"));
-      applicability.append(node("p",statusData.progress.reason||""));
+      const progress=statusData.progress;
+      if(progress.release_ready||progress.status==="delivered"||snap.sprint_position?.final)
+        applicability.append(node("p",progress.release_ready?"Release ready":progress.status==="delivered"?"Delivered with testing gaps":"Release pending"));
+      if(progress.reason&&!snap.sprint_position?.blocked&&
+          (!snap.sprint_position||snap.sprint_position.final||progress.status==="blocked"))
+        applicability.append(node("p",progress.reason));
       const staged=statusData.progress.unverified_delivery;
       if(staged){
         applicability.append(node("p",staged.warning,"intake-error"));
@@ -389,60 +688,296 @@ async function render(generation){
         button(applicability,"Retry missing tests",()=>act("qa-request"));
       }else if(statusData.completion)details(applicability,"Verified delivery details",statusData.completion);
     }
-    applicability.append(node("p","Current verified requirements: "+(m.delivered??"Unknown")+" of "+(m.requirements??"Unknown")+". Historical task acceptance does not establish current requirement verification."));
-    applicability.append(node("p","Coordinator: "+(snap.status||statusData.progress?.status||"Not started")+". "+(snap.notice||"")));
-    const p=panel("Coordinator controls");p.append(node("p","Controls apply to the current project."));
-    for(const a of ["pause","resume","stop","release-check"])button(p,a.replace("-"," "),()=>confirm("Confirm "+a+"?")&&act(a));
-    const blocker=statusData.progress?.blocker;
-    if(blocker?.user_request){
-      const request=blocker.user_request, recovery=panel("Current blocker request");
-      details(recovery,"Bound request",request);
-      const response=node("input");response.placeholder="Nonsecret answer or protected resource reference";
-      response.setAttribute("aria-label",response.placeholder);recovery.append(response);
-      button(recovery,"Resolve this blocker",()=>act("resolve-blocker",{
-        request_id:request.request_id,blocker_id:request.blocker_id,contract_sha256:request.contract_sha256,
-        operation_id:request.operation_id,checkpoint_manifest_sha256:request.checkpoint_manifest_sha256,
-        candidate_manifest_sha256:request.candidate_manifest_sha256??null,
-        response_id:crypto.randomUUID().replaceAll("-",""),answer_or_resource_ref:response.value
-      }));
+
+    if(snap.prepared){
+      const p=panel("Coordinator controls");p.append(node("p","Controls apply to the current project."));
+      for(const a of ["pause","resume","stop","release-check"])button(p,a.replace("-"," "),()=>confirm("Confirm "+a+"?")&&act(a));
+      const blocker=statusData.progress?.blocker;
+      if(blocker?.user_request){
+        const request=blocker.user_request, recovery=panel("Current blocker request");
+        details(recovery,"Bound request",request);
+        const response=node("input");response.placeholder="Nonsecret answer or protected resource reference";
+        response.setAttribute("aria-label",response.placeholder);recovery.append(response);
+        button(recovery,"Resolve this blocker",()=>act("resolve-blocker",{
+          request_id:request.request_id,blocker_id:request.blocker_id,contract_sha256:request.contract_sha256,
+          operation_id:request.operation_id,checkpoint_manifest_sha256:request.checkpoint_manifest_sha256,
+          candidate_manifest_sha256:request.candidate_manifest_sha256??null,
+          response_id:crypto.randomUUID().replaceAll("-",""),answer_or_resource_ref:response.value
+        }));
+      }
+      if(prompts?.functions?.length)promptEditor(prompts);
     }
-    table("Milestones",snap.milestones,[colTitle,["Requirements",r=>(r.requirements||[]).length]],inspectRow);
-    table("Requirements",snap.requirements,[colId,colTitle,colStatus],inspectRow);
   } else if(selected==="Engineering Teams"){
+    if(snap.sprint_position){
+      sprintPanel();
+      sprintWork();
+      sprintRoadmap();
+      projectRequirements();
+      return;
+    }
     stats([["Tasks",m.tasks],["Completed",m.completed_tasks],["Remaining",m.remaining_tasks],["Attempts",(snap.sprints||[]).length,"Recent records"]]);
     table("Role assignments",snap.roles,[["Role",r=>r.name||r.id],["Assignment",r=>r.engine||r.status]],inspectRow);
     table("Task board",snap.tasks,[colId,colTitle,colStatus],inspectRow);
+    projectRequirements();
     table("Attempt timeline",snap.sprints,[colId,colStatus,["Sprint",r=>r.task],["Started",r=>r.started]],r=>{
       if(r.cycle_id)recordLink(r.cycle_id);else inspectRow(r);
     });
-  } else if(selected==="KPIs"){
-    await kpiView(generation);
-    return;
+
   }
 }
 
+function projectRequirements(){
+  if(snap.milestones?.length)table("Milestones",snap.milestones,[colTitle,["Requirements",r=>(r.requirements||[]).length]],inspectRow);
+  if(snap.requirements?.length)table("Requirements",snap.requirements,[colId,colTitle,colStatus],inspectRow);
+}
+
+let promptKey="",promptNotice="";
+function promptEditor(data){
+  const p=panel("Supervisor prompt editor"),rows=data.functions;
+  p.classList.add("prompt-editor");
+  p.append(node("p","For "+(snap.project||"this project")+" only. Edits apply to future calls. Approval, permissions and evidence checks stay in force. Keep secrets out of prompts.","sprint-meta"));
+  const bar=node("div",null,"prompt-bar");
+  function picker(title){
+    const label=node("label",title),select=node("select");
+    select.setAttribute("aria-label",title);select.dataset.prompt="picker";
+    label.append(select);bar.append(label);return select;
+  }
+  function option(select,value,title){
+    const item=node("option",title);item.value=value;select.append(item);
+  }
+  const department=picker("Department"),fn=picker("Function");
+  const editor=node("textarea"),actions=node("div",null,"prompt-actions"),note=node("small");
+  editor.setAttribute("aria-label","Prompt text");editor.maxLength=data.limit;editor.spellcheck=false;
+  note.setAttribute("role","status");
+  const save=node("button","Save prompt","primary"),reset=node("button","Restore default","secondary");
+  const cancel=node("button","Discard edits","secondary");
+  actions.append(save,reset,cancel,note);p.append(bar,editor,actions);
+  for(const name of new Set(rows.map(r=>r.department)))option(department,name,name);
+  let current=rows.find(r=>r.key===promptKey)||rows[0];
+  const original=()=>current.custom??current.default;
+  function state(){
+    const changed=editor.value!==original();
+    save.disabled=!changed||!editor.value.trim();cancel.disabled=!changed;
+    reset.disabled=current.custom===null;
+    note.textContent=changed?"Unsaved changes":promptNotice||(current.custom===null?"Default prompt":"Custom prompt");
+  }
+  function show(){
+    department.value=current.department;
+    fn.replaceChildren();
+    for(const r of rows.filter(r=>r.department===current.department))option(fn,r.key,r.title+(r.custom!==null?" · Custom":""));
+    fn.value=promptKey=current.key;editor.value=original();state();promptNotice="";
+  }
+  function choose(next){
+    if(editor.value!==original()&&!confirm("Discard unsaved changes to this prompt?")){
+      department.value=current.department;fn.value=current.key;return;
+    }
+    current=next;dirty=false;show();
+  }
+  department.onchange=()=>choose(rows.find(r=>r.department===department.value));
+  fn.onchange=()=>choose(rows.find(r=>r.key===fn.value));
+  editor.oninput=state;
+  cancel.onclick=()=>{dirty=false;show();};
+  async function commit(text){
+    save.disabled=reset.disabled=cancel.disabled=editor.disabled=department.disabled=fn.disabled=true;
+    try{
+      dirty=true;
+      promptNotice=text===null?"Default restored":"Saved for this project";
+      await act("department-prompt",{key:current.key,text,revision:data.revision});
+    }catch(e){promptNotice="";note.textContent=e.message;}
+    finally{
+      editor.disabled=department.disabled=fn.disabled=false;
+      if(p.isConnected){state();if(byId("message").textContent)note.textContent=byId("message").textContent;}
+    }
+  }
+  save.onclick=()=>commit(editor.value);
+  reset.onclick=()=>{if(confirm("Restore the default prompt for this function?"))return commit(null);};
+  show();
+}
+
+function sprintRoadmap(){
+  const s=snap.sprint_position,rows=snap.sprints||[];
+  const order=snap.execution_overlay?.ordered_sprint_ids;
+  const ordered=order?.length?order.map(id=>rows.find(r=>r.id===id)).filter(Boolean):rows;
+  table("Sprint plan",ordered.map((r,i)=>({...r,number:i+1})),[
+    ["Sprint",r=>r.number],["Goal",r=>r.id===s.id?node("strong",r.task):r.task],
+    ["Status",r=>badge(r.id===s.id&&!s.final?(s.blocked?"Blocked":s.upcoming?"Up next":"Current · "+r.status):
+      r.status==="ready"?"Upcoming":r.status)]]);
+}
+
+function sprintWork(){
+  const s=snap.sprint_position;
+  const sprint=snap.roadmap?.find(row=>row.id===s.id);
+  const checks=(snap.criterion_projection||[]).filter(c=>s.final||c.sprint_id===s.id);
+  if(!s.final&&sprint?.outcomes?.length){
+    const p=panel("Current sprint outcomes");
+    for(const o of sprint.outcomes){
+      const row=node("div",null,"sprint-head");
+      row.append(node("p",o.outcome),badge(snap.sprint_state?.[s.id]?.outcome_dispositions?.[o.id]||"Pending"));
+      p.append(row);
+    }
+  }
+  if(checks.length){
+    const p=panel(s.final?"Final acceptance checks":"Sprint acceptance checks");
+    for(const c of checks){
+      const d=node("details",null,"details-panel"),label=node("summary");
+      label.append(badge(c.ledger?.status),node("span"," "+[c.id,c.target?.platform,c.checkpoint].filter(Boolean).join(" · ")));
+      d.append(label,node("p",c.expected));
+      if(c.ledger?.disposition_reason)d.append(node("small",c.ledger.disposition_reason));
+      p.append(d);
+    }
+  }
+}
+
+function sprintPanel(){
+  const p=panel("Sprint progress"), s=snap.sprint_position;
+  const live=statusData.progress||{}, active=snap.active||live.active;
+  const status=live.status||snap.status;
+  if(snap.stale&&snap.notice)p.append(node("p",snap.notice,"intake-error"));
+  if(!s){
+    const cycle=(snap.sprints||[]).find(c=>c.contributions?.some(row=>row.active))||snap.sprints?.[0];
+    if(cycle){
+      const task=(snap.tasks||[]).find(t=>t.id===cycle.task);
+      p.append(node("strong",task?.title||cycle.task||cycle.id),badge(cycle.status));
+      const role=cycle.contributions?.find(row=>row.active);
+      if(role)p.append(node("p",[role.role,role.phase].filter(Boolean).join(" · ")));
+    }else if(statusData.intake?.phase==="error"){
+      p.append(node("p","Onboarding stopped before the first sprint.","intake-error"),node("p",statusData.intake.error));
+      button(p,"View onboarding",()=>{location.hash="Onboarding";});
+    }else p.append(node("p",snap.prepared?"Waiting for the first sprint record.":"No sprint has started. The sprint plan will appear here after onboarding and approval.","empty-state"));
+    return p;
+  }
+  p.append(node("p",[snap.project,"Onboarding approved",snap.cycle?"Cycle "+snap.cycle:null].filter(Boolean).join(" · "),"sprint-meta"));
+  const title=s.final?"Final acceptance":s.number?(s.upcoming?"Up next · ":"")+"Sprint "+s.number+" of "+s.total:"Sprint planning";
+  const head=node("div",null,"sprint-head");
+  head.append(node("strong",title),badge(snap.stale?"Last recorded":s.blocked?"Blocked":status||s.stage||"Planning"));
+  p.append(head);
+  if(s.goal)p.append(node("h4",s.goal));
+  const blocked=s.blocked||live.blocker?.reason;
+  const since=live.blocker?.first_seen_at;
+  const activity=snap.stale?"Live activity unknown":live.reconciliation_required?"Activity needs reconciliation":
+    active?"Active assignment": "No active assignment";
+  const summary=[s.department,activity,blocked&&since?"Blocked since "+new Date(since).toLocaleString():null];
+  p.append(node("strong",summary.filter(Boolean).join(" · ")));
+  if(blocked){
+    p.append(node("p",blocked,"intake-error"));
+    const next=live.blocker?.user_request?"Open Supervisor and answer the current blocker request.":
+      blocked.includes("Engineering evidence failed trusted verification")?
+      "Supervisor could not verify the submitted files against recorded commands. Engineering needs to supply verifiable evidence before this work can be accepted. Review the failed run before resuming.":
+      live.blocker?.prerequisite!==blocked?live.blocker?.prerequisite:null;
+    if(next)p.append(node("p",next));
+  }
+  const phase=s.department?null:(s.final?"Delivery checks":s.upcoming?"Awaiting assignment":s.stage?.replaceAll("_"," "));
+  const strategy={split:"Working in smaller tasks",redesign:"Revising the design",rearchitect:"Revising the design"}[s.strategy];
+  const line=[phase,s.phase?.replaceAll("_"," "),strategy,s.repairs?s.repairs+" repair rounds":null,
+    s.started?"Started "+new Date(s.started).toLocaleString():null].filter(Boolean);
+  if(line.length)p.append(node("p",line.join(" · "),"sprint-meta"));
+  const meters=node("div",null,"sprint-meters");
+  function meter(label,value,total){
+    if(!total)return;
+    const box=node("div"),row=node("div",null,"sprint-head"),bar=node("progress");
+    row.append(node("span",label),node("strong",value+" / "+total));
+    bar.max=total;bar.value=value;bar.setAttribute("aria-label",label);box.append(row,bar);meters.append(box);
+  }
+  meter("Sprints accepted",s.accepted,s.total);
+  if(!s.final)meter("Outcomes implemented",s.implemented,s.outcomes);
+  meter(s.final?"Project criteria verified":"Sprint criteria verified",s.passed,s.checks);
+  p.append(meters);
+  return p;
+}
+
+let historyRole="",historySprint="",chatScope="",archive=null,cleared=new Set();
+function chatRows(rows,hidden){
+  const stamp=item=>Date.parse(item.received||item.sent)||0;
+  return rows.filter(item=>!hidden.has(JSON.stringify(item))).reverse().sort((a,b)=>stamp(b)-stamp(a));
+}
+function agentHistory(){
+  const p=panel("Agent chat history"),scope=snap.contract_sha256||snap.project||snap.source;
+  if(chatScope!==scope){
+    chatScope=scope;archive=null;cleared.clear();historyRole=historySprint="";
+  }
+  const recent=snap.agent_history||[];
+  const all=[...(archive?.older||[]).filter(i=>!recent.some(r=>r.id===i.id)),...recent];
+  const items=chatRows(all,cleared);
+  const actions=node("div",null,"chat-filters");
+  actions.append(node("small","Newest first · Clear only affects this screen."));
+  function repaint(){
+    historyRole=historySprint="";
+    p.remove();agentHistory();
+  }
+  button(actions,"Clear",()=>{
+    cleared=new Set(recent.map(item=>JSON.stringify(item)));
+    archive=null;repaint();
+  });
+  button(actions,"Show full history",async()=>{
+    const history=await api("/api/chat-history");
+    if(scope!==chatScope||selected!=="Supervisor Chat")return;
+    archive=history;cleared.clear();
+    lastPaint="";await refresh();
+  });
+  p.append(actions);
+  if(snap.history_incomplete||archive?.incomplete)p.append(node("p","Some records could not be read.","intake-error"));
+  if(!items.length){
+    p.append(node("p",cleared.size?"Screen cleared. New exchanges will appear here.":"No agent exchanges recorded yet.","empty-state"));
+    return;
+  }
+  const filters=node("div",null,"chat-filters"),list=node("div",null,"agent-thread"),count=node("small");
+  list.setAttribute("role","log");list.setAttribute("aria-label","Supervisor and agent exchanges");
+  const key=item=>item.final?"Final QA":item.sprint||"Other";
+  function filter(title,values,current){
+    const input=node("select");input.dataset.chat="true";input.setAttribute("aria-label",title);
+    for(const name of ["",...new Set(values)]){
+      const option=node("option",name||title);option.value=name;input.append(option);
+    }
+    input.value=values.includes(current)?current:"";filters.append(input);return input;
+  }
+  const role=filter("All agents",items.map(i=>i.role),historyRole);
+  const sprint=filter("All sprints",items.map(key),historySprint);
+  filters.append(count);p.append(node("p",snap.prepared?(archive?"Full recorded history":"Recorded assignments and reply summaries from the latest 200 cycles."):"Onboarding objectives, proposed goals and independent findings. Drafts still require owner approval.","sprint-meta"),filters,list);
+  function draw(){
+    historyRole=role.value;historySprint=sprint.value;
+    const matching=items.filter(i=>(!historyRole||i.role===historyRole)&&(!historySprint||key(i)===historySprint));
+    count.textContent=matching.length+(matching.length===1?" exchange":" exchanges");
+    list.replaceChildren();
+    for(const item of matching){
+      const group=node("article",null,"exchange");
+      function turn(who,at,body,outgoing){
+        const bubble=node("div",null,outgoing?"chat-turn sent":"chat-turn");
+        const meta=node("div",null,"chat-meta");
+        meta.append(node("strong",who),node("small",[key(item),at?new Date(at).toLocaleString():null].filter(Boolean).join(" · ")));
+        bubble.append(meta,node("p",body));group.append(bubble);
+      }
+      if(item.reply)turn(item.role+" → Supervisor",item.received,item.reply,false);
+      if(item.notice)group.append(node("p",item.notice,"intake-error"));
+      turn("Supervisor → "+item.role,item.sent,item.request,true);
+      group.append(badge(item.status==="waiting"?"Awaiting reply":item.status));
+      list.append(group);
+    }
+    if(!matching.length)list.append(node("p","No exchanges match these filters.","empty-state"));
+    list.scrollTop=0;
+  }
+  role.onchange=sprint.onchange=draw;draw();
+}
+
 function recoverySetting(pref){
-  const p=panel("QA recovery agent");
+  const p=panel("Assisted QA");p.classList.add("engine-strip");
   const toggle=node("button",pref.enabled?"On":"Off","qa-toggle");
   toggle.setAttribute("role","switch");
-  toggle.setAttribute("aria-label","QA recovery agent");
+  toggle.setAttribute("aria-label","Assisted QA");
   toggle.setAttribute("aria-checked",String(pref.enabled));
   p.querySelector("h3").append(toggle);
-  p.append(node("p","When QA gets stuck, a separate agent can diagnose testing problems and repair VM interaction scripts. Supervisor handles product fixes. Turning this off prevents new calls and lets work in progress finish."));
-  p.append(node("small","Choose a different model under the Recovery role below. The switch saves immediately."));
+  p.append(node("small","This project only. If an interaction cannot be automated, gpt-6.3-astra receives guest screenshots and can operate the assigned VM. Supervisor verifies the result and handles product fixes."));
   toggle.onclick=async()=>{
-    if(dirty){byId("message").textContent="Save your model or connection edits before changing QA recovery.";return;}
     toggle.disabled=true;
     try{
       await act("qa-recovery",{revision:pref.revision,enabled:!pref.enabled});
-      byId("message").textContent="QA recovery turned "+(pref.enabled?"off":"on")+".";
+      byId("message").textContent="Assisted QA turned "+(pref.enabled?"off":"on")+".";
     }catch{toggle.disabled=false;}
   };
 }
 
 async function qaView(generation){
   const root=byId("content"), id=route().record;
-  const data=await api("/api/qa-runs"+(id?"?run="+encodeURIComponent(id):""));
+  const [data,agency]=await Promise.all([api("/api/qa-runs"+(id?"?run="+encodeURIComponent(id):"")),api("/api/agency-leases")]);
   if(generation!==renderGeneration)return;
   const {runs,current,detail:r}=data;
   const prev=root.querySelector(".qa-log"), list=root.querySelector(".qa-list");
@@ -450,12 +985,11 @@ async function qaView(generation){
   const expanded=same&&root.querySelector(".qa-grid details")?.open;
   const follow=!same||prev.scrollHeight-prev.clientHeight-prev.scrollTop<8;
   const offset=prev?.scrollTop, listOffset=list?.scrollTop;
-  const focus=document.activeElement?.dataset.run;
+  const prevWasFocused=prev&&document.activeElement===prev;
+  const focus=prevWasFocused?null:document.activeElement?.dataset.run;
   const progress=statusData.progress||{};
   const retry=["qa_required","delivered"].includes(progress.completion_decision)&&!progress.active&&!progress.blocker;
-  const signature=JSON.stringify([data,retry,snap.qa_matrix]);
-  if(prev && (prev.signature===signature || (same && root.querySelector(".qa-grid input:focus"))))return;
-  root.replaceChildren();
+  if(!beginView(generation,[data,retry,snap.qa_matrix,agency,statusData.stages,location.hash]))return;
   const labels={running:"Running",passed:"Passed",failed:"Failed",blocked:"Blocked",interrupted:"Interrupted",unavailable:"Report unavailable",pending:"Pending",processed:"Processed",untested:"Untested",unverified:"Unverified"};
   const pill=s=>node("span",labels[s]||"Unknown","status-pill qa-"+s);
   const date=t=>new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit"});
@@ -468,6 +1002,33 @@ async function qaView(generation){
     runs.length?"Latest run "+number(runs[0])+" · "+labels[runs[0].status]:"Runs will appear when Supervisor sends work to QA."));
   if(id&&id!==runs[0]?.id)button(live,current?"View live run":"View latest run",()=>{location.hash="Independent QA";});
   if(retry)button(live,"Request outstanding QA",()=>act("qa-request"));
+  recoverySetting(data.qa_recovery);
+  if(r?.assisted?.length){
+    table("Assisted QA attempts",r.assisted,[
+      ["Check",a=>a.criterion],["Model",a=>a.model],["Trigger",a=>a.trigger],
+      ["Decisions",a=>String(a.actions)],["Driver",a=>a.status],["QA result",a=>a.verdict||"Pending"]
+    ]);
+  }
+  if(agency.leases?.length){
+    const body=panel("Project test machines");
+    const vmId=new URLSearchParams(location.hash.split("?")[1]).get("vm");
+    const requested=agency.leases.find(row=>row.id===vmId&&!row.cancelled);
+    if(requested&&openedConsole!==vmId){openedConsole=vmId;openConsole({...requested,agency:true}).catch(e=>byId("message").textContent=e.message);}
+    for(const lease of (agency.leases||[]).filter(l=>["windows","linux"].includes(l.platform)&&!l.cancelled)){
+      const live=node("div",null,"vm-row");
+      live.append(node("strong","QA / "+lease.id.slice(0,8)),badge(lease.state));
+      button(live,"Observe QA",()=>openConsole({...lease,agency:true}));body.append(live);
+    }
+  table("Agency leases",agency.leases,[colId,["State",r=>badge(r.cancelled?"cancelled":r.state)],["Platform",r=>r.platform]],r=>{
+    if(r.cancelled){inspectRow(r);return;}
+    const id=prompt("Enter the exact agency lease ID to request cancellation: "+r.id);
+    if(id===r.id)return act("agency-lease-cancel",{lease:r.id,confirm:id,revision:agency.revision});
+  });
+  }
+  if(statusData.stages?.resource_plan?.operations?.length||Object.keys(statusData.stages?.capabilities||{}).length){
+    table("Project capabilities",Object.entries(statusData.stages?.capabilities||{}).map(([id,row])=>({id,...row})),[colId,colStatus,["Provider",r=>r.provider]],inspectRow);
+    table("Reviewed preparation operations",statusData.stages?.resource_plan?.operations||[],[colId,["Operation",r=>r.operation],["Check",r=>r.check]],inspectRow);
+  }
   if(!runs.length)return;
   const grid=node("div",null,"qa-grid"), left=node("section",null,"panel qa-history"), right=node("section");
   root.append(grid);grid.append(left,right);
@@ -497,7 +1058,7 @@ async function qaView(generation){
   if(["interrupted","unavailable"].includes(r.status))box.append(node("p","No validated report is available for this run."));
   const events=node("article",null,"panel"), log=node("div",null,"qa-log");
   events.append(node("h3","Activity log"),log);
-  log.dataset.run=r.id;log.signature=signature;log.tabIndex=0;
+  log.dataset.run=r.id;log.tabIndex=0;
   log.setAttribute("role","log");log.setAttribute("aria-label","QA activity");
   for(const e of r.log){
     const line=node("div"), time=node("time",new Date(e.at).toLocaleTimeString());
@@ -509,6 +1070,7 @@ async function qaView(generation){
     line.append(node("span",c.expected||c.name),node("small",c.target),pill(c.status));checks.append(line);
   }
   right.append(box,events,checks);
+  if(same&&prevWasFocused)log.focus({preventScroll:true});
   log.scrollTop=follow?log.scrollHeight:offset;
   if(snap.qa_matrix?.length){
     const more=node("details");more.append(node("summary","Current candidate evidence"));
@@ -518,25 +1080,34 @@ async function qaView(generation){
 }
 
 async function settingsView(generation){
-  const s=await api("/api/settings"), draft=structuredClone(s.settings);
-  if(generation!==renderGeneration)return;
-  recoverySetting(s.qa_recovery);
-  stats([["Native engines",s.engines.length,"Available routes"],["Role overrides",Object.keys(draft.areas).length],["Settings revision",s.revision?.slice(0,8)||"—","Effective on next invocation"]]);
+  const [s,checks]=await Promise.all([api("/api/settings"),api("/api/connections")]);
+  if(!beginView(generation,[s,checks]))return;
+  const draft=structuredClone(s.settings);
   const p=panel("Native role settings");
-  p.append(node("p","Choose the exact engine, provider and native model for each department. Overrides inherit the default until enabled."));
+  p.append(node("small","All projects on this computer · Saved for your Windows account. Unchecked roles follow the default. Changes apply on the next call."));
+  const scroll=node("div",null,"engine-scroll"), matrix=node("div",null,"engine-matrix");
+  scroll.append(matrix);p.append(scroll);
+  const head=node("div",null,"engine-row engine-head");
+  for(const title of ["Role","Override","Engine","Provider","Native model ID","Reasoning","Connection","Variant"])head.append(node("span",title));
+  matrix.append(head);
+  const followers=[];
   for(const conflict of s.migration_conflicts||[]){
     p.append(node("p","Conflicting legacy presets for "+(s.role_labels?.[conflict]||conflict)+" currently inherit the default. Review and save the desired override.","stage-blocker"));
   }
   function editor(title,initial,optional,commit){
-    const group=node("fieldset"), legend=node("legend",title.replaceAll("_"," "));group.append(legend);p.append(group);
+    const group=node("div",null,"engine-row");
+    group.setAttribute("role","group");group.setAttribute("aria-label",title);
+    group.append(node("strong",title.replaceAll("_"," ")));matrix.append(group);
     const enabled=node("input");enabled.type="checkbox";enabled.checked=!!initial;
-    if(optional){const l=node("label","Override default ");l.append(enabled);group.append(l);}
-    const base=initial||draft.default, grid=node("div",null,"form-grid");group.append(grid);
+    enabled.setAttribute("aria-label","Override default for "+title);
+    group.append(optional?enabled:node("span","—"));
+    const base=initial||draft.default;
     const fields={};
     function field(key,label,choices,value){
-      const l=node("label",label), input=node(choices?"select":"input");
+      const input=node(choices?"select":"input");
+      input.setAttribute("aria-label",title+" · "+label);
       if(choices)for(const item of choices){const o=node("option",item||"Provider default");o.value=item;input.append(o);}
-      input.value=value||"";fields[key]=input;l.append(input);grid.append(l);return input;
+      input.value=value||"";fields[key]=input;group.append(input);return input;
     }
     field("engine","Engine",s.engines,base.engine);
     const providers=()=>s.providers.filter(x=>x.engines.includes(fields.engine.value)).map(x=>x.id);
@@ -552,28 +1123,38 @@ async function settingsView(generation){
       if(fields.connection.value)value.connection=fields.connection.value;
       if(fields.variant.value && value.engine==="opencode")value.options={variant:fields.variant.value};
       commit(optional&&!enabled.checked?null:value);
-      for(const f of Object.values(fields))f.disabled=optional&&!enabled.checked;
+      sync();if(!optional)followers.forEach(fn=>fn());
     }
-    group.onchange=update;for(const f of Object.values(fields))f.disabled=optional&&!enabled.checked;
+    function sync(){
+      if(optional&&!enabled.checked){
+        fields.engine.value=draft.default.engine;
+        fields.engine.onchange();
+        for(const k of ["provider","model","reasoning_effort","connection"])fields[k].value=draft.default[k]||"";
+        fields.variant.value=draft.default.options?.variant||"";
+      }
+      for(const [key,f] of Object.entries(fields)){
+        f.disabled=(optional&&!enabled.checked)||(key==="variant"&&fields.engine.value!=="opencode");
+        f.title=f.value||f.getAttribute("aria-label");
+      }
+    }
+    group.onchange=update;if(optional)followers.push(sync);sync();
   }
   editor("Default",draft.default,false,v=>draft.default=v);
   for(const role of s.roles)editor(s.role_labels?.[role]||role,draft.areas[role],true,v=>{if(v)draft.areas[role]=v;else delete draft.areas[role];});
   button(p,"Save role settings",()=>act("settings",{settings:draft,revision:s.revision}));
-  const test=panel("Native connection checks"), role=node("select");
+  const test=panel("Connection checks"), role=node("select");test.classList.add("engine-strip");
   role.setAttribute("aria-label","Saved role");
   for(const name of ["default",...s.roles]){const o=node("option",s.role_labels?.[name]||name);o.value=name;role.append(o);}
-  test.append(node("p","Checks use the saved selection and may invoke the native provider."),role);
+  test.append(role);role.title="Tests use the saved selection and may invoke the native provider.";
   button(test,"Test saved role",()=>confirm("Send one native request?")&&act("connection-test",{role:role.value}));
   button(test,"Discover OpenCode models",()=>confirm("Read the local OpenCode catalog?")&&act("catalog-refresh"));
-  const checks=await api("/api/connections");
-  if(generation!==renderGeneration)return;
   table("Connection check history",checks,[["Role",r=>r.role],colStatus,["Recorded",r=>r.created_at||r.created]],inspectRow);
   if(s.connection_registry){
     const reg=structuredClone(s.connection_registry), cp=panel("Named provider connections");
     cp.append(node("p","Native profiles refer to operator-owned configuration. Credentials stay in the native provider."));
-    const list=node("div");cp.append(list);
+    const list=node("div",null,"engine-scroll");cp.append(list);
     function connection(name,item){
-      const group=node("fieldset"),grid=node("div",null,"form-grid");group.append(node("legend",name||"New connection"),grid);list.append(group);
+      const group=node("div",null,"engine-connection"), grid=group;list.append(group);
       const controls={};
       function input(key,label,values,value){
         const l=node("label",label),f=node(values?"select":"input");
@@ -585,9 +1166,9 @@ async function settingsView(generation){
       const providers=()=>s.providers.filter(p=>p.engines.includes(controls.engine.value)).map(p=>p.id);
       input("provider","Provider",providers(),item.provider);
       input("native_profile","Native profile",null,item.native_profile);
-      const envLabel=node("label","Environment variable references (JSON)");
+      const envLabel=node("label","Environment refs (JSON)");
       const env=node("textarea");env.placeholder='{"OPENAI_API_KEY":"MY_OPENAI_API_KEY"}';
-      env.value=item.environment?JSON.stringify(item.environment,null,2):"";
+      env.rows=1;env.value=item.environment?JSON.stringify(item.environment):"";
       envLabel.append(env);grid.append(envLabel);
       controls.engine.onchange=()=>{
         controls.provider.replaceChildren();
@@ -618,7 +1199,7 @@ async function settingsView(generation){
   }
 }
 
-let infraResource="windows", infraTab="Summary", openedConsole=null;
+let infraResource=null, infraTab="Summary", openedConsole=null;
 function infraAction(action){
   return ({"infra.check":"Check readiness","infra.setup":"Set up provider","infra.install_qemu":"Install QEMU",
     "infra.start":"Start VM","infra.stop":"Shut down VM","infra.restart":"Restart VM","infra.force_stop":"Force stop"})[action]
@@ -669,7 +1250,8 @@ async function openConsole(vm){
     }catch{live.textContent="Guest counters unavailable";}
     setTimeout(counters,5000);
   }
-  if(!route().record)button(toolbar,"New tab",()=>window.open("/#Infrastructure?record="+vm.id,"_blank","noopener"));
+  if(!route().record)button(toolbar,"New tab",()=>window.open(vm.agency?
+    "/#Independent%20QA?vm="+encodeURIComponent(vm.id):"/#Infrastructure?record="+vm.id,"_blank","noopener"));
   counters();
   dialog.append(toolbar,screen,live);document.body.append(dialog);dialog.showModal();
   dialog.onclose=()=>{running=false;if(control&&vm.agency)send({op:"release"}).catch(()=>{});dialog.remove();};
@@ -702,92 +1284,246 @@ async function openConsole(vm){
   }
   frame();
 }
-function setupForm(p,v,run){
-  const key=infraResource,desktop=["windows","linux"].includes(key),h=v.host;
-  p.append(node("h3","1   Check this host"),node("p",h.cpu+" logical CPUs  ·  "+h.ram+" GiB available memory  ·  "+h.disk+" GiB free on control drive  ·  "+(h.qemu||"QEMU not detected")));
-  const grid=node("div",null,"form-grid");
-  p.append(node("h3","2   Prepare "+providers[key]),grid);
-  let qemu,media,index,tools,browser,accel;
-  if(desktop){
-    qemu=infraInput(grid,"QEMU directory",h.qemu,"Folder containing qemu-img and qemu-system-x86_64");
-    const label=node("label","Acceleration");accel=node("select");
-    for(const name of [h.accel,"tcg"]){const o=node("option",name==="tcg"?"Software (slower)":name.toUpperCase());o.value=name;accel.append(o);}
-    label.append(accel);grid.append(label);
-    if(!h.accelerated){
-      accel.value="tcg";
-      p.append(node("p","Hardware acceleration unavailable. Enable "+h.accel.toUpperCase()+" for faster VMs or use software mode."));
+function locationField(parent,title,value,kind="folder",hint=""){
+  const row=node("div",null,"location-field");
+  parent.append(row);
+  const input=infraInput(row,title,value,hint||"Browse or paste an absolute path");
+  const browse=node("button","Browse…","secondary");browse.type="button";row.append(browse);
+  const error=node("small",null,"intake-error");row.append(error);
+  browse.onclick=async()=>{
+    browse.disabled=true;browse.textContent="Choosing…";error.textContent="";dirty=true;
+    try{
+      const choice=await operatorPost("/api/browse",{kind});
+      if(choice.path){input.value=choice.path;input.dispatchEvent(new Event("input",{bubbles:true}));}
+    }catch(e){error.textContent=e.message;}
+    finally{browse.disabled=false;browse.textContent="Browse…";}
+  };
+  return input;
+}
+function installationPanel(parent,v){
+  const box=node("details",null,"location-panel"),summary=node("summary",v.configured?
+    (v.shared?"Shared infrastructure":"Workspace installation")+" · "+v.installation:"Connect infrastructure");
+  box.open=!v.configured||!v.shared||(!v.inventory?.[infraResource]?.registered&&infraTab==="Summary");box.append(summary);parent.append(box);
+  box.append(node("p","Connect once for all your projects on this computer. Each workspace keeps its own QA runs and VMs."));
+  if(!v.switchable){box.append(node("p","This workspace has an existing project binding. Use a new workspace to change the shared installation."));return;}
+  const error=node("p",null,"intake-error");error.setAttribute("role","alert");
+  const connect=async(path,create=false,verify=null)=>{
+    if(!path.trim()){error.textContent="Choose a folder first.";return;}
+    if(v.shared_root&&path!==v.shared_root&&!confirm("Change the shared installation for all unpinned projects? Existing files will stay in place."))return;
+    try{
+      error.textContent="Connecting…";infraTab="Summary";
+      const connected=await act("infrastructure-installation",{root:path.trim(),create,verify,revision:v.selection_revision});
+      byId("message").textContent=connected?.verification?"Connected. Verifying the registered desktop…":"Shared infrastructure connected.";
+    }catch(e){error.textContent=e.message;error.scrollIntoView({block:"nearest"});}
+  };
+  if(v.configured&&!v.shared&&v.installation!==v.shared_root)
+    button(box,"Share this installation",()=>connect(v.installation));
+  if(v.shared_root&&!v.shared)button(box,"Use shared installation",()=>connect(v.shared_root));
+  const ordered=[...(v.discovered||[])].sort((a,b)=>Number(b.platforms.includes(infraResource))-Number(a.platforms.includes(infraResource)));
+  const others=node("details");others.append(node("summary","Other installations"));
+  box.append(node("h3","Existing installations and golden images"));
+  for(const inst of ordered){
+    const card=node("div",null,"found-install");
+    card.append(node("strong",inst.platforms.map(k=>providers[k]||k).join(" · ")),node("p",inst.path));
+    for(const item of inst.images){
+      card.append(node("small",item.disk||"Disk path unavailable"));
+      if(item.missing.length)card.append(node("p","Missing disk dependencies. Restore these files before verification.","intake-error"),...item.missing.map(path=>node("small",path)));
+      else card.append(node("p",inst.path===v.installation&&v.inventory?.[item.platform]?.status==="ready"?"Verified and ready":"Registered disk found. Verification uses disposable VMs."));
     }
-    if(!h.qemu&&h.winget)button(p,"Install QEMU with WinGet",()=>confirm("Install SoftwareFreedomConservancy.QEMU on this host and accept the package and source agreements?")&&run("infra.install_qemu",{platform:"qemu",authorize:true,licenses:true}));
-    media=infraInput(grid,key==="windows"?"Licensed ISO or clean QCOW2":"Clean graphical QCOW2","","Absolute path on this host");
-    if(key==="windows")index=infraInput(grid,"Windows edition index for ISO","1","","number");
-    else tools=infraInput(grid,"Linux guest tools ZIP","","ZIP containing appimagetool for guest preparation");
-    const link=node("a","Get QEMU for your host ↗");link.href="https://www.qemu.org/download/";link.target="_blank";link.rel="noopener";
-    p.append(link,node("p","Install both QEMU tools. Use trusted installation media. For a prepared disk, enable the QEMU guest agent before sealing. Setup hashes the media, prepares guest roles and checks isolation."));
-  }else if(key==="static_web")browser=infraInput(grid,"Chromium executable","","Leave blank for automatic discovery");
-  else p.append(node("p",key==="web"?"Install Docker and start the engine before setup.":"Prepare the device and enroll its testing node with native_setup before running verification."));
-  p.append(node("h3","3   Authorize and verify"));
-  const consent=infraInput(p,"I authorize setup, downloads and disposable tests, and accept applicable licenses.","","","checkbox");
-  button(p,"Set up and verify",async()=>{
-    if(!consent.checked)throw Error("Review setup permissions and licenses first.");
-    if(desktop&&(!media.value||!qemu.value))throw Error("Supply the QEMU directory and installation media.");
-    await run("infra.setup",{platform:key,qemu:qemu?.value,accel:accel?.value,media:media?.value,index:index?.value,
-      tools:tools?.value,browser:browser?.value,authorize:true,licenses:true});
-    infraTab="Monitor";await refresh();
-  });
+    if(inst.path===v.installation)card.append(badge("Connected"));
+    else if(inst.images.length!==inst.platforms.length||inst.images.some(i=>!i.missing.length)){
+      const target=inst.images.find(i=>i.platform===infraResource&&!i.missing.length);
+      if(target){
+        card.append(node("small","Also recheck this image at startup when verification expires or changes."));
+        button(card,"Connect and verify "+providers[target.platform],()=>connect(inst.path,false,target.platform));
+      }else button(card,"Use existing installation",()=>connect(inst.path));
+    }
+    (inst.platforms.includes(infraResource)?box:others).append(card);
+  }
+  if(others.children.length>1)box.append(others);
+  if(!v.discovered?.length)box.append(node("p","No registered images found in known locations. Browse to an existing managed folder or create one below."));
+  const more=node("details");more.append(node("summary","Browse or create a different installation"));more.open=!v.configured&&!ordered.length;
+  box.append(more);
+  const existing=locationField(more,"Other existing installation","");
+  button(more,"Connect folder",()=>connect(existing.value));
+  more.append(node("h3","Create a shared installation"));
+  const path=locationField(more,"Storage folder",v.default_root);
+  button(more,"Create and connect",()=>connect(path.value,true));
+  box.append(error);
+}
+function setupForm(p,v,run,hostInfo){
+  const key=infraResource,desktop=["windows","linux"].includes(key),h=v.host;
+  const form=node("div",null,"setup-flow");
+  if(desktop&&v.inventory[key].registered){
+    p.append(node("h3",providers[key]+" image connected"),
+      node("p","Use the enrolled image for testing. Reverification does not rebuild it."));
+    button(p,"Reverify existing image",()=>confirm("Run the disposable desktop, negative, guest and build checks?")?run("infra.check",{platform:key}):null);
+    const more=node("details");
+    more.append(node("summary",key==="windows"?"Advanced · Use a different ISO with Packer or a prepared disk":"Advanced · Use a different Linux disk"),
+      node("p","Automatic downloads are offered in installations without a registered "+providers[key]+" image. Use a separate installation for a new build to keep this registration."),form);
+    p.append(more);
+  }else p.append(form);
+  const note=node("p",null,"setup-note");note.setAttribute("role","status");
+  const metrics=node("p",hostInfo);metrics.id="provider-host";
+  form.append(node("h3","Host tools"),metrics);
+  const info=v.inventory[key];
+  if(info.registered&&!desktop)form.append(node("p","Already registered. Use Summary to verify this provider without reinstalling. Only choose new media to change it."));
+  let media,qemu,tools,index,accel,browser,docker,installDocker,mode,evaluation;
+  const guided=()=>mode?.value==="guided";
+  const show=(message,field)=>{
+    note.textContent=message;note.className="setup-note intake-error";
+    field?.focus({preventScroll:true});note.scrollIntoView({block:"nearest"});
+  };
+  if(desktop){
+    form.append(node("p",h.qemu?"QEMU detected · Both tools found":"QEMU missing · Choose a folder containing qemu-img and qemu-system-x86_64."));
+    qemu=locationField(form,"QEMU folder",h.qemu||h.defaults.qemu);
+    if(!h.qemu&&h.winget)button(form,"Install QEMU with WinGet",async()=>{
+      if(confirm("Install QEMU in the selected folder and accept package and source agreements?")){
+        try{await run("infra.install_qemu",{platform:"qemu",directory:qemu.value.trim(),authorize:true,licenses:true});}
+        catch(e){show(e.message,qemu);}
+      }
+    });
+    const label=node("label","Acceleration");accel=node("select");
+    for(const a of [h.accel,"tcg"]){const o=node("option",a==="tcg"?"Software (slower)":a.toUpperCase());o.value=a;accel.append(o);}
+    if(!h.accelerated)accel.value="tcg";
+    label.append(accel);form.append(label,node("h3","Prepare a new "+providers[key]+" image"));
+    const method=node("label","Image source");mode=node("select");method.append(mode);form.append(method);
+    const guide=node("div"),local=node("div");
+    if(!info.registered){
+      const option=node("option",key==="windows"?"Download Windows Server 2022 Evaluation and build with Packer":"Download Debian 12 and prepare an XFCE desktop");
+      option.value="guided";mode.append(option);
+      if(key==="windows"){
+        guide.append(node("p","English x64 · 180-day evaluation · Desktop Experience, index 2. Packer needs Windows Hypervisor Platform and 6 GiB guest RAM. Supervisor verifies the ISO, downloads pinned tools and drivers, and caches the base."));
+        const link=node("a","Register at Microsoft Evaluation Center");
+        link.href="https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2022";
+        link.target="_blank";link.rel="noopener noreferrer";guide.append(link);
+        evaluation=infraInput(guide,"I registered with Microsoft and am authorized to use this evaluation.","","","checkbox");
+      }else guide.append(node("p","Supervisor verifies the Debian cloud image and tools, then starts a temporary networked VM to install XFCE and the QEMU guest agent. The prepared base is cached locally."));
+    }
+    const custom=node("option",key==="windows"?"Use my Windows ISO or prepared disk":"Use my prepared Linux disk");custom.value="local";mode.append(custom);
+    local.append(node("p",key==="windows"?"Packer automates installation from your ISO. A QCOW2 input must already run QEMU Guest Agent.":"Choose a graphical disk running QEMU Guest Agent and a ZIP containing appimagetool."));
+    form.append(guide,local);
+    media=locationField(local,key==="windows"?"Windows ISO or clean QCOW2 disk":"Graphical Linux QCOW2 disk","","media");
+    if(key==="windows"){
+      index=infraInput(local,"Windows edition index","1","","number");index.min=1;index.max=256;
+      const update=()=>index.parentElement.hidden=!/\.iso$/i.test(media.value.trim());
+      media.addEventListener("input",update);update();
+    }else tools=locationField(local,"Guest tools ZIP","","tools");
+    const toggle=()=>{local.hidden=guided();guide.hidden=!guided();};
+    mode.onchange=toggle;toggle();
+  }else if(key==="static_web")browser=locationField(form,"Chromium executable","","browser","Leave blank for automatic discovery");
+  else if(key==="web"){
+    form.append(node("p",h.docker?"Docker CLI detected. Start Docker Desktop before checking readiness.":"Choose an existing Docker folder or authorize installation."));
+    docker=locationField(form,"Docker folder",h.docker||h.defaults.docker);
+    if(!h.docker)installDocker=infraInput(form,"Install Docker here if the CLI is missing.","","","checkbox");
+  }else form.append(node("p","Enroll the testing node with native_setup before verification."));
+  const consent=infraInput(form,"I authorize setup, downloads and disposable tests, and accept applicable licenses.","","","checkbox");
+  const go=node("button","Set up and verify","primary");form.append(note,go);
+  const hint=()=>{
+    note.className="setup-note";
+    go.textContent=guided()?(key==="windows"?"Download, build with Packer and verify":"Download, prepare and verify"):"Set up and verify";
+    note.textContent=desktop&&!guided()&&!media.value.trim()?"Choose installation media above or connect an existing installation.":!consent.checked?"Review the permissions above before starting.":"Ready to submit setup.";
+  };
+  form.addEventListener("input",hint);hint();
+  go.onclick=async()=>{
+    if(desktop&&!qemu.value.trim())return show("Choose the folder containing both QEMU tools.",qemu);
+    if(guided()&&evaluation&&!evaluation.checked)return show("Register with Microsoft and confirm eligibility, or choose your own ISO.",evaluation);
+    if(key==="windows"&&(guided()||/\.iso$/i.test(media.value.trim()))&&(!h.accelerated||h.accel!=="whpx"||accel.value!=="whpx"))return show("Windows ISO builds require Windows Hypervisor Platform and WHPX.",accel);
+    if(desktop&&!guided()&&!media.value.trim())return show("Choose "+(key==="windows"?"a Windows ISO or clean QCOW2 disk.":"a graphical Linux QCOW2 disk."),media);
+    if(desktop&&!guided()&&!(key==="windows"?/\.(iso|qcow2)$/i:/\.qcow2$/i).test(media.value.trim()))return show("This file type is not supported for "+providers[key]+".",media);
+    if(key==="linux"&&!guided()&&!tools.value.trim()&&!info.registered)return show("Choose a guest tools ZIP or use the guided Debian download.",tools);
+    if(!guided()&&index&&!index.parentElement.hidden&&(!index.value||!index.checkValidity()))return show("Choose a Windows edition index between 1 and 256.",index);
+    if(!consent.checked)return show("Check the authorization box before starting setup.",consent);
+    go.disabled=true;note.textContent="Submitting setup…";
+    try{
+      await run("infra.setup",{platform:key,guided:guided(),evaluation:!!evaluation?.checked,qemu:qemu?.value.trim(),accel:accel?.value,media:guided()?undefined:media?.value.trim(),index:guided()?undefined:index?.value,
+        tools:guided()?undefined:tools?.value.trim(),browser:browser?.value.trim(),docker:docker?.value.trim(),install_docker:!!installDocker?.checked,authorize:true,licenses:true});
+    }catch(e){go.disabled=false;show(e.message);}
+  };
 }
 async function infrastructureView(generation){
-  const [v,agency]=await Promise.all([api("/api/infrastructure"),api("/api/agency-leases")]);
+  const v=await api("/api/infrastructure");
   if(generation!==renderGeneration)return;
+  if(!infraResource)infraResource=["linux","windows"].find(k=>v.inventory?.[k]?.registered)||"windows";
   const requested=route().record;
   if(requested&&openedConsole!==requested){
     openedConsole=requested;
-    const match=v.instances.find(m=>m.id===requested)||(agency.leases||[]).map(m=>({...m,agency:true})).find(m=>m.id===requested);
+    const match=v.instances.find(m=>m.id===requested);
     if(match){infraResource=match.platform;infraTab="Console";await openConsole(match);}
   }
+  const hostInfo=v.host.cpu+" logical CPUs · "+v.host.ram+" GiB available · "+v.host.disk+" GiB free on control drive";
+  const metrics=byId("provider-host");
+  if(metrics&&metrics.textContent!==hostInfo)metrics.textContent=hostInfo;
+  const {ram,disk,...stableHost}=v.host;
+  if(!beginView(generation,[{...v,host:stableHost}]))return;
+  delete byId("content").dataset.pollInfra;
   const p=panel("Infrastructure"), tree=node("aside"), body=node("div",null,"infra-body"), layout=node("div",null,"infra-layout");
   p.querySelector("h3").remove();p.classList.add("infra");layout.append(tree,body);p.append(layout);
   tree.append(node("h4","Local computer"));
   const choose=(key,label,status)=>{
     const b=node("button",null,"resource"+(key===infraResource?" current":""));
-    b.append(node("span","●",status==="ready"?"healthy":status==="error"?"unhealthy":status==="attention"?"attention":""),node("span",label));
+    b.append(node("span","●",["ready","Connected · check due"].includes(status)?"healthy":status==="error"?"unhealthy":status==="attention"?"attention":""),node("span",label));
     b.title=status;b.onclick=()=>{infraResource=key;infraTab=v.configured?"Summary":"Configure";dirty=false;refresh();};tree.append(b);
   };
   for(const [key,name] of Object.entries(providers)){
     if(["windows","static_web","android"].includes(key))tree.append(node("h5",key==="windows"?"QEMU desktops":key==="static_web"?"Web testing":"Devices"));
-    choose(key,name,v.inventory?.[key]?.status||"not configured");
+    const row=v.inventory?.[key];
+    choose(key,name,row?.check_due&&row.status==="attention"?"Connected · check due":row?.status||"not configured");
     for(const vm of v.instances.filter(m=>m.platform===key&&m.state!=="off")){
       const b=node("button","↳  "+vm.id.slice(0,8)+"  ·  "+vm.state,"resource guest-item");
       b.onclick=()=>openConsole(vm);tree.append(b);
     }
   }
   const key=infraResource, info=v.inventory?.[key]||{status:"not configured"}, desktop=["windows","linux"].includes(key);
-  body.append(node("small","LOCAL COMPUTER   /   "+(desktop?"QEMU":"TEST PROVIDERS")),node("h2",providers[key]),badge(info.status));
-  if(!v.configured){
-    body.append(node("h3","Connect your first testing environment"),node("p","Create a managed installation here, then follow the setup steps. Existing installations can be reused."));
-    button(body,"Create managed installation",()=>{infraTab="Configure";return act("infrastructure-installation",{root:"@managed",revision:v.revision});});
-    const path=infraInput(body,"Existing installation","","Managed installation directory");
-    button(body,"Select installation",()=>act("infrastructure-installation",{root:path.value,revision:v.revision}));return;
-  }
-  const run=(action,payload)=>act("infrastructure",{action,payload,revision:v.revision});
+  const due=info.check_due&&info.status==="attention";
+  body.append(node("small","LOCAL COMPUTER   /   "+(desktop?"QEMU":"TEST PROVIDERS")),node("h2",providers[key]),badge(due?"Connected · check due":info.status));
+  if(due)body.append(node("p","The last verification passed more than an hour ago. This provider is still registered. Run a fresh check to renew readiness without reinstalling.","sprint-meta"));
+  body.append(node("p","QEMU · "+(v.host.qemu||"Not detected")+"   |   Docker CLI · "+(v.host.docker||"Not detected"),"tool-summary"));
+  const enrolled=v.discovered?.find(item=>item.path===v.installation)?.images.find(i=>i.platform===key);
+  if(enrolled?.disk)body.append(node("p","Enrolled image · "+enrolled.disk,"tool-summary"));
+  installationPanel(body,v);
+  if(!v.configured)return;
+  const run=async(action,payload)=>{
+    const prior=infraTab;
+    if(["infra.setup","infra.check","infra.install_qemu"].includes(action))infraTab="Monitor";
+    try{
+      const result=await act("infrastructure",{action,payload,revision:v.revision});
+      if(result?.state==="queued")byId("message").textContent=infraAction(action)+" queued.";
+      return result;
+    }catch(e){infraTab=prior;throw e;}
+  };
   const tabs=node("div",null,"infra-tabs");body.append(tabs);
   for(const name of ["Summary","Monitor","Configure","Console","Events"]){
     const b=node("button",name,name===infraTab?"current":"");b.onclick=()=>{infraTab=name;dirty=false;refresh();};tabs.append(b);
   }
-  for(const job of v.jobs.filter(j=>[key,"qemu"].includes(j.target)).slice(0,1)){
-    if(job.error)body.append(node("p",job.error,"intake-error"));
-    if(["queued","running"].includes(job.state))body.append(node("p","In progress · "+infraAction(job.action)+" · "+duration(Date.now()/1000-job.updated)));
+  const currentJob=v.jobs.find(j=>j.target===key||(desktop&&j.target==="qemu"));
+  const busy=currentJob&&["queued","running"].includes(currentJob.state);
+  if(info.reverify&&!busy)body.append(node("p","This desktop was verified by an older version. Reverify the registered image here without reinstalling or selecting media."));
+  if(currentJob&&(busy||infraTab==="Monitor"||info.status==="error"||!info.registered)){
+    const panel=node("div",null,"job-progress"), j=currentJob;
+    panel.setAttribute("role","status");
+    panel.append(node("strong",infraAction(j.action)+" · "+j.state));
+    if(busy){
+      const bar=node("progress");bar.setAttribute("aria-label","Operation in progress");
+      const elapsed=node("small","Elapsed "+duration(Math.max(0,Date.now()/1000-j.updated)));
+      elapsed.dataset.jobStarted=j.updated;panel.append(bar,elapsed);
+      byId("content").dataset.pollInfra="yes";
+    }
+    for(const step of j.steps||[])panel.append(node("p",new Date(step.at*1000).toLocaleTimeString()+" · "+step.label));
+    if(j.error&&!(j.action==="infra.check"&&(!info.registered||info.reverify&&j.error.startsWith("Registration could not be verified"))))panel.append(node("p",j.error,"intake-error"));
+    if(key==="windows"&&j.action==="infra.check"&&j.error==="Restricted guest command failed (exit 1)"){
+      panel.append(node("p","The restricted Windows build check failed inside the disposable VM. The previous registration was retained. Reverify the existing image to retry. No reinstall is required for this check."));
+    }
+    body.append(panel);
   }
-  if(info.reason)body.append(node("p",info.reason,"intake-error"));
+  if(desktop&&info.registered&&infraTab==="Summary")body.append(node("small","Readiness lasts one hour. At startup Supervisor can recheck a previously authorized image using fixed scripts on disposable VMs. No AI agent is involved."));
+  if(!info.registered&&!busy)body.append(node("p","No "+providers[key]+" provider registered here. Connect a previously configured folder or choose Configure to set up a new provider."));
+  if(info.reason&&info.reason!==currentJob?.error&&!busy&&info.registered&&!(info.reverify&&info.reason.startsWith("Registration could not be verified")))body.append(node("p",info.reason,"intake-error"));
   const machines=v.instances.filter(r=>r.platform===key);
   function machinesView(){
     if(!desktop)return;
-    for(const lease of (agency.leases||[]).filter(l=>l.platform===key&&!l.cancelled)){
-      const live=node("div",null,"vm-row");
-      live.append(node("strong","QA / "+lease.id.slice(0,8)),badge(lease.state));
-      button(live,"Observe QA",()=>openConsole({...lease,agency:true}));body.append(live);
-    }
     body.append(node("h3","Manual virtual machines"));
-    button(body,"Start VM",()=>run("infra.start",{platform:key}));
+    if(info.status==="ready"&&!busy)button(body,"Start VM",()=>run("infra.start",{platform:key}));
     for(const m of machines){
       const row=node("div",null,"vm-row");row.append(node("strong",m.id.slice(0,8)+"  ·  "+m.memory+" MiB"),badge(m.state));
       if(["booting","ready"].includes(m.state))button(row,"Open console",()=>openConsole(m));
@@ -801,7 +1537,7 @@ async function infrastructureView(generation){
       body.append(row);
     }
   }
-  if(infraTab==="Configure")setupForm(body,v,run);
+  if(infraTab==="Configure"&&!busy)setupForm(body,v,run,hostInfo);
   if(infraTab==="Console"){
     body.append(node("p",desktop?"Observe first. Toggle control to send keyboard and mouse input. Manual sessions never count as QA evidence.":"Browser console requires a QEMU desktop."));
     machinesView();
@@ -809,8 +1545,8 @@ async function infrastructureView(generation){
   if(["Summary","Monitor"].includes(infraTab)){
     if(infraTab==="Monitor")body.append(node("p","Managed installation · "+v.installation));
     body.append(node("p",info.checked?"Last check "+new Date(info.checked*1000).toLocaleString():"No recent verification. Configure a provider or check an existing registration."));
-    button(body,"Check readiness",()=>!desktop||confirm("Run a disposable application test, negative control and guest check?")?run("infra.check",{platform:key}):null);
-    button(body,"Configure provider",()=>{infraTab="Configure";return refresh();});
+    if(!busy&&info.registered)button(body,desktop?"Reverify existing image":"Check readiness",()=>!desktop||confirm("Run disposable desktop, negative, guest and build checks on the registered image?")?run("infra.check",{platform:key}):null);
+    if(!busy)button(body,"Configure provider",()=>{infraTab="Configure";return refresh();});
     const caps=v.capacity,grid=node("div",null,"infra-metrics");
     for(const [label,value] of [["Host slots",caps.active+" / "+caps.max_active],["Reserved memory",caps.memory_mb+" MiB"],["Manual VMs",machines.length]]){
       const card=node("div");card.append(node("small",label),node("strong",value));grid.append(card);
@@ -819,21 +1555,18 @@ async function infrastructureView(generation){
     machinesView();
   }
   if(infraTab==="Events"){
-    const history=v.jobs.filter(j=>j.target===key||machines.some(m=>m.id===j.target));
+    const history=v.jobs.filter(j=>j.target===key||(desktop&&j.target==="qemu")||machines.some(m=>m.id===j.target));
     if(!history.length)body.append(node("p","No recorded events for this provider."));
-    for(const j of history)body.append(node("p",new Date(j.updated*1000).toLocaleString()+"   "+infraAction(j.action)+"   "+j.state));
+    for(const j of history){
+      const entry=node("details");entry.append(node("summary",new Date(j.updated*1000).toLocaleString()+"   "+infraAction(j.action)+"   "+j.state));
+      for(const step of j.steps||[])entry.append(node("p",new Date(step.at*1000).toLocaleTimeString()+" · "+step.label));
+      if(j.error)entry.append(node("p",j.error,"intake-error"));
+      body.append(entry);
+    }
   }
   table("Recent tasks",v.jobs.slice(0,12),[["Operation",r=>infraAction(r.action)],["Target",r=>r.target],["Status",r=>badge(r.state)],["Updated",r=>new Date(r.updated*1000).toLocaleString()]],inspectRow);
-  table("Agency leases",agency.leases,[colId,["State",r=>badge(r.cancelled?"cancelled":r.state)],["Platform",r=>r.platform]],r=>{
-    if(r.cancelled){inspectRow(r);return;}
-    const id=prompt("Enter the exact agency lease ID to request cancellation: "+r.id);
-    if(id===r.id)return act("agency-lease-cancel",{lease:r.id,confirm:id,revision:agency.revision});
-  });
-  if(infraTab==="Monitor"){
-    table("Project capabilities",Object.entries(statusData.stages?.capabilities||{}).map(([id,row])=>({id,...row})),[colId,colStatus,["Provider",r=>r.provider]],inspectRow);
-    table("Reviewed preparation operations",statusData.stages?.resource_plan?.operations||[],[colId,["Operation",r=>r.operation],["Check",r=>r.check]],inspectRow);
-  }
-  if(infraTab!=="Configure"||!desktop)return;
+
+  if(infraTab!=="Configure"||!desktop||!info.registered||busy)return;
   const recipe=panel("Image recipe"), source=node("select"), timeout=node("input");
   const sourceLabel=node("label","Approved source"), timeoutLabel=node("label","Provision timeout (seconds)");
   const first=node("option","Registered image");first.value="";source.append(first);
@@ -861,7 +1594,7 @@ async function kpiView(generation){
     if(date && /^\d{4}-\d{2}-\d{2}$/.test(date))query.set(key,date+"T00:00:00Z");
   }
   const k=await api("/api/kpis"+(query.size?"?"+query:""));
-  if(generation!==renderGeneration)return;
+  if(!beginView(generation,[kpiFilters,k]))return;
   const filters=panel("Measurement window and cohort");
   const form=node("form",null,"form-grid"), fields={};
   for(const [key,label] of [["since","Since (UTC)"],["until","Until (UTC, exclusive)"],

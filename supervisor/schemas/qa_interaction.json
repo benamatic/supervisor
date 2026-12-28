@@ -13,8 +13,16 @@
             "type": "string",
             "enum": [
               "click",
+              "double_click",
+              "right_click",
+              "move",
+              "scroll",
+              "key",
+              "drag",
               "type",
-              "expect"
+              "expect",
+              "wait",
+              "close"
             ]
           },
           "label": {
@@ -32,11 +40,27 @@
         "additionalProperties": false
       },
       "maxItems": 20
+    },
+    "coverage": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial",
+        "explore",
+        "unsupported",
+        "noninteractive"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "required": [
     "requires_interaction",
-    "steps"
+    "steps",
+    "coverage",
+    "reason"
   ],
   "additionalProperties": false
 }

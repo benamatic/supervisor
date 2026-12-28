@@ -157,7 +157,9 @@ class LocalWeb:
             try:
                 self.request(directory, "shutdown", {})
             except OSError:
-                if process is None or process.poll() is None:
+                # Windows can close the socket before the shutdown reply arrives.
+                # Only our child handle or the worker's closed marker proves exit.
+                if process is None and not (directory / "closed").exists():
                     raise
         if process:
             try:

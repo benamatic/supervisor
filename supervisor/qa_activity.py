@@ -31,7 +31,7 @@ def configure(cfg, root, data):
     from native_qa.locking import try_lock
     from engine_settings import RevisionConflict
     if set(data) != {"enabled", "revision"} or type(data["enabled"]) is not bool:
-        raise ValueError("Choose on or off for QA recovery")
+        raise ValueError("Choose on or off for Assisted QA")
     path, _ = preference(cfg, root)
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = try_lock(path.with_suffix(".lock"))
@@ -47,10 +47,17 @@ def configure(cfg, root, data):
 EVENTS = {
     "start": "QA started",
     "discover": "Checking available testing environments",
+    "launch": "Launching source in a disposable Windows VM",
+    "screen": "Captured the initial Windows screen for test planning",
     "plan": "Choosing tests for the approved criteria",
     "test": "Running checks",
     "script": "Running the interaction script in the VM",
     "manual": "QA is trying the interaction manually",
+    "assisted_trigger": "Assisted QA trigger",
+    "assisted": "Assisted QA started · gpt-6.3-astra",
+    "assisted_step": "Astra observed the guest after an action",
+    "assisted_replay": "Verifying Astra's actions on a clean guest",
+    "assisted_stop": "Assisted QA stopped",
     "repair": "Recovery is retrying the interaction with a corrected script",
     "error": "Could not complete the VM interaction",
     "done": "Check processed",
@@ -60,7 +67,7 @@ EVENTS = {
 }
 
 
-def note(runtime, event, rows=()):
+def note(runtime, event, rows=(), *, detail=""):
     if not getattr(runtime, "cycle", None):
         return
     try:
@@ -68,6 +75,8 @@ def note(runtime, event, rows=()):
         if path.resolve() != path.absolute():
             return
         item = dict(at=governance.utc(), event=event, keys=[[r["id"], r["target_key"]] for r in rows])
+        if detail:
+            item["detail"] = detail[:300]
         if event == "start":
             item["pid"] = os.getpid()
         with path.open("a", encoding="utf8") as log:
@@ -102,6 +111,8 @@ def _events(folder, checks, log):
                     at = datetime.fromisoformat(item["at"]).isoformat()
                     code = item["event"]
                     label = EVENTS[code]
+                    if code in ("assisted_trigger","assisted_stop") and isinstance(item.get("detail"),str):
+                        label += " · " + item["detail"][:300]
                     names = []
                     for key in item["keys"]:
                         row = checks.get(tuple(key))
@@ -192,6 +203,24 @@ def _detail(reader, folder, run, result, binding):
         if key in checks:
             checks[key].update(expected=text(row.get("expected"), 250), target=text(row["target"].get("platform")).capitalize())
     _events(folder, checks, log)
+    assisted = []
+    for attempt in sorted((folder/"evidence").glob("assisted-*.json"))[:100]:
+        try:
+            if attempt.is_symlink() or attempt.resolve() != attempt or attempt.stat().st_size > 1024*1024:
+                continue
+            data = json.loads(attempt.read_bytes())
+            ref = data["binding"]
+            pair = ref["criterion"], ref["target"]
+            if (pair not in checks or ref["run"] != binding["assignment_id"]
+                    or ref["candidate"] != assignment.get("candidate_manifest_sha256")):
+                continue
+            outcome = text(data["status"],300)
+            if run["status"]!="running" and outcome in ("observing","active","recapturing","validating"):
+                outcome = "Interrupted"
+            assisted.append(dict(model=text(ref["model"],60), criterion=text(pair[0]),
+                                 trigger=text(ref["trigger"],300), actions=len(data["history"]), status=outcome))
+        except (OSError,KeyError,ValueError,TypeError):
+            continue
     if run["status"] != "running":
         for check in checks.values():
             if check["status"] == "processed":
@@ -203,6 +232,9 @@ def _detail(reader, folder, run, result, binding):
             if check:
                 verdict = row["status"] if row["status"] in ("passed", "failed") else "untested"
                 check["status"] = verdict
+                for attempt in assisted:
+                    if attempt["criterion"] == row["id"]:
+                        attempt["verdict"] = verdict
                 log.append(dict(at=at, message=f'{check.get("expected") or check["name"]} · {check["target"]} · {verdict}'))
         log.append(dict(at=at, message="QA report recorded"))
-    return dict(**run, checks=list(checks.values()), log=log[-300:])
+    return dict(**run, checks=list(checks.values()), log=log[-300:], assisted=assisted)

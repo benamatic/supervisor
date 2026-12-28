@@ -1,6 +1,6 @@
 # Command reference
 
-## 0.4.2
+## 0.4.4
 
 The existing `qa-request` can retry disclosed gaps on an unchanged delivery. A local `delivered` result can return success from the coordinator while `release-check` remains false. See [Infrastructure and final testing](../infrastructure-042.md).
 
@@ -25,7 +25,7 @@ Open the private **Operator dashboard** URL that the foreground service prints. 
 | `serve --workspace CONTROL` | Start the loopback service for the anchor. |
 | `operator-link --workspace CONTROL` | Request a fresh single-use operator link from the running service. |
 | `status --workspace CONTROL` | Read intake and current project state. |
-| `submit --workspace CONTROL --objective TEXT` | Start a conversational intake job. Optionally supply source location, references, attachments and reviewed runtime inputs. |
+| `submit --workspace CONTROL --name NAME --objective TEXT` | Start a conversational intake job. Optionally supply source location, references, attachments and reviewed runtime inputs. |
 | `job --workspace CONTROL --id JOB_ID` | Inspect a durable submission, clarification or approval job. |
 | `clarify --workspace CONTROL --intake-id ID --reviewed-sha256 HASH --answer TEXT` | Answer or correct current intake. Include the current hash when the review exists. |
 | `approve --workspace CONTROL --intake-id ID --sha256 HASH` | Approve the exact current contract and start eligible work. |
@@ -41,7 +41,7 @@ Open the private **Operator dashboard** URL that the foreground service prints. 
 [tools/onboard.py](../../tools/onboard.py), also available through `tools/supervisor.py onboard`, works without a manually started browser service.
 
 ```powershell
-python -B tools/supervisor.py onboard --workspace CONTROL --objective "Finish the requested milestone" --location PRODUCT_ROOT --spec MILESTONE.md --acceptance-matrix ACCEPTANCE.json --handoff HANDOFF.md
+python -B tools/supervisor.py onboard --workspace CONTROL --name "My project" --objective "Finish the requested milestone" --location PRODUCT_ROOT --spec MILESTONE.md --acceptance-matrix ACCEPTANCE.json --handoff HANDOFF.md
 python -B tools/supervisor.py onboard --workspace CONTROL --stage-status
 python -B tools/supervisor.py onboard --workspace CONTROL --doctor
 python -B tools/supervisor.py onboard --workspace CONTROL --intake-id ID --reviewed-sha256 HASH --clarification "Clarify the reviewed requirement"

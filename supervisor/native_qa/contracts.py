@@ -6,8 +6,8 @@ import fnmatch
 
 PLATFORMS = ("windows", "linux", "web", "android", "ios")
 OPERATIONS = {
-    "windows": {"launch", "windows", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
-    "linux": {"launch", "windows", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
+    "windows": {"app_close", "wait", "launch", "windows", "elements", "click", "double_click", "right_click", "move", "key", "drag", "type", "scroll", "state", "screenshot", "logs", "assert"},
+    "linux": {"wait", "launch", "windows", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
     "web": {"navigate", "click", "type", "state", "screenshot", "logs", "assert", "http", "http_assert", "http_parallel_assert", "health", "restart", "reset", "authenticate"},
     "android": {"launch", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
     "ios": {"launch", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
@@ -125,7 +125,12 @@ def action(platform, value):
     if op not in OPERATIONS[platform]:
         raise ValueError("Operation unavailable on this platform")
     fields = {
+        "app_close": set(), "wait": {"seconds"},
         "launch": {"app"}, "windows": set(), "elements": set(), "click": {"selector"},
+        "key": {"selector", "key"},
+        "double_click": {"selector"}, "right_click": {"selector"}, "move": {"selector"},
+        "scroll": {"selector", "direction"},
+        "drag": {"selector", "destination"},
         "type": {"selector", "text"}, "scroll": {"selector", "direction"},
         "state": {"selector"}, "screenshot": set(), "logs": set(),
         "assert": {"selector", "operator", "expected"}, "navigate": {"path"},
@@ -166,6 +171,8 @@ def action(platform, value):
                 raise ValueError("Invalid expected HTTP status")
         elif not isinstance(v, str) or len(v) > 4096 or "\x00" in v:
             raise ValueError("Invalid native action value")
+    if op=="wait" and value["seconds"] not in {str(n) for n in range(1,11)}:
+        raise ValueError("Wait requires one to ten seconds")
     if "selector" in value and not value["selector"]:
         raise ValueError("Selector required")
     if "app" in value:
@@ -191,6 +198,12 @@ def action(platform, value):
                 raise ValueError("Expected a bounded nonempty JSON object projection")
     if op == "scroll" and value["direction"] not in ("up", "down", "left", "right"):
         raise ValueError("Unsupported scroll direction")
+    if op == "key" and value["key"] not in {
+            "tab", "enter", "escape", "backspace", "up", "down", "left", "right", "home", "end",
+            "ctrl+a", "ctrl+z", "ctrl+y", "shift+tab"}:
+        raise ValueError("Guest key is unavailable")
+    if op == "drag" and (not value["selector"] or not value["destination"]):
+        raise ValueError("Drag requires visible source and destination selectors")
     if op in ("http", "http_assert") and "method" in value:
         method = value["method"]
         if method not in ("GET", "POST", "PUT", "DELETE") or (method in ("POST", "PUT") and "json_body" not in value):

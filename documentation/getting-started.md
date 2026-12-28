@@ -49,7 +49,7 @@ The installer verifies the source release manifest, writes a content-addressed v
 Enter the objective and optional location, target and references in the dashboard. Supply any selected reviewed runtime profile at approval. The CLI equivalent works from another terminal with the same control anchor.
 
 ```powershell
-python -B tools/supervisor.py submit --workspace $Control --objective "Build a persistent reading list"
+python -B tools/supervisor.py submit --workspace $Control --name "Reading list" --objective "Build a persistent reading list"
 python -B tools/supervisor.py status --workspace $Control --json
 ```
 

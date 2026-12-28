@@ -31,6 +31,7 @@ def _db(root):
       CREATE TABLE IF NOT EXISTS selected(platform TEXT PRIMARY KEY, version TEXT);
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, action TEXT, target TEXT,
         state TEXT, updated REAL, result TEXT);
+      CREATE TABLE IF NOT EXISTS workspace_owners(id TEXT PRIMARY KEY, owner TEXT);
       CREATE TABLE IF NOT EXISTS operation_requests(id TEXT PRIMARY KEY, payload TEXT);
       CREATE TABLE IF NOT EXISTS recipes(platform TEXT PRIMARY KEY, config TEXT);
     """)
@@ -117,7 +118,19 @@ def _revision(root):
     return h.hexdigest()
 
 
-def snapshot(root):
+def _owners(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='workspace_owners'").fetchone():
+        return dict(db.execute("SELECT id,owner FROM workspace_owners"))
+    return {}
+
+
+def require_owner(root, identity, owner):
+    with closing(sqlite3.connect((_root(root)/"console.sqlite").as_uri()+"?mode=ro", uri=True)) as db:
+        if _owners(db).get(_identity(identity)) != owner:
+            raise ValueError("This VM belongs to another workspace.")
+
+
+def snapshot(root, owner=None):
     root = _root(root)
     regs = _registry(root)
     images = []
@@ -133,7 +146,10 @@ def snapshot(root):
     if dbpath.is_file():
         with closing(sqlite3.connect(dbpath.as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
+            owners = _owners(db) if owner else {}
             for row in db.execute("SELECT * FROM instances"):
+                if owner and owners.get(row["id"]) != owner:
+                    continue
                 item = dict(row)
                 # Passive reads never contact QMP. The lifecycle worker records
                 # readiness and confirmed exit; intermediate power is unknown.
@@ -141,6 +157,9 @@ def snapshot(root):
                 item["observed_at"] = item["updated"]
                 instances.append(item)
             jobs = [dict(r) for r in db.execute("SELECT * FROM operations ORDER BY updated DESC LIMIT 100")]
+            if owner:
+                jobs = [j for j in jobs if j["action"] in ("infra.install_qemu","infra.setup","infra.check")
+                        or owners.get(j["id"]) == owner]
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='recipes'").fetchone():
                 recipes = {r["platform"]: json.loads(r["config"]) for r in db.execute("SELECT * FROM recipes")}
             known = {(i["platform"], i["version"]) for i in images}
@@ -414,7 +433,8 @@ def _run_setup(root, platform, job_id, args, failure):
     logs = root / "console-logs"
     logs.mkdir(exist_ok=True)
     with (logs / (job_id + ".log")).open("wb") as out:
-        result = subprocess.run(args, stdout=out, stderr=subprocess.STDOUT, timeout=1800)
+        result = subprocess.run(args, stdout=out, stderr=subprocess.STDOUT, timeout=1800,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode:
         raise RuntimeError(failure)
     registration = select_registration(root, platform)
@@ -548,12 +568,14 @@ def _run(root, action, payload, job_id, expected_revision=None):
         lock.close()
 
 
-def execute(root, action, payload, job_id, expected_revision=None):
+def execute(root, action, payload, job_id, expected_revision=None, owner=None):
     """Persist a typed request before launching its independent owned worker."""
     import subprocess
     import sys
     root = _root(root)
     _identity(job_id)
+    if owner and action in ("infra.stop", "infra.restart", "infra.force_stop"):
+        require_owner(root, payload.get("instance"), owner)
     if action == "infra.image_preview":
         if not isinstance(expected_revision, str) or expected_revision != _revision(root):
             raise ValueError("Infrastructure revision changed; refresh before retrying")
@@ -575,6 +597,8 @@ def execute(root, action, payload, job_id, expected_revision=None):
             return {"job": job_id, "state": old["state"]}
         if not isinstance(expected_revision, str) or expected_revision != _revision(root):
             raise ValueError("Infrastructure revision changed; refresh before retrying")
+        if owner:
+            db.execute("INSERT INTO workspace_owners VALUES (?,?)", (job_id, owner))
         db.execute("INSERT INTO operations VALUES (?,?,?,?,?,?)",
                    (job_id, action, str(payload.get("instance", payload.get("platform", "")))[:128],
                     "queued", time.time(), "{}"))
@@ -582,7 +606,8 @@ def execute(root, action, payload, job_id, expected_revision=None):
                    (job_id, json.dumps({"payload": payload, "revision": expected_revision})))
     try:
         import os
-        flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+        # DETACHED_PROCESS would discard the hidden console inherited by OCR and tool subprocesses.
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         subprocess.Popen([sys.executable, "-B", "-m", "supervisor.native_qa.console", str(root), job_id],
                          cwd=Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -613,4 +638,6 @@ def _worker(root, job_id):
 
 if __name__ == "__main__":
     import sys
+    # Use the same module search path as tools/native_setup.py for QEMU helpers.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     _worker(Path(sys.argv[1]), sys.argv[2])
