@@ -1,6 +1,6 @@
 """Reusable local media tools. All speech input comes from explicit files."""
 
-import subprocess, sys, asyncio, time, winsound
+import subprocess, asyncio, time, winsound
 from pathlib import Path
 import numpy as np
 

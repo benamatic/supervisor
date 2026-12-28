@@ -4,7 +4,6 @@ The runtime owns the process, writable stage, measured receipts and candidate
 identity. This adapter validates reports and never updates project acceptance.
 """
 from copy import deepcopy
-from pathlib import Path
 import re
 
 from supervisor import department_prompts

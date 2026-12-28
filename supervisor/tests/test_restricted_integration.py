@@ -121,7 +121,7 @@ class NativeTests(unittest.TestCase):
             endpoint = dict(host="local", port=1, server_name="local", ca="ca", cert="cert", key="key")
             for content_type in ("application/json", ""):
                 conn = Connection(Response(b'{"ok":false,"error":"child exit 7"}', content_type))
-                with patch.object(remote, "Connection", return_value=conn), patch.object(remote.ssl, "create_default_context") as context:
+                with patch.object(remote, "Connection", return_value=conn), patch.object(remote.ssl, "create_default_context"):
                     with self.assertRaisesRegex(RuntimeError, "child exit 7"):
                         remote.Node(endpoint, "windows").upload(source, {"operation": "build"}, root / "out")
                 self.assertTrue(conn.closed)

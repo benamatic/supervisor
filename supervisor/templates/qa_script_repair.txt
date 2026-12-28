@@ -1,1 +1,0 @@
-Repair only this guest interaction script after an automation error. Return replacement click/type/expect code. Preserve every expected value in order. Do not change product or verdict.

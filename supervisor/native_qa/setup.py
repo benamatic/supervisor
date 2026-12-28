@@ -667,7 +667,6 @@ def build_role_probe(node, platform, vm):
     import base64
     import io
     from . import contracts as c
-    from .build import sha
     python = r"C:\SupervisorRuntime\python.exe" if platform == "windows" else "/usr/bin/python3"
     recipe = {"toolchain_command": [python, "-I", "-c", "print('supervisor-fixture-v1')"],
               "toolchain": "supervisor-fixture-v1",

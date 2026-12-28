@@ -21,11 +21,6 @@ def choice(*values):
 
 STRING = {"type": "string"}
 STRINGS = array(STRING)
-SCOPE_SCHEMA = obj(requirements=array(obj(id=STRING, text=STRING, refs=STRINGS)),
-                   questions=STRINGS, assumptions=STRINGS)
-SUPPLEMENT_SCHEMA = obj(requirements=array(obj(id=STRING, text=STRING, refs=STRINGS,
-    kind=choice("distinct_product_outcome", "existing_gate", "constraint"),
-    related_ids=STRINGS)), questions=STRINGS, assumptions=STRINGS)
 NATIVE_ACTION = obj(operation=choice("launch", "windows", "elements", "click", "type", "scroll",
                                     "state", "screenshot", "logs", "assert", "navigate", "http", "health", "restart"),
                     selector=STRING, text=STRING, app=STRING, direction=STRING, expected=STRING,
@@ -157,24 +152,6 @@ def judgment_contract(ids):
     return obj(rows=obj(**{rid: row for rid in ids}))
 
 
-def judgment_evidence(evidence, paths, batch):
-    view = compact_evidence(evidence, paths)
-    excerpts = dict(view["excerpts"])
-    ids = {r["id"] for r in batch}
-    if "client-acceptance-matrix" in excerpts:
-        matrix = json.loads(excerpts["client-acceptance-matrix"])
-        rows = matrix.get("cases", matrix.get("requirements")) if isinstance(matrix, dict) else matrix
-        excerpts["client-acceptance-matrix"] = json.dumps(
-            [row for row in rows if row["id"] in ids], ensure_ascii=False)
-    if "client-spec" in excerpts:
-        spec = excerpts["client-spec"]
-        lines = spec.splitlines()
-        if len(spec) > 12000:
-            relevant = [line[:2000] for line in lines if any(rid in line for rid in ids)]
-            excerpts["client-spec"] = spec[:6000] + "\nRelevant milestone entries:\n" + "\n".join(relevant)
-    return {**view, "excerpts": excerpts}
-
-
 def valid_scope(name, evidence):
     from project_scope import relative_path
     try:
@@ -190,8 +167,6 @@ def valid_scope(name, evidence):
 def targeted_paths(state, evidence, batch, paths):
     """Read a bounded set of inventoried source files relevant to this batch."""
     import adoption
-    import adapter
-    from pathlib import Path
     if state["mode"] != "adopt":
         return []
     candidates = set(evidence["files"])

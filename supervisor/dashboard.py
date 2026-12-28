@@ -1,5 +1,4 @@
 """Compatibility launcher for the canonical project service."""
-import json
 from pathlib import Path
 import sys
 import time
@@ -14,10 +13,9 @@ def serve(profile, port=8765):
     source = str((Path(profile).resolve().parent / config["source_root"]).resolve(strict=True))
     service.bind_profile(source, profile)
     root = service.control(source)
-    endpoint = root / "local-endpoint.json"
     try:
         service.request(source, "ping", {})
-    except (OSError, ValueError, Exception) as exc:
+    except Exception:
         # A stale endpoint is harmless; the service checks for an existing listener.
         service.detached([sys.executable, "-B", str(service.ENTRY), "serve", "--workspace", source, "--no-operator-link"],
                          root / "local-service.log")

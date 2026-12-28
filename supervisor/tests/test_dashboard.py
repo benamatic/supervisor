@@ -1,12 +1,10 @@
 """Independent read-model, HTTP boundary and bounded-refresh dashboard checks."""
 import hashlib
-import http.client
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -14,7 +12,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agency
 import agent_settings
-import codex_access
 import governance
 from dashboard_data import HISTORY_LIMIT, SnapshotReader
 
@@ -234,7 +231,6 @@ class DashboardTests(unittest.TestCase):
 
     def test_engine_settings_revision_and_legacy_migration(self):
         import engine_settings
-        import engines
         legacy = {"default": {"model": "gpt-6-luna", "reasoning_effort": "low"},
                   "areas": {"qa": {"model": "gpt-6-sol", "reasoning_effort": "high"}}}
         agent_settings.save(self.profile, legacy)

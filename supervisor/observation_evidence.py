@@ -159,7 +159,7 @@ def verify_plan(receipt, contract, runtime):
 
 
 def _verify_measurement(receipt, runtime):
-    from supervisor import functional_qa, project_runner
+    from supervisor import functional_qa
     environment = read_json(receipt["environment_ref"]["path"])
     if environment["configuration_sha256"] != receipt["configuration_sha256"] or environment["method"] != receipt["method"]:
         raise ValueError("Observation environment differs")

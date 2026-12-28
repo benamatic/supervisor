@@ -1,6 +1,6 @@
 """Bounded native desktop actions. Every input requires an owned foreground target."""
 
-import ctypes as ct, time, os, subprocess, sys
+import ctypes as ct, os, subprocess, sys
 import win32api as api, win32gui as gui, win32con as c, win32process as proc
 from PIL import Image
 import struct

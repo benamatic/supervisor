@@ -1,7 +1,6 @@
 """Provision explicitly pinned BIOS-bootable recovery media for an owned manager."""
 import hashlib
 import os
-import shutil
 from pathlib import Path
 import struct
 import tempfile

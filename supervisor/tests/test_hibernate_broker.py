@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import patch
 
 from supervisor.native_qa import hibernate_broker as hb, key_media
-from supervisor.native_qa.lease_budget import recovery_binding, validate_binding
 
 
 class HibernateBrokerTests(unittest.TestCase):

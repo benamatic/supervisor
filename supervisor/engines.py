@@ -138,7 +138,6 @@ def readiness(settings_root, role=None, *, probe=False):
 def planning_request(cfg,role,work,output,prompt,*,schema_path=None,should_stop=lambda:False,timeout=300):
     from runner import run_owned
     import tempfile
-    import subprocess
     with tempfile.TemporaryDirectory(prefix="supervisor-role-") as d:
         p=Path(d)
         selection = cfg.get("_engine_selection") or engine_settings.resolve(settings_root(cfg),role)

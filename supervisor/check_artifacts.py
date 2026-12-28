@@ -1,6 +1,5 @@
 ﻿"""Declared build artifacts confined to one attempt and verified at transfer."""
 import json
-from pathlib import Path
 import shutil
 
 from inventory import relative_file, sha, verify_plain_tree

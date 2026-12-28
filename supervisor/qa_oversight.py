@@ -165,20 +165,9 @@ def accepted(state, checkpoint, files, task, seconds):
     q["active_seconds"] += max(0, seconds)
 
 
-def record_inline(root, state, cycle):
-    """Retired legacy scheduling entry point."""
-    raise ValueError(LEGACY_EXECUTION_NOTICE)
-
-
 def triggers(cfg, q, current, *, complete=False, request=None, gate=None):
     """Retired legacy scheduling entry point."""
     raise ValueError(LEGACY_EXECUTION_NOTICE)
-
-
-def applicable_finding(finding, files, definitions):
-    return (all(files.get(path) == digest for path, digest in finding["file_hashes"].items())
-            and all(rid in definitions and gov.digest(definitions[rid]) == digest
-                    for rid, digest in finding["requirement_hashes"].items()))
 
 
 def blocked_paths(q, paths, files, definitions):

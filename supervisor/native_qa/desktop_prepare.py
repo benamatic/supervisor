@@ -1,8 +1,6 @@
 """Prepare an owned QEMU overlay through the base image's QEMU guest agent."""
 import base64
-import hashlib
 import json
-import os
 from pathlib import Path
 import socket
 import subprocess

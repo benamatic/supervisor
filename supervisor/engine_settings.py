@@ -1,5 +1,4 @@
 """Operator-owned, revisioned native engine selection."""
-import hashlib
 import json
 import re
 from pathlib import Path

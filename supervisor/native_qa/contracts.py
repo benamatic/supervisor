@@ -131,7 +131,7 @@ def action(platform, value):
         "double_click": {"selector"}, "right_click": {"selector"}, "move": {"selector"},
         "scroll": {"selector", "direction"},
         "drag": {"selector", "destination"},
-        "type": {"selector", "text"}, "scroll": {"selector", "direction"},
+        "type": {"selector", "text"},
         "state": {"selector"}, "screenshot": set(), "logs": set(),
         "assert": {"selector", "operator", "expected"}, "navigate": {"path"},
         "http": {"path", "method"}, "http_assert": {"path", "expected_status"},

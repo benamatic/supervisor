@@ -145,6 +145,6 @@ class FeedTests(unittest.TestCase):
         self.assertIn("Keep unsaved work",messages[-1]["reply"])
 
     def test_foreign_record(self):
-        folder=self.add(2,"qa")
+        self.add(2,"qa")
         self.view["contract_sha256"]="different"
         self.assertEqual(self.snapshot()["agent_history"],[])

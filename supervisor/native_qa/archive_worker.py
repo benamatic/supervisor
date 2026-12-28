@@ -1,5 +1,4 @@
 ﻿"""Pinned, isolated runtime entry point for native archive verification."""
-import hashlib
 import json
 from pathlib import Path
 import sys

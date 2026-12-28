@@ -7,7 +7,6 @@ import os
 import re
 import sys
 import time
-import uuid
 from pathlib import Path
 
 # The installed raw agency CLI and service use the same trusted primitives.
@@ -578,7 +577,7 @@ class Runtime:
         return True
 
     def invoke(self, department, schema, prompt, assignment):
-        import codex_access, engine_settings, engines
+        import engine_settings, engines
         from runner import run_owned
         if department != self.binding["department"] or schema in ("qa_script_repair","qa_assisted"):
             raise ValueError("department mismatch")

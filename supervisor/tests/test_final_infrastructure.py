@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from supervisor import project_intake, project_contract as cc, functional_qa as qa, governance
+from supervisor import project_contract as cc, functional_qa as qa, governance
 from supervisor import qa_activity, final_qa, completion, sprint_state, sprint_loop, service_web
 from supervisor.tests.test_continuation_core import contract
 from native_qa import readiness, browser_console, console
@@ -182,7 +182,7 @@ class InfrastructureTests(unittest.TestCase):
         runtime.invoke=lambda *args: dict(requires_interaction=True,steps=steps)
         with patch.object(readiness,"verify"),patch.object(final_qa,"desktop_context",return_value=({},{})), \
              patch.object(final_qa,"manual",side_effect=ValueError("control absent")) as manual, \
-             patch.object(final_qa,"fresh_desktop",return_value=nullcontext(("owned",))) as fresh, \
+             patch.object(final_qa,"fresh_desktop",return_value=nullcontext(("owned",))), \
              patch.object(final_qa.time,"sleep"),patch.object(assisted_qa,"operate",return_value=repair) as driver, \
              patch.object(qa,"_run_native",side_effect=[RuntimeError("automation failed"),[{"status":"passed"}]]) as run:
             def check():

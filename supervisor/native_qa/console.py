@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import sqlite3
 import time
-import uuid
 from contextlib import closing, contextmanager
 
 from . import capacity, qemu
@@ -413,10 +412,8 @@ def _restart(root, payload):
 
 def _cancel_lease(root, payload):
     """Request cancellation through the native owner; never destroy an active agency VM."""
-    from .manager import Manager
     from .contracts import identifier
-    identity = identifier(payload.get("lease"))
-    path = payload.get("manager")
+    identifier(payload.get("lease"))
     raise ValueError("Agency leases must be drained through their owning coordinator; use its pause/stop control")
 
 

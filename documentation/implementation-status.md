@@ -1,5 +1,9 @@
 # Implementation status
 
+## Maintenance after 0.4.4
+
+The service serves the operations dashboard and its shared styles. The former dashboard page and script, the retired QA script-repair prompt and schema, and unused task dispatch and guest verification helpers have been removed. Legacy execution tests still use the pinned v0.3.13 runtime. The single-screen results below apply to the original qualified package. The maintenance changes include import cleanup in the Windows tools.
+
 ## Single-screen VM qualification, December 28
 
 The controlled Windows run recorded five first-attempt passes for each of 38 in-scope tools on one unchanged package. The 190 attempts took 224.26 seconds including setup and cleanup, with no retries or QA engine invocations. Multi-monitor handling was excluded by request. The [execution guide](qa-execution-plan.md) covers the isolated audio endpoint, file-based speech checks, distinct product receipts and rerun instructions. This supersedes the earlier seven-check guest baseline for the tested configuration only.

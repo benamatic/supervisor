@@ -2,7 +2,6 @@
 import argparse
 import json
 from pathlib import Path
-import shutil
 import re
 import subprocess
 import sys
@@ -52,46 +51,6 @@ def python_overlay(spec, workspace, runtime):
     return {"path": str(target), "manifest": str(manifest), "sha256": sha(manifest)}
 
 
-def npm_overlay(spec, workspace, source, toolchains):
-    """Prepare a locked npm tree using an explicitly authorized offline cache."""
-    if not spec:
-        return None
-    relative = spec.get("directory", ".")
-    relative_path(relative)
-    project = (source / relative).resolve(strict=True)
-    if not project.is_relative_to(source.resolve()):
-        raise ValueError("npm project escapes source")
-    hashes = {}
-    target = workspace / "npm-dependencies"
-    target.mkdir()
-    for name in ("package.json", "package-lock.json"):
-        path = project / name
-        if not path.is_file() or sha(path) != spec.get(name + "_sha256"):
-            raise ValueError("Provide an authorized matching npm manifest and lock: " + name)
-        hashes[name] = sha(path)
-        shutil.copy2(path, target / name)
-    cache = Path(spec["cache"]).resolve(strict=True)
-    from inventory import verify_inventory
-    verify_inventory(cache, spec["cache_manifest"], spec["cache_sha256"])
-    node = Path(spec["node"]).resolve(strict=True)
-    cli = Path(spec["npm_cli"]).resolve(strict=True)
-    if not all(any(p.is_relative_to(Path(t["root"])) for t in toolchains) for p in (node, cli)):
-        raise ValueError("npm preparation requires pinned Node and npm toolchain files")
-    # npm may write cache metadata, so use a private copy of the authorized cache.
-    local_cache = workspace / "npm-cache"
-    shutil.copytree(cache, local_cache)
-    subprocess.run([str(node), str(cli), "ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
-                    "--cache", str(local_cache)], cwd=target, check=True, timeout=600)
-    verify_inventory(cache, spec["cache_manifest"], spec["cache_sha256"])
-    from inventory import verify_plain_tree
-    verify_plain_tree(target)
-    entries = {p.relative_to(target).as_posix(): sha(p) for p in sorted(target.rglob("*")) if p.is_file()}
-    manifest = workspace / "npm-dependencies.json"
-    manifest.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
-    return {"path": str(target), "manifest": str(manifest), "sha256": sha(manifest),
-            "directory": relative, "inputs": hashes}
-
-
 def locked_dependencies(specs, source):
     """Bind operator-approved offline caches and exact project lock inputs."""
     from inventory import verify_inventory
@@ -117,58 +76,6 @@ def locked_dependencies(specs, source):
         verify_inventory(spec["cache"], spec["cache_manifest"], spec["cache_sha256"])
         result.append(spec)
     return result
-
-
-def command_array(value):
-    command = json.loads(value)
-    if not isinstance(command, list) or not command or not all(isinstance(x, str) and x for x in command):
-        raise argparse.ArgumentTypeError("Expected a nonempty JSON array of strings")
-    return command
-
-
-def migrate_profile(args):
-    """Create a sibling profile without changing the old profile or state."""
-    import agency
-    import project_runner
-    from inventory import verify_inventory
-    old = args.profile.resolve(strict=True)
-    new = args.output.resolve()
-    if new.parent != old.parent or new.exists():
-        raise ValueError("Use a new sibling profile to retain existing relative paths")
-    config = json.loads(old.read_text(encoding="utf-8-sig"))
-    if config.get("mode") != "project":
-        raise ValueError("Only existing project profiles need this migration")
-    source = (old.parent / config["source_root"]).resolve(strict=True)
-    state = (old.parent / config["state_dir"]).resolve()
-    suite = args.protected_suite.resolve(strict=True)
-    manifest = new.with_suffix(".suite-manifest.json")
-    if any(path.is_relative_to(boundary) or boundary.is_relative_to(path)
-           for path in (new, manifest, suite) for boundary in (source, state / "runs")):
-        raise ValueError("Keep the migration profile, suite and manifest outside worker-writable paths")
-    checks = json.loads(args.protected_checks.read_text(encoding="utf-8-sig"))
-    if not checks or any(not check.get("expected_tests") for check in checks):
-        raise ValueError("Provide explicit expected_tests for each protected check")
-    verify_plain_tree(suite)
-    files = {path.relative_to(suite).as_posix(): sha(path) for path in suite.rglob("*") if path.is_file()}
-    if not files:
-        raise ValueError("Protected suite is empty")
-    with manifest.open("x", encoding="utf-8") as stream:
-        json.dump(files, stream, indent=2)
-    created = False
-    try:
-        config.update(workflow="routed", protected_suite={"root": str(suite), "manifest": str(manifest),
-                      "sha256": sha(manifest), "checks": checks})
-        with new.open("x", encoding="utf-8") as stream:
-            created = True
-            json.dump(config, stream, indent=2)
-        project_runner.runtime(agency.config_from(new))
-        verify_inventory(suite, manifest, sha(manifest))
-    except BaseException:
-        if created:
-            new.unlink()
-        manifest.unlink()
-        raise
-    print(new)
 
 
 def main():

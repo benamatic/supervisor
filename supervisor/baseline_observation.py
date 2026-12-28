@@ -124,12 +124,6 @@ def advance(root, checkpoint, rows, files):
     gov.atomic(path, record)
 
 
-def next_record(record, checkpoint, rows, files):
-    """Predict the durable baseline update for promotion recovery."""
-    return dict(record, checkpoint=checkpoint, observations=rows, test_inputs=test_inputs(files))
-
-
-
 def classify_failure(a, result):
     """Admit only measured test failures from a released, intact worker."""
     worker = Path(result["worker_record"])

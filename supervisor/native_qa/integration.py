@@ -1,7 +1,6 @@
 """Optional native QA scheduling and read-only release verification."""
 import json
 import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
 import time
 
@@ -404,229 +403,6 @@ def environment(p, check, candidate, root, source=None, files=None, stop=lambda:
     return Builds(root).resolve(candidate, recipe, source, files, stop)
 
 
-@contextmanager
-def readiness_observation(root, p, platform, candidate, config, job, stop):
-    """Keep the exact diagnostic lease ready for the selected acceptance job."""
-    m = manager(root, p)
-    lease = m.acquire(p["project"], platform, candidate, config, 2048, 3600)
-    try:
-        identity = c.digest(["environment-readiness", candidate, config, job])
-        evidence = m.execute(lease, identity, job, keep=True, stop=stop, purpose="diagnostic")
-        detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
-        yield m, lease, evidence, detail, readiness_receipt(detail, evidence)
-    except BaseException:
-        try:
-            m.close(lease)
-        except Exception:
-            m.recover()
-        raise
-    finally:
-        m.unlock(lease)
-
-
-def prepare_guest_environment(cfg, root, candidate, requirement, platform, source, files, stop=lambda: False):
-    """Launch the candidate and report the available observation capabilities.
-
-    The ready lease is deliberately left open for the selected acceptance job.
-    This is a readiness observation, not product acceptance evidence.
-    """
-    if platform not in ("linux", "windows"):
-        raise ValueError("Live desktop environment probing is unavailable for " + platform)
-    p = policy(cfg)
-    check = {"id": "ENVIRONMENT-" + c.digest([requirement, candidate])[:12],
-             "platform": platform, "requirements": [requirement], "paths": [], "actions": []}
-    executable = guest_application_executable(p, platform)
-    config = environment(p, check, candidate, root, source, files, stop)
-    from .vm import backend_for
-    if host() == "windows" and backend_for(config["vm"]) == "qemu":
-        # QMP/OCR observes the candidate from the host without weakening the
-        # guest's cross-identity desktop boundary. This is diagnostic readiness.
-        observation = {"stream": "stdout", "operator": "not_equal", "expected": ""}
-        job = {"files": [], "argv": [], "mode": "interactive", "timeout": 45,
-               "observation": observation, "visual_actions": [
-                   {"operation": "assert", "selector": "screen", "operator": "not_equal", "expected": ""}]}
-        with readiness_observation(root, p, platform, candidate, config, job, stop) as (m, lease_id, evidence, detail, receipt):
-            if receipt.get("observer_isolation") != "host_qmp":
-                raise GuestReadinessError("Host visual readiness receipt lacks independent host observation")
-            row = receipt["visual_results"][-1]
-            # Application launch is asynchronous. Retain a fresh observation of
-            # the same owned desktop after the initial diagnostic capture.
-            deadline = time.monotonic() + 8
-            screen = {"actual": receipt["stdout"], "screenshot_sha256": row["screenshot_sha256"],
-                      "screenshot_path": row["screenshot_path"]}
-            while time.monotonic() < deadline:
-                if stop() or m.lease(lease_id)["cancelled"]:
-                    raise RuntimeError("Guest environment observation cancelled")
-                time.sleep(1)
-                screen = m.providers[platform].execute(m.lease(lease_id), {"operation": "state", "selector": "screen"})
-                from .build import sha
-                if (screen.get("passed") is not True or
-                        sha(Path(screen["screenshot_path"])) != screen["screenshot_sha256"]):
-                    raise GuestReadinessError("Host visual readiness screenshot differs")
-                if screen["actual"] != receipt["stdout"]:
-                    break
-            report = {"environment_ready": True, "candidate": candidate, "platform": platform,
-                      "lease": lease_id, "evidence": evidence, "observed_at": time.time(),
-                      "launch": {"observed": "restricted candidate launch passed", "executable": executable},
-                      "inspection": {"tool": "host QMP OCR", "observed": True,
-                                     "screen": screen["actual"], "screenshot_sha256": screen["screenshot_sha256"],
-                                     "screenshot_path": screen["screenshot_path"]},
-                      "input": {"tool": "host QMP visible text input", "available": True,
-                                "observed": False, "methods": ["click", "type"]},
-                      "observer_isolation": "host_qmp",
-                      "unavailable": ["cross-identity in-guest interactive accessibility observer"]}
-            return report, lease_id
-    probe = r'''import json,os,signal,subprocess,sys,time
-app=sys.argv[1]
-env=dict(os.environ,GTK_MODULES="gail:atk-bridge",NO_AT_BRIDGE="0")
-p=subprocess.Popen([app,"--appimage-extract-and-run"],env=env,stdout=subprocess.DEVNULL,
-                   stderr=subprocess.PIPE,start_new_session=True)
-try:
- try: import pyatspi
- except ImportError: pyatspi=None
- deadline=time.monotonic()+20
- rows=[]; editable=None; error=None
- while pyatspi is not None and p.poll() is None and time.monotonic()<deadline:
-  rows=[]; editable=None
-  try:
-   desktop=pyatspi.Registry.getDesktop(0)
-   def walk(node,depth=0):
-    global editable
-    if depth>12 or len(rows)>300: return
-    name=node.name or ""; role=node.getRoleName()
-    interfaces=[]
-    for iface,method in (("action","queryAction"),("editable_text","queryEditableText"),("text","queryText")):
-     try: getattr(node,method)(); interfaces.append(iface)
-     except Exception: pass
-    rows.append({"name":name,"role":role,"interfaces":interfaces})
-    if editable is None and "editable_text" in interfaces: editable=node
-    for child in node: walk(child,depth+1)
-   for child in desktop:
-    try: owned=os.getpgid(child.get_process_id())==p.pid
-    except (ProcessLookupError,PermissionError,TypeError,AttributeError): owned=False
-    if owned: walk(child)
-   if rows: break
-  except Exception as exc: error=str(exc)
-  time.sleep(.25)
- inspected=bool(rows)
- input_result={"available":False,"method":"queryEditableText().setTextContents"}
- if editable is not None:
-  try:
-   iface=editable.queryEditableText(); before=iface.getText(0,-1); iface.setTextContents(before)
-   after=editable.queryEditableText().getText(0,-1)
-   input_result.update(available=(before==after),before=before,after=after,control=editable.name)
-  except Exception as exc: input_result["error"]=str(exc)
- report={"environment_ready":True,
-  "launch":{"argv":[app,"--appimage-extract-and-run"],"observed":"process started","exit_code":p.poll()},
-  "inspection":{"tool":"pyatspi","observed":inspected,"controls":rows},
-  "input":{"tool":"pyatspi queryEditableText","observed":input_result},
-  "unavailable":([] if inspected else ["AT-SPI controls unavailable: "+str(error)]+([] if pyatspi else ["pyatspi unavailable"]))
-                +([] if input_result["available"] else ["editable text input: no editable control or same-value write failed"])}
- print(json.dumps(report,ensure_ascii=False))
- if not report["environment_ready"]: sys.exit(2)
-finally:
- try: os.killpg(p.pid,signal.SIGTERM)
- except ProcessLookupError: pass
- try: p.wait(timeout=3)
- except subprocess.TimeoutExpired:
-  try: os.killpg(p.pid,signal.SIGKILL)
-  except ProcessLookupError: pass
-  p.wait(timeout=3)
-'''
-    argv = ["dbus-run-session", "--", "{python}", "{job}/probe.py", "{app}/" + executable]
-    if platform == "windows":
-        probe = r'''import json,os,subprocess,sys
-app=sys.argv[1]
-p=subprocess.Popen([app],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-script=r"""
-$ErrorActionPreference='Stop'
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$condition=New-Object System.Windows.Automation.PropertyCondition(
- [System.Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$env:SQA_PROBE_PID)
-$until=(Get-Date).AddSeconds(20)
-do {
- $nodes=[System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-  [System.Windows.Automation.TreeScope]::Descendants,$condition)
- if ($nodes.Count -eq 0) { Start-Sleep -Milliseconds 250 }
-} while ($nodes.Count -eq 0 -and (Get-Date) -lt $until -and (Get-Process -Id $env:SQA_PROBE_PID -ErrorAction SilentlyContinue))
-$rows=@(); $inputResult=@{available=$false; method='ValuePattern.SetValue'}
-foreach ($node in $nodes) {
- $rows+=@{name=$node.Current.Name; role=$node.Current.ControlType.ProgrammaticName}
- $pattern=$null
- if (-not $inputResult.available -and $node.TryGetCurrentPattern(
-  [System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and -not $pattern.Current.IsReadOnly) {
-  try {
-   $before=$pattern.Current.Value; $pattern.SetValue($before); $after=$pattern.Current.Value
-   $inputResult=@{available=($before -eq $after); method='ValuePattern.SetValue'; before=$before; after=$after}
-  } catch { $inputResult.error=$_.Exception.Message }
- }
-}
-@{environment_ready=$true;
- launch=@{observed='process started'}; inspection=@{tool='UI Automation'; controls=$rows; observed=($rows.Count -gt 0)};
- input=$inputResult; unavailable=@()} | ConvertTo-Json -Depth 8 -Compress
-"""
-try:
- result=subprocess.run(["powershell","-NoProfile","-NonInteractive","-Command",script],
-  env=dict(os.environ,SQA_PROBE_PID=str(p.pid)),capture_output=True,text=True,timeout=30)
- if result.returncode:
-  report={'environment_ready':True,'launch':{'observed':'process started'},'inspection':{'observed':False,'error':result.stderr[-1000:]},'input':{'available':False},'unavailable':['UI Automation inspection']}
- else:
-  report=json.loads(result.stdout.strip().splitlines()[-1])
- report['launch'].update(argv=[app],exit_code=p.poll())
- if not report['input'].get('available'): report['unavailable'].append('Writable UI Automation value pattern')
- if not report['inspection'].get('observed'): report['unavailable'].append('UI Automation controls')
- print(json.dumps(report)); sys.exit(0 if report['environment_ready'] else 2)
-finally:
- if p.poll() is None:
-  subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True,timeout=10)
-  p.wait(timeout=5)
-'''
-        argv = ["{python}", "{job}/probe.py", "{app}/" + executable]
-    job = {"files": [{"path": "probe.py", "content": probe}],
-           "argv": argv,
-           "mode": "interactive", "timeout": 45,
-           "observation": {"stream": "stdout", "operator": "contains", "expected": '"environment_ready": true'}}
-    # This probe inspects the installed candidate; its build receipt already
-    # binds the source. Transferring the editable tree adds no observation.
-    with readiness_observation(root, p, platform, candidate, config, job, stop) as (_, lease_id, evidence, detail, receipt):
-        # AT-SPI may print its registry startup banner to stdout.
-        try:
-            report = json.loads(receipt["stdout"].splitlines()[-1])
-            if not isinstance(report, dict) or report.get("environment_ready") is not True:
-                raise ValueError("Missing readiness observation")
-        except (ValueError, KeyError, IndexError, AttributeError, TypeError) as exc:
-            raise GuestReadinessError("Live guest readiness probe failed: " + str(evidence)
-                                      + " Invalid readiness observation") from exc
-        report.update(candidate=candidate, platform=platform, lease=lease_id,
-                      evidence=evidence, observed_at=detail["finished"])
-        return report, lease_id
-
-
-@contextmanager
-def guest_environments(cfg, root, candidate, requirements, source, files, stop):
-    """Keep each verified guest alive through selection; close it on every exit."""
-    reports, leases = {}, {}
-    store = manager(root, policy(cfg))
-    try:
-        for requirement, platform in requirements.items():
-            if platform not in leases:
-                reports[platform], leases[platform] = prepare_guest_environment(
-                    cfg, root, candidate, requirement, platform, source, files, stop)
-                if not store.lock(leases[platform]):
-                    raise RuntimeError("Could not retain the verified guest lease")
-        yield reports, leases
-    finally:
-        for lease in leases.values():
-            try:
-                if store.lease(lease)["state"] == "ready":
-                    store.close(lease)
-            except Exception:
-                store.recover()
-            finally:
-                store.unlock(lease)
-
-
 def test_identity(p, check):
     return c.digest([gate_identity(p), check])
 
@@ -775,16 +551,7 @@ def select_declared_guest(p, required, reports, candidate, definitions=None):
         else:
             # Only this explicit criterion form supplies both the action and
             # result. Other language requires independent model judgment.
-            import re
-            import json
             definition = (definitions or {}).get(rid, {})
-            text = definition.get("text", "") if isinstance(definition, dict) else str(definition)
-            try:
-                structured = json.loads(text)
-                if isinstance(structured, dict):
-                    text = structured.get("description", "")
-            except (ValueError, TypeError):
-                pass
             intent = visual_intent(definition)
             if not intent or report.get("observer_isolation") != "host_qmp":
                 return None
@@ -1327,4 +1094,3 @@ def release_ready(cfg, root, candidate, rows, definitions=None):
         return True
     except (OSError, ValueError, KeyError, TypeError, __import__("sqlite3").Error):
         return False
-

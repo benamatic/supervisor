@@ -1,6 +1,6 @@
 """Canonical paths and working directories for pinned project commands."""
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from governance import string_list
 from project_scope import native_resource_bindings, resolve_paths

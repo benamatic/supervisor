@@ -1,7 +1,7 @@
 """Scoped Windows controls, waits, assertions and disposable browser sessions."""
 
 import ctypes as ct
-import time, subprocess, os, tempfile, shutil
+import time, subprocess, shutil
 from pathlib import Path
 from contextlib import contextmanager
 import win32gui as gui, win32process, psutil

@@ -1,10 +1,8 @@
 """Trusted Android and iOS device operations for a dedicated testing node."""
-import base64
 import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import time
 from urllib.request import Request, urlopen

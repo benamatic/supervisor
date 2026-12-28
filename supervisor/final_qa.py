@@ -7,7 +7,7 @@ from supervisor import department_prompts
 from supervisor.desktop_tools import (
     AmbiguousSelector, DesktopTools, catalogue as desktop_catalogue, compile_steps, fresh_desktop, normalize_step,
 )
-from supervisor.observation_evidence import screens, failure_screens
+from supervisor.observation_evidence import screens as screens
 from supervisor import functional_qa as qa, governance, qa_activity, project_contract as cc
 
 

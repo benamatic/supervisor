@@ -10,29 +10,6 @@ from protected_assertions import parse as parse_check
 import verification
 
 
-CHECK_FORMAT = ("Use exactly the example imports, one unittest.TestCase class and one test method. "
-                "Assign each check([literal string arguments]) result to a fresh variable, then compare "
-                "its exit_code or output (optionally output.strip()) with a literal using assertEqual, "
-                "assertNotEqual, assertIn, assertNotIn or ordered comparison assertions. "
-                "All commands must be asserted. Do not add imports, helper functions, control flow, "
-                "host operations, dynamic expressions or computed command arguments.")
-
-STRATEGY_FORMAT = (
-    "For new checks include verification with version 1, fidelity, purpose, assertion, fixture, "
-    "dependencies (array of relevant dependency descriptions), and testability (minimal observation "
-    "or control points). Protected checks use purpose routine and fidelity static, component, "
-    "simulation or integration. Execute real application logic for behavioral checks, using controlled "
-    "dependencies for simulation. Native checks use purpose affected or acceptance and fidelity "
-    "user, platform or device. Acceptance user journeys run at final review and when their paths "
-    "change; list the actual UI/target wiring paths precisely. Use affected for native observations "
-    "needed on every affected change. Keep native_platforms for required acceptance. "
-    "Example protected verification: "
-    '{"version":1,"fidelity":"simulation","purpose":"routine","assertion":"Cancel clears queued work",'
-    '"fixture":"Seed a queue and use a controlled clock","dependencies":["clock and audio sink"],'
-    '"testability":"Expose queue state and inject clock and sink"}. '
-    "Reuse valid existing project entry points and preserve previously approved checks.")
-
-
 def validate_check(check):
     classname, method = check["test"].split("::")
     parse_check(check["python"], classname, method)

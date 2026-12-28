@@ -8,31 +8,7 @@ import hashlib
 import json
 import os
 import subprocess
-from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
-
-
-def issue_gateway(config):
-    """Load the optional external authorization adapter at the local boundary."""
-    if config.get("adapter_module") == "github_issues":
-        import github_issues
-        return github_issues
-    return None
-
-
-def assignment_monitor(config, state):
-    gateway = issue_gateway(config)
-    return gateway.AssignmentMonitor(config, state) if gateway else nullcontext()
-
-
-def authorized_ids(config, state, ids):
-    gateway = issue_gateway(config)
-    return gateway.dispatch_ids(config, state, ids) if gateway else list(ids)
-
-
-def assignment_authorized(config, state, task_id):
-    gateway = issue_gateway(config)
-    return gateway.eligible(config, task_id, state) if gateway else True
 
 
 def git_environment():
@@ -204,14 +180,6 @@ def snapshot(config: dict) -> dict:
             "candidate_id": ("project-" if mode == "project" else "fixture-") + tree_id[:12],
             "candidate_matches_source": True, **({"executable_modes": modes} if modes else {}),
             **({"git_modes": git_modes} if os.name == "nt" and mode == "project" else {})}
-
-def _short(value, length=240) -> str:
-    return str(value or "").replace("\r", " ").replace("\n", " ")[:length]
-
-
-def _unique(values):
-    return list(dict.fromkeys(value for value in values if isinstance(value, str) and value))
-
 
 def make_packet(config: dict, state: dict) -> dict:
     if config["mode"] not in ("fixture", "project"):

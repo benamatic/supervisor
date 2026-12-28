@@ -145,12 +145,6 @@ def phase_count(root, attempt_id, proposal_attempt=None):
                           (attempt_id, proposal_attempt)).fetchone()[0]
 
 
-def recent_events(root, event_type, limit=3):
-    with _database(root) as db:
-        return _rows(db, "SELECT body FROM events WHERE event=? ORDER BY seq DESC LIMIT ?",
-                     (event_type, limit))[::-1]
-
-
 def _attempt_state(db, attempt_id):
     row = db.execute("SELECT outcome FROM events WHERE attempt_id=? AND event='transition' "
                      "ORDER BY seq DESC LIMIT 1", (attempt_id,)).fetchone()
@@ -160,11 +154,6 @@ def _attempt_state(db, attempt_id):
 def attempt_state(root, attempt_id):
     with _database(root) as db:
         return _attempt_state(db, attempt_id)
-
-
-def event_exists(root, event_id):
-    with _database(root) as db:
-        return db.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone() is not None
 
 
 def allowed_transition(before, after):

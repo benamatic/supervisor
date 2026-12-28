@@ -1,5 +1,4 @@
 """Desktop automation inside a disposable guest only."""
-import base64
 import json
 import os
 from pathlib import Path

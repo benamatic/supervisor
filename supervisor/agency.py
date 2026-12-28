@@ -10,18 +10,12 @@ import os
 import re
 import shutil
 import signal
-import subprocess
 import sys
-import threading
 import time
 import uuid
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 
 import codex_access
-import agent_settings
-import engine_settings
-import engines
 import governance as gov
 from runner import Interrupted, run_owned
 
@@ -29,7 +23,6 @@ BASE = Path(__file__).resolve().parent
 if str(BASE.parent) not in sys.path:
     sys.path.insert(0, str(BASE.parent))
 STOPPED = False
-REGISTRY_LOCK = threading.RLock()
 _thread_indexes = {}
 _worker_indexes = {}
 
@@ -44,10 +37,6 @@ def adapter_for(cfg):
 
 class AgencyError(Exception):
     pass
-
-
-class OutputSchemaError(AgencyError):
-    """A native role response did not match its approved output schema."""
 
 
 class Rejected(AgencyError):
@@ -499,11 +488,6 @@ def signal_control(root, value):
     write_json(root / "control.json", {"signal": value, "at": now()})
 
 
-def check_yield(cfg, state, current, root):
-    if not cfg.get("enabled", False):
-        raise AgencyError("Profile is disabled")
-
-
 def failure_count(state, task):
     """Count engineering failures, excluding explicitly nonbehavioral rejections."""
     key = task.get("_agency_budget_key")
@@ -519,31 +503,6 @@ def block_applies(block, task, tree_id):
     if key:
         return key == task.get("_agency_budget_key")
     return bool(block.get("permanent") or block.get("tree_id") == tree_id)
-
-
-def guest_retry_revision(cfg=None, task=None):
-    revision = [sha_file(BASE / name) for name in (
-        "functional_qa.py", "native_qa/guest_test.py", "native_qa/integration.py", "routed.py")]
-    native = (cfg or {}).get("native_qa") or {}
-    if task and native:
-        from native_qa.integration import guest_role_key, guest_role_record, desktop_resource_paths
-        platforms = {native["guest_acceptance"][rid] for rid in task.get("requirement_ids", [])
-                     if rid in native.get("guest_acceptance", {})}
-        for platform in sorted(platforms):
-            try:
-                recipe = native["builds"][platform]
-                resources = []
-                for path in desktop_resource_paths(recipe):
-                    try:
-                        info = path.stat()
-                        resources.append([str(path), info.st_size, info.st_mtime_ns])
-                    except OSError:
-                        resources.append([str(path), None])
-                revision.append([gov.digest(recipe), resources, guest_role_key(native, platform),
-                                 guest_role_record(cfg["state_dir"], native, platform)])
-            except (ValueError, KeyError, OSError, TypeError):
-                revision.append([platform, "unavailable"])
-    return gov.digest(revision)
 
 
 def clear_scheduling_annotations(task):
@@ -664,10 +623,6 @@ def order_candidate_tasks(state, tasks):
                                  bool(task.get("_agency_verify_existing"))))
 
 
-def packet_for(cfg, state, current, *, persist_requirements=True):
-    raise AgencyError("Legacy task, role or policy execution requires its compatible pinned v0.3.x release")
-
-
 def _packet_for(cfg, state, current, *, persist_requirements=True):
     raise AgencyError("Legacy task, role or policy execution requires its compatible pinned v0.3.x release")
 
@@ -675,50 +630,6 @@ def _packet_for(cfg, state, current, *, persist_requirements=True):
 
 def current_policy(cfg, root):
     raise AgencyError("Legacy task, role or policy execution requires its compatible pinned v0.3.x release")
-
-
-def bounded_packet(p, maximum, *, approved=False):
-    p = dict(p)
-    p["ready_tasks"] = p["ready_tasks"][:8]
-    if not approved:
-        p["blockers"] = p["blockers"][:8]
-        p["references"] = p["references"][:12]
-    while len(json.dumps(p, ensure_ascii=False).encode("utf-8")) > maximum and len(p["ready_tasks"]) > 1:
-        p["ready_tasks"].pop()
-    while len(json.dumps(p, ensure_ascii=False).encode("utf-8")) > maximum and p.get("decisions"):
-        p["decisions"].pop(0)
-    if len(json.dumps(p, ensure_ascii=False).encode("utf-8")) > maximum and not approved:
-        raise AgencyError("A task packet exceeds max_packet_bytes; narrow its references")
-    return p
-
-
-def validate_schema(value, schema):
-    if "anyOf" in schema:
-        for alternative in schema["anyOf"]:
-            try:
-                validate_schema(value, alternative)
-                return
-            except OutputSchemaError:
-                continue
-        raise OutputSchemaError("Output does not match an approved schema alternative")
-    typ = schema["type"]
-    if typ == "object":
-        if not isinstance(value, dict) or set(value) != set(schema["required"]):
-            raise OutputSchemaError("Output object has missing or unexpected fields")
-        for k, v in value.items():
-            validate_schema(v, schema["properties"][k])
-    elif typ == "array":
-        if not isinstance(value, list) or len(value) > 100:
-            raise OutputSchemaError("Invalid or oversized output array")
-        for v in value:
-            validate_schema(v, schema["items"])
-    elif typ == "string":
-        if not isinstance(value, str) or not value.strip() or len(value) > 8000:
-            raise OutputSchemaError("Invalid output string")
-    elif typ == "null" and value is not None:
-        raise OutputSchemaError("Expected null")
-    if "enum" in schema and value not in schema["enum"]:
-        raise OutputSchemaError("Invalid output enum")
 
 
 def parse_events(path):
@@ -1017,39 +928,6 @@ def check_unchanged(stage_cfg, target):
         raise AgencyError("The staged tree changed during independent validation")
 
 
-def release_leases(cfg, state, root, cycle_dir, env):
-    """Release only recorded leases with configured identity-checked helpers."""
-    active = state.get("active") or {}
-    leases = active.get("leases", [])
-    ok = True
-    deadline = time.monotonic() + gov.operation_seconds(cfg, "cleanup")
-    for i, lease in enumerate(list(leases)):
-        try:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("Guest cleanup budget exhausted")
-            result = command({}, lease["shutdown"], Path(active["stage"]), cycle_dir / "evidence",
-                             f"shutdown-{i}", env, lambda: False, timeout=min(gov.operation_seconds(cfg, "cleanup"), remaining))
-            append_json(cycle_dir / "evidence" / "lease-events.jsonl",
-                        {"lease": lease["id"], "event": "shutdown", "at": now(), "result": result})
-            if result["exit_code"]:
-                ok = False
-            else:
-                active["leases"].remove(lease)
-                write_json(root / "state.json", state)
-        except Exception as exc:
-            ok = False
-            append_json(cycle_dir / "evidence" / "lease-events.jsonl",
-                        {"lease": lease["id"], "event": "shutdown_failed", "error": str(exc), "at": now()})
-    if not ok or active.get("leases"):
-        state["reconciliation_required"] = True
-        write_json(root / "state.json", state)
-        return False
-    return True
-
-
-
-
 def run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, should_stop, key,
                *, isolated=False, commands=None, qa_candidate=None, count_rules=None, protected_ids=None,
                continue_on_failure=False, only_indices=None, protected_test_selections=None, diagnostic_probes=None,
@@ -1196,11 +1074,6 @@ def run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, shoul
                                          "unexecuted_count": len(commands) - len(results)})
     return results, env
 
-
-def run_fixture_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, should_stop):
-    results, _ = run_checks(cfg, state, root, cycle_dir, stage_cfg, target, base, task, should_stop,
-                            "test_commands", isolated=False)
-    return results
 
 def qa_disposition(status, failed, results):
     """A reviewer cannot override a failed or unavailable project check."""
@@ -1350,69 +1223,6 @@ def _promote(cfg, state, root, cycle_dir, base, target, stage, task, proof, shou
     return identity(snapshot(cfg))
 
 
-def change_manifest(cfg, cycle_dir, base, target, stage, task):
-    import difflib
-    try:
-        rows = authorized_change_rows(cfg, base, target, task)
-    except AgencyError as exc:
-        raise Rejected(str(exc), block=True) from exc
-    write_json(cycle_dir / "changes.json", {"base": identity(base), "target": identity(target), "files": rows})
-    source = Path(cfg["source_root"])
-    with (cycle_dir / "changes.patch").open("w", encoding="utf-8", newline="\n") as patch:
-        for row in rows:
-            n = row["path"]
-            if row.get("before_mode") != row.get("after_mode"):
-                patch.write(f"Executable mode {n}: {row['before_mode']:o} -> {row['after_mode']:o}\n")
-            old = safe_path(source, n)
-            new = safe_path(stage, n)
-            try:
-                if (old.is_file() and old.stat().st_size > 2_000_000) or (new.is_file() and new.stat().st_size > 2_000_000):
-                    raise ValueError("large")
-                a = old.read_text(encoding="utf-8").splitlines(keepends=True) if row["before"] else []
-                b = new.read_text(encoding="utf-8").splitlines(keepends=True) if row["after"] else []
-                patch.writelines(difflib.unified_diff(a, b, fromfile="a/" + n, tofile="b/" + n))
-            except (UnicodeError, ValueError):
-                patch.write(f"Binary or large file {n}: {row['before']} -> {row['after']}\n")
-    return rows
-
-
-def record_engineer_handoff(cycle_dir, task, result, base, target, cfg=None):
-    """Host-owned candidate facts and model claims are recorded separately."""
-    changes = cycle_dir / "changes.json"
-    dispositions = result.get("requirement_dispositions")
-    actual = load_json(changes)["files"]
-    changed = {row["path"] for row in actual}
-    ids = set(task.get("requirement_ids", []))
-    if dispositions is not None:
-        if (len(dispositions) != len(ids) or {row["id"] for row in dispositions} != ids
-                or any(not set(row["files"]) <= changed for row in dispositions)):
-            raise Rejected("Engineer dispositions differ from assigned requirements or actual changes", block=True)
-        if cfg:
-            from onboarding_stages import task_references
-            context = task_references(cfg, task) or {}
-            allowed = {r["id"]: set(r["requirements"]) for r in context.get("references", [])}
-            if any(any(rid not in allowed or row["id"] not in allowed[rid] for rid in row["references"])
-                   for row in dispositions):
-                raise Rejected("Engineer cited a reference outside its assigned requirement", block=True)
-    write_json(cycle_dir / "engineer-handoff.json", {
-        "version": 2 if dispositions is not None else 1,
-        "requirement_dispositions": dispositions, "observed_changed_files": actual, "task_id": task["id"], "requirement_ids": task.get("requirement_ids", []),
-        "baseline": identity(base), "candidate": identity(target),
-        "changes": {"path": str(changes), "sha256": sha_file(changes)},
-        "reported_changes": result.get("changes", []),
-        "reported_verification": [{"request": claim, "disposition": "agent_reported"}
-                                  for claim in result.get("tests", [])],
-        "discoveries": result.get("discoveries", []),
-        "acceptance": "pending independent evidence"})
-
-
-def unique_ids(items, key):
-    values = [x[key] for x in items]
-    if len(values) != len(set(values)):
-        raise AgencyError(f"Duplicate {key} in structured output")
-    return values
-
-
 def record_research(research, stage, task, references, cycle_dir, cfg=None):
     sources = research["sources"]
     if len(sources) > 6 or (not sources and not research.get("recommendation", "").strip()):
@@ -1473,33 +1283,6 @@ def check_reference_revisions(cfg, cycle_dir, should_stop, phase):
                          env=dict(child_environment(), GIT_OPTIONAL_LOCKS="0"), should_stop=should_stop, timeout=30)
         if code or status.read_bytes().strip():
             raise AgencyError(f"Pinned reference has uncommitted content: {root}")
-
-
-def check_verdict(result, ids, label):
-    if len(result["finding_ids"]) != len(set(result["finding_ids"])) or set(result["finding_ids"]) != set(ids):
-        raise AgencyError(f"{label} finding IDs do not match the assigned findings")
-    return result["verdict"] == "accept"
-
-
-def previous_failed_qa(root, state, task_id, base):
-    """Return only a failed QA record for this task on the current source."""
-    for rejection in reversed(state.get("rejections", [])):
-        if rejection.get("task_id") != task_id or not rejection.get("reason", "").startswith("Independent QA fail:"):
-            continue
-        cycle = rejection.get("cycle_id", "")
-        if not re.fullmatch(r"cycle-\d{6}-[0-9a-f]{8}", cycle):
-            continue
-        path = root / "runs" / cycle / "evidence/qa-decision.json"
-        if path.is_file():
-            record = load_json(path)
-            candidate = record.get("candidate", {})
-            previous_base = load_json(path.parent.parent / "base.json")
-            target = load_json(path.parent.parent / "target.json")
-            if (record.get("task_id") == task_id and record.get("status") == "fail"
-                    and all(previous_base.get(k) == base[k] and candidate.get(k) == target.get(k)
-                            for k in ("source_id", "tree_id"))):
-                return path
-    return None
 
 
 def revalidation_evidence_gap(state, task_id, tree_id):
@@ -1726,26 +1509,6 @@ def uncertain_effects(active):
 
 
 
-def print_summary(state, signal_value):
-    last = state.get("last_result") or {}
-    active = state.get("active") or {}
-    return {"status": state["status"], "control": signal_value, "cycle": state["cycle"],
-            "claims": {tid: {"state": claim["state"], "cycle": claim["active"]["cycle_id"]}
-                       for tid, claim in state.get("engineering_claims", {}).items()},
-            "recent_acceptances": [{k: d.get(k) for k in ("task_id", "cycle_id", "proof_path")}
-                                   for d in state["decisions"][-5:]],
-            "recent_rejections": state.get("rejections", [])[-5:],
-            "phase": active.get("phase"), "workers": active.get("workers", []), "task": active.get("task_id"),
-            "checkpoint": state.get("checkpoint"), "accepted": sum(d.get("outcome") == "accepted" for d in state["decisions"]),
-              "rejected": len(state.get("rejections", [])),
-            "failed_fixes": sum(a.get("outcome") == "failed" for rows in state["attempts"].values() for a in rows),
-            "queue": state.get("queue", {}),
-            "task_blocks": state["task_blocks"],
-            "escalated": [k for k, b in state["task_blocks"].items() if b.get("permanent")],
-            "leases": [g["id"] for g in active.get("leases", [])],
-            "reconciliation_required": state["reconciliation_required"], "last_result": last}
-
-
 def sprint_metrics(cfg, root, active, cycle_dir):
     rows = gov.attempt_events(root, cycle_dir.name)
     usage = [row["usage"] for row in rows if row["event"] == "phase_finished" and row.get("usage")]
@@ -1869,20 +1632,6 @@ def idle_signature(cfg, root, *, native_resources_only=False):
     return gov.digest(result)
 
 
-def final_verification_task(cfg, root, state, current, packet):
-    raise AgencyError("Legacy task, role or policy execution requires its compatible pinned v0.3.x release")
-
-
-def retained_evidence(cycle, *, local=True, required=()):
-    """Current retained proof hashes; no unmeasured state is admitted."""
-    paths = {"qa_checkpoint_sha256": "qa-checkpoint.json", "staged_candidate_sha256": "staged-candidate.json"}
-    if local:
-        paths.update(local_verification_sha256="evidence/local-verification.json",
-                     local_request_selection_sha256="evidence/local-request-selection.json")
-    return {key: sha_file(path) for key, name in paths.items()
-            if (path := cycle / name).is_file() or key in required}
-
-
 def finish_failed_cycle(cfg, root, state, cycle_dir, active, result, disposition, reason):
     """Retain the same failed-cycle evidence across rejection and timeout paths."""
     result["sprint_metrics"] = sprint_metrics(cfg, root, active, cycle_dir)
@@ -1926,23 +1675,6 @@ def in_windows_job():
     if not kernel.IsProcessInJob(kernel.GetCurrentProcess(), None, ctypes.byref(result)):
         raise ctypes.WinError(ctypes.get_last_error())
     return bool(result.value)
-
-
-def launch_outside_windows_job(root):
-    """Start the coordinator outside a containing job before taking ownership."""
-    if os.environ.get("SUPERVISOR_JOB_RELAUNCH") == "1":
-        raise AgencyError("Supervisor breakaway did not leave the containing Windows job")
-    flags = 0x01000000 | subprocess.CREATE_NEW_PROCESS_GROUP
-    try:
-        process = subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:]],
-                                   creationflags=flags, env=dict(os.environ, SUPERVISOR_JOB_RELAUNCH="1"))
-    except OSError as exc:
-        raise AgencyError("Containing Windows job does not permit breakaway; launch in an independent terminal") from exc
-    try:
-        return process.wait()
-    except KeyboardInterrupt:
-        signal_control(root, "stop")
-        return process.wait()
 
 
 def require_quiescent_recovery(root, state, operation):
@@ -2050,7 +1782,7 @@ def main(argv=None):
     try:
         profile = load_json(args.config.resolve(strict=True))
         if profile.get("profile_version") == 2:
-            from supervisor import sprint_loop, sprint_state
+            from supervisor import sprint_loop
             root = Path(profile["state_dir"])
             if args.command == "resolve-blocker":
                 response = load_json(args.response_file.resolve(strict=True))

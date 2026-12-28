@@ -8,7 +8,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "supervisor"))
 import baseline_observation
-import governance as gov
 import isolated_worker
 from native_qa.integration import select_declared_guest
 

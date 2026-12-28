@@ -8,9 +8,7 @@ import urllib.error
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
-import time
 
-from adapter import snapshot
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):

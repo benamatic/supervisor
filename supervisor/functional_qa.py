@@ -12,7 +12,7 @@ from supervisor import department_prompts
 from supervisor import governance, project_runner, qa_activity
 from supervisor import observation_evidence as evidence
 from supervisor.project_contract import (
-    assignment_header, required_criteria, unique_object, validate_message, validate_result_binding,
+    assignment_header, required_criteria, unique_object, validate_message,
 )
 
 

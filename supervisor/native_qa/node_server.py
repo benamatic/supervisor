@@ -1,7 +1,7 @@
 """Dedicated native node service. Requires client certificates and an explicit allowlist."""
 import base64
 import hashlib
-from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import json
 from pathlib import Path
@@ -47,7 +47,6 @@ class Service:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def blob(self, lease, digest):
-        from .build import sha
         state = self.load(lease)
         if state["expires"] <= time.time():
             raise ValueError("Lease expired")

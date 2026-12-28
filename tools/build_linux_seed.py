@@ -6,9 +6,6 @@ from pathlib import Path
 import sys
 
 WHEEL_SHA256 = "c45d8b18b49a9845e1548c697441632dbd87b29f20ecee819837577f11724a77"
-IMAGE_URL = "https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.qcow2"
-IMAGE_SHA512 = ("f06282cbd7cff52406d93e1bf205ec41c0d841bbac9664fc32044b148bb96033f"
-                "ff736655b5dff045f887927c41973ba7a697198af8ed6a6bca4ff38872f9ef9")
 USER_DATA = """#cloud-config
 apt:
   conf: |

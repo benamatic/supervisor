@@ -14,7 +14,6 @@ import ctypes
 import os
 from pathlib import Path
 import subprocess
-import sys
 import time
 import uuid
 import json

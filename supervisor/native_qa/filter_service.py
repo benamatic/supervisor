@@ -1,5 +1,4 @@
 """Lease-owned loopback write-filter service. Never accepts guest commands."""
-import hashlib
 import json
 import os
 from pathlib import Path

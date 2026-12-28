@@ -353,7 +353,7 @@ class ProjectIntelligenceTests(unittest.TestCase):
         agency.create_cycle(cycle)
         (cycle / "evidence").mkdir()
         agency.make_stage(cfg, current, cycle / "stage", cycle, lambda: False)
-        stage_cfg = agency.stage_config(cfg, cycle / "stage", current)
+        agency.stage_config(cfg, cycle / "stage", current)
         active = {"cycle_id": cycle.name, "task_id": "AUDIT", "run_id": "fixture", "reasons": ["manual"]}
         context["available_requirements"] = sorted(ledger["active"])
         context["definitions"] = {"audio": ledger["active"]["audio"]}

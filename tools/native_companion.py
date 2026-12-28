@@ -1,7 +1,5 @@
 """Prepare an enrollment bundle on the coordinator or install it on a trusted native host."""
 import argparse
-import base64
-import hashlib
 import json
 import os
 from pathlib import Path

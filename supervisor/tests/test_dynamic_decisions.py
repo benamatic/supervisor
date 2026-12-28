@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from supervisor import governance, project_intake as intake, project_contract as cc
+from supervisor import governance, project_intake as intake
 from supervisor.tests.test_continuation_core import contract
 
 

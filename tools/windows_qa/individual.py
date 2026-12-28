@@ -3,7 +3,7 @@
 import ctypes as ct
 
 ct.windll.user32.SetProcessDpiAwarenessContext(ct.c_void_p(-4))
-import os, sys, time, json, hashlib, traceback, uuid, asyncio, wave, argparse
+import os, time, json, hashlib, traceback, uuid, asyncio, wave, argparse
 from pathlib import Path
 import toolkit as t
 import media_tools as m
@@ -297,7 +297,7 @@ def run(name, i):
         if not log.get("checks"):
             raise AssertionError("no observation")
         log["result"] = "pass"
-    except Exception as e:
+    except Exception:
         log.update(result="fail", error=traceback.format_exc())
         print(log["error"][-650:], flush=True)
     finally:
@@ -418,7 +418,7 @@ def private_clipboard(i):
 
 
 import tkinter as tk
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 from contextlib import contextmanager
 
 
