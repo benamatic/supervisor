@@ -59,7 +59,7 @@ CURRENT = """
 test_agent_refs test_dynamic_decisions test_machine_infrastructure
 test_onboarding_queue test_onboarding_review test_supervisor_feed
 test_final_infrastructure test_continuation_core test_unified_boundary
-test_qa_batch test_release_inventory
+test_qa_batch test_release_inventory test_guest_readiness.GuestReadinessTests.test_interactive_readiness_receipt
 """.split()
 
 

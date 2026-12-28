@@ -423,7 +423,7 @@ class Manager:
                 ),
             )
 
-        def validate_receipt(purpose, lease, results, status):
+        def validate_receipt(purpose, lease, results):
             if receipt.get("files_sha256") != (c.digest(files) if bundle else None):
                 raise ValueError("Guest source receipt differs")
             live = self.lease(lease_id)
@@ -489,7 +489,7 @@ class Manager:
                         bundle = guest_jobs.source_bundle(source, files, Path(temp) / "source.zip")
                         from .vm import VM
                         receipt = execute_provider(provider, bundle, purpose, VM, lease)
-                    live, status = validate_receipt(purpose, lease, results, status)
+                    live, status = validate_receipt(purpose, lease, results)
             for item in ([] if isinstance(actions, dict) else actions):
                 last_action = item
                 live = self.lease(lease_id)

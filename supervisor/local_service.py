@@ -973,7 +973,6 @@ def _serve(source, print_operator_link=True):
                 return req
 
             def dispatch_request(req, service_web):
-                nonlocal result
                 anchor, target = source, root
                 if req["action"] in ("infrastructure", "infrastructure-installation"):
                     anchor, target = None, machine
@@ -985,9 +984,9 @@ def _serve(source, print_operator_link=True):
                     anchor = onboarding_queue.active(root, req["data"]["intake_id"])
                     target = control(anchor)
                 if "request_id" in req:
-                    result = mutate_once(anchor, target, req["action"], req["data"], req["request_id"])
+                    return mutate_once(anchor, target, req["action"], req["data"], req["request_id"])
                 else:
-                    result = service_web.result_view(
+                    return service_web.result_view(
                         req["action"], service_web.mutate(anchor, target, req["action"], req["data"])
                     )
 
@@ -1021,7 +1020,7 @@ def _serve(source, print_operator_link=True):
                 req = read_request(size)
                 if self.path == "/api/control":
                     from supervisor import service_web
-                    dispatch_request(req, service_web)
+                    result = dispatch_request(req, service_web)
                 else:
                     if req["action"] == "operator-link" and not req["data"]:
                         result = {"url": operator_link(self.server.server_port)}

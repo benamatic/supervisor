@@ -13,6 +13,43 @@ import qa_coverage
 
 
 class GuestReadinessTests(unittest.TestCase):
+    def test_interactive_readiness_receipt(self):
+        """Exercise the guest entry point with simulated OS and process boundaries."""
+        from subprocess import CompletedProcess
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from native_qa import guest_test, setup
+
+        job = setup.restricted_job("linux")
+        state = {"candidate": "synthetic", "lease": "test-lease"}
+        request = dict(state, job=job, job_sha256=contracts.digest(job))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "app").mkdir()
+            sentinel = root / "sentinel"
+            sentinel.touch()
+            config = dict(platform="linux", disposable_guest=True, build_root=folder,
+                          build_sentinel=str(sentinel), build_network_probe=["localhost", 1],
+                          build_path=folder, build_python=sys.executable,
+                          build_account={"name": "synthetic"}, test_session_env={"DISPLAY": ":1"})
+            with (patch.object(guest_test, "os", SimpleNamespace(name="posix")),
+                  patch.dict(sys.modules, {"pwd": Mock()}),
+                  patch.object(guest_test, "_protect_posix_files"),
+                  patch.object(guest_test, "isolation_prerequisites", return_value=[]),
+                  patch.object(guest_test.socket, "create_connection"),
+                  patch.object(guest_test.subprocess, "run") as execute):
+                ok = CompletedProcess([], 0, b"", b"")
+                result = CompletedProcess([], 0, b'{"completed":true,"stdout":"ready"}', b"")
+                execute.side_effect = [ok, ok, result]
+                receipt = guest_test.run(config, request, root, state)
+                self.assertEqual(receipt["stdout"], "ready")
+                self.assertEqual(receipt["observer_isolation"], "readiness_only")
+                self.assertEqual(receipt["job_sha256"], request["job_sha256"])
+                self.assertEqual(receipt["lease"], state["lease"])
+                execute.side_effect = [ok, ok, ok]
+                with self.assertRaisesRegex(RuntimeError, "Guest test result unavailable"):
+                    guest_test.run(config, request, root, state)
+
     @unittest.skipUnless(sys.platform == "win32", "Host QMP visual observation uses Windows OCR")
     def test_prepared_visual_observer_does_not_launch_again(self):
         from native_qa.vm import VM

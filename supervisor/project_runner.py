@@ -658,7 +658,7 @@ def _pytest_target(actual):
     return [actual[2]] if len(actual) > 2 and not actual[2].startswith("-") else []
 
 
-def _invalid_pytest_options(pytest_options):
+def _needs_pytest_report(pytest_options):
     return pytest_options is not None and not any(
         arg.split("=", 1)[0] in ("--junitxml", "--junit-xml") for arg in pytest_options
     )
@@ -792,6 +792,7 @@ def _run(config, stem, timeout, *, observation=False):
     relative_cwd = None  # Protected host assertions have no candidate command directory.
     actual = [str(program), *argv[1:]]
     failure_report = None
+    case_report = None
     calls = []
     worker_metrics = {}
     count = None
@@ -935,9 +936,8 @@ def _run(config, stem, timeout, *, observation=False):
         from local_observation import pytest_args, pytest_report, pytest_node_id
         pytest_cases = None
         report = None
-        case_report = None
         pytest_options = pytest_args(argv)
-        if _invalid_pytest_options(pytest_options):
+        if _needs_pytest_report(pytest_options):
             report = scratch / "supervisor-pytest.xml"
             actual.extend(["--junitxml=" + str(report), "-o", "junit_family=xunit1"])
             _add_reporting(pytest_options, actual)
@@ -1038,7 +1038,7 @@ def _run(config, stem, timeout, *, observation=False):
 
     verify_generated_files()
 
-    def seal_probe():
+    def seal_probe(failure_probe):
         if sha(probe) != probe_hash:
             raise ValueError("Trusted failure probe changed")
         sealed = failure_probe.seal_report(scratch, work, plan["files"], target, sha(plan_path), argv)
@@ -1052,7 +1052,7 @@ def _run(config, stem, timeout, *, observation=False):
         if observation and request.get("failure_reproduction"):
             import failure_probe
 
-            sealed = seal_probe()
+            sealed = seal_probe(failure_probe)
             report_path = evidence / (stem + ".failure-probe.json")
             gov.atomic(report_path, sealed)
             failure_report = {"path": str(report_path), "sha256": sha(report_path)}

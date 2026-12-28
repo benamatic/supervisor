@@ -701,7 +701,7 @@ def build_role_probe(node, platform, vm):
             "artifact_sha256": response["sha256"]}
 
 
-def _find_browser(browser):
+def _find_browser():
     candidates = (
         [
             Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe",
@@ -711,7 +711,6 @@ def _find_browser(browser):
         if host() == "windows"
         else []
     )
-    browser = next((str(p) for p in candidates if p.is_file()), None)
     if host() == "macos":
         candidates += [
             Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
@@ -733,7 +732,7 @@ def static_browser(root, browser=None):
     from .build import Builds
     from .manager import Manager
     if not browser:
-        browser = _find_browser(browser)
+        browser = _find_browser()
     runtime_dir = root / "static-runtime"
     python = runtime_dir / ("Scripts/python.exe" if host() == "windows" else "bin/python")
     if not python.exists():

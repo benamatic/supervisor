@@ -352,7 +352,7 @@ def run(config, request, directory, state):
                     timeout=30,
                 )
 
-    def check_observer_access(check):
+    def check_observer_access():
         if observer_account:
             if os.name == "nt":
                 sid_command = [
@@ -382,11 +382,10 @@ def run(config, request, directory, state):
             )
             if check.returncode:
                 raise ValueError("Observer account isolation probe failed")
-        return check
 
-    def launch_test(receipt):
+    def read_interactive_receipt(result_path):
         if os.name == "nt":
-            receipt = read_windows_job_result(observer_account or account, result_path)
+            return read_windows_job_result(observer_account or account, result_path)
         else:
             reader = "import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(p.read_text(encoding='utf-8'))"
             output = restricted(
@@ -394,8 +393,7 @@ def run(config, request, directory, state):
             )
             if output.returncode or not output.stdout.strip():
                 raise RuntimeError("Guest test result unavailable")
-            receipt = json.loads(output.stdout)
-        return receipt
+            return json.loads(output.stdout)
 
     def build_receipt(job, files_sha256, readiness, diagnostic):
         return dict(
@@ -550,7 +548,7 @@ for folder in sys.argv[1:]:
             check = restricted([python, "-I", "-c", protect, str(tmp), str(observer), str(work), str(app)], 15)
             if check.returncode:
                 raise ValueError("Candidate can write protected observer or application directories")
-        check = check_observer_access(check)
+        check_observer_access()
         # The wrapper runs under the restricted account and captures output for both modes.
         wrapper = """import base64,json,subprocess,pathlib,os
 root=pathlib.Path.cwd()
@@ -604,7 +602,7 @@ except Exception as e:
             if result.returncode:
                 raise RuntimeError("Guest test session failed: " + result.stderr.decode(errors="replace")[-500:])
             result_path = work / "__sqa_result.json"
-            receipt = launch_test(receipt)
+            receipt = read_interactive_receipt(result_path)
         if not receipt.get("completed"):
             raise RuntimeError("Guest test did not complete: " + str(receipt.get("error")))
         if job.get("probe"):
