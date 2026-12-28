@@ -49,17 +49,35 @@ def check_quiescent(root, include_yield=False):
     return state
 
 
-def migrate(source, destination, *, reset_yield=False, interrupt=lambda: None):
-    source, destination = Path(source).resolve(strict=True), Path(destination).resolve()
+def _prepare_migration(source, destination, reset_yield):
     if source == destination or source.is_relative_to(destination) or destination.is_relative_to(source):
         raise ValueError("Migration source and destination must be separate")
     state = check_quiescent(source, include_yield=reset_yield)
     files = inventory(source)
-    if any(name in files for name in ("migration-plan.json", "migration.json", "lifecycle.jsonl", gov.DATABASE,
-                                      "migration-original-state.json", "migration-original-control.json")):
+    if any(
+        name in files
+        for name in (
+            "migration-plan.json",
+            "migration.json",
+            "lifecycle.jsonl",
+            gov.DATABASE,
+            "migration-original-state.json",
+            "migration-original-control.json",
+        )
+    ):
         raise ValueError("Source already contains governance records")
-    excluded = sorted(name for name, value in files.items() if reset_yield and
-                      (name in ("yield.json", "yield-receipt.json") or value == state.get("yield_sha256")))
+    excluded = sorted(
+        name
+        for name, value in files.items()
+        if reset_yield
+        and (name in ("yield.json", "yield-receipt.json") or value == state.get("yield_sha256"))
+    )
+    return state, files, excluded
+
+
+def migrate(source, destination, *, reset_yield=False, interrupt=lambda: None):
+    source, destination = Path(source).resolve(strict=True), Path(destination).resolve()
+    state, files, excluded = _prepare_migration(source, destination, reset_yield)
     plan = {"version": 1, "source": str(source), "destination": str(destination),
             "inventory": files, "inventory_sha256": gov.digest(files), "reset_yield": reset_yield,
             "excluded": excluded}

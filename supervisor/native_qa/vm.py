@@ -170,12 +170,49 @@ class VM:
 
     def execute_job(self, lease, job, bundle=None, purpose="verification", already_launched=False, interrupted=lambda: False):
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
+
+        def check_desktop_job(state):
+            if (
+                os.name != "nt"
+                or self.platform not in ("windows", "linux")
+                or self.backend != "qemu"
+                or "qmp_port" not in state
+            ):
+                raise ValueError("Host visual observation requires an owned QEMU lease and Windows OCR host")
+
+        def positive_assertion(positive, action):
+            return positive or (action["operation"] == "assert" and action["operator"] == "equal")
+
+        def matches_text(actual, expected, positive, typed):
+            return actual == expected or (
+                positive
+                and expected in actual
+                and (not typed or " " in expected or expected in actual.split())
+            )
+
+        def check_typed_text(typed, expected):
+            if (
+                typed
+                and " " not in expected
+                and expected in result["actual"]
+                and expected not in result["actual"].split()
+            ):
+                raise ValueError("Typed value not independently resolved")
+
+        def verify_results(results):
+            if len(results) > 1 and job["visual_actions"][len(results) - 2]["operation"] == "type":
+                raise ValueError("Typed input could not be independently read back")
+            if not any(
+                a["operation"]
+                in ("click", "double_click", "right_click", "drag", "type", "key", "app_close", "scroll")
+                for a in job["visual_actions"][: len(results) - 1]
+            ):
+                raise ValueError("Initial application screen not observed")
+
         if job.get("visual_actions"):
             from . import guest_jobs, host_visual
             guest_jobs.validate(job)
-            if (os.name != "nt" or self.platform not in ("windows", "linux")
-                    or self.backend != "qemu" or "qmp_port" not in state):
-                raise ValueError("Host visual observation requires an owned QEMU lease and Windows OCR host")
+            check_desktop_job(state)
             cfg = json.loads(lease["config"])
             state["visual_evidence_root"] = str(self.root.parent / "visual-evidence")
             node = Node(state["endpoint"], self.platform)
@@ -212,7 +249,7 @@ class VM:
                         result = dict(previous)
                     else:
                         result = host_visual.execute(state, action, deadline)
-                    if positive or (action["operation"] == "assert" and action["operator"] == "equal"):
+                    if positive_assertion(positive, action):
                         visible_deadline = min(deadline, time.monotonic() + (9 if results else 15))
                         tries = 0
                         expected = action["expected"]
@@ -220,15 +257,13 @@ class VM:
                                     for a in job["visual_actions"][:len(results)])
                         while time.monotonic() < visible_deadline:
                             actual = result["actual"]
-                            if (actual == expected or (positive and expected in actual and
-                                    (not typed or " " in expected or expected in actual.split()))):
+                            if (matches_text(actual, expected, positive, typed)):
                                 break
                             # Vary sampling to avoid consistently capturing the caret.
                             time.sleep((.09,.33,.57)[tries % 3])
                             tries += 1
                             result = host_visual.execute(dict(state,region_scan=tries==5),action,deadline)
-                        if typed and " " not in expected and expected in result["actual"] and expected not in result["actual"].split():
-                            raise ValueError("Typed value not independently resolved")
+                        check_typed_text(typed, expected)
                     result["action_sha256"] = c.digest(action)
                     results.append(result)
                     if action["operation"] == "assert":
@@ -237,11 +272,7 @@ class VM:
                                   "not_equal": actual != expected}[action["operator"]]
                         result["passed"] = passed
                         if not passed:
-                            if len(results)>1 and job["visual_actions"][len(results)-2]["operation"]=="type":
-                                raise ValueError("Typed input could not be independently read back")
-                            if not any(a["operation"] in ("click","double_click","right_click","drag","type","key","app_close","scroll")
-                                       for a in job["visual_actions"][:len(results)-1]):
-                                raise ValueError("Initial application screen not observed")
+                            verify_results(results)
                             break
             finally:
                 (folder/"visual-running").unlink(missing_ok=True)

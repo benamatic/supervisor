@@ -436,14 +436,7 @@ def _previous_discovery(prior, context, evidence):
     return None
 
 
-def _propose(root, directory, state, *, saved=None, findings=None):
-    prior = state.get("current_review_sha256")
-    prior_contract = None
-    if prior:
-        raw = (_revision(root, prior) / "contract.json").read_bytes()
-        if sha(raw) != prior:
-            raise ValueError("Previous review integrity mismatch")
-        prior_contract = json.loads(raw)
+def _proposal_context(state):
     context = [r for r in state["context"] if r["kind"] != "discovery"]
     _verify_context(context)
     matrix = state.get("matrix_path")
@@ -454,27 +447,62 @@ def _propose(root, directory, state, *, saved=None, findings=None):
         matrix = matches[0]
     if matrix and not any(r["path"] == matrix for r in context):
         raise ValueError("Acceptance matrix is outside pinned intake context")
+    return context, matrix
+
+
+def _approved_review(proposal, state):
+    return (
+        proposal
+        and proposal["review"] == state.get("current_review_sha256")
+        and proposal["turn"] == len(state["conversation"])
+    )
+
+
+def _check_review_error(error, attempt):
+    if not isinstance(error, intake_assurance.Revision) or attempt == REVIEW_LIMIT or error.stalled:
+        raise
+
+
+def _propose(root, directory, state, *, saved=None, findings=None):
+    prior = state.get("current_review_sha256")
+    prior_contract = None
+    if prior:
+        raw = (_revision(root, prior) / "contract.json").read_bytes()
+        if sha(raw) != prior:
+            raise ValueError("Previous review integrity mismatch")
+        prior_contract = json.loads(raw)
+    context, matrix = _proposal_context(state)
     fixed, platforms = _matrix(matrix)
     state["context"] = context
     evidence = _source_evidence(state)
-    if saved is not None:
-        context = saved["context"]
-        state["context"] = context
-        if state["mode"] == "existing":
-            discovery, = [row for row in context if row["kind"] == "discovery"]
-            if cc.read_json(Path(discovery["path"]))["source_id"] != evidence["source_id"]:
-                raise ValueError("Source changed since the failed review")
-    elif state["mode"] == "existing":
-        discovery = _previous_discovery(prior_contract, context, evidence)
-        if not discovery:
-            if prior:
-                _record_step(directory, state, "rechecking")
-            raw = governance.canonical(investigate(root, directory, state, evidence))
-            dest = directory / "context" / sha(raw) / "discovery.json"
-            immutable(dest, raw)
-            discovery = {"path": str(dest), "sha256": sha(raw), "kind": "discovery",
-                         "purpose": "Source inventory and workflow investigation"}
-        context.append(discovery)
+
+    def load_proposal(evidence, prior_contract, prior, context):
+        nonlocal raw
+        if saved is not None:
+            context = saved["context"]
+            state["context"] = context
+            if state["mode"] == "existing":
+                (discovery,) = [row for row in context if row["kind"] == "discovery"]
+                if cc.read_json(Path(discovery["path"]))["source_id"] != evidence["source_id"]:
+                    raise ValueError("Source changed since the failed review")
+        elif state["mode"] == "existing":
+            discovery = _previous_discovery(prior_contract, context, evidence)
+            if not discovery:
+                if prior:
+                    _record_step(directory, state, "rechecking")
+                raw = governance.canonical(investigate(root, directory, state, evidence))
+                dest = directory / "context" / sha(raw) / "discovery.json"
+                immutable(dest, raw)
+                discovery = {
+                    "path": str(dest),
+                    "sha256": sha(raw),
+                    "kind": "discovery",
+                    "purpose": "Source inventory and workflow investigation",
+                }
+            context.append(discovery)
+        return context
+
+    context = load_proposal(evidence, prior_contract, prior, context)
     if saved is None:
         _record_step(directory, state, "amending" if prior else "draft")
     schema = cc.read_json(ROOT / "supervisor/schemas/project_contract.json")
@@ -531,7 +559,7 @@ Keep ungranted actions disabled and require separate consent at point of use. Pr
 acceptance for them. Never treat a planning suggestion as owner authorization."""
         payload["auto_mode"] = True
     proposal = state.get("auto_proposal")
-    applying_defaults = proposal and proposal["review"] == state.get("current_review_sha256") and proposal["turn"] == len(state["conversation"])
+    applying_defaults = _approved_review(proposal, state)
     if applying_defaults:
         payload["draft_preferences"] = proposal["answers"]
         prompt += """
@@ -561,26 +589,40 @@ Preserve authority exactly."""
         else:
             value["project"].pop("repository", None)
         value["context"] = context
-        if applying_defaults and saved is None:
-            value["authority"] = deepcopy(prior_contract["authority"])
-        elif saved is None and prior_contract and not prior_contract["authority"]["local_execution"]:
-            value["authority"]["local_execution"] = False
-        if payload.get("auto_mode") and not prior_contract and saved is None:
-            # Suggestions can never supply external or destructive permission.
-            value["authority"].update(external_actions=[], destructive_actions=[])
-        if state.get("editable_paths"):
-            value["authority"]["editable_paths"] = state["editable_paths"]
+
+        def apply_status_defaults():
+            if applying_defaults and saved is None:
+                value["authority"] = deepcopy(prior_contract["authority"])
+            elif saved is None and prior_contract and not prior_contract["authority"]["local_execution"]:
+                value["authority"]["local_execution"] = False
+            if payload.get("auto_mode") and not prior_contract and saved is None:
+                # Suggestions can never supply external or destructive permission.
+                value["authority"].update(external_actions=[], destructive_actions=[])
+            if state.get("editable_paths"):
+                value["authority"]["editable_paths"] = state["editable_paths"]
+
+        apply_status_defaults()
         value["authority"]["excluded_paths"] = state["exclusions"]
         value["authority"]["opaque_tracked_secrets"] = state["opaque_tracked_secrets"]
         value = cc.validate_contract(_normalize_target_capabilities(value))
         outcomes = {o["id"]: o for s in value["roadmap"] for o in s["outcomes"]}
-        if applying_defaults and saved is None:
-            old = {r["id"]: r for r in cc.required_criteria(prior_contract)}
-            new = {r["id"]: r for r in cc.required_criteria(value)}
-            lost = [cid for cid, row in old.items() if cid not in new or any(
-                new[cid].get(k) != row.get(k) for k in ("outcome_id", "target", "checkpoint"))]
-            if lost:
-                raise ValueError("Preserve the prior outcomes, criteria, targets and checkpoints: " + ", ".join(lost))
+
+        def restore_defaults():
+            if applying_defaults and saved is None:
+                old = {r["id"]: r for r in cc.required_criteria(prior_contract)}
+                new = {r["id"]: r for r in cc.required_criteria(value)}
+                lost = [
+                    cid
+                    for cid, row in old.items()
+                    if cid not in new
+                    or any(new[cid].get(k) != row.get(k) for k in ("outcome_id", "target", "checkpoint"))
+                ]
+                if lost:
+                    raise ValueError(
+                        "Preserve the prior outcomes, criteria, targets and checkpoints: " + ", ".join(lost)
+                    )
+
+        restore_defaults()
         for row in fixed:
             if row["id"] not in outcomes:
                 raise ValueError("Contract omitted authoritative matrix ID: " + row["id"])
@@ -657,8 +699,7 @@ Preserve authority exactly."""
                 rejection = directory / f"assurance-rejection-{attempt}-{uuid.uuid4().hex}.json"
             governance.atomic(rejection,
                               {"contract_sha256": cc.contract_sha256(value), "reason": str(error)})
-            if not isinstance(error, intake_assurance.Revision) or attempt == REVIEW_LIMIT or error.stalled:
-                raise
+            _check_review_error(error, attempt)
             _record_step(directory, state, "revising", attempt)
             payload.pop("unverified_concerns", None)
             findings = error.history
@@ -1047,10 +1088,7 @@ def clarify(root, intake_id, answer, reviewed_sha256=None):
 revise = clarify
 
 
-def runtime_pin(selected, contract, project_id, control_root=None):
-    """Bind only explicitly selected, compatible operator-owned runtime resources."""
-    pinned = cc.read_json(Path(selected).resolve(strict=True))
-    pin = {}
+def _select_runtime(pinned, pin, contract):
     worker = pinned.get("execution_worker")
     if worker:
         manifest = Path(worker["manifest"])
@@ -1060,26 +1098,101 @@ def runtime_pin(selected, contract, project_id, control_root=None):
     if pinned.get("toolchain_root"):
         pin["toolchain_root"] = pinned["toolchain_root"]
     browser_target = any(
-        row["target"]["platform"] == "web" or row["target"].get("capability", "").strip().lower()
+        row["target"]["platform"] == "web"
+        or row["target"].get("capability", "").strip().lower()
         in ("browser", "web", "static_web", "web_browser")
         for row in cc.required_criteria(contract)
     )
     selected_native = pinned.get("native_qa") or {}
+    return browser_target, selected_native
+
+
+def _resolve_boundaries(kind, selected_web, selected_native, contract, control_root):
+    if not (
+        (kind == "static_web" and selected_web.get("provider") == "static_web")
+        or (kind == "web" and selected_web.get("provider") in (None, "web"))
+    ):
+        raise ValueError("The reviewed browser runtime must use a registered web provider")
+    install_root = Path(selected_native["install_root"]).resolve(strict=True)
+    source_root = Path(contract["project"]["root"]).resolve()
+    boundaries = [source_root]
+    if control_root:
+        boundaries.append(Path(control_root).resolve())
+    if any(install_root.is_relative_to(root) or root.is_relative_to(install_root) for root in boundaries):
+        raise ValueError("Browser installation overlaps the approved product source or project control")
+    return install_root, source_root, boundaries
+
+
+def _verify_images(selected_web, deployment, IMAGE, check_image):
+    for image in (selected_web["image"], deployment["runtime_image"]):
+        if not isinstance(image, str) or not IMAGE.fullmatch(image):
+            raise ValueError("Dynamic web build and runtime images must be digest pinned")
+        check_image(image)
+
+
+def _desktop_targets(contract, desktop_capabilities):
+    return [
+        row
+        for row in cc.required_criteria(contract)
+        if row["target"]["platform"] in ("windows", "linux")
+        and row["target"].get("capability", "").strip().lower() in desktop_capabilities
+    ]
+
+
+def _choose_builds(control_root, boundaries, install_root, desktop, pin):
+    if control_root:
+        boundaries.append(Path(control_root).resolve())
+    if any(install_root.is_relative_to(root) or root.is_relative_to(install_root) for root in boundaries):
+        raise ValueError("Native QA installation overlaps the approved product source or project control")
+    platforms = sorted({row["target"]["platform"] for row in desktop})
+    chosen_builds = dict((pin.get("native_qa") or {}).get("builds", {}))
+    return platforms, chosen_builds
+
+
+def _candidate_checks(desktop, platform, selected_native):
+    criteria = [row for row in desktop if row["target"]["platform"] == platform]
+    aliases = {name for row in criteria for name in (row["id"], row.get("outcome_id")) if name}
+    candidates = [
+        check
+        for check in selected_native.get("checks", [])
+        if check.get("platform") == platform
+        and set(check.get("requirements", [])) <= aliases
+        and set(check.get("requirements", []))
+    ]
+    return criteria, candidates
+
+
+def _matching_checks(candidates, row):
+    return [
+        check
+        for check in candidates
+        if ({row["id"], row.get("outcome_id")} & set(check.get("requirements", [])))
+        and isinstance(check.get("guest_job"), dict)
+    ]
+
+
+def _bind_check(check, criteria):
+    return {
+        **check,
+        "requirements": [
+            item["id"]
+            for item in criteria
+            if item["id"] in check["requirements"] or item.get("outcome_id") in check["requirements"]
+        ],
+    }
+
+
+def runtime_pin(selected, contract, project_id, control_root=None):
+    """Bind only explicitly selected, compatible operator-owned runtime resources."""
+    pinned = cc.read_json(Path(selected).resolve(strict=True))
+    pin = {}
+    browser_target, selected_native = _select_runtime(pinned, pin, contract)
     selected_web = selected_native.get("builds", {}).get("web")
     if browser_target and selected_web:
         from native_qa import contracts as native_contracts, integration
         deployment = selected_web["deployment"]
         kind = deployment.get("kind")
-        if not ((kind == "static_web" and selected_web.get("provider") == "static_web") or
-                (kind == "web" and selected_web.get("provider") in (None, "web"))):
-            raise ValueError("The reviewed browser runtime must use a registered web provider")
-        install_root = Path(selected_native["install_root"]).resolve(strict=True)
-        source_root = Path(contract["project"]["root"]).resolve()
-        boundaries = [source_root]
-        if control_root:
-            boundaries.append(Path(control_root).resolve())
-        if any(install_root.is_relative_to(root) or root.is_relative_to(install_root) for root in boundaries):
-            raise ValueError("Browser installation overlaps the approved product source or project control")
+        install_root, source_root, boundaries = _resolve_boundaries(kind, selected_web, selected_native, contract, control_root)
         policy = {"project": native_contracts.identifier("p-" + project_id),
                   "contract_sha256": cc.contract_sha256(contract),
                   "install_root": str(install_root), "max_active": 1, "max_memory_mb": 4096,
@@ -1093,18 +1206,13 @@ def runtime_pin(selected, contract, project_id, control_root=None):
         if kind == "web":
             from native_qa.build import check_image
             from native_qa.web import IMAGE
-            for image in (selected_web["image"], deployment["runtime_image"]):
-                if not isinstance(image, str) or not IMAGE.fullmatch(image):
-                    raise ValueError("Dynamic web build and runtime images must be digest pinned")
-                check_image(image)
+            _verify_images(selected_web, deployment, IMAGE, check_image)
         pin["native_qa"] = policy
     # Explicit Windows/Linux desktop obligations use the already registered VM
     # recipes and typed guest jobs. An OS label by itself remains eligible for
     # ordinary local QA, so bind only criteria that name a desktop capability.
     desktop_capabilities = {"native", "desktop", "desktop_app", "desktop_application", "native_app", "native_gui", "gui"}
-    desktop = [row for row in cc.required_criteria(contract)
-               if row["target"]["platform"] in ("windows", "linux") and
-               row["target"].get("capability", "").strip().lower() in desktop_capabilities]
+    desktop = _desktop_targets(contract, desktop_capabilities)
     if desktop and (selected_native or not contract["project"].get("qa_policy")):
         from native_qa import contracts as native_contracts, integration
         builds = selected_native.get("builds", {})
@@ -1114,12 +1222,7 @@ def runtime_pin(selected, contract, project_id, control_root=None):
         install_root = Path(install_value).resolve(strict=True)
         source_root = Path(contract["project"]["root"]).resolve()
         boundaries = [source_root]
-        if control_root:
-            boundaries.append(Path(control_root).resolve())
-        if any(install_root.is_relative_to(root) or root.is_relative_to(install_root) for root in boundaries):
-            raise ValueError("Native QA installation overlaps the approved product source or project control")
-        platforms = sorted({row["target"]["platform"] for row in desktop})
-        chosen_builds = dict((pin.get("native_qa") or {}).get("builds", {}))
+        platforms, chosen_builds = _choose_builds(control_root, boundaries, install_root, desktop, pin)
         checks = []
         guest_acceptance = {}
         required_platforms = {}
@@ -1130,22 +1233,16 @@ def runtime_pin(selected, contract, project_id, control_root=None):
             if recipe.get("deployment", {}).get("kind") != platform:
                 raise ValueError("Selected " + platform + " recipe is not a matching desktop deployment")
             chosen_builds[platform] = recipe
-            criteria = [row for row in desktop if row["target"]["platform"] == platform]
-            aliases = {name for row in criteria for name in (row["id"], row.get("outcome_id")) if name}
-            candidates = [check for check in selected_native.get("checks", [])
-                          if check.get("platform") == platform and set(check.get("requirements", [])) <= aliases
-                          and set(check.get("requirements", []))]
+            criteria, candidates = _candidate_checks(desktop, platform, selected_native)
             for row in criteria:
-                matches = [check for check in candidates if ({row["id"], row.get("outcome_id")} &
-                           set(check.get("requirements", []))) and isinstance(check.get("guest_job"), dict)]
+                matches = _matching_checks(candidates, row)
                 if not matches and contract["project"].get("qa_policy"):
                     continue
                 if len(matches) != 1:
                     raise ValueError("Selected runtime profile needs one exact typed " + platform +
                                      " guest check for criterion " + row["id"])
                 check = matches[0]
-                bound = {**check, "requirements": [item["id"] for item in criteria
-                           if item["id"] in check["requirements"] or item.get("outcome_id") in check["requirements"]]}
+                bound = _bind_check(check, criteria)
                 if bound not in checks:
                     checks.append(bound)
                 guest_acceptance[row["id"]] = platform
@@ -1166,10 +1263,75 @@ def runtime_pin(selected, contract, project_id, control_root=None):
     return pin
 
 
+def _resolve_manifest(contract, directory, state, revision):
+    if not contract["authority"]["local_execution"] or any(u["consequential"] for u in contract["unknowns"]):
+        raise ValueError(
+            "This plan excludes local execution. Request a revised plan and review it before starting."
+            if not contract["authority"]["local_execution"]
+            else "Resolve the remaining owner decisions before approval."
+        )
+    if not (directory / "approval.json").exists():
+        _check_targets(contract, state)
+    _verify_context(contract["context"])
+    intake_assurance.verify(contract)
+    manifest = revision / "context-manifest.json"
+    canonical_context = governance.canonical(contract["context"])
+    if manifest.exists() and manifest.read_bytes() != canonical_context:
+        raise ValueError("Context manifest differs from review")
+    immutable(manifest, canonical_context)
+    return manifest
+
+
+def _check_platforms(native, desktop_recipe_ready, check_capability):
+    platforms = set()
+    if native.get("builds", {}).get("web"):
+        platforms.add("web")
+    platforms.update(
+        row.get("platform") for row in native.get("checks", []) if row.get("platform") in ("windows", "linux")
+    )
+    for platform in sorted(platforms):
+        if platform in ("windows", "linux"):
+            desktop_recipe_ready(native, platform)
+            checks = [row for row in native.get("checks", []) if row.get("platform") == platform]
+            for check in checks:
+                check_capability(native, check)
+        else:
+            check_capability(native, {"platform": platform})
+
+
 def approve(root, intake_id, digest, request_id=None, runtime_profile=None):
     from supervisor.local_service import require_current_profile
     require_current_profile(root)
     lock = _locked(root)
+
+    def finish_approval():
+        checked, receipt = profile_inputs(profile)
+        if checked != contract or receipt != approval:
+            raise ValueError("Existing profile has different approval inputs")
+        if state_file.is_file():
+            result = sprint_state.load(state_file)
+            if (
+                result["project_id"] != profile["project_id"]
+                or result["contract_sha256"] != digest
+                or result["approval_ref"] != profile["approval"]
+            ):
+                raise ValueError("Existing state belongs to another approved project")
+        else:
+            result = sprint_loop.accept_project(contract, approval, profile)
+        if not binding.is_file():
+            governance.atomic(binding, {"profile": str(profile_path)})
+        # An admission interrupted before its first launch may still start;
+        # once work or operator control has been recorded, repeat approval is
+        # observational and cannot restart or resume it.
+        start_required = result["status"] == "idle" and result["generation"] == 0 and not result["active"]
+        return {
+            "state": "approved",
+            "intake_id": directory.name,
+            "profile": str(profile_path),
+            "admission": result,
+            "start_required": start_required,
+        }
+
     try:
         root = Path(root)
         directory = intake_dir(root, intake_id)
@@ -1180,18 +1342,7 @@ def approve(root, intake_id, digest, request_id=None, runtime_profile=None):
         raw = (revision / "contract.json").read_bytes()
         report = review(root, directory.name, digest)
         contract = cc.validate_contract(json.loads(raw))
-        if not contract["authority"]["local_execution"] or any(u["consequential"] for u in contract["unknowns"]):
-            raise ValueError("This plan excludes local execution. Request a revised plan and review it before starting."
-                             if not contract["authority"]["local_execution"] else "Resolve the remaining owner decisions before approval.")
-        if not (directory / "approval.json").exists():
-            _check_targets(contract, state)
-        _verify_context(contract["context"])
-        intake_assurance.verify(contract)
-        manifest = revision / "context-manifest.json"
-        canonical_context = governance.canonical(contract["context"])
-        if manifest.exists() and manifest.read_bytes() != canonical_context:
-            raise ValueError("Context manifest differs from review")
-        immutable(manifest, canonical_context)
+        manifest = _resolve_manifest(contract, directory, state, revision)
         approval_path = directory / "approval.json"
         profile_path = directory / "profile/project.json"
         binding = root / "profile-binding.json"
@@ -1248,19 +1399,7 @@ def approve(root, intake_id, digest, request_id=None, runtime_profile=None):
         if not state_file.is_file() and not fresh_pin and native:
             from native_qa.integration import check_capability, desktop_recipe_ready, policy
             policy({"native_qa": native})
-            platforms = set()
-            if native.get("builds", {}).get("web"):
-                platforms.add("web")
-            platforms.update(row.get("platform") for row in native.get("checks", [])
-                             if row.get("platform") in ("windows", "linux"))
-            for platform in sorted(platforms):
-                if platform in ("windows", "linux"):
-                    desktop_recipe_ready(native, platform)
-                    checks = [row for row in native.get("checks", []) if row.get("platform") == platform]
-                    for check in checks:
-                        check_capability(native, check)
-                else:
-                    check_capability(native, {"platform": platform})
+            _check_platforms(native, desktop_recipe_ready, check_capability)
         immutable(approval_path, governance.canonical(approval))
         if not profile_path.is_file():
             immutable(profile_path, governance.canonical(profile))
@@ -1269,24 +1408,7 @@ def approve(root, intake_id, digest, request_id=None, runtime_profile=None):
             governance.atomic(directory / "intake.json", state)
         from supervisor.sprint_runtime import profile_inputs
         from supervisor import sprint_state
-        checked, receipt = profile_inputs(profile)
-        if checked != contract or receipt != approval:
-            raise ValueError("Existing profile has different approval inputs")
-        if state_file.is_file():
-            result = sprint_state.load(state_file)
-            if (result["project_id"] != profile["project_id"] or result["contract_sha256"] != digest
-                    or result["approval_ref"] != profile["approval"]):
-                raise ValueError("Existing state belongs to another approved project")
-        else:
-            result = sprint_loop.accept_project(contract, approval, profile)
-        if not binding.is_file():
-            governance.atomic(binding, {"profile": str(profile_path)})
-        # An admission interrupted before its first launch may still start;
-        # once work or operator control has been recorded, repeat approval is
-        # observational and cannot restart or resume it.
-        start_required = result["status"] == "idle" and result["generation"] == 0 and not result["active"]
-        return {"state": "approved", "intake_id": directory.name, "profile": str(profile_path),
-                "admission": result, "start_required": start_required}
+        return finish_approval()
 
     finally:
         lock.close()

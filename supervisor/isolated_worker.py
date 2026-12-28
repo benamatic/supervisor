@@ -334,6 +334,59 @@ def approved_pytest_probe(scratch, cycle, plan):
     return root
 
 
+def _load_worker_record(path, root):
+    if (
+        not path.is_relative_to(root / "runs")
+        or path.parent.name != "worker-boundaries"
+        or path.parent.parent.name != "evidence"
+    ):
+        raise ValueError("Invalid worker record location")
+    cycle = path.parent.parent.parent
+    record = json.loads(path.read_text(encoding="utf-8"))
+    name = record.get("name", "")
+    if (
+        not re.fullmatch(r"SupervisorWorker\.[a-f0-9]{32}", name)
+        or path.stem != name.split(".")[1]
+        or record.get("version") != 1
+        or record.get("state") == "released"
+    ):
+        raise ValueError("Invalid or already released worker record")
+    return cycle, record, name
+
+
+def _resolve_external_root(config, scratch, cycle, grants, project_scratch):
+    external_root = ((config or {}).get("project_qa") or {}).get("scratch_root")
+    external = bool(
+        external_root
+        and scratch.parent == Path(external_root).resolve()
+        and re.fullmatch(r"project-worker-[a-z0-9_-]+-[a-f0-9]{32}", scratch.name)
+    )
+    # The owning project plan check below validates the external allocation
+    # journal for the same scratch path before any ACL operation.
+    project_scratch = project_scratch or external
+    if (
+        (
+            scratch not in (cycle / "evidence" / "worker", cycle / "evidence" / "project-worker")
+            and not project_scratch
+        )
+        or scratch not in grants
+        or len(set(grants)) != len(grants)
+    ):
+        raise ValueError("Invalid worker scratch")
+    return project_scratch
+
+
+def _check_mapping(mapping, cycle):
+    if mapping:
+        if (
+            not re.fullmatch(r"[P-W]:", mapping.get("drive", ""))
+            or mapping.get("target") != _mapping_target(cycle)
+            or mapping.get("session") != _session_id()
+        ):
+            raise ValueError("Invalid recorded fixture mapping")
+        _release_mapping(mapping, strict=False)
+
+
 def reconcile_record(path, state_root, toolchain_root=None, config=None):
     """Remove only a recorded package's grants after explicit operator acknowledgement."""
     if os.name != "nt":
@@ -341,29 +394,13 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
     from ctypes import wintypes as w
     root = Path(state_root).resolve(strict=True)
     path = Path(path).resolve(strict=True)
-    if (not path.is_relative_to(root / "runs") or path.parent.name != "worker-boundaries"
-            or path.parent.parent.name != "evidence"):
-        raise ValueError("Invalid worker record location")
-    cycle = path.parent.parent.parent
-    record = json.loads(path.read_text(encoding="utf-8"))
-    name = record.get("name", "")
-    if (not re.fullmatch(r"SupervisorWorker\.[a-f0-9]{32}", name) or path.stem != name.split(".")[1]
-            or record.get("version") != 1 or record.get("state") == "released"):
-        raise ValueError("Invalid or already released worker record")
+    cycle, record, name = _load_worker_record(path, root)
     scratch = Path(record["scratch"]).resolve(strict=True)
     grants = [Path(p).resolve(strict=True) for p in record["grants"]]
     directory_grants = [Path(p).resolve(strict=True) for p in record.get("directory_grants", [])]
     project_scratch = (scratch.parent == cycle / "evidence" and
                        re.fullmatch(r"project-worker-[a-z0-9_-]+", scratch.name))
-    external_root = ((config or {}).get("project_qa") or {}).get("scratch_root")
-    external = bool(external_root and scratch.parent == Path(external_root).resolve()
-                    and re.fullmatch(r"project-worker-[a-z0-9_-]+-[a-f0-9]{32}", scratch.name))
-    # The owning project plan check below validates the external allocation
-    # journal for the same scratch path before any ACL operation.
-    project_scratch = project_scratch or external
-    if (scratch not in (cycle / "evidence" / "worker", cycle / "evidence" / "project-worker")
-            and not project_scratch) or scratch not in grants or len(set(grants)) != len(grants):
-        raise ValueError("Invalid worker scratch")
+    project_scratch = _resolve_external_root(config, scratch, cycle, grants, project_scratch)
     approved = set()
     if project_scratch and not config:
         raise ValueError("Project worker reconciliation requires its original configuration")
@@ -393,38 +430,48 @@ def reconcile_record(path, state_root, toolchain_root=None, config=None):
             approved.add(probe)
         if set(grants) != approved | {scratch}:
             raise ValueError("Recorded project grants differ from the approved configuration")
-    for grant in grants:
-        if not (grant == scratch or grant in approved or grant in (cycle / "stage", cycle / "evidence" / "build", cycle / "worker-powershell")
-                or grant.is_relative_to(Path(toolchain_root).resolve() if toolchain_root else root / "toolchains")):
+
+    def check_scratch_grant(grant, scratch, approved, cycle, root):
+        if not (
+            grant == scratch
+            or grant in approved
+            or grant in (cycle / "stage", cycle / "evidence" / "build", cycle / "worker-powershell")
+            or grant.is_relative_to(Path(toolchain_root).resolve() if toolchain_root else root / "toolchains")
+        ):
             raise ValueError("Worker grant is outside the approved locations")
-    if directory_grants not in ([], [cycle]) and not (project_scratch and directory_grants == [scratch.parent]):
-        raise ValueError("Worker directory grant is outside the approved location")
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
-    k.OpenProcess.restype = w.HANDLE
-    k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
-    k.WaitForSingleObject.restype = w.DWORD
-    k.CloseHandle.argtypes = [w.HANDLE]
-    pid = record.get("pid")
-    if pid is not None:
-        if type(pid) is not int or pid <= 0:
-            raise ValueError("Invalid worker PID")
-        handle = k.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
-        if handle:
-            try:
-                if k.WaitForSingleObject(handle, 0) != 0:
-                    raise ValueError("Recorded worker PID is still present")
-            finally:
-                k.CloseHandle(handle)
-        elif ctypes.get_last_error() != 87:  # ERROR_INVALID_PARAMETER means absent
-            raise ctypes.WinError(ctypes.get_last_error())
+
+    for grant in grants:
+        check_scratch_grant(grant, scratch, approved, cycle, root)
+
+    def validate_grants():
+        if directory_grants not in ([], [cycle]) and not (
+            project_scratch and directory_grants == [scratch.parent]
+        ):
+            raise ValueError("Worker directory grant is outside the approved location")
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+        k.OpenProcess.restype = w.HANDLE
+        k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+        k.WaitForSingleObject.restype = w.DWORD
+        k.CloseHandle.argtypes = [w.HANDLE]
+        pid = record.get("pid")
+        if pid is not None:
+            if type(pid) is not int or pid <= 0:
+                raise ValueError("Invalid worker PID")
+            handle = k.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            if handle:
+                try:
+                    if k.WaitForSingleObject(handle, 0) != 0:
+                        raise ValueError("Recorded worker PID is still present")
+                finally:
+                    k.CloseHandle(handle)
+            elif ctypes.get_last_error() != 87:  # ERROR_INVALID_PARAMETER means absent
+                raise ctypes.WinError(ctypes.get_last_error())
+        return k
+
+    k = validate_grants()
     mapping = record.get("fixture_mapping")
-    if mapping:
-        if (not re.fullmatch(r"[P-W]:", mapping.get("drive", "")) or
-                mapping.get("target") != _mapping_target(cycle) or
-                mapping.get("session") != _session_id()):
-            raise ValueError("Invalid recorded fixture mapping")
-        _release_mapping(mapping, strict=False)
+    _check_mapping(mapping, cycle)
     user = ctypes.WinDLL("userenv", use_last_error=True)
     adv = ctypes.WinDLL("advapi32", use_last_error=True)
     user.DeriveAppContainerSidFromAppContainerName.argtypes = [w.LPCWSTR, ctypes.POINTER(w.LPVOID)]
@@ -476,6 +523,32 @@ def measured_container(readonly, scratch, directory_metadata, fixture_root, boun
             metrics["cleanup_seconds"] = metrics.get("cleanup_seconds", 0) + round(time.monotonic() - cleanup_started, 3)
 
 
+def _validate_working_directory(writable_cwd, cwd, scratch, fixture_root):
+    valid = (
+        (cwd != scratch and cwd.is_relative_to(scratch))
+        if writable_cwd
+        else (scratch != cwd and not scratch.is_relative_to(cwd) and not cwd.is_relative_to(scratch))
+    )
+    if not scratch.is_dir() or not cwd.is_dir() or not valid or (writable_cwd and fixture_root is not None):
+        raise ValueError("Invalid isolated worker workspace")
+
+
+def _prepare_fixture(scratch, cwd, readonly, fixture_root):
+    if fixture_root is not None:
+        fixture_root = Path(fixture_root).resolve(strict=True)
+        if (
+            fixture_root != scratch.parent.parent
+            or cwd != fixture_root / "stage"
+            or fixture_root / "worker-powershell" not in [Path(p).resolve() for p in readonly]
+        ):
+            raise ValueError("Fixture mapping must be confined to its recorded run")
+    if not readonly or any(Path(p).resolve() == scratch for p in readonly):
+        raise ValueError("Invalid worker read grants")
+    for path in [*readonly, scratch]:
+        verify_plain_tree(path)
+    return fixture_root
+
+
 def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metadata=(), fixture_root=None,
         writable_cwd=False, metrics=None, boundary_dir=None):
     """Launch suspended, attach a non-breakaway job, and wait within a deadline."""
@@ -487,19 +560,8 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
     from runner import k, checked, ExtendedLimits, StartupEx, ProcessInfo
     scratch = Path(scratch).resolve(strict=True)
     cwd = Path(cwd).resolve(strict=True)
-    valid = (cwd != scratch and cwd.is_relative_to(scratch)) if writable_cwd else (
-        scratch != cwd and not scratch.is_relative_to(cwd) and not cwd.is_relative_to(scratch))
-    if not scratch.is_dir() or not cwd.is_dir() or not valid or (writable_cwd and fixture_root is not None):
-        raise ValueError("Invalid isolated worker workspace")
-    if fixture_root is not None:
-        fixture_root = Path(fixture_root).resolve(strict=True)
-        if (fixture_root != scratch.parent.parent or cwd != fixture_root / "stage" or
-                fixture_root / "worker-powershell" not in [Path(p).resolve() for p in readonly]):
-            raise ValueError("Fixture mapping must be confined to its recorded run")
-    if not readonly or any(Path(p).resolve() == scratch for p in readonly):
-        raise ValueError("Invalid worker read grants")
-    for path in [*readonly, scratch]:
-        verify_plain_tree(path)
+    _validate_working_directory(writable_cwd, cwd, scratch, fixture_root)
+    fixture_root = _prepare_fixture(scratch, cwd, readonly, fixture_root)
 
     class SecurityCapabilities(ctypes.Structure):
         _fields_ = [("AppContainerSid", w.LPVOID), ("Capabilities", w.LPVOID),
@@ -522,6 +584,20 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
         ("GetExitCodeProcess", [w.HANDLE, ctypes.POINTER(w.DWORD)], w.BOOL)]:
         fn = getattr(k, name)
         fn.argtypes, fn.restype = args, result
+
+    def monitor_worker(Accounting, checked, k, job, deadline):
+        while True:
+            accounting = Accounting()
+            checked(
+                k.QueryInformationJobObject(job, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None)
+            )
+            if accounting.ActiveProcesses == 0:
+                record["job_drained"] = True
+                gov.atomic(record_path, record)
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Worker job did not drain")
+            time.sleep(0.05)
 
     with measured_container(readonly, scratch, directory_metadata, fixture_root, boundary_dir, metrics) as (sid, record_path, record), open(os.devnull, "rb") as stdin, Path(log).open("xb") as output:
         command_started = time.monotonic()
@@ -605,16 +681,7 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
                 if job:
                     checked(k.TerminateJobObject(job, 1))
                     deadline = time.monotonic() + 10
-                    while True:
-                        accounting = Accounting()
-                        checked(k.QueryInformationJobObject(job, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None))
-                        if accounting.ActiveProcesses == 0:
-                            record["job_drained"] = True
-                            gov.atomic(record_path, record)
-                            break
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError("Worker job did not drain")
-                        time.sleep(.05)
+                    monitor_worker(Accounting, checked, k, job, deadline)
             except Exception:
                 record["unsafe"] = True
                 gov.atomic(record_path, record)

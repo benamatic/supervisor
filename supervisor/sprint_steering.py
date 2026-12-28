@@ -53,6 +53,97 @@ def failure_key(sprint_id, criterion_keys, category, expected, observed, environ
     })
 
 
+def _require_verification(event, progress, now):
+    if event.get("verified") and "verified_criterion_keys" in event:
+        keys = event["verified_criterion_keys"]
+        if not isinstance(keys, list) or any(not isinstance(key, str) or not key for key in keys):
+            raise ValueError("Invalid verified criterion snapshot")
+        current = sorted(set(keys))
+        prior = set(progress.get("net_criterion_keys", []))
+        peak = progress.get("net_peak_count", len(prior))
+        progress["net_criterion_keys"] = current
+        progress["net_regressions"] = progress.get("net_regressions", 0) + len(prior - set(current))
+        progress["net_peak_count"] = max(peak, len(current))
+        if len(current) > peak:
+            progress["active_seconds_at_progress"] = progress["active_seconds"]
+            progress["last_progress_at"] = now
+            progress["internal_failure_keys"] = []
+
+
+def _apply_verification(event, progress, now):
+    if event.get("verified"):
+        for marker in event.get("progress_markers", []):
+            if marker["kind"] not in (
+                "outcome_proof",
+                "criterion_proof",
+                "demonstrable_child",
+                "measured_functionality",
+                "prerequisite_removed",
+            ):
+                raise ValueError("Unknown measured progress marker")
+            if not marker.get("evidence_ref") or not marker.get("identity"):
+                raise ValueError("Measured progress marker lacks evidence")
+            identity = (marker["kind"], marker["identity"])
+            if any((old["kind"], old["identity"]) == identity for old in progress["progress_markers"]):
+                continue
+            progress["progress_markers"].append(deepcopy(marker))
+            if marker["kind"] != "prerequisite_removed" and "net_peak_count" not in progress:
+                progress["active_seconds_at_progress"] = progress["active_seconds"]
+                progress["last_progress_at"] = now
+                progress["internal_failure_keys"] = []
+
+
+def _classify_failure(event, progress):
+    new_failure = False
+    repeated_cause = False
+    if event.get("verified") and event["kind"] in ("qa_failed", "engineering_failed"):
+        if not event.get("failure_keys"):
+            raise ValueError("Measured failure requires normalized causal keys")
+        candidate = event.get("candidate_manifest_sha256")
+        if not candidate:
+            raise ValueError("Measured failure requires bound candidate")
+        causal = sorted(set(event["failure_keys"]))
+        repeated_cause = bool(set(causal) & set(progress["causal_failures"]))
+        for cause in causal:
+            if cause not in progress["causal_failures"]:
+                progress["causal_failures"].append(cause)
+        fingerprint = governance.digest({"candidate": candidate, "causes": causal})
+        target = "admitted_failure_keys" if event["kind"] == "qa_failed" else "internal_failure_keys"
+        if fingerprint not in progress[target]:
+            progress[target].append(fingerprint)
+            new_failure = True
+            if event["kind"] == "qa_failed":
+                progress["break_fix_rounds"] += 1
+    return new_failure, repeated_cause
+
+
+def _normal_progress(strategy, progress, limits, elapsed, event):
+    return strategy == "normal" and (
+        progress["break_fix_rounds"] >= limits["repair_round_limit"]
+        or len(progress["internal_failure_keys"]) >= limits["repair_round_limit"]
+        or progress["active_seconds"] >= limits["engineering_active_allowance_s"]
+        or elapsed >= limits["no_progress_window_s"]
+        or event["kind"] == "split_proposed"
+    )
+
+
+def _redesign_stalled(strategy, no_progress, new_failure, trial, limits):
+    return (
+        strategy == "rearchitect"
+        and no_progress
+        and (new_failure or trial >= limits["redesign_trial_active_s"])
+    )
+
+
+def _verified_progress(event, progress, limits, trial):
+    return (
+        event.get("verified")
+        and event.get("distinct_hypothesis")
+        and progress["strategy_attempts"] < limits["max_no_progress_rearchitect_corrections"]
+        and trial < limits["redesign_trial_active_s"]
+    )
+
+
 def advance_strategy(contract, sprint_state, admitted_event, timing, policy=None):
     """Return a strategy and progress update; the coordinator alone persists it.
 
@@ -89,58 +180,12 @@ def advance_strategy(contract, sprint_state, admitted_event, timing, policy=None
         progress["active_seconds"] = _seconds(progress["intervals"], {"engineering"})
         progress["wait_seconds"] = _seconds(progress["intervals"], {"waiting", "wait", "paused", "recovery"})
         progress["qa_seconds"] = _seconds(progress["intervals"], {"qa"})
-    if event.get("verified") and "verified_criterion_keys" in event:
-        keys = event["verified_criterion_keys"]
-        if not isinstance(keys, list) or any(not isinstance(key, str) or not key for key in keys):
-            raise ValueError("Invalid verified criterion snapshot")
-        current = sorted(set(keys))
-        prior = set(progress.get("net_criterion_keys", []))
-        peak = progress.get("net_peak_count", len(prior))
-        progress["net_criterion_keys"] = current
-        progress["net_regressions"] = progress.get("net_regressions", 0) + len(prior - set(current))
-        progress["net_peak_count"] = max(peak, len(current))
-        if len(current) > peak:
-            progress["active_seconds_at_progress"] = progress["active_seconds"]
-            progress["last_progress_at"] = now
-            progress["internal_failure_keys"] = []
-    if event.get("verified"):
-        for marker in event.get("progress_markers", []):
-            if marker["kind"] not in ("outcome_proof", "criterion_proof", "demonstrable_child",
-                                      "measured_functionality", "prerequisite_removed"):
-                raise ValueError("Unknown measured progress marker")
-            if not marker.get("evidence_ref") or not marker.get("identity"):
-                raise ValueError("Measured progress marker lacks evidence")
-            identity = (marker["kind"], marker["identity"])
-            if any((old["kind"], old["identity"]) == identity for old in progress["progress_markers"]):
-                continue
-            progress["progress_markers"].append(deepcopy(marker))
-            if marker["kind"] != "prerequisite_removed" and "net_peak_count" not in progress:
-                progress["active_seconds_at_progress"] = progress["active_seconds"]
-                progress["last_progress_at"] = now
-                progress["internal_failure_keys"] = []
+    _require_verification(event, progress, now)
+    _apply_verification(event, progress, now)
     if event["kind"] == "heartbeat":
         progress["last_heartbeat_at"] = now
 
-    new_failure = False
-    repeated_cause = False
-    if event.get("verified") and event["kind"] in ("qa_failed", "engineering_failed"):
-        if not event.get("failure_keys"):
-            raise ValueError("Measured failure requires normalized causal keys")
-        candidate = event.get("candidate_manifest_sha256")
-        if not candidate:
-            raise ValueError("Measured failure requires bound candidate")
-        causal = sorted(set(event["failure_keys"]))
-        repeated_cause = bool(set(causal) & set(progress["causal_failures"]))
-        for cause in causal:
-            if cause not in progress["causal_failures"]:
-                progress["causal_failures"].append(cause)
-        fingerprint = governance.digest({"candidate": candidate, "causes": causal})
-        target = "admitted_failure_keys" if event["kind"] == "qa_failed" else "internal_failure_keys"
-        if fingerprint not in progress[target]:
-            progress[target].append(fingerprint)
-            new_failure = True
-            if event["kind"] == "qa_failed":
-                progress["break_fix_rounds"] += 1
+    new_failure, repeated_cause = _classify_failure(event, progress)
     elapsed = progress["active_seconds"] - progress["active_seconds_at_progress"]
     trial = progress["active_seconds"] - progress["strategy_started_active_seconds"]
     functional_markers = progress.get("net_peak_count", sum(
@@ -165,16 +210,18 @@ def advance_strategy(contract, sprint_state, admitted_event, timing, policy=None
         progress["strategy_attempts"] = 0
         progress.pop("checkpoint_requested_at", None)
 
+    def split_progress():
+        return strategy == "split" and (
+            (new_failure and repeated_cause and no_progress)
+            or (no_progress and trial >= limits["split_trial_active_s"])
+            or (event.get("verified") and event.get("split_ineffective"))
+        )
+
     if event["kind"] in ("blocked", "interrupted"):
         action = "reconcile" if event["kind"] == "interrupted" else "blocked"
         blocker = deepcopy(event.get("blocker"))
         reason = message = "Preserve operation and resolve actual impediment."
-    elif strategy == "normal" and (
-        progress["break_fix_rounds"] >= limits["repair_round_limit"]
-        or len(progress["internal_failure_keys"]) >= limits["repair_round_limit"]
-        or progress["active_seconds"] >= limits["engineering_active_allowance_s"]
-        or elapsed >= limits["no_progress_window_s"] or event["kind"] == "split_proposed"
-    ):
+    elif _normal_progress(strategy, progress, limits, elapsed, event):
         if timing.get("active_unreconciled"):
             requested = progress.setdefault("checkpoint_requested_at", now)
             action = ("reconcile" if (_instant(now) - _instant(requested)).total_seconds()
@@ -182,10 +229,7 @@ def advance_strategy(contract, sprint_state, admitted_event, timing, policy=None
             reason = message = "Request safe checkpoint before changing strategy."
         else:
             transition("split", "Repeated admitted failure, bounded stall or valid decomposition.")
-    elif strategy == "split" and (
-        (new_failure and repeated_cause and no_progress) or (no_progress and trial >= limits["split_trial_active_s"])
-        or (event.get("verified") and event.get("split_ineffective"))
-    ):
+    elif split_progress():
         if timing.get("active_unreconciled"):
             requested = progress.setdefault("checkpoint_requested_at", now)
             action = ("reconcile" if (_instant(now) - _instant(requested)).total_seconds()
@@ -193,12 +237,8 @@ def advance_strategy(contract, sprint_state, admitted_event, timing, policy=None
             reason = message = "Request safe checkpoint before redesign."
         else:
             transition("rearchitect", "Revised decomposition did not demonstrate required progress.")
-    elif strategy == "rearchitect" and no_progress and (
-        new_failure or trial >= limits["redesign_trial_active_s"]
-    ):
-        if (event.get("verified") and event.get("distinct_hypothesis")
-                and progress["strategy_attempts"] < limits["max_no_progress_rearchitect_corrections"]
-                and trial < limits["redesign_trial_active_s"]):
+    elif _redesign_stalled(strategy, no_progress, new_failure, trial, limits):
+        if (_verified_progress(event, progress, limits, trial)):
             progress["strategy_attempts"] += 1
             action = "rearchitect"
             reason = "One evidence-supported distinct correction."

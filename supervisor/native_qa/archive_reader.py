@@ -1,4 +1,4 @@
-﻿"""Independent decoder for the versioned native snapshot archive."""
+"""Independent decoder for the versioned native snapshot archive."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -161,6 +161,20 @@ def load_key(keys, expected):
     return key_path(keys, expected).read_bytes()
 
 
+def _check_manifest(manifest, expected_bytes, expected_sha):
+    if (
+        not isinstance(manifest, dict)
+        or set(manifest) != {"version", "logical_bytes", "logical_sha256", "chunk_bytes", "chunks"}
+        or manifest["version"] != 1
+        or manifest["logical_bytes"] != expected_bytes
+        or manifest["logical_sha256"] != expected_sha
+        or manifest["chunk_bytes"] != CHUNK
+        or not isinstance(manifest["chunks"], list)
+        or len(manifest["chunks"]) != expected_bytes // CHUNK
+    ):
+        raise ValueError("Archive manifest does not describe the sealed source")
+
+
 def decode(reader, expected_bytes, expected_sha, master_key, *, chunk_index=None):
     """Authenticate and hash every decoded chunk and the complete disk."""
     from cryptography.exceptions import InvalidTag
@@ -178,12 +192,7 @@ def decode(reader, expected_bytes, expected_sha, master_key, *, chunk_index=None
     except InvalidTag:
         raise ValueError("Archive manifest authentication failed") from None
     manifest = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
-    if (not isinstance(manifest, dict) or set(manifest) !=
-            {"version", "logical_bytes", "logical_sha256", "chunk_bytes", "chunks"}
-            or manifest["version"] != 1 or manifest["logical_bytes"] != expected_bytes
-            or manifest["logical_sha256"] != expected_sha or manifest["chunk_bytes"] != CHUNK
-            or not isinstance(manifest["chunks"], list) or len(manifest["chunks"]) != expected_bytes // CHUNK):
-        raise ValueError("Archive manifest does not describe the sealed source")
+    _check_manifest(manifest, expected_bytes, expected_sha)
     offset = 56 + manifest_size
     logical = hashlib.sha256()
     for index, entry in enumerate(manifest["chunks"]):

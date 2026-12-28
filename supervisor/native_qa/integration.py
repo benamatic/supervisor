@@ -100,13 +100,25 @@ def policy(cfg):
         c.diagnostic_catalog(check)
         if check["platform"] not in p["builds"]:
             raise ValueError("Native check requires a build recipe")
-    for rid, platforms in p.get("required_platforms", {}).items():
-        if not isinstance(rid, str) or not isinstance(platforms, list) or any(x not in c.PLATFORMS for x in platforms):
+
+    def validate_guest_policy(rid, platforms, p):
+        if (
+            not isinstance(rid, str)
+            or not isinstance(platforms, list)
+            or any(x not in c.PLATFORMS for x in platforms)
+        ):
             raise ValueError("Invalid required native platform coverage")
-        if any(p.get("guest_acceptance", {}).get(rid) != platform and
-               not any(rid in check["requirements"] and check["platform"] == platform
-                       for check in p["checks"]) for platform in platforms):
+        if any(
+            p.get("guest_acceptance", {}).get(rid) != platform
+            and not any(
+                rid in check["requirements"] and check["platform"] == platform for check in p["checks"]
+            )
+            for platform in platforms
+        ):
             raise ValueError("Required native platform lacks an approved check")
+
+    for rid, platforms in p.get("required_platforms", {}).items():
+        validate_guest_policy(rid, platforms, p)
     return p
 
 
@@ -338,6 +350,36 @@ def preflight_guest_roles(cfg, root, stop=lambda: False):
         return
     platforms = set(p.get("guest_acceptance", {}).values()) | {
         check["platform"] for check in p["checks"] if check.get("guest_job")}
+
+    def verify_registration():
+        if (
+            not config
+            or detail["status"] != "passed"
+            or detail["candidate"] != config["candidate"]
+            or detail.get("cleanup", {}).get("status") != "passed"
+            or c.digest(config["vm"]) != registration["template"]
+        ):
+            raise ValueError("Registered desktop fixture smoke evidence differs")
+        previous = registration.get("guest_job") or {}
+        job = restricted_job(platform)
+        if previous.get("status") == "passed" and previous.get("job") == c.digest(job):
+            test = c.digest(["restricted-job-readiness", platform, job])
+            if not store.verify(
+                previous["evidence"],
+                project="setup",
+                platform=platform,
+                candidate=config["candidate"],
+                config=config,
+                test_id=test,
+                actions=job,
+            ):
+                raise ValueError("Registered restricted guest role evidence differs")
+            record.update(previous)
+            record["store"] = "registration"
+        else:
+            record.update(restricted_job_probe(manager(root, p), platform, config, stop))
+            record["store"] = "project"
+
     for platform in sorted(platforms):
         if stop():
             return
@@ -359,22 +401,7 @@ def preflight_guest_roles(cfg, root, stop=lambda: False):
             smoke = registration["smoke"]
             config = store.evidence_config(smoke)
             detail = store.describe(smoke)
-            if (not config or detail["status"] != "passed" or detail["candidate"] != config["candidate"]
-                    or detail.get("cleanup", {}).get("status") != "passed"
-                    or c.digest(config["vm"]) != registration["template"]):
-                raise ValueError("Registered desktop fixture smoke evidence differs")
-            previous = registration.get("guest_job") or {}
-            job = restricted_job(platform)
-            if previous.get("status") == "passed" and previous.get("job") == c.digest(job):
-                test = c.digest(["restricted-job-readiness", platform, job])
-                if not store.verify(previous["evidence"], project="setup", platform=platform,
-                        candidate=config["candidate"], config=config, test_id=test, actions=job):
-                    raise ValueError("Registered restricted guest role evidence differs")
-                record.update(previous)
-                record["store"] = "registration"
-            else:
-                record.update(restricted_job_probe(manager(root, p), platform, config, stop))
-                record["store"] = "project"
+            verify_registration()
         except Exception as exc:
             record["reason"] = "Restricted guest job preflight unavailable: " + str(exc)[:1000]
         # The project manager owns every preflight lease as well as candidate leases.
@@ -580,17 +607,65 @@ def select_declared_guest(p, required, reports, candidate, definitions=None):
     return requests or None
 
 
+def _resolve_check(request, platform, p, allowed):
+    rid = request["requirement_id"]
+    if (
+        platform not in ("windows", "linux")
+        or platform not in p["builds"]
+        or rid not in allowed
+        or not request["reason"].strip()
+    ):
+        raise ValueError("Guest diagnostic outside approved scope")
+    return {
+        "id": "GUEST-" + c.digest([rid, platform])[:16],
+        "platform": platform,
+        "requirements": [rid],
+        "paths": sorted(
+            {
+                path
+                for existing in p["checks"]
+                if rid in existing["requirements"]
+                for path in existing["paths"]
+            }
+        ),
+        "actions": [],
+    }
+
+
+def _matching_assertion(assertions, selector, value, operators, op):
+    return next(
+        (
+            a
+            for a in assertions
+            if a["selector"] == selector and a["expected"] == value and a["operator"] == operators[op]
+        ),
+        None,
+    )
+
+
+def _valid_state_request(op, selector, value, approved):
+    return op == "state" and selector and not value and any(a.get("selector") == selector for a in approved)
+
+
+def _approved_action(approved, op, selector, value):
+    return next(
+        (
+            a
+            for a in approved
+            if a["operation"] == op
+            and op not in ("assert", "restart")
+            and a.get("selector", a.get("path", a.get("app", ""))) == selector
+            and a.get("text", a.get("direction", a.get("method", a.get("service", "")))) == value
+        ),
+        None,
+    )
+
+
 def diagnostic_plan(p, request, allowed):
     """Compile a bounded journey from the reviewed action and observation catalog."""
     if "job" in request and request.get("check_id", "").startswith("guest:"):
         platform = request["check_id"].split(":", 1)[1]
-        rid = request["requirement_id"]
-        if (platform not in ("windows", "linux") or platform not in p["builds"]
-                or rid not in allowed or not request["reason"].strip()):
-            raise ValueError("Guest diagnostic outside approved scope")
-        check = {"id": "GUEST-" + c.digest([rid, platform])[:16], "platform": platform,
-                 "requirements": [rid], "paths": sorted({path for existing in p["checks"]
-                     if rid in existing["requirements"] for path in existing["paths"]}), "actions": []}
+        check = _resolve_check(request, platform, p, allowed)
         return check, guest_jobs.session_job(platform, request["job"])
     check = next((x for x in applicable_checks(p, allowed) if x["id"] == request["check_id"]), None)
     if (not check or request["requirement_id"] not in check["requirements"]
@@ -615,19 +690,16 @@ def diagnostic_plan(p, request, allowed):
         value = "" if step["value"] == "-" and op != "type" else step["value"]
         operators = {"assert": "equal", "assert_contains": "contains", "assert_not_equal": "not_equal"}
         if op in operators:
-            match = next((a for a in assertions if a["selector"] == selector and a["expected"] == value
-                          and a["operator"] == operators[op]), None)
+            match = _matching_assertion(assertions, selector, value, operators, op)
             if index != len(steps) - 1 or not match:
                 raise ValueError("Native diagnostic assertion outside reviewed criterion")
             actions.append(c.action(platform, match))
             explicit_assertion = True
             continue
-        if op == "state" and selector and not value and any(a.get("selector") == selector for a in approved):
+        if _valid_state_request(op, selector, value, approved):
             actions.append(c.action(platform, {"operation": "state", "selector": selector}))
             continue
-        match = next((a for a in approved if a["operation"] == op and op not in ("assert", "restart")
-                      and a.get("selector", a.get("path", a.get("app", ""))) == selector
-                      and a.get("text", a.get("direction", a.get("method", a.get("service", "")))) == value), None)
+        match = _approved_action(approved, op, selector, value)
         if not match:
             raise ValueError("Native diagnostic action outside reviewed scope")
         actions.append(c.action(platform, match))
@@ -683,6 +755,18 @@ def diagnostic_replay(cfg, root, candidate, request, allowed, source=None, files
                           config=config, test_id=identity, actions=actions)
 
 
+def _invalid_failure(row, proposal, rid, paths, files):
+    return (
+        row["status"] != "failed"
+        or set(proposal.get("requirement_ids", [])) != {rid}
+        or not proposal.get("files")
+        or any(
+            not any(c.path_matches(f, pattern) for pattern in paths) or f not in files
+            for f in proposal["files"]
+        )
+    )
+
+
 def diagnostic_findings(cfg, root, candidate, diagnostics, proposals, definitions, path, a, source, files, stop):
     """Corroborate only the requested original sequence, then admit through normal triage."""
     p = policy(cfg)
@@ -707,9 +791,7 @@ def diagnostic_findings(cfg, root, candidate, diagnostics, proposals, definition
                     tasks = tasks["tasks"]
                 paths = [path for task in tasks if rid in task.get("requirement_ids", [])
                          for path in task["scope"]]
-            if (row["status"] != "failed" or set(proposal.get("requirement_ids", [])) != {rid}
-                    or not proposal.get("files") or any(not any(c.path_matches(f, pattern) for pattern in paths)
-                                                      or f not in files for f in proposal["files"])):
+            if (_invalid_failure(row, proposal, rid, paths, files)):
                 continue
             config = m.evidence_config(row["evidence"])
             binding = dict(project=p["project"], platform=check["platform"], candidate=candidate, config=config,
@@ -780,6 +862,85 @@ def matches_failure(cfg, root, candidate, check_id, evidence, config=None):
         return False
 
 
+def _check_prepared_owner(prepared_owner, prepared_lease, m, root):
+    if prepared_owner and (not prepared_lease or m.root != Path(root) / "native-qa"):
+        raise ValueError("Unexpected prepared desktop owner")
+
+
+def _select_requirement(check, rid, guest, p, shared):
+    if (
+        check["requirements"] == [rid]
+        and check.get("guest_job") == guest["request"].get("job")
+        and check["platform"] == p["guest_acceptance"][rid]
+        and guest["test"] == test_identity(p, check)
+    ):
+        shared[check["id"]] = guest
+
+
+def _recovery_check(check, purpose, diagnostic):
+    return "recovery" in check and purpose == "verification" and not diagnostic
+
+
+def _verify_current_config(expected_config, config):
+    if expected_config is not None and config != expected_config:
+        raise ValueError("Native runtime differs from the original observation")
+
+
+def _can_reuse_verification(ordinary, final, only):
+    return ordinary and not final and only is None
+
+
+def _lease_is_reusable(diagnostic, check, fixture):
+    return diagnostic is None and (
+        check["platform"] == "web"
+        and (fixture is None or fixture["reset"] != "fresh")
+        or bool(fixture and fixture["reset"] == "app_data")
+    )
+
+
+def _replace_lease(lease, key, lease_key, reusable):
+    return lease and (key != lease_key or not reusable)
+
+
+def _finalize_results(results, lease, exc):
+    for row in results:
+        if (row.get("observation") or {}).get("lease") == lease:
+            row.update(status="inconclusive", cleanup_error=str(exc)[:1000])
+
+
+def _missing_evidence(row):
+    return row.get("evidence") and not row.get("retained_lease") and not row.get("recovery")
+
+
+def _attach_observation(row, m, purpose, bindings):
+    row["observation"] = m.describe(row["evidence"])
+    if (
+        row["status"] == "passed"
+        and purpose in ("verification", "repair")
+        and not m.verify(row["evidence"], **bindings[row["id"]])
+    ):
+        row["status"] = "inconclusive"
+    if row["status"] == "failed" and not m.matches(row["evidence"], **bindings[row["id"]], failed=True):
+        row["status"] = "inconclusive"
+
+
+def _finalize_status(row, elapsed, results):
+    if row["status"] not in ("deferred", "unavailable"):
+        row["classification"] = (
+            "behavioral"
+            if row["status"] == "failed"
+            else "verified"
+            if row["status"] == "passed"
+            else "operational"
+        )
+    row["review_seconds"] = elapsed
+    row["selected_count"] = sum(r["status"] != "deferred" and not r.get("reused") for r in results)
+
+
+def _count_execution(row, results):
+    row["executed_count"] = sum(bool(r.get("evidence")) and not r.get("reused") for r in results)
+
+
 def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=False, only=None,
                impact=None, source=None, files=None, definitions=None, purpose="verification",
                expected_config=None, diagnostic=None, check_override=None, prepared_lease=None,
@@ -789,24 +950,145 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
         return []
     ordinary = purpose == "verification"
     m = prepared_owner or manager(root, p)
-    if prepared_owner and (not prepared_lease or m.root != Path(root)/"native-qa"):
-        raise ValueError("Unexpected prepared desktop owner")
+    _check_prepared_owner(prepared_owner, prepared_lease, m, root)
     shared = {}
-    if guest_rows and ordinary and definitions is not None and verify_guest_acceptance(
-            cfg, root, candidate, guest_rows, definitions):
+
+    def can_share_guest_evidence(ordinary):
+        return (
+            guest_rows
+            and ordinary
+            and definitions is not None
+            and verify_guest_acceptance(cfg, root, candidate, guest_rows, definitions)
+        )
+
+    if can_share_guest_evidence(ordinary):
         for guest in guest_rows:
             rid = guest["request"]["requirement_id"]
             for check in applicable_checks(p, definitions):
-                if (check["requirements"] == [rid] and check.get("guest_job") == guest["request"].get("job")
-                        and check["platform"] == p["guest_acceptance"][rid]
-                        and guest["test"] == test_identity(p, check)):
-                    shared[check["id"]] = guest
+                _select_requirement(check, rid, guest, p, shared)
     m.recover(preserve=preserve_leases)
     results = []
     bindings = {}
     lease = None
     lease_key = None
     started = __import__("time").monotonic()
+
+    def verify_prepared_lease(m, p, check, config, lease):
+        prepared = m.lease(prepared_lease)
+        if (
+            prepared["project"] != p["project"]
+            or prepared["state"] != "ready"
+            or prepared["platform"] != check["platform"]
+            or json.loads(prepared["candidate"]) != candidate
+            or json.loads(prepared["config"]) != config
+        ):
+            raise ValueError("Prepared guest lease differs from selected candidate or environment")
+        if lease and lease != prepared_lease:
+            m.close(lease)
+
+    def execute_attempt():
+        nonlocal attempt, evidence
+        keep = reusable or (retain_on_miss and using_prepared)
+        evidence = m.execute(
+            lease,
+            identity,
+            actions,
+            keep=keep,
+            stop=stop,
+            attempt=attempt,
+            fixture=fixture,
+            source=source,
+            files=files,
+            **(
+                {"prepared_visual": True}
+                if using_prepared and isinstance(actions, dict) and actions.get("visual_actions")
+                else {}
+            ),
+        )
+        m.finish_attempt(attempt, evidence)
+        attempt = None
+        if keep and not reusable:
+            detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
+            receipt = detail["results"][0].get("receipt", {}) if detail["results"] else {}
+            if "RECOVERABLE_MISS" in receipt.get("stdout", ""):
+                row["retained_lease"] = lease
+            else:
+                m.close(lease)
+            keep = False
+        return keep
+
+    def record_failure(row, exc, attempt, m, lease):
+        row["error"] = str(exc)[:1000]
+        row["classification"] = "infrastructure"
+        row["status"] = "cancelled" if stop() else "unavailable"
+        if attempt is not None:
+            m.attempt_error(attempt, exc)
+        if lease:
+            try:
+                if m.lease(lease)["state"] == "ready":
+                    m.close(lease)
+                else:
+                    m.unlock(lease)
+                    m.recover()
+            except Exception as cleanup_error:
+                row["cleanup_error"] = str(cleanup_error)[:1000]
+                m.unlock(lease)
+            lease = None
+        return lease
+
+
+    def summarize_results(elapsed):
+        for row in results:
+            if _missing_evidence(row):
+                try:
+                    _attach_observation(row, m, purpose, bindings)
+                except (OSError, ValueError, KeyError) as exc:
+                    row.update(status="inconclusive", error=str(exc)[:1000])
+            _finalize_status(row, elapsed, results)
+            row["available_count"] = len(p["checks"])
+            row["applicable_count"] = len(applicable_checks(p, definitions))
+            row["reused_count"] = sum(bool(r.get("reused")) for r in results)
+            _count_execution(row, results)
+
+
+    def acquire_review_lease(check, config, fixture, row):
+        nonlocal lease, lease_key, prepared_lease
+        key = (check["platform"], c.digest(config), check.get("memory_mb", 2048), check.get("ttl", 600))
+        reusable = _lease_is_reusable(diagnostic, check, fixture)
+        using_prepared = bool(prepared_lease)
+        if prepared_lease:
+            verify_prepared_lease(m, p, check, config, lease)
+            lease = prepared_lease
+            lease_key = key
+            reusable = False
+            prepared_lease = None
+        elif _replace_lease(lease, key, lease_key, reusable):
+            m.close(lease)
+            lease = None
+        if lease and not using_prepared:
+            m.reset(lease)
+        elif not lease:
+            phase = time.monotonic()
+            lease = m.acquire(p["project"], check["platform"], candidate, config, key[2], key[3])
+            row["acquisition_seconds"] = round(time.monotonic() - phase, 3)
+            lease_key = key
+        return reusable, using_prepared
+
+
+    def previously_attempted(check, identity):
+        prior = m.has_candidate_test(p["project"], check["platform"], candidate, identity, actions)
+        if "recovery" in check:
+            from . import recovery_bridge
+
+            prior = prior or m.has_candidate_test(
+                p["project"],
+                check["platform"],
+                candidate,
+                recovery_bridge.preflight_identity(identity),
+                actions,
+            )
+        return prior
+
     try:
         for check in ([check_override] if check_override else applicable_checks(p, definitions)):
             if only is not None and check["id"] != only:
@@ -823,15 +1105,11 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                 identity, actions = diagnostic or (test_identity(p, check), check_plan(check))
                 # An already attempted check needs attention even if normally deferred.
                 if ordinary and selection == "defer":
-                    prior = m.has_candidate_test(p["project"], check["platform"], candidate, identity, actions)
-                    if "recovery" in check:
-                        from . import recovery_bridge
-                        prior = prior or m.has_candidate_test(p["project"], check["platform"], candidate,
-                                                               recovery_bridge.preflight_identity(identity), actions)
+                    prior = previously_attempted(check, identity)
                     if not prior:
                         row.update(status="deferred", purpose="acceptance", reused=False)
                         continue
-                if "recovery" in check and purpose == "verification" and not diagnostic:
+                if _recovery_check(check, purpose, diagnostic):
                     from . import recovery_bridge
                     attempt = m.begin_attempt(p["project"], check["platform"], candidate,
                         recovery_bridge.preflight_identity(identity), actions, purpose=purpose)
@@ -840,8 +1118,7 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                         m.attempt_error(attempt, "Native recovery cancelled")
                         continue
                     config = environment(p, check, candidate, root, source, files, stop)
-                    if expected_config is not None and config != expected_config:
-                        raise ValueError("Native runtime differs from the original observation")
+                    _verify_current_config(expected_config, config)
                     cached = (recovery_bridge.reusable(cfg, p, root, candidate, check, config,
                               identity, actions, attempt[0]) if only is None else None)
                     if cached:
@@ -863,8 +1140,7 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                     continue
                 phase = time.monotonic()
                 config = environment(p, check, candidate, root, source, files, stop)
-                if expected_config is not None and config != expected_config:
-                    raise ValueError("Native runtime differs from the original observation")
+                _verify_current_config(expected_config, config)
                 row["build_resolution_seconds"] = round(time.monotonic() - phase, 3)
                 m.bind_attempt(attempt, config)
                 fixture = fixture_contract(check)
@@ -878,54 +1154,14 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                     row.update(status="passed", evidence=evidence, reused=True, observation=m.describe(evidence),
                                shared_obligation="guest:" + check["requirements"][0])
                     continue
-                evidence = m.find_verified(exclude=attempt[0], **binding) if ordinary and not final and only is None else None
+                evidence = m.find_verified(exclude=attempt[0], **binding) if _can_reuse_verification(ordinary, final, only) else None
                 if evidence:
                     m.reuse_attempt(attempt)
                     attempt = None
                     row.update(status="passed", evidence=evidence, reused=True, observation=m.describe(evidence))
                     continue
-                key = (check["platform"], c.digest(config), check.get("memory_mb", 2048), check.get("ttl", 600))
-                reusable = (diagnostic is None and
-                            (check["platform"] == "web" and (fixture is None or fixture["reset"] != "fresh")
-                             or bool(fixture and fixture["reset"] == "app_data")))
-                using_prepared = bool(prepared_lease)
-                if prepared_lease:
-                    prepared = m.lease(prepared_lease)
-                    if (prepared["project"] != p["project"] or prepared["state"] != "ready" or prepared["platform"] != check["platform"]
-                            or json.loads(prepared["candidate"]) != candidate
-                            or json.loads(prepared["config"]) != config):
-                        raise ValueError("Prepared guest lease differs from selected candidate or environment")
-                    if lease and lease != prepared_lease:
-                        m.close(lease)
-                    lease = prepared_lease
-                    lease_key = key
-                    reusable = False
-                    prepared_lease = None
-                elif lease and (key != lease_key or not reusable):
-                    m.close(lease)
-                    lease = None
-                if lease and not using_prepared:
-                    m.reset(lease)
-                elif not lease:
-                    phase = time.monotonic()
-                    lease = m.acquire(p["project"], check["platform"], candidate, config, key[2], key[3])
-                    row["acquisition_seconds"] = round(time.monotonic() - phase, 3)
-                    lease_key = key
-                keep = reusable or (retain_on_miss and using_prepared)
-                evidence = m.execute(lease, identity, actions, keep=keep, stop=stop,
-                                     attempt=attempt, fixture=fixture, source=source, files=files,
-                                     **({"prepared_visual": True} if using_prepared and isinstance(actions, dict)
-                                        and actions.get("visual_actions") else {}))
-                m.finish_attempt(attempt, evidence)
-                attempt = None
-                if keep and not reusable:
-                    detail = json.loads(Path(m.describe(evidence)["artifact"]).read_text(encoding="utf-8"))
-                    receipt = detail["results"][0].get("receipt", {}) if detail["results"] else {}
-                    if "RECOVERABLE_MISS" in receipt.get("stdout", ""):
-                        row["retained_lease"] = lease
-                    else:
-                        m.close(lease)
-                    keep = False
+                reusable, using_prepared = acquire_review_lease(check, config, fixture, row)
+                keep = execute_attempt()
                 if not keep:
                     lease = None
                 row["evidence"] = evidence
@@ -933,22 +1169,7 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
                 row["status"] = observation["status"]
                 row["observation"] = observation
             except Exception as exc:
-                row["error"] = str(exc)[:1000]
-                row["classification"] = "infrastructure"
-                row["status"] = "cancelled" if stop() else "unavailable"
-                if attempt is not None:
-                    m.attempt_error(attempt, exc)
-                if lease:
-                    try:
-                        if m.lease(lease)["state"] == "ready":
-                            m.close(lease)
-                        else:
-                            m.unlock(lease)
-                            m.recover()
-                    except Exception as cleanup_error:
-                        row["cleanup_error"] = str(cleanup_error)[:1000]
-                        m.unlock(lease)
-                    lease = None
+                lease = record_failure(row, exc, attempt, m, lease)
             finally:
                 if attempt is not None:
                     m.finish_attempt(attempt, evidence)
@@ -957,39 +1178,33 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
             try:
                 m.close(lease)
             except Exception as exc:
-                for row in results:
-                    if (row.get("observation") or {}).get("lease") == lease:
-                        row.update(status="inconclusive", cleanup_error=str(exc)[:1000])
+                _finalize_results(results, lease, exc)
     elapsed = round(__import__("time").monotonic() - started, 3)
-    for row in results:
-        if row.get("evidence") and not row.get("retained_lease") and not row.get("recovery"):
-            try:
-                row["observation"] = m.describe(row["evidence"])
-                if row["status"] == "passed" and purpose in ("verification", "repair") and not m.verify(
-                        row["evidence"], **bindings[row["id"]]):
-                    row["status"] = "inconclusive"
-                if row["status"] == "failed" and not m.matches(row["evidence"], **bindings[row["id"]], failed=True):
-                    row["status"] = "inconclusive"
-            except (OSError, ValueError, KeyError) as exc:
-                row.update(status="inconclusive", error=str(exc)[:1000])
-        if row["status"] not in ("deferred", "unavailable"):
-            row["classification"] = ("behavioral" if row["status"] == "failed" else
-                                     "verified" if row["status"] == "passed" else "operational")
-        row["review_seconds"] = elapsed
-        row["selected_count"] = sum(r["status"] != "deferred" and not r.get("reused") for r in results)
-        row["available_count"] = len(p["checks"])
-        row["applicable_count"] = len(applicable_checks(p, definitions))
-        row["reused_count"] = sum(bool(r.get("reused")) for r in results)
-        row["executed_count"] = sum(bool(r.get("evidence")) and not r.get("reused") for r in results)
+    summarize_results(elapsed)
     return results
+
+
+def _approved_reproductions(p):
+    return [
+        {
+            "reproduction": "native:" + check["id"],
+            "severity": check["finding"]["severity"],
+            "requirement_ids": check["requirements"],
+            "files": check["finding"]["files"],
+        }
+        for check in p["checks"]
+        if check.get("finding")
+    ]
+
+
+def _find_result(rows, check):
+    return next((x for x in rows if check and x["id"] == check["id"]), None)
 
 
 def corroborate(cfg, root, candidate, rows, proposals, source, files, stop):
     """Replay only approved failed checks explicitly identified by independent QA."""
     p = policy(cfg)
-    approved = [{"reproduction": "native:" + check["id"], "severity": check["finding"]["severity"],
-                 "requirement_ids": check["requirements"], "files": check["finding"]["files"]}
-                for check in p["checks"] if check.get("finding")]
+    approved = _approved_reproductions(p)
     for proposal in list(proposals) + approved:
         if proposal.get("severity") not in ("critical", "high", "medium"):
             continue
@@ -997,7 +1212,7 @@ def corroborate(cfg, root, candidate, rows, proposals, source, files, stop):
         if not reproduction.startswith("native:"):
             continue
         check = next((x for x in p["checks"] if x["id"] == reproduction[7:]), None)
-        row = next((x for x in rows if check and x["id"] == check["id"]), None)
+        row = _find_result(rows, check)
         if (not check or not row or row.get("status") != "failed" or not row.get("evidence")
                 or set(proposal.get("requirement_ids", [])) != set(check["requirements"])
                 or not proposal.get("files") or any(not any(c.path_matches(f, pattern)
@@ -1025,6 +1240,15 @@ def corroborate(cfg, root, candidate, rows, proposals, source, files, stop):
             row["reproduction"] = [row["evidence"], repeat_id]
 
 
+def _invalid_severity(f, files, definitions, check):
+    return (
+        f.get("severity") not in ("critical", "high", "medium")
+        or not f.get("files")
+        or any(name not in files for name in f["files"])
+        or any(r not in definitions for r in check["requirements"])
+    )
+
+
 def findings(cfg, root, candidate, rows, files, definitions, path, a, proposed=()):
     """Only operator-scoped, twice-observed assertion failures may enter triage."""
     p = policy(cfg)
@@ -1040,9 +1264,7 @@ def findings(cfg, root, candidate, rows, files, definitions, path, a, proposed=(
                 cfg, root, candidate, check["id"], row.get("reproduction")):
             continue
         f = raw or check["finding"]
-        if (f.get("severity") not in ("critical", "high", "medium") or not f.get("files")
-                or any(name not in files for name in f["files"])
-                or any(r not in definitions for r in check["requirements"])):
+        if (_invalid_severity(f, files, definitions, check)):
             continue
         reproduction = "native:" + check["id"]
         if not raw:

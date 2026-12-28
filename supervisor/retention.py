@@ -1,4 +1,4 @@
-﻿"""Opt-in cleanup of supervisor-owned disposable workspaces."""
+"""Opt-in cleanup of supervisor-owned disposable workspaces."""
 import json
 from pathlib import Path
 import re
@@ -79,12 +79,32 @@ def disposable_measure(target, *, scratch):
         return None
 
 
-def prune(root, state, keep=2, max_bytes=2 * 1024**3, config=None):
+def _validate_limits(keep, max_bytes):
     if type(keep) is not int or keep < 0:
         raise ValueError("disposable_stage_retention must be a nonnegative integer")
     if type(max_bytes) is not int or max_bytes < 0:
         raise ValueError("Disposable workspace quota must be a nonnegative integer")
-    if state.get("active") or state.get("engineering_claims") or state.get("reconciliation_required"):
+
+
+def _active_work(state):
+    return state.get("active") or state.get("engineering_claims") or state.get("reconciliation_required")
+
+
+def _index_cycles(runs):
+    return {
+        p.name: p
+        for p in runs.iterdir()
+        if CYCLE.fullmatch(p.name) and p.is_dir() and not p.is_symlink() and p.resolve() == p
+    }
+
+
+def _preserve_cycle(name, referenced, cycle):
+    return name in referenced or (cycle / "proposal.json").exists() or (cycle / "reproduction.json").exists()
+
+
+def prune(root, state, keep=2, max_bytes=2 * 1024**3, config=None):
+    _validate_limits(keep, max_bytes)
+    if _active_work(state):
         return []
     root = Path(root).resolve(strict=True)
     runs = root / "runs"
@@ -92,15 +112,14 @@ def prune(root, state, keep=2, max_bytes=2 * 1024**3, config=None):
         return []
     if runs.resolve(strict=True) != runs:
         raise ValueError("Invalid runs directory")
-    cycles = {p.name: p for p in runs.iterdir() if CYCLE.fullmatch(p.name) and p.is_dir()
-              and not p.is_symlink() and p.resolve() == p}
+    cycles = _index_cycles(runs)
     referenced = referenced_cycles(cycles, state)
     # Keep all proposal and reproduction cycles, including historical evidence.
     from isolated_worker import pending
     import project_scratch
     candidates = []
     for name, cycle in cycles.items():
-        if name in referenced or (cycle / "proposal.json").exists() or (cycle / "reproduction.json").exists():
+        if _preserve_cycle(name, referenced, cycle):
             continue
         try:
             result = json.loads((cycle / "result.json").read_text(encoding="utf-8"))

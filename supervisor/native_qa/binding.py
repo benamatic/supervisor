@@ -10,6 +10,23 @@ from project_commands import working_directories
 PENDING = "pending-native-binding.json"
 
 
+def _additional_checks(previous, checks, plan, incoming):
+    previous_checks = (previous.get("native_qa") or {}).get("checks", [])
+    if previous_checks and checks and checks != previous_checks:
+        raise ValueError("Existing native checks require a reviewed plan revision")
+    approved = {
+        rid: platform
+        for rid, platform in plan.get("guest_acceptance", {}).items()
+        if provider_block(plan, rid)
+    }
+    additions = {
+        rid: platform for rid, platform in approved.items() if platform in incoming.get("builds", {})
+    }
+    if not additions:
+        raise ValueError("Recipe does not resolve an approved desktop prerequisite")
+    return additions
+
+
 def candidate(a, cfg, data):
     profile = Path(cfg["_config_path"])
     previous = a.load_json(profile)
@@ -24,14 +41,7 @@ def candidate(a, cfg, data):
     checks = incoming.get("checks", [])
     if checks and checks != plan.get("native_checks", []):
         raise ValueError("Native checks differ from the approved plan")
-    previous_checks = (previous.get("native_qa") or {}).get("checks", [])
-    if previous_checks and checks and checks != previous_checks:
-        raise ValueError("Existing native checks require a reviewed plan revision")
-    approved = {rid: platform for rid, platform in plan.get("guest_acceptance", {}).items()
-                if provider_block(plan, rid)}
-    additions = {rid: platform for rid, platform in approved.items() if platform in incoming.get("builds", {})}
-    if not additions:
-        raise ValueError("Recipe does not resolve an approved desktop prerequisite")
+    additions = _additional_checks(previous, checks, plan, incoming)
     if any(plan.get("guest_acceptance", {}).get(rid) != platform for rid, platform in incoming.get("guest_acceptance", {}).items()):
         raise ValueError("Provider binding changed an approved acceptance platform")
     native = copy.deepcopy(previous.get("native_qa") or {})

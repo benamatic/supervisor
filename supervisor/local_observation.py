@@ -236,6 +236,82 @@ def measurement_key(request):
     return tuple(argv), request["cwd"], request["exit_code"], request["operator"], request["expected"]
 
 
+def _validate_invocation(argv, candidates):
+    if len(argv) > 1 and not argv[1].startswith("-"):
+        candidates.append(argv[1])
+    if Path(argv[0]).name.lower() in ("python", "python.exe", "python3", "python3.exe"):
+        position = 1
+        while position < len(argv) and argv[position] in ("-B", "-u", "-s", "-E", "-I", "-S", "-P"):
+            position += 1
+        if position < len(argv) and not argv[position].startswith("-"):
+            candidates.append(argv[position])
+
+
+def _allowed_name(name, names):
+    return name in names or (name != "." and any(p.startswith(name.rstrip("/") + "/") for p in names))
+
+
+def _collect_module(parts, identity, modules):
+    if all(part.isidentifier() for part in parts) and identity != "discover":
+        modules.update(".".join(parts[:i]) for i in range(1, len(parts) + 1))
+
+
+def _record_import(node, imported):
+    if isinstance(node, ast.Import):
+        imported.update({a.asname or a.name.split(".")[0]: a.name for a in node.names})
+    elif isinstance(node, ast.ImportFrom) and node.module:
+        imported.update({a.asname or a.name: node.module for a in node.names})
+
+
+def _inspect_assignment(statement, suites, suite_sources, value):
+    if isinstance(statement, (ast.Assign, ast.AnnAssign)):
+        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+        for target in targets:
+            if isinstance(target, ast.Name):
+                suites[target.id] = suite_sources(value)
+
+
+def _read_options(options, node):
+    options.update({kw.arg: kw.value for kw in node.keywords if kw.arg in ("start_dir", "pattern")})
+
+
+def _invalid_start(start, pattern):
+    return not (
+        isinstance(start, ast.Constant)
+        and isinstance(start.value, str)
+        and isinstance(pattern, ast.Constant)
+        and isinstance(pattern.value, str)
+    )
+
+
+def _invalid_directory(directory, pattern):
+    return directory.is_absolute() or ".." in directory.parts or "/" in pattern.value or "\\" in pattern.value
+
+
+def _has_matching_files(PurePosixPath, directory, fnmatchcase, pattern, names):
+    return any(
+        (
+            PurePosixPath(name).parent == directory
+            and fnmatchcase(PurePosixPath(name).name, pattern.value)
+            and name.endswith(".py")
+        )
+        for name in names
+    )
+
+
+def _verify_modules(modules, names, cwd):
+    for module in modules:
+        if not isinstance(module, str) or not all(part.isidentifier() for part in module.split(".")):
+            continue
+        path = module.replace(".", "/")
+        if any(
+            (base / (path + ".py")).as_posix() in names or (base / path / "__init__.py").as_posix() in names
+            for base in (cwd, cwd / "src")
+        ):
+            return
+    raise ValueError("Independent observation must reference actual candidate code or tests")
+
+
 def validate_entrypoint(request, files):
     """Require a candidate entry point, test path or imported candidate module."""
     from pathlib import PurePosixPath
@@ -248,17 +324,10 @@ def validate_entrypoint(request, files):
     # A trailing filename is not proof that the command executes it. Admit
     # script entry points only in the executable or script position.
     candidates = [argv[0]]
-    if len(argv) > 1 and not argv[1].startswith("-"):
-        candidates.append(argv[1])
-    if Path(argv[0]).name.lower() in ("python", "python.exe", "python3", "python3.exe"):
-        position = 1
-        while position < len(argv) and argv[position] in ("-B", "-u", "-s", "-E", "-I", "-S", "-P"):
-            position += 1
-        if position < len(argv) and not argv[position].startswith("-"):
-            candidates.append(argv[position])
+    _validate_invocation(argv, candidates)
     for arg in candidates:
         name = (cwd / arg.replace("\\", "/")).as_posix()
-        if name in names or (name != "." and any(p.startswith(name.rstrip("/") + "/") for p in names)):
+        if _allowed_name(name, names):
             return
     if "-m" in argv:
         try:
@@ -268,10 +337,21 @@ def validate_entrypoint(request, files):
             if module == "unittest":
                 for identity in argv[module_index + 1:]:
                     parts = identity.split(".")
-                    if all(part.isidentifier() for part in parts) and identity != "discover":
-                        modules.update(".".join(parts[:i]) for i in range(1, len(parts) + 1))
+                    _collect_module(parts, identity, modules)
         except IndexError as exc:
             raise ValueError("Missing candidate module") from exc
+
+    def inspect_call(value, suites, suite_sources, unittest_runner, executed):
+        nonlocal name
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
+            if value.func.attr == "addTests" and isinstance(value.func.value, ast.Name):
+                name = value.func.value.id
+                suites[name] = suites.get(name, set()) | (
+                    suite_sources(value.args[0]) if value.args else set()
+                )
+            if value.func.attr == "run" and unittest_runner(value.func.value) and value.args:
+                executed.update(suite_sources(value.args[0]))
+
     if "-c" in argv and Path(argv[0]).name.lower().startswith("python"):
         try:
             code = ast.parse(argv[argv.index("-c") + 1])
@@ -279,10 +359,7 @@ def validate_entrypoint(request, files):
             raise ValueError("Invalid candidate observation code") from exc
         imported = {}
         for node in ast.walk(code):
-            if isinstance(node, ast.Import):
-                imported.update({a.asname or a.name.split(".")[0]: a.name for a in node.names})
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported.update({a.asname or a.name: node.module for a in node.names})
+            _record_import(node, imported)
         def call_root(node):
             while isinstance(node, ast.Attribute):
                 node = node.value
@@ -313,35 +390,23 @@ def validate_entrypoint(request, files):
                     and imported.get(node.func.value.id) == "unittest")
         for statement in code.body:
             value = getattr(statement, "value", None)
-            if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
-                if value.func.attr == "addTests" and isinstance(value.func.value, ast.Name):
-                    name = value.func.value.id
-                    suites[name] = suites.get(name, set()) | (suite_sources(value.args[0]) if value.args else set())
-                if value.func.attr == "run" and unittest_runner(value.func.value) and value.args:
-                    executed.update(suite_sources(value.args[0]))
-            if isinstance(statement, (ast.Assign, ast.AnnAssign)):
-                targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-                for target in targets:
-                    if isinstance(target, ast.Name):
-                        suites[target.id] = suite_sources(value)
+            inspect_call(value, suites, suite_sources, unittest_runner, executed)
+            _inspect_assignment(statement, suites, suite_sources, value)
         # Only validated loader calls can enter a suite. Inspect those that
         # actually reached a runner without traversing and validating them again.
         for identity in executed:
             node = loaders[identity]
             if node.func.attr == "discover":
                 options = dict(zip(("start_dir", "pattern"), node.args[:2]))
-                options.update({kw.arg: kw.value for kw in node.keywords if kw.arg in ("start_dir", "pattern")})
+                _read_options(options, node)
                 start = options.get("start_dir", ast.Constant("."))
                 pattern = options.get("pattern", ast.Constant("test*.py"))
-                if not (isinstance(start, ast.Constant) and isinstance(start.value, str)
-                        and isinstance(pattern, ast.Constant) and isinstance(pattern.value, str)):
+                if _invalid_start(start, pattern):
                     continue
                 directory = cwd / start.value
-                if directory.is_absolute() or ".." in directory.parts or "/" in pattern.value or "\\" in pattern.value:
+                if _invalid_directory(directory, pattern):
                     continue
-                if any((PurePosixPath(name).parent == directory and
-                        fnmatchcase(PurePosixPath(name).name, pattern.value) and name.endswith(".py"))
-                       for name in names):
+                if _has_matching_files(PurePosixPath, directory, fnmatchcase, pattern, names):
                     return
             if node.func.attr == "loadTestsFromName" and node.args:
                 selector = node.args[0]
@@ -354,14 +419,7 @@ def validate_entrypoint(request, files):
                     module_path = "/".join(parts[:length]) + ".py"
                     if any((base / module_path).as_posix() in names for base in (cwd, cwd / "tests", cwd / "src")):
                         return
-    for module in modules:
-        if not isinstance(module, str) or not all(part.isidentifier() for part in module.split(".")):
-            continue
-        path = module.replace(".", "/")
-        if any((base / (path + ".py")).as_posix() in names or (base / path / "__init__.py").as_posix() in names
-               for base in (cwd, cwd / "src")):
-            return
-    raise ValueError("Independent observation must reference actual candidate code or tests")
+    return _verify_modules(modules, names, cwd)
 
 
 def retained_summary(a, state, root, cycle, name, hash_key):
@@ -509,6 +567,45 @@ def harness_failure(actual, files):
                           r"ImportError|ModuleNotFoundError|SyntaxError|ValueError|PermissionError|FileNotFoundError)\b", first))
 
 
+def _validation_record(decision):
+    return (decision.get("validation") or {}).get("local_verification") or {}
+
+
+def _check_requests(requests):
+    if len(requests) > 50 or len({r.get("requirement_id") for r in requests}) != len(requests):
+        raise ValueError("Local observation budget exceeded or duplicate requirement")
+
+
+def _needs_pytest(candidates, request):
+    return (
+        candidates is None and pytest_args(request["argv"]) is not None and not request.get("fresh_execution")
+    )
+
+
+def _prior_result(document, request):
+    return next((r for r in document["rows"] if r["request"] == request and r["passed"]), None)
+
+
+def _classify_observation(verdict, worker, request, actual, target):
+    status = (
+        "passed"
+        if verdict
+        else "collection_unavailable"
+        if worker.get("collection_error")
+        else "assertion_mismatch"
+    )
+    if not verdict and "-c" in request["argv"] and harness_failure(actual, target["files"]):
+        status = "harness_error"
+    if (
+        not verdict
+        and pytest_args(request["argv"]) is not None
+        and worker.get("exit_code") == 0
+        and not worker.get("collection_error")
+    ):
+        status = "insufficient_execution"
+    return status
+
+
 def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, stop, *, start_index=0, summary_name="local-verification.json"):
     import project_runner
     from isolated_worker import pending
@@ -523,18 +620,22 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
         origin = accepted_origin(a, cfg, root, state, candidate, task)
         if origin:
             prior, decision, _ = origin
-            ref = (decision.get("validation") or {}).get("local_verification") or {}
+            ref = _validation_record(decision)
             path = prior / "evidence/local-verification.json"
             if str(path) == ref.get("path") and a.sha_file(path) == ref.get("sha256"):
                 retained = path, a.load_json(path)
-    if len(requests) > 50 or len({r.get("requirement_id") for r in requests}) != len(requests):
-        raise ValueError("Local observation budget exceeded or duplicate requirement")
+    _check_requests(requests)
     shared = {}
     candidates = None
+
+    def check_execution(execution, path, pending, plan, plan_sha):
+        if execution["exit_code"] or not path.is_file() or pending(cycle) or a.sha_file(plan) != plan_sha:
+            raise RuntimeError("Independent local observation worker failed")
+
     for number, request in enumerate(requests, start_index):
         validate(request, allowed)
         validate_entrypoint(request, target["files"])
-        if candidates is None and pytest_args(request["argv"]) is not None and not request.get("fresh_execution"):
+        if _needs_pytest(candidates, request):
             candidates = measured_candidates(a, cfg, cycle, candidate, configuration)
         measured = measured_command(a, cfg, cycle, candidate, request, candidates=candidates)
         if measured:
@@ -555,7 +656,7 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
             continue
         if not request.get("fresh_execution") and retained and retained[1].get("candidate") == candidate:
             path, document = retained
-            prior_row = next((r for r in document["rows"] if r["request"] == request and r["passed"]), None)
+            prior_row = _prior_result(document, request)
             if prior_row:
                 try:
                     verify_row(a, prior_row, path.parent.parent, candidate, allowed, configuration)
@@ -593,19 +694,13 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
                               a.base_env(cfg, cycle, cycle / "stage", target, base, task), stop,
                               timeout=budget)
         path = evidence / (stem + ".worker.json")
-        if execution["exit_code"] or not path.is_file() or pending(cycle) or a.sha_file(plan) != plan_sha:
-            raise RuntimeError("Independent local observation worker failed")
+        check_execution(execution, path, pending, plan, plan_sha)
         worker = a.load_json(path)
         if not worker_binding(worker, candidate, request["argv"], plan_sha):
             raise ValueError("Independent local observation worker binding differs")
         log, actual = worker_output(a, worker, evidence)
         verdict = clean_execution(worker) and measurement_matches(actual, request, worker["exit_code"], worker)
-        status = "passed" if verdict else "collection_unavailable" if worker.get("collection_error") else "assertion_mismatch"
-        if (not verdict and "-c" in request["argv"] and harness_failure(actual, target["files"])):
-            status = "harness_error"
-        if (not verdict and pytest_args(request["argv"]) is not None and worker.get("exit_code") == 0
-                and not worker.get("collection_error")):
-            status = "insufficient_execution"
+        status = _classify_observation(verdict, worker, request, actual, target)
         rows.append({"status": status, "requirement_id": request["requirement_id"], "request": request,
                      "plan": str(plan), "plan_sha256": plan_sha, "worker_record": str(path),
                      "worker_record_sha256": a.sha_file(path), "log": str(log), "log_sha256": worker["log_sha256"],
@@ -620,12 +715,29 @@ def observe(a, cfg, state, root, cycle, base, target, task, requests, allowed, s
     return {"path": str(summary), "sha256": a.sha_file(summary), "results": []}, rows
 
 
-def verify_row(a, row, cycle, candidate, allowed, configuration=None):
-    request = validate(row["request"], allowed)
+def _validate_requirement(row, request):
     if row["requirement_id"] != request["requirement_id"] or not row["passed"]:
         raise ValueError("Missing passing independent local observation")
-    if request.get("fresh_execution") and any(k in row for k in ("reused_from", "measured_command", "shared_observation")):
+    if request.get("fresh_execution") and any(
+        k in row for k in ("reused_from", "measured_command", "shared_observation")
+    ):
         raise ValueError("Independent criterion requires a separate fresh execution")
+
+
+def _verify_candidate(data, candidate, request, row):
+    if data.get("candidate") != candidate:
+        raise ValueError("Retained observation candidate differs")
+    original = next((r for r in data["rows"] if r["request"] == request), None)
+    if original is None or {k: v for k, v in original.items() if k != "reused_from"} != {
+        k: v for k, v in row.items() if k != "reused_from"
+    }:
+        raise ValueError("Retained observation differs")
+    return original
+
+
+def verify_row(a, row, cycle, candidate, allowed, configuration=None):
+    request = validate(row["request"], allowed)
+    _validate_requirement(row, request)
     if "reused_from" in row:
         ref = row["reused_from"]
         path = Path(ref["path"]).resolve(strict=True)
@@ -634,17 +746,58 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
                 or path != prior / "evidence/local-verification.json" or a.sha_file(path) != ref["sha256"]):
             raise ValueError("Invalid retained local observation origin")
         data = a.load_json(path)
-        if data.get("candidate") != candidate:
-            raise ValueError("Retained observation candidate differs")
-        original = next((r for r in data["rows"] if r["request"] == request), None)
-        if original is None or {k:v for k,v in original.items() if k != "reused_from"} != {
-                k:v for k,v in row.items() if k != "reused_from"}:
-            raise ValueError("Retained observation differs")
+        original = _verify_candidate(data, candidate, request, row)
         verify_row(a, original, prior, candidate, allowed, configuration)
         return
     if "shared_observation" in row:
         verify_shared_observation(a, row, cycle, candidate, allowed, configuration)
         return
+
+    def extract_result(matches_row, plan, observation, request, ref):
+        if (
+            len(matches_row) != 1
+            or matches_row[0].get("reused_from")
+            or plan.get("candidate") != candidate
+            or (configuration is not None and plan.get("configuration_sha256") != configuration)
+            or not bound_fields(
+                observation,
+                {
+                    "candidate": candidate,
+                    "observation": request,
+                    "configuration_sha256": plan.get("configuration_sha256"),
+                    "files": plan.get("files"),
+                    "measured_command": ref,
+                },
+            )
+        ):
+            raise ValueError("Measured command binding changed")
+        result = matches_row[0]
+        if (
+            result.get("worker_record") != row["worker_record"]
+            or result.get("worker_record_sha256") != row.get("worker_record_sha256")
+            or a.sha_file(Path(result["worker_record"])) != row.get("worker_record_sha256")
+        ):
+            raise ValueError("Measured command worker changed")
+        return result
+
+    def verify_assertion():
+        assertion_ok = (
+            selected_pytest_case(request, worker, actual) == case
+            if case
+            else result.get("project_command") == request["argv"]
+            and measurement_matches(actual, request, worker["exit_code"], worker)
+        )
+        if (
+            not worker_binding(worker, candidate, result.get("project_command"), a.sha_file(plan_path))
+            or row.get("log") != str(log)
+            or row.get("log_sha256") != worker.get("log_sha256")
+            or worker.get("command_working_directory") != request["cwd"]
+            or worker.get("exit_code") != 0
+            or not clean_execution(worker)
+            or not assertion_ok
+        ):
+            raise ValueError("Measured command assertion changed")
+
     if "measured_command" in row:
         import codex_access
         ref = row["measured_command"]
@@ -662,28 +815,11 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
             raise ValueError("Measured observation plan changed")
         observation = a.load_json(observation_plan)
         matches_row = [r for r in a.load_json(summary)["results"] if r.get("check_index") == ref["index"]]
-        if (len(matches_row) != 1 or matches_row[0].get("reused_from") or plan.get("candidate") != candidate
-                or (configuration is not None and plan.get("configuration_sha256") != configuration)
-                or not bound_fields(observation, {"candidate": candidate, "observation": request,
-                    "configuration_sha256": plan.get("configuration_sha256"), "files": plan.get("files"),
-                    "measured_command": ref})):
-            raise ValueError("Measured command binding changed")
-        result = matches_row[0]
-        if (result.get("worker_record") != row["worker_record"] or result.get("worker_record_sha256") != row.get("worker_record_sha256")
-                or a.sha_file(Path(result["worker_record"])) != row.get("worker_record_sha256")):
-            raise ValueError("Measured command worker changed")
+        result = extract_result(matches_row, plan, observation, request, ref)
         worker = a.load_json(Path(result["worker_record"]))
         log, actual = worker_output(a, worker, summary.parent)
         case = ref.get("case")
-        assertion_ok = (selected_pytest_case(request, worker, actual) == case if case else
-                        result.get("project_command") == request["argv"]
-                        and measurement_matches(actual, request, worker["exit_code"], worker))
-        if (not worker_binding(worker, candidate, result.get("project_command"), a.sha_file(plan_path))
-                or row.get("log") != str(log)
-                or row.get("log_sha256") != worker.get("log_sha256")
-                or worker.get("command_working_directory") != request["cwd"]
-                or worker.get("exit_code") != 0 or not clean_execution(worker) or not assertion_ok):
-            raise ValueError("Measured command assertion changed")
+        verify_assertion()
         return
     path = cycle / "evidence/local-verification.json"
     plan, worker_path, log = (Path(row[k]).resolve() for k in ("plan", "worker_record", "log"))
@@ -694,12 +830,20 @@ def verify_row(a, row, cycle, candidate, allowed, configuration=None):
     plan_data = a.load_json(plan)
     validate_entrypoint(request, plan_data["files"])
     observed_log, actual = worker_output(a, worker, path.parent)
-    if (not worker_binding(worker, candidate, request["argv"], row["plan_sha256"]) or not clean_execution(worker)
-            or worker.get("log_sha256") != row["log_sha256"] or observed_log != log
+
+    def invalid_worker():
+        return (
+            not worker_binding(worker, candidate, request["argv"], row["plan_sha256"])
+            or not clean_execution(worker)
+            or worker.get("log_sha256") != row["log_sha256"]
+            or observed_log != log
             or not bound_fields(plan_data, {"observation": request, "candidate": candidate})
             or (configuration is not None and plan_data.get("configuration_sha256") != configuration)
             or any(row.get(k) != worker.get(k) for k in ("pytest_report", "pytest_report_sha256"))
-            or not measurement_matches(actual, request, worker.get("exit_code"), worker)):
+            or not measurement_matches(actual, request, worker.get("exit_code"), worker)
+        )
+
+    if (invalid_worker()):
         raise ValueError("Independent local observation failed its recorded assertion")
 
 

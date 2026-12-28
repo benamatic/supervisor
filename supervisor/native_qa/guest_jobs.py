@@ -11,6 +11,56 @@ def command_valid(argv):
             and all(isinstance(arg, str) and arg and len(arg) <= 8192 and "\0" not in arg for arg in argv))
 
 
+def _validate_interactive_job(job, actions):
+    if (
+        job["mode"] != "interactive"
+        or job.get("probe")
+        or job["files"]
+        or job["argv"]
+        or not isinstance(actions, list)
+        or not 1 <= len(actions) <= 20
+    ):
+        raise ValueError("Invalid host visual job")
+
+
+def _check_files(files):
+    names = set()
+    size = 0
+    for item in files:
+        if not isinstance(item, dict) or set(item) != {"path", "content"}:
+            raise ValueError("Invalid guest test file")
+        name = relative(item["path"])
+        if PurePosixPath(name).as_posix() != name:
+            raise ValueError("Guest test path must be canonical")
+        if (
+            name.casefold() in names
+            or name == "."
+            or name.split("/")[0].casefold().startswith("__sqa_")
+            or not isinstance(item["content"], str)
+        ):
+            raise ValueError("Invalid guest test file")
+        names.add(name.casefold())
+        size += len(item["content"].encode())
+    if size > 1024 * 1024:
+        raise ValueError("Guest test source exceeds limit")
+
+
+def _check_observation(obs):
+    if (
+        not isinstance(obs, dict)
+        or set(obs) != {"stream", "operator", "expected"}
+        or obs["stream"] not in ("stdout", "stderr", "exit_code")
+        or obs["operator"] not in ("equal", "contains", "not_equal")
+        or not isinstance(obs["expected"], str)
+        or not obs["expected"]
+    ):
+        raise ValueError("Concrete guest observation required")
+    if obs["stream"] == "exit_code" and (
+        obs["operator"] == "contains" or not obs["expected"].lstrip("-").isdigit()
+    ):
+        raise ValueError("Invalid exit code observation")
+
+
 def validate(job):
     if not isinstance(job, dict) or set(job) - {"probe", "visual_actions"} != {"files", "argv", "mode", "timeout", "observation"}:
         raise ValueError("Invalid guest test job")
@@ -18,9 +68,7 @@ def validate(job):
         raise ValueError("Invalid guest test execution budget")
     if job.get("visual_actions"):
         actions = job["visual_actions"]
-        if (job["mode"] != "interactive" or job.get("probe") or job["files"] or job["argv"]
-                or not isinstance(actions, list) or not 1 <= len(actions) <= 20):
-            raise ValueError("Invalid host visual job")
+        _validate_interactive_job(job, actions)
         for action in actions:
             c.action("windows", action)
             if action["operation"] not in ("click", "double_click", "right_click", "move", "scroll", "key", "drag", "type", "assert", "wait", "app_close") or (
@@ -36,33 +84,14 @@ def validate(job):
     files = job["files"]
     if not isinstance(files, list) or not 1 <= len(files) <= 32:
         raise ValueError("Guest test files required")
-    names = set()
-    size = 0
-    for item in files:
-        if not isinstance(item, dict) or set(item) != {"path", "content"}:
-            raise ValueError("Invalid guest test file")
-        name = relative(item["path"])
-        if PurePosixPath(name).as_posix() != name:
-            raise ValueError("Guest test path must be canonical")
-        if name.casefold() in names or name == "." or name.split("/")[0].casefold().startswith("__sqa_") or not isinstance(item["content"], str):
-            raise ValueError("Invalid guest test file")
-        names.add(name.casefold())
-        size += len(item["content"].encode())
-    if size > 1024 * 1024:
-        raise ValueError("Guest test source exceeds limit")
+    _check_files(files)
     argv = job["argv"]
     if not command_valid(argv):
         raise ValueError("Invalid guest test command")
     if job["mode"] not in ("background", "interactive"):
         raise ValueError("Invalid guest test execution budget")
     obs = job["observation"]
-    if (not isinstance(obs, dict) or set(obs) != {"stream", "operator", "expected"}
-            or obs["stream"] not in ("stdout", "stderr", "exit_code")
-            or obs["operator"] not in ("equal", "contains", "not_equal")
-            or not isinstance(obs["expected"], str) or not obs["expected"]):
-        raise ValueError("Concrete guest observation required")
-    if obs["stream"] == "exit_code" and (obs["operator"] == "contains" or not obs["expected"].lstrip("-").isdigit()):
-        raise ValueError("Invalid exit code observation")
+    _check_observation(obs)
     if job.get("probe"):
         argv = job["probe"]
         if not command_valid(argv) or not any("{app}" in arg for arg in argv):
@@ -90,22 +119,97 @@ def session_job(platform, job):
     return job
 
 
+def _invalid_receipt(receipt, job):
+    return (
+        not isinstance(receipt, dict)
+        or receipt.get("observer_isolation") != "host_qmp"
+        or receipt.get("job_sha256") != c.digest(job)
+        or receipt.get("completed") is not True
+        or receipt.get("exit_code") != 0
+        or not isinstance(receipt.get("stdout"), str)
+    )
+
+
+def _invalid_action(row, action):
+    return (
+        not isinstance(row, dict)
+        or row.get("action_sha256") != c.digest(action)
+        or not isinstance(row.get("screenshot_sha256"), str)
+        or not c.SHA.fullmatch(row["screenshot_sha256"])
+    )
+
+
+def _screenshot_mismatch(artifact, row, sha):
+    return (
+        artifact.name != row["screenshot_sha256"] + ".ppm"
+        or not artifact.is_file()
+        or artifact.stat().st_size > 64 * 1024 * 1024
+        or sha(artifact) != row["screenshot_sha256"]
+    )
+
+
+def _inconsistent_actions(rows, actions, receipt):
+    return (
+        len(rows) != len(actions)
+        or receipt["stdout"] != rows[-1].get("actual")
+        or receipt.get("screenshot_sha256") != rows[-1].get("screenshot_sha256")
+    )
+
+
+def _has_receipt(receipt, job, restricted_job):
+    return (
+        isinstance(receipt, dict)
+        and receipt.get("observer_isolation") == "readiness_only"
+        and any(job == restricted_job(platform) for platform in ("windows", "linux"))
+    )
+
+
+def _diagnostic_receipt(purpose, receipt):
+    return (
+        purpose == "diagnostic"
+        and isinstance(receipt, dict)
+        and receipt.get("observer_isolation") == "diagnostic_only"
+    )
+
+
+def _missing_observation(receipt, readiness, diagnostic, job):
+    return (
+        not isinstance(receipt, dict)
+        or (
+            not readiness
+            and not diagnostic
+            and (receipt.get("observer_isolation") != "separate_principal" or not job.get("probe"))
+        )
+        or receipt.get("job_sha256") != c.digest(job)
+        or receipt.get("completed") is not True
+        or type(receipt.get("exit_code")) is not int
+        or not isinstance(receipt.get("stdout"), str)
+        or not isinstance(receipt.get("stderr"), str)
+    )
+
+
+def _command_mismatch(candidate, job):
+    return (
+        candidate.get("argv_sha256") != c.digest(job["probe"])
+        or candidate.get("completed") is not True
+        or type(candidate.get("exit_code")) is not int
+        or not isinstance(candidate.get("stdout"), str)
+        or not isinstance(candidate.get("stderr"), str)
+    )
+
+
 def measured(job, receipt, purpose="verification"):
     """Recompute the verdict from authenticated runner observations."""
     validate(job)
     if job.get("visual_actions"):
-        if (not isinstance(receipt, dict) or receipt.get("observer_isolation") != "host_qmp"
-                or receipt.get("job_sha256") != c.digest(job) or receipt.get("completed") is not True
-                or receipt.get("exit_code") != 0 or not isinstance(receipt.get("stdout"), str)):
+        if (_invalid_receipt(receipt, job)):
             return None
         rows = receipt.get("visual_results")
         actions = job["visual_actions"]
         if not isinstance(rows, list) or not 1 <= len(rows) <= len(actions):
             return None
         for index, (action, row) in enumerate(zip(actions, rows)):
-            if (not isinstance(row, dict) or row.get("action_sha256") != c.digest(action)
-                    or not isinstance(row.get("screenshot_sha256"), str)
-                    or not c.SHA.fullmatch(row["screenshot_sha256"])):
+            if (_invalid_action(row, action)):
                 return None
             from pathlib import Path
             from .build import sha
@@ -113,8 +217,7 @@ def measured(job, receipt, purpose="verification"):
             if not isinstance(path, str):
                 return None
             artifact = Path(path)
-            if (artifact.name != row["screenshot_sha256"] + ".ppm" or not artifact.is_file()
-                    or artifact.stat().st_size > 64 * 1024 * 1024 or sha(artifact) != row["screenshot_sha256"]):
+            if (_screenshot_mismatch(artifact, row, sha)):
                 return None
             if action["operation"] != "assert":
                 if row.get("passed") is not True:
@@ -129,29 +232,20 @@ def measured(job, receipt, purpose="verification"):
                 return None
             if not passed:
                 return False if index == len(rows) - 1 else None
-        if (len(rows) != len(actions) or receipt["stdout"] != rows[-1].get("actual")
-                or receipt.get("screenshot_sha256") != rows[-1].get("screenshot_sha256")):
+        if (_inconsistent_actions(rows, actions, receipt)):
             return None
         return True
     from .setup import restricted_job
-    readiness = (isinstance(receipt, dict) and receipt.get("observer_isolation") == "readiness_only"
-                 and any(job == restricted_job(platform) for platform in ("windows", "linux")))
-    diagnostic = (purpose == "diagnostic" and isinstance(receipt, dict)
-                  and receipt.get("observer_isolation") == "diagnostic_only")
-    if (not isinstance(receipt, dict) or (not readiness and not diagnostic and
-            (receipt.get("observer_isolation") != "separate_principal" or not job.get("probe")))
-            or receipt.get("job_sha256") != c.digest(job)
-            or receipt.get("completed") is not True or type(receipt.get("exit_code")) is not int
-            or not isinstance(receipt.get("stdout"), str) or not isinstance(receipt.get("stderr"), str)):
+    readiness = (_has_receipt(receipt, job, restricted_job))
+    diagnostic = (_diagnostic_receipt(purpose, receipt))
+    if (_missing_observation(receipt, readiness, diagnostic, job)):
         return None
     # Older plans use a separate candidate probe. New jobs execute the reviewed
     # observer itself, which may drive a GUI, service, or other guest interface.
     probe = receipt
     if job.get("probe"):
         candidate = receipt.get("probe") or {}
-        if (candidate.get("argv_sha256") != c.digest(job["probe"]) or candidate.get("completed") is not True
-                or type(candidate.get("exit_code")) is not int or not isinstance(candidate.get("stdout"), str)
-                or not isinstance(candidate.get("stderr"), str)):
+        if (_command_mismatch(candidate, job)):
             return None
         if candidate["exit_code"] != 0 and job["observation"]["stream"] != "exit_code":
             return None

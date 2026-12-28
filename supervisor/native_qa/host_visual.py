@@ -301,6 +301,57 @@ def resolve_selector(report, selector):
     return hits
 
 
+def _check_deadline(deadline, until):
+    if deadline is not None and until >= deadline:
+        raise TimeoutError("Wait exceeds remaining desktop budget")
+
+
+def _wait_for_screen(guard, deadline, state, keys):
+    guard()
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError("Host visual typing deadline exceeded")
+    qemu.qmp(
+        state["qmp_port"],
+        state["name"],
+        Path(state["disk"]),
+        query="send-key",
+        arguments={"keys": [{"type": "qcode", "data": key} for key in keys], "hold-time": 30},
+    )
+    time.sleep(0.10)
+
+
+def _dispatch_click(operation, action, guard, send):
+    if operation in ("click", "double_click", "right_click", "scroll"):
+        button = (
+            "right"
+            if operation == "right_click"
+            else (
+                "wheel-up"
+                if operation == "scroll" and action["direction"] == "up"
+                else "wheel-down"
+                if operation == "scroll"
+                else "left"
+            )
+        )
+        repeats = 2 if operation == "double_click" else 1
+        for _ in range(repeats):
+            guard()
+            send([{"type": "btn", "data": {"button": button, "down": True}}])
+            try:
+                time.sleep(0.08)
+            finally:
+                send([{"type": "btn", "data": {"button": button, "down": False}}])
+            if operation == "double_click":
+                time.sleep(0.08)
+
+
+def _validate_drag(starts, ends, source, target):
+    if len(starts) != 1 or len(ends) != 1:
+        raise ValueError("Drag source or destination is missing or ambiguous")
+    if source["width"] != target["width"] or source["height"] != target["height"]:
+        raise ValueError("Guest display changed during drag setup")
+
+
 def execute(state, action, deadline=None):
     guard = state.get("input_guard", lambda: None)
     def capture(expected=None,selector=None):
@@ -324,8 +375,7 @@ def execute(state, action, deadline=None):
                 "screenshot_path":report["screenshot_path"]}
     if operation == "wait":
         until=time.monotonic()+int(action["seconds"])
-        if deadline is not None and until>=deadline:
-            raise TimeoutError("Wait exceeds remaining desktop budget")
+        _check_deadline(deadline, until)
         while time.monotonic()<until:
             guard()
             time.sleep(min(.2,max(0,until-time.monotonic())))
@@ -359,12 +409,7 @@ def execute(state, action, deadline=None):
         if replace:
             codes.insert(0, ["ctrl", "a"])
         for keys in codes:
-            guard()
-            if deadline is not None and time.monotonic() >= deadline:
-                raise TimeoutError("Host visual typing deadline exceeded")
-            qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]), query="send-key",
-                     arguments={"keys": [{"type": "qcode", "data": key} for key in keys], "hold-time": 30})
-            time.sleep(0.10)
+            _wait_for_screen(guard, deadline, state, keys)
         # Moving after the last key clears the text pointer in the guest.
         guard()
         qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
@@ -373,15 +418,72 @@ def execute(state, action, deadline=None):
                      {"type":"abs","data":{"axis":"y","value":900}}]})
         time.sleep(.3)
         return clicked
-    if operation in ("assert", "state", "elements", "windows", "screenshot"):
+
+    def capture_report(capture, operation):
+        nonlocal report
         report = capture(action.get("expected") if operation == "assert" else None)
         if operation == "assert":
             if action["selector"] != "screen":
                 raise ValueError("Host visual assertions require selector 'screen'")
-            return {"actual": report["text"], "screenshot_sha256": report["screenshot_sha256"],
-                    "screenshot_path": report["screenshot_path"]}
-        return {"passed": True, "actual": report["text"], "screenshot_sha256": report["screenshot_sha256"],
-                "screenshot_path": report["screenshot_path"]}
+            return {
+                "actual": report["text"],
+                "screenshot_sha256": report["screenshot_sha256"],
+                "screenshot_path": report["screenshot_path"],
+            }
+        return {
+            "passed": True,
+            "actual": report["text"],
+            "screenshot_sha256": report["screenshot_sha256"],
+            "screenshot_path": report["screenshot_path"],
+        }
+
+    if operation in ("assert", "state", "elements", "windows", "screenshot"):
+        return capture_report(capture, operation)
+
+    def check_coordinates(x, y):
+        if not 0 <= x <= 32767 or not 0 <= y < 32767 * (1 - 96 / report["height"]):
+            raise ValueError("Invalid visible click position")
+
+    def locate_point(guest_point, word, operation, guest_result):
+        px, py = guest_point(word, report)
+        if operation in ("click", "double_click", "right_click", "move"):
+            verb = {"double_click": "double", "right_click": "right"}.get(operation, operation)
+            return guest_result(f"{verb} {px} {py}")
+        if operation == "scroll":
+            return guest_result(f"scroll {px} {py} {action['direction']}")
+        return guest_result(f"key {px} {py} {action['key']}")
+
+    def resolve_keys(operation, guard):
+        nonlocal keys
+        if operation == "key":
+            mapping = {
+                "tab": ["tab"],
+                "enter": ["ret"],
+                "escape": ["esc"],
+                "backspace": ["backspace"],
+                "up": ["up"],
+                "down": ["down"],
+                "left": ["left"],
+                "right": ["right"],
+                "home": ["home"],
+                "end": ["end"],
+                "ctrl+a": ["ctrl", "a"],
+                "ctrl+z": ["ctrl", "z"],
+                "ctrl+y": ["ctrl", "y"],
+                "shift+tab": ["shift", "tab"],
+            }
+            keys = mapping.get(action["key"])
+            if not keys:
+                raise ValueError("Replay key is unavailable")
+            guard()
+            qemu.qmp(
+                state["qmp_port"],
+                state["name"],
+                Path(state["disk"]),
+                query="send-key",
+                arguments={"keys": [{"type": "qcode", "data": key} for key in keys], "hold-time": 30},
+            )
+
     if operation in ("click", "double_click", "right_click", "move", "scroll", "key"):
         click_deadline = time.monotonic() + 15
         deadline = min(deadline, click_deadline) if deadline is not None else click_deadline
@@ -398,16 +500,9 @@ def execute(state, action, deadline=None):
         word = words[0]
         x = round((word["x"] + word["width"] / 2) * 32767 / report["width"])
         y = round((word["y"] + word["height"] / 2) * 32767 / report["height"])
-        if not 0 <= x <= 32767 or not 0 <= y < 32767*(1-96/report["height"]):
-            raise ValueError("Invalid visible click position")
+        check_coordinates(x, y)
         if guest_call:
-            px,py=guest_point(word,report)
-            if operation in ("click","double_click","right_click","move"):
-                verb={"double_click":"double","right_click":"right"}.get(operation,operation)
-                return guest_result(f"{verb} {px} {py}")
-            if operation == "scroll":
-                return guest_result(f"scroll {px} {py} {action['direction']}")
-            return guest_result(f"key {px} {py} {action['key']}")
+            return locate_point(guest_point, word, operation, guest_result)
         def send(events):
             qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
                      query="input-send-event", arguments={"events": events})
@@ -416,31 +511,8 @@ def execute(state, action, deadline=None):
               {"type": "abs", "data": {"axis": "y", "value": y}}])
         time.sleep(.25)
         guard()
-        if operation in ("click", "double_click", "right_click", "scroll"):
-            button = "right" if operation == "right_click" else (
-                "wheel-up" if operation == "scroll" and action["direction"] == "up" else
-                "wheel-down" if operation == "scroll" else "left")
-            repeats = 2 if operation == "double_click" else 1
-            for _ in range(repeats):
-                guard()
-                send([{"type": "btn", "data": {"button": button, "down": True}}])
-                try:
-                    time.sleep(.08)
-                finally:
-                    send([{"type": "btn", "data": {"button": button, "down": False}}])
-                if operation == "double_click":
-                    time.sleep(.08)
-        if operation == "key":
-            mapping={"tab":["tab"],"enter":["ret"],"escape":["esc"],"backspace":["backspace"],
-                     "up":["up"],"down":["down"],"left":["left"],"right":["right"],
-                     "home":["home"],"end":["end"],"ctrl+a":["ctrl","a"],"ctrl+z":["ctrl","z"],
-                     "ctrl+y":["ctrl","y"],"shift+tab":["shift","tab"]}
-            keys=mapping.get(action["key"])
-            if not keys:
-                raise ValueError("Replay key is unavailable")
-            guard()
-            qemu.qmp(state["qmp_port"],state["name"],Path(state["disk"]),query="send-key",
-                     arguments={"keys":[{"type":"qcode","data":key} for key in keys],"hold-time":30})
+        _dispatch_click(operation, action, guard, send)
+        resolve_keys(operation, guard)
         if operation != "move":
             guard()
             send([{"type":"abs","data":{"axis":"x","value":32000}},
@@ -455,10 +527,7 @@ def execute(state, action, deadline=None):
         target = source
         starts = resolve_selector(source, action["selector"])
         ends = resolve_selector(target, action["destination"])
-        if len(starts) != 1 or len(ends) != 1:
-            raise ValueError("Drag source or destination is missing or ambiguous")
-        if source["width"] != target["width"] or source["height"] != target["height"]:
-            raise ValueError("Guest display changed during drag setup")
+        _validate_drag(starts, ends, source, target)
         def point(word):
             x = round((word["x"]+word["width"]/2)*32767/source["width"])
             y = round((word["y"]+word["height"]/2)*32767/source["height"])

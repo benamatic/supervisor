@@ -41,17 +41,22 @@ debug infrastructure, propose patches or issue verdicts."""
     return [indexed[c["case_id"]] for c in cases]
 
 
+def _prepare_batch(runtime, batch, results):
+    if runtime.operator_stop():
+        raise RuntimeError("QA interrupted by operator")
+    rows = [row for row, _ in batch]
+    keys = [qa._target_key(row) for row in rows]
+    if len(set(keys)) != len(keys) or set(keys).intersection(results):
+        raise ValueError("Repeated desktop criterion and target")
+    return rows, keys
+
+
 def execute(assignment, runtime, pairs):
     from supervisor import final_qa
     results = {}
     unavailable = {}
     for batch in groups(pairs):
-        if runtime.operator_stop():
-            raise RuntimeError("QA interrupted by operator")
-        rows = [row for row, _ in batch]
-        keys = [qa._target_key(row) for row in rows]
-        if len(set(keys)) != len(keys) or set(keys).intersection(results):
-            raise ValueError("Repeated desktop criterion and target")
+        rows, keys = _prepare_batch(runtime, batch, results)
         platform = rows[0]["target"]["platform"]
         if platform in unavailable:
             for key, row in zip(keys, rows):

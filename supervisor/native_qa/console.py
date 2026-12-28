@@ -1,4 +1,4 @@
-﻿"""Operator-owned native console. Manual guests never produce QA evidence."""
+"""Operator-owned native console. Manual guests never produce QA evidence."""
 import hashlib
 import json
 import os
@@ -129,17 +129,28 @@ def require_owner(root, identity, owner):
             raise ValueError("This VM belongs to another workspace.")
 
 
+def _add_image(r, images, platform):
+    if r:
+        images.append(
+            {
+                "platform": platform,
+                "version": r.get("template"),
+                "verified": bool(r.get("verified")),
+                "build_role": (r.get("build_role") or {}).get("status", "unknown"),
+                "qa_role": (r.get("guest_job") or {}).get("status", "unknown"),
+                "selected": True,
+                "backend": (r.get("vm") or {}).get("backend"),
+            }
+        )
+
+
 def snapshot(root, owner=None):
     root = _root(root)
     regs = _registry(root)
     images = []
     for platform in ("windows", "linux"):
         r = regs.get(platform)
-        if r:
-            images.append({"platform": platform, "version": r.get("template"),
-                           "verified": bool(r.get("verified")), "build_role": (r.get("build_role") or {}).get("status", "unknown"),
-                           "qa_role": (r.get("guest_job") or {}).get("status", "unknown"),
-                           "selected": True, "backend": (r.get("vm") or {}).get("backend")})
+        _add_image(r, images, platform)
     instances, jobs, recipes = [], [], {}
     dbpath = root / "console.sqlite"
     if dbpath.is_file():

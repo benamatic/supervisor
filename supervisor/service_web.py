@@ -237,6 +237,34 @@ def cancel_agency_lease(root, data):
     return {"lease": data["lease"], "state": "cancellation-requested"}
 
 
+def _serve_status(compatibility_status, root, profile, SnapshotReader):
+    if compatibility_status(root) or not profile.exists():
+        return {"older": []}
+    rows, incomplete = SnapshotReader(profile).older_exchanges()
+    return {"older": [clean(row) for row in rows], "incomplete": incomplete}
+
+
+def _select_scope(q):
+    dimensions = {"role", "engine", "provider", "connection", "model", "settings_revision"}
+    scopes = {"task", "queue", "attempt", "outcome"}
+    if set(q) - ({"since", "until"} | dimensions | scopes) or any(
+        len(v) != 1 or len(v[0]) > 161 for v in q.values()
+    ):
+        raise ValueError("Invalid KPI filter")
+    cohort = {key: q[key][0] for key in dimensions if q.get(key, [""])[0]}
+    scope = {key: q[key][0] for key in scopes if q.get(key, [""])[0]}
+    return cohort, scope
+
+
+def _default_profile(profile, scope, cohort):
+    return profile.exists() and not (scope or cohort)
+
+
+def _check_pagination(offset, limit):
+    if offset < 0 or not 1 <= limit <= 200:
+        raise ValueError("Invalid pagination")
+
+
 def get(source, root, path):
     route = urlsplit(path)
     if route.path == "/api/onboarding":
@@ -255,10 +283,7 @@ def get(source, root, path):
         from local_service import compatibility_status
         from dashboard_data import SnapshotReader
         profile = profile_for(root)
-        if compatibility_status(root) or not profile.exists():
-            return {"older": []}
-        rows, incomplete = SnapshotReader(profile).older_exchanges()
-        return {"older": [clean(row) for row in rows], "incomplete": incomplete}
+        return _serve_status(compatibility_status, root, profile, SnapshotReader)
     if route.path == "/api/snapshot":
         return snapshot(source, root)
     if route.path in ("/api/kpis", "/api/history", "/api/agency-leases") or route.path.startswith("/api/evidence/"):
@@ -270,12 +295,7 @@ def get(source, root, path):
         from local_service import observation
         from kpi_projection import native_operations, operations, project
         q = parse_qs(route.query, keep_blank_values=True)
-        dimensions = {"role", "engine", "provider", "connection", "model", "settings_revision"}
-        scopes = {"task", "queue", "attempt", "outcome"}
-        if set(q) - ({"since", "until"} | dimensions | scopes) or any(len(v) != 1 or len(v[0]) > 161 for v in q.values()):
-            raise ValueError("Invalid KPI filter")
-        cohort = {key: q[key][0] for key in dimensions if q.get(key, [""])[0]}
-        scope = {key: q[key][0] for key in scopes if q.get(key, [""])[0]}
+        cohort, scope = _select_scope(q)
         profile = profile_for(root)
         if not profile.exists():
             view = project([], [], [], {}, since=q.get("since", [None])[0], until=q.get("until", [None])[0],
@@ -284,7 +304,7 @@ def get(source, root, path):
         else:
             view = projection(profile).kpi_page(q.get("since", [None])[0], q.get("until", [None])[0],
                                                 dimensions=cohort, scope=scope)
-        if profile.exists() and not (scope or cohort):
+        if _default_profile(profile, scope, cohort):
             from local_service import read
             state_root = (profile.parent / read(profile, {})["state_dir"]).resolve()
             native = native_operations(state_root, q.get("since", [None])[0], q.get("until", [None])[0])
@@ -312,6 +332,30 @@ def get(source, root, path):
         return clean(observation(root).get("connections", []))
     if route.path == "/api/agency-leases":
         return agency_leases(root)
+
+    def include_discovered(locations, view):
+        for item in locations["discovered"]:
+            if item["path"] == str(installation):
+                for image in item["images"]:
+                    if image["missing"]:
+                        view["inventory"][image["platform"]].update(
+                            status="error",
+                            roles=[],
+                            reason="Missing disk dependencies. Open the installation details above to see the required paths.",
+                        )
+
+    def redact_jobs(view, safe_detail, readiness):
+        view["jobs"] = [
+            dict(
+                {k: clean(row.get(k)) for k in ("id", "action", "target", "state", "updated")},
+                error=clean(safe_detail(json.loads(row["result"]).get("error", "Operation failed")))
+                if row["state"] in ("failed", "interrupted")
+                else None,
+                steps=readiness.steps(installation, row["id"]),
+            )
+            for row in view.get("jobs", [])
+        ]
+
     if route.path == "/api/infrastructure":
         from native_qa import console, readiness
         from supervisor import infrastructure
@@ -325,17 +369,9 @@ def get(source, root, path):
         view = console.snapshot(installation, owner=infrastructure.scope(root) if locations["shared"] else None)
         view["revision"] = infrastructure.governance.digest([locations["selection_revision"],view["revision"]])
         view.update(host=host, installation=str(installation), inventory=readiness.inventory(installation))
-        for item in locations["discovered"]:
-            if item["path"] == str(installation):
-                for image in item["images"]:
-                    if image["missing"]:
-                        view["inventory"][image["platform"]].update(status="error",roles=[],
-                            reason="Missing disk dependencies. Open the installation details above to see the required paths.")
+        include_discovered(locations, view)
         from native_qa.setup import safe_detail
-        view["jobs"] = [dict({k: clean(row.get(k)) for k in ("id", "action", "target", "state", "updated")},
-                             error=clean(safe_detail(json.loads(row["result"]).get("error","Operation failed"))) if row["state"] in ("failed","interrupted") else None,
-                             steps=readiness.steps(installation, row["id"]))
-                        for row in view.get("jobs", [])]
+        redact_jobs(view, safe_detail, readiness)
         return {**locations, "configured": True, **view}
     if route.path == "/api/history" or route.path.startswith("/api/evidence/"):
         from dashboard_data import SnapshotReader, CYCLE
@@ -344,14 +380,30 @@ def get(source, root, path):
             q = parse_qs(route.query)
             offset = int(q.get("offset", ["0"])[0])
             limit = int(q.get("limit", ["50"])[0])
-            if offset < 0 or not 1 <= limit <= 200:
-                raise ValueError("Invalid pagination")
+            _check_pagination(offset, limit)
             return reader.history_page(offset, limit)
         cycle = route.path.rsplit("/", 1)[-1]
         if not CYCLE.fullmatch(cycle):
             raise ValueError("Invalid evidence ID")
         return reader.evidence_for(cycle)
     raise ValueError("Unknown endpoint")
+
+
+def _validate_payload(data):
+    if set(data) != {"action", "payload", "revision"} or not isinstance(data["payload"], dict):
+        raise ValueError("Invalid infrastructure request")
+
+
+def _require_profile(root, action, data):
+    if profile_for(root) != root / "agency/profile/project.json" and action in (
+        "submit",
+        "clarify",
+        "decision-options",
+        "approve",
+        "local-plan",
+    ):
+        if action != "submit" or not data.get("continue_onboarding") or not data.get("readiness_only"):
+            raise ValueError("External profile is already prepared; use its existing planning workflow")
 
 
 def mutate(source, root, action, data):
@@ -405,8 +457,7 @@ def mutate(source, root, action, data):
         from supervisor import infrastructure
         return infrastructure.connect(root, data, source)
     if action == "infrastructure":
-        if set(data) != {"action", "payload", "revision"} or not isinstance(data["payload"], dict):
-            raise ValueError("Invalid infrastructure request")
+        _validate_payload(data)
         from native_qa import console
         import uuid
         try:
@@ -429,9 +480,7 @@ def mutate(source, root, action, data):
             raise
     if action not in ("submit", "clarify", "decision-options", "approve", "local-plan", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker", "job"):
         raise ValueError("Unknown action")
-    if profile_for(root) != root / "agency/profile/project.json" and action in ("submit", "clarify", "decision-options", "approve", "local-plan"):
-        if action != "submit" or not data.get("continue_onboarding") or not data.get("readiness_only"):
-            raise ValueError("External profile is already prepared; use its existing planning workflow")
+    _require_profile(root, action, data)
     return dispatch(source, action, data)
 
 

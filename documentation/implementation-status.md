@@ -1,5 +1,21 @@
 # Implementation status
 
+## 0.4.5 refactoring
+
+The [distribution check](development.md#complexity-check) measures the same 162 Python files on both sides of the refactor.
+
+| Measure | Main after cleanup (`b2ee74f`) | 0.4.5 |
+| --- | ---: | ---: |
+| Functions and methods | 1,843 | 2,748 |
+| Mean | 10.91 | 7.64 |
+| Maximum | 185 | 30 |
+| Above 30 | 126 | 0 |
+| Sum of scores | 20,099 | 21,002 |
+
+Each helper starts at one. The sum rose as decisions moved into named functions. The change reduces the branching a maintainer encounters in a single function. The number of distinct runtime paths can still be large.
+
+The coordinator separates QA retest eligibility, reconciliation and recovery decisions. Independent QA separates selection, execution and evidence checks. VM setup separates host checks, base preparation and enrollment. The dashboard builds its metrics in smaller steps. The previous VM timing and speech results apply to the original package only. Recheck managed provider readiness after an upgrade.
+
 ## Maintenance after 0.4.4
 
 The service serves the operations dashboard and its shared styles. The former dashboard page and script, the retired QA script-repair prompt and schema, and unused task dispatch and guest verification helpers have been removed. Legacy execution tests still use the pinned v0.3.13 runtime. The single-screen results below apply to the original qualified package. The maintenance changes include import cleanup in the Windows tools.

@@ -114,6 +114,116 @@ def wait_for_agent(proc, state, port, deadline, log_path):
     raise TimeoutError(f"QEMU Guest Agent unavailable ({last_error}); inspect {log_path}")
 
 
+def _unpack_desktop(archive, bundle, platform, script, runtime):
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+        # Enrollment is durable, but its exported code may belong to an older
+        # installer revision. Keep the original keys and enrollment metadata, and
+        # package current trusted code for every new managed template.
+        z.write(bundle / "enrollment.json", "bundle/enrollment.json")
+        for name in ("ca.crt", "server.crt", "server.key"):
+            z.write(bundle / "keys" / name, "bundle/keys/" + name)
+        for path in sorted(HERE.rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts:
+                z.write(path, "bundle/supervisor/native_qa/" + path.relative_to(HERE).as_posix())
+        for name in ("native_node.py", "native_companion.py", "install_apple_node.py"):
+            z.write(ROOT / "tools" / name, "bundle/tools/" + name)
+        if platform == "linux":
+            # Windows working trees can contain CRLF shell scripts.
+            z.writestr(script.name, script.read_bytes().replace(b"\r\n", b"\n"))
+        else:
+            z.write(script, script.name)
+        z.write(runtime, "python.zip" if platform == "windows" else "tools.zip")
+
+
+def _configure_windows(platform, agent, archive, stage):
+    if platform == "windows":
+        ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        remote = r"C:\ProgramData\SupervisorBootstrap"
+        agent.execute(
+            ps,
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$ErrorActionPreference='Stop'; New-Item -ItemType Directory -Force '"
+                + remote
+                + "' | Out-Null; icacls '"
+                + remote
+                + "' /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' "
+                "'*S-1-5-32-544:(OI)(CI)F' | Out-Null; if ($LASTEXITCODE) { exit 1 }",
+            ],
+        )
+        agent.upload(archive, remote + r"\setup.zip")
+        try:
+            agent.execute(
+                ps,
+                [
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    "$ErrorActionPreference='Stop'; Expand-Archive -Force '"
+                    + remote
+                    + r"\setup.zip' '"
+                    + remote
+                    + "'; & '"
+                    + remote
+                    + r"\windows_setup.ps1'; if (-not $?) { exit 1 }",
+                ],
+            )
+        except RuntimeError as exc:
+            try:
+                detail = agent.read_small(r"C:\ProgramData\SupervisorNative\setup-result")
+            except RuntimeError:
+                detail = "Guest setup result unavailable"
+            for log_name in ("companion-stdout.log", "companion-stderr.log"):
+                try:
+                    log = agent.read_small(r"C:\ProgramData\SupervisorNative" + "\\" + log_name, count=16384)
+                except (OSError, ValueError, RuntimeError):
+                    continue
+                (stage / log_name).write_text(log, encoding="utf-8")
+            detail += "; protected guest diagnostics retained in " + str(stage)
+            raise RuntimeError(str(exc) + "; " + detail + "; inspect windows_setup.ps1") from exc
+        if agent.read_small(r"C:\ProgramData\SupervisorNative\setup-result") != "ready":
+            raise RuntimeError("Windows guest setup did not report readiness")
+    else:
+        remote = "/opt/supervisor-bootstrap"
+        agent.execute("/bin/sh", ["-c", "install -d -m 700 " + remote])
+        agent.upload(archive, remote + "/setup.zip")
+        try:
+            agent.execute(
+                "/bin/sh",
+                ["-c", "cd " + remote + " && python3 -m zipfile -e setup.zip . && /bin/sh linux_setup.sh"],
+            )
+        except RuntimeError as exc:
+            try:
+                detail = agent.read_small("/var/lib/supervisor-native/setup-result")
+            except RuntimeError:
+                detail = "Guest setup result unavailable"
+            try:
+                diagnostic = agent.read_small("/var/lib/supervisor-native/companion.log", count=16384)
+                (stage / "companion.log").write_text(diagnostic, encoding="utf-8")
+            except (OSError, ValueError, RuntimeError):
+                pass
+            raise RuntimeError(str(exc) + "; " + detail + "; inspect linux_setup.sh") from exc
+
+
+def _close_resources(agent, proc, state, archive, stage):
+    if agent:
+        agent.close()
+    if proc and proc.poll() is None:
+        try:
+            qemu.stop(state)
+            proc.wait(timeout=30)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            # Retain ownership state and disk until the operator reconciles it.
+            pass
+    archive.unlink(missing_ok=True)
+    if proc and proc.poll() is not None:
+        (stage / "guest.qcow2").unlink(missing_ok=True)
+
+
 def prepare_desktop(root, args, platform):
     """Return a sealed template and enrollment. Never write to the supplied base."""
     from .enrollment import private_directory, save
@@ -168,24 +278,7 @@ def prepare_desktop(root, args, platform):
          "--authorize", "--accept-licenses"], timeout=120)
     bundle = enrollment / "bundle"
     archive = stage / "setup.zip"
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-        # Enrollment is durable, but its exported code may belong to an older
-        # installer revision. Keep the original keys and enrollment metadata, and
-        # package current trusted code for every new managed template.
-        z.write(bundle / "enrollment.json", "bundle/enrollment.json")
-        for name in ("ca.crt", "server.crt", "server.key"):
-            z.write(bundle / "keys" / name, "bundle/keys/" + name)
-        for path in sorted(HERE.rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts:
-                z.write(path, "bundle/supervisor/native_qa/" + path.relative_to(HERE).as_posix())
-        for name in ("native_node.py", "native_companion.py", "install_apple_node.py"):
-            z.write(ROOT / "tools" / name, "bundle/tools/" + name)
-        if platform == "linux":
-            # Windows working trees can contain CRLF shell scripts.
-            z.writestr(script.name, script.read_bytes().replace(b"\r\n", b"\n"))
-        else:
-            z.write(script, script.name)
-        z.write(runtime, "python.zip" if platform == "windows" else "tools.zip")
+    _unpack_desktop(archive, bundle, platform, script, runtime)
     port = qemu.port()
     state = {"name": "sqa-prepare-" + uuid.uuid4().hex, "endpoint": {}}
     vm = {"disk": str(base), "qemu": spec, "guest": {}}
@@ -195,51 +288,7 @@ def prepare_desktop(root, args, platform):
     try:
         proc = qemu.launch(stage, state, vm, 4096, stage / "vm.json", platform, bootstrap_port=port)
         agent = wait_for_agent(proc, state, port, deadline, stage / "qemu.log")
-        if platform == "windows":
-            ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
-            remote = r"C:\ProgramData\SupervisorBootstrap"
-            agent.execute(ps, ["-NoProfile", "-NonInteractive", "-Command",
-                "$ErrorActionPreference='Stop'; New-Item -ItemType Directory -Force '" + remote +
-                "' | Out-Null; icacls '" + remote + "' /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' "
-                "'*S-1-5-32-544:(OI)(CI)F' | Out-Null; if ($LASTEXITCODE) { exit 1 }"])
-            agent.upload(archive, remote + r"\setup.zip")
-            try:
-                agent.execute(ps, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-                    "$ErrorActionPreference='Stop'; Expand-Archive -Force '" + remote + r"\setup.zip' '" + remote +
-                    "'; & '" + remote + r"\windows_setup.ps1'; if (-not $?) { exit 1 }"])
-            except RuntimeError as exc:
-                try:
-                    detail = agent.read_small(r"C:\ProgramData\SupervisorNative\setup-result")
-                except RuntimeError:
-                    detail = "Guest setup result unavailable"
-                for log_name in ("companion-stdout.log", "companion-stderr.log"):
-                    try:
-                        log = agent.read_small(r"C:\ProgramData\SupervisorNative" + "\\" + log_name, count=16384)
-                    except (OSError, ValueError, RuntimeError):
-                        continue
-                    (stage / log_name).write_text(log, encoding="utf-8")
-                detail += "; protected guest diagnostics retained in " + str(stage)
-                raise RuntimeError(str(exc) + "; " + detail + "; inspect windows_setup.ps1") from exc
-            if agent.read_small(r"C:\ProgramData\SupervisorNative\setup-result") != "ready":
-                raise RuntimeError("Windows guest setup did not report readiness")
-        else:
-            remote = "/opt/supervisor-bootstrap"
-            agent.execute("/bin/sh", ["-c", "install -d -m 700 " + remote])
-            agent.upload(archive, remote + "/setup.zip")
-            try:
-                agent.execute("/bin/sh", ["-c", "cd " + remote +
-                    " && python3 -m zipfile -e setup.zip . && /bin/sh linux_setup.sh"])
-            except RuntimeError as exc:
-                try:
-                    detail = agent.read_small("/var/lib/supervisor-native/setup-result")
-                except RuntimeError:
-                    detail = "Guest setup result unavailable"
-                try:
-                    diagnostic = agent.read_small("/var/lib/supervisor-native/companion.log", count=16384)
-                    (stage / "companion.log").write_text(diagnostic, encoding="utf-8")
-                except (OSError, ValueError, RuntimeError):
-                    pass
-                raise RuntimeError(str(exc) + "; " + detail + "; inspect linux_setup.sh") from exc
+        _configure_windows(platform, agent, archive, stage)
         # guest-shutdown has no success response in the QGA protocol.
         agent.stream.write(b'{"execute":"guest-shutdown","arguments":{"mode":"powerdown"}}\n')
         proc.wait(timeout=max(1, deadline - time.monotonic()))
@@ -253,15 +302,4 @@ def prepare_desktop(root, args, platform):
         save(receipt, result)
         return result
     finally:
-        if agent:
-            agent.close()
-        if proc and proc.poll() is None:
-            try:
-                qemu.stop(state)
-                proc.wait(timeout=30)
-            except (OSError, RuntimeError, subprocess.SubprocessError):
-                # Retain ownership state and disk until the operator reconciles it.
-                pass
-        archive.unlink(missing_ok=True)
-        if proc and proc.poll() is not None:
-            (stage / "guest.qcow2").unlink(missing_ok=True)
+        _close_resources(agent, proc, state, archive, stage)

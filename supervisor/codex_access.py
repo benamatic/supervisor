@@ -154,6 +154,55 @@ def project_check_evidence(summary, cycle_dir):
     return _project_check_evidence(summary, cycle_dir, {})[2]
 
 
+def _verify_prior_record(old, document):
+    if {k: v for k, v in old.items() if k != "reused_from"} != {
+        k: v for k, v in document.items() if k != "reused_from"
+    }:
+        raise ValueError("Retained check summary differs")
+
+
+def _verify_original_command(old, index, result):
+    original = next((r for r in old["results"] if r.get("check_index") == index), None)
+    if original is None or {k: v for k, v in original.items() if k != "reused_from"} != {
+        k: v for k, v in result.items() if k != "reused_from"
+    }:
+        raise ValueError("Retained command evidence differs")
+
+
+def _check_index_binding(match, result, index):
+    if not match or ("check_index" in result and index != int(match[1])):
+        raise ValueError("Project QA check identity changed")
+
+
+def _resolve_evidence_names(index, summary, result, expected):
+    if type(index) is not int or index < 0:
+        raise ValueError("Invalid project check index")
+    stem = summary.stem + "-" + str(index)
+    host_stem = stem
+    argv = result.get("argv", [])
+    if summary.stem == "protected_commands" and "--stems" in argv:
+        pos = argv.index("--stems")
+        stems = argv[pos + 1].split(",") if pos + 1 < len(argv) else []
+        first = (index // 16) * 16
+        expected = [summary.stem + "-" + str(i) for i in range(first, first + len(stems))]
+        if not 1 <= len(stems) <= 16 or stems != expected or stem not in stems:
+            raise ValueError("Project QA batch identity changed")
+        host_stem = summary.stem + "-batch-" + str(first)
+    return stem, host_stem, expected
+
+
+def _verify_record_files(record, evidence, stem, files):
+    for i, item in enumerate(record.get("generated_outputs", [])):
+        artifact = Path(item["artifact"]).resolve(strict=True)
+        if (
+            artifact != evidence / (stem + ".generated-" + str(i))
+            or artifact.stat().st_size != item["size"]
+            or hashlib.sha256(artifact.read_bytes()).hexdigest() != item["sha256"]
+        ):
+            raise ValueError("Generated output evidence changed")
+        files.append(artifact)
+
+
 def _project_check_evidence(summary, cycle_dir, verified, expected=None):
     evidence = Path(cycle_dir).resolve(strict=True) / "evidence"
     summary = Path(summary).resolve(strict=True)
@@ -181,44 +230,60 @@ def _project_check_evidence(summary, cycle_dir, verified, expected=None):
 
     if "reused_from" in document:
         prior, old, files = retained(document["reused_from"])
-        if {k: v for k, v in old.items() if k != "reused_from"} != {
-                k: v for k, v in document.items() if k != "reused_from"}:
-            raise ValueError("Retained check summary differs")
+        _verify_prior_record(old, document)
         verified[summary] = document, digest, [prior, *files]
         return verified[summary]
     files = []
     plan = None
+
+    def verify_plan_hash(record, plan, index, result, document):
+        if (
+            record.get("plan_sha256") != plan_digest
+            or plan.get("commands", {}).get(summary.stem + "-" + str(index)) != result.get("project_command")
+            or record.get("log") != result.get("worker_log")
+            or record.get("log_sha256") != result.get("worker_log_sha256")
+            or record.get("candidate_calls", []) != result.get("candidate_calls", [])
+            or record.get("command") != result.get("project_command")
+            or record.get("task_id") != document.get("task_id")
+            or record.get("candidate", {}).get("source_id") != document.get("source_id")
+            or record.get("candidate", {}).get("tree_id") != document.get("tree_id")
+        ):
+            raise ValueError("Project QA worker identity changed")
+
+    def collect_report():
+        if (
+            report != evidence / (stem + ".pytest.xml")
+            or hashlib.sha256(report.read_bytes()).hexdigest() != record["pytest_report_sha256"]
+            or pytest_report(report) != record["pytest_cases"]
+        ):
+            raise ValueError("Project pytest report changed")
+        files.append(report)
+        phase_path = Path(record.get("pytest_cases_report", "")).resolve(strict=True)
+        if (
+            phase_path != evidence / (stem + ".pytest-cases.json")
+            or phase_path.stat().st_size > 8 * 1024 * 1024
+            or hashlib.sha256(phase_path.read_bytes()).hexdigest() != record.get("pytest_cases_report_sha256")
+            or pytest_outcomes(json.loads(phase_path.read_text(encoding="utf-8")), record["pytest_cases"])
+            != record.get("pytest_test_outcomes")
+        ):
+            raise ValueError("Project pytest phase evidence changed")
+        files.append(phase_path)
+
     for position, result in enumerate(document["results"]):
         if "reused_from" in result:
             _, old, prior_files = retained(result["reused_from"])
             files.extend(prior_files)
             index = result.get("check_index")
-            original = next((r for r in old["results"] if r.get("check_index") == index), None)
-            if original is None or {k: v for k, v in original.items() if k != "reused_from"} != {
-                    k: v for k, v in result.items() if k != "reused_from"}:
-                raise ValueError("Retained command evidence differs")
+            _verify_original_command(old, index, result)
             continue
         # Sparse reproductions retain the original command index in the worker name.
         index = result.get("check_index", position)
         if "worker_record" in result:
             match = re.fullmatch(re.escape(summary.stem) + r"-(\d+)\.worker\.json",
                                  Path(result["worker_record"]).name)
-            if not match or ("check_index" in result and index != int(match[1])):
-                raise ValueError("Project QA check identity changed")
+            _check_index_binding(match, result, index)
             index = int(match[1])
-        if type(index) is not int or index < 0:
-            raise ValueError("Invalid project check index")
-        stem = summary.stem + "-" + str(index)
-        host_stem = stem
-        argv = result.get("argv", [])
-        if summary.stem == "protected_commands" and "--stems" in argv:
-            pos = argv.index("--stems")
-            stems = argv[pos + 1].split(",") if pos + 1 < len(argv) else []
-            first = (index // 16) * 16
-            expected = [summary.stem + "-" + str(i) for i in range(first, first + len(stems))]
-            if not 1 <= len(stems) <= 16 or stems != expected or stem not in stems:
-                raise ValueError("Project QA batch identity changed")
-            host_stem = summary.stem + "-batch-" + str(first)
+        stem, host_stem, expected = _resolve_evidence_names(index, summary, result, expected)
         if result.get("host_stem", host_stem) != host_stem:
             raise ValueError("Project QA host identity changed")
         record = None
@@ -241,39 +306,12 @@ def _project_check_evidence(summary, cycle_dir, verified, expected=None):
                 plan_bytes = (evidence / "project-qa-plan.json").read_bytes()
                 plan_digest = hashlib.sha256(plan_bytes).hexdigest()
                 plan = json.loads(plan_bytes)
-            if (record.get("plan_sha256") != plan_digest
-                    or plan.get("commands", {}).get(summary.stem + "-" + str(index)) != result.get("project_command")
-                    or record.get("log") != result.get("worker_log")
-                    or record.get("log_sha256") != result.get("worker_log_sha256")
-                    or record.get("candidate_calls", []) != result.get("candidate_calls", [])
-                    or record.get("command") != result.get("project_command")
-                    or record.get("task_id") != document.get("task_id")
-                    or record.get("candidate", {}).get("source_id") != document.get("source_id")
-                    or record.get("candidate", {}).get("tree_id") != document.get("tree_id")):
-                raise ValueError("Project QA worker identity changed")
+            verify_plan_hash(record, plan, index, result, document)
             if record.get("pytest_report"):
                 from local_observation import pytest_report, pytest_outcomes
                 report = Path(record["pytest_report"]).resolve(strict=True)
-                if (report != evidence / (stem + ".pytest.xml")
-                        or hashlib.sha256(report.read_bytes()).hexdigest() != record["pytest_report_sha256"]
-                        or pytest_report(report) != record["pytest_cases"]):
-                    raise ValueError("Project pytest report changed")
-                files.append(report)
-                phase_path = Path(record.get("pytest_cases_report", "")).resolve(strict=True)
-                if (phase_path != evidence / (stem + ".pytest-cases.json")
-                        or phase_path.stat().st_size > 8 * 1024 * 1024
-                        or hashlib.sha256(phase_path.read_bytes()).hexdigest() != record.get("pytest_cases_report_sha256")
-                        or pytest_outcomes(json.loads(phase_path.read_text(encoding="utf-8")), record["pytest_cases"])
-                           != record.get("pytest_test_outcomes")):
-                    raise ValueError("Project pytest phase evidence changed")
-                files.append(phase_path)
-            for i, item in enumerate(record.get("generated_outputs", [])):
-                artifact = Path(item["artifact"]).resolve(strict=True)
-                if (artifact != evidence / (stem + ".generated-" + str(i))
-                        or artifact.stat().st_size != item["size"]
-                        or hashlib.sha256(artifact.read_bytes()).hexdigest() != item["sha256"]):
-                    raise ValueError("Generated output evidence changed")
-                files.append(artifact)
+                collect_report()
+            _verify_record_files(record, evidence, stem, files)
         for i, call in enumerate(result.get("candidate_calls", [])):
             path = candidate_call_log(call, evidence / (stem + "-call-" + str(i) + ".worker.log"))
             if path is not None:
@@ -331,15 +369,86 @@ def reference_location(path, boundary, cycle_dir):
     return direct, run_evidence, review_artifact(path, cycle_dir, run_root)
 
 
-def command(config, stage, *, writable=False, references=None, cycle_dir=None, preset=None):
+def _configure_model(config, preset):
     if config.get("mode") == "project" and config.get("protected_codex_permissions") is not True:
         raise ValueError("Project mode requires protected Codex permissions")
-    selected = agent_settings.validate_preset(
-        dict(preset, reasoning_effort=preset.get("reasoning_effort") or "medium")) if preset is not None else agent_settings.select(config)
+    selected = (
+        agent_settings.validate_preset(
+            dict(preset, reasoning_effort=preset.get("reasoning_effort") or "medium")
+        )
+        if preset is not None
+        else agent_settings.select(config)
+    )
     effort = preset.get("reasoning_effort") if preset is not None else selected["reasoning_effort"]
     model_args = ["--model", selected["model"]]
     if effort is not None:
         model_args += ["-c", "model_reasoning_effort=" + json.dumps(effort)]
+    return model_args
+
+
+def _collect_suite_paths(suite, profile, relative_file, root):
+    for check in suite["checks"]:
+        for test in check.get("expected_tests") or []:
+            profile[str(relative_file(root, test.split("::")[0]))] = "read"
+
+
+def _add_absolute_path(path, catalog, run_root, supplied):
+    if path.is_absolute() and path.resolve() == catalog and catalog.is_file():
+        originals = {
+            (proof["summary"], proof["sha256"])
+            for proof in json.loads(catalog.read_text(encoding="utf-8")).get("retained_proofs", [])
+        }
+        for value, digest in sorted(originals):
+            original = Path(value).resolve(strict=True)
+            if (
+                not original.is_relative_to(run_root)
+                or hashlib.sha256(original.read_bytes()).hexdigest() != digest
+            ):
+                raise ValueError("Retained QA evidence changed")
+            supplied.extend([original, *project_check_evidence(original, original.parent.parent)])
+
+
+def _check_path_name(path, cycle, run_root, supplied):
+    if (
+        path.is_absolute()
+        and path.name == "qa-decision.json"
+        and path.is_file()
+        and path.resolve() != cycle / "evidence/qa-decision.json"
+        and path.resolve().is_relative_to(run_root)
+    ):
+        supplied.extend(previous_qa_evidence(path, run_root))
+
+
+def _collect_programs(supplied, cycle, config, cycle_dir):
+    absolute = {Path(value).resolve() for value in supplied if Path(value).is_absolute()}
+    for name in ("validation_commands.json", "test_commands.json", "protected_commands.json"):
+        summary = cycle / "evidence" / name
+        if summary in absolute and (
+            config["mode"] == "project"
+            or any(
+                "worker_record" in c or c.get("worker_error")
+                for c in json.loads(summary.read_text(encoding="utf-8"))["results"]
+            )
+        ):
+            supplied.extend(project_check_evidence(summary, cycle_dir))
+
+
+def _resolve_artifacts(run_root, path, run_evidence):
+    native_artifact = bool(run_root and verified_native_file(path, run_root.parent))
+    pytest_artifact = False
+    if run_evidence and path.name.endswith(".pytest.xml"):
+        record = path.with_name(path.name.removesuffix(".pytest.xml") + ".worker.json")
+        if record.is_file():
+            data = json.loads(record.read_text(encoding="utf-8"))
+            pytest_artifact = (
+                data.get("pytest_report") == str(path)
+                and data.get("pytest_report_sha256") == hashlib.sha256(path.read_bytes()).hexdigest()
+            )
+    return native_artifact, pytest_artifact
+
+
+def command(config, stage, *, writable=False, references=None, cycle_dir=None, preset=None):
+    model_args = _configure_model(config, preset)
     if not config.get("protected_codex_permissions"):
         return config["codex"] + ["exec", "--json", "--sandbox",
             "workspace-write" if writable else "read-only"] + model_args
@@ -369,9 +478,16 @@ def command(config, stage, *, writable=False, references=None, cycle_dir=None, p
         suite = config["protected_suite"]
         root = verify_inventory(suite["root"], suite["manifest"], suite["sha256"])
         from inventory import relative_file
-        for check in suite["checks"]:
-            for test in check.get("expected_tests") or []:
-                profile[str(relative_file(root, test.split("::")[0]))] = "read"
+        _collect_suite_paths(suite, profile, relative_file, root)
+
+    def include_reference():
+        if (
+            (path.suffix.lower() in REFERENCE_FORMATS or cycle_artifact or pytest_artifact)
+            and (direct or run_evidence or cycle_artifact or native_artifact)
+            and not {part.lower() for part in path.parts} & SENSITIVE_REFERENCE_PARTS
+        ):
+            profile[str(path)] = "read"
+
     if references is not None:
         pinned = [Path(p).resolve() for p in config.get("reference_roots", [])
                   if p in config.get("reference_revisions", {})]
@@ -386,44 +502,17 @@ def command(config, stage, *, writable=False, references=None, cycle_dir=None, p
             catalog = cycle / "evidence/citation-index.json"
             for value in list(supplied):
                 path = Path(value)
-                if path.is_absolute() and path.resolve() == catalog and catalog.is_file():
-                    originals = {(proof["summary"], proof["sha256"]) for proof in
-                                 json.loads(catalog.read_text(encoding="utf-8")).get("retained_proofs", [])}
-                    for value, digest in sorted(originals):
-                        original = Path(value).resolve(strict=True)
-                        if (not original.is_relative_to(run_root)
-                                or hashlib.sha256(original.read_bytes()).hexdigest() != digest):
-                            raise ValueError("Retained QA evidence changed")
-                        supplied.extend([original, *project_check_evidence(original, original.parent.parent)])
-                if (path.is_absolute() and path.name == "qa-decision.json" and path.is_file()
-                        and path.resolve() != cycle / "evidence/qa-decision.json"
-                        and path.resolve().is_relative_to(run_root)):
-                    supplied.extend(previous_qa_evidence(path, run_root))
-            absolute = {Path(value).resolve() for value in supplied if Path(value).is_absolute()}
-            for name in ("validation_commands.json", "test_commands.json", "protected_commands.json"):
-                summary = cycle / "evidence" / name
-                if summary in absolute and (config["mode"] == "project" or any(
-                        "worker_record" in c or c.get("worker_error")
-                        for c in json.loads(summary.read_text(encoding="utf-8"))["results"])):
-                    supplied.extend(project_check_evidence(summary, cycle_dir))
+                _add_absolute_path(path, catalog, run_root, supplied)
+                _check_path_name(path, cycle, run_root, supplied)
+            _collect_programs(supplied, cycle, config, cycle_dir)
         for value in dict.fromkeys(supplied):
             path = Path(value)
             if not path.is_absolute() or not path.is_file():
                 continue
             path = path.resolve()
             direct, run_evidence, cycle_artifact = reference_location(path, boundary, cycle_dir)
-            native_artifact = bool(run_root and verified_native_file(path, run_root.parent))
-            pytest_artifact = False
-            if run_evidence and path.name.endswith(".pytest.xml"):
-                record = path.with_name(path.name.removesuffix(".pytest.xml") + ".worker.json")
-                if record.is_file():
-                    data = json.loads(record.read_text(encoding="utf-8"))
-                    pytest_artifact = (data.get("pytest_report") == str(path)
-                                       and data.get("pytest_report_sha256") == hashlib.sha256(path.read_bytes()).hexdigest())
-            if ((path.suffix.lower() in REFERENCE_FORMATS or cycle_artifact or pytest_artifact)
-                    and (direct or run_evidence or cycle_artifact or native_artifact)
-                    and not {part.lower() for part in path.parts} & SENSITIVE_REFERENCE_PARTS):
-                profile[str(path)] = "read"
+            native_artifact, pytest_artifact = _resolve_artifacts(run_root, path, run_evidence)
+            include_reference()
     # TOML inline tables use '=' between keys and values.
     def toml_table(values):
         return "{" + ",".join(json.dumps(k) + "=" + (toml_table(v) if isinstance(v, dict)

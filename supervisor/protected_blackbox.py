@@ -1,4 +1,4 @@
-﻿"""Trusted host-side assertions against separately isolated candidate commands."""
+"""Trusted host-side assertions against separately isolated candidate commands."""
 import importlib.util
 import io
 import traceback
@@ -75,8 +75,19 @@ def run_suite(root, expected, execute, *, restricted=False, sources=None):
             sys.modules.pop(module.__name__, None)
         else:
             sys.modules[module.__name__] = old
-    passed = (result.wasSuccessful() and not result.skipped and not result.expectedFailures and
-              not result.unexpectedSuccesses and result.testsRun == len(expected) and result.successes == expected and all(calls.values()))
+
+    def suite_passed(calls):
+        return (
+            result.wasSuccessful()
+            and not result.skipped
+            and not result.expectedFailures
+            and not result.unexpectedSuccesses
+            and result.testsRun == len(expected)
+            and result.successes == expected
+            and all(calls.values())
+        )
+
+    passed = (suite_passed(calls))
     failed = []
     infrastructure_error = bool(execution_errors or result.errors or result.skipped or
                                 result.expectedFailures or result.unexpectedSuccesses or

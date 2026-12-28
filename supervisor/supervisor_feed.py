@@ -50,20 +50,36 @@ def exchange(reader, folder, binding, state):
             body += f"\n… and {len(criteria)-8} more criteria"
     else:
         body = message(obj(assignment.get("blocker")).get("reason"))
-    if not body:
-        return
-    item = dict(id=folder.name, role=ROLES[role], sprint=identifier(binding.get("sprint_id")),
-                final=binding.get("purpose") == "final", sent=iso(stamp(binding.get("created_at"))),
-                request=body, status="waiting" if running and not state.get("reconciliation_required") else "unavailable")
-    if blocked and not receipt:
-        item.update(status="blocked", notice=message(blocker.get("reason")))
-    if receipt:
-        result = obj(reader.state_file(folder, "department-result.json"))
-        if (result.get("assignment_id") == aid and governance.digest(result) == receipt.get("digest")
-                and result.get("status") == receipt.get("disposition")):
-            item.update(reply=message(result.get("summary")), status=identifier(result.get("status")),
-                        received=iso((folder/"department-result.json").stat().st_mtime))
-    return item
+
+    def exchange_items():
+        if not body:
+            return
+        item = dict(
+            id=folder.name,
+            role=ROLES[role],
+            sprint=identifier(binding.get("sprint_id")),
+            final=binding.get("purpose") == "final",
+            sent=iso(stamp(binding.get("created_at"))),
+            request=body,
+            status="waiting" if running and not state.get("reconciliation_required") else "unavailable",
+        )
+        if blocked and not receipt:
+            item.update(status="blocked", notice=message(blocker.get("reason")))
+        if receipt:
+            result = obj(reader.state_file(folder, "department-result.json"))
+            if (
+                result.get("assignment_id") == aid
+                and governance.digest(result) == receipt.get("digest")
+                and result.get("status") == receipt.get("disposition")
+            ):
+                item.update(
+                    reply=message(result.get("summary")),
+                    status=identifier(result.get("status")),
+                    received=iso((folder / "department-result.json").stat().st_mtime),
+                )
+        return item
+
+    return exchange_items()
 
 
 def position(view, state):
@@ -84,20 +100,34 @@ def position(view, state):
     if not sid and len(accepted) < len(order) and pending.get("purpose") != "final":
         sid = next((s for s in order if s not in accepted and deps[s] <= accepted), None)
     item = ledger.get(sid, {})
-    checks = [c for c in view.get("criterion_projection", []) if not sid or c["sprint_id"] == sid]
-    outcome_map = item.get("outcome_dispositions", {})
-    progress = item.get("progress", {})
-    return dict(id=sid, number=order.index(sid)+1 if sid in order else None, total=len(order),
-                accepted=len(accepted), goal=text(roadmap.get(sid, {}).get("goal"), 800),
-                upcoming=upcoming and bool(sid), stage=item.get("disposition"),
-                department=ROLES.get(active.get("kind") or pending.get("kind")),
-                phase=active.get("phase"), started=active.get("started_at"),
-                strategy=item.get("strategy"), repairs=progress.get("break_fix_rounds", 0),
-                assignments=len(item.get("assignments", [])), outcomes=len(roadmap.get(sid, {}).get("outcomes", [])),
-                implemented=sum(value=="implemented" for value in outcome_map.values()),
-                passed=sum(c["ledger"]["status"]=="passed" for c in checks), checks=len(checks),
-                blocked=message(obj(view.get("blocker")).get("reason")),
-                final=len(accepted)==len(order) or pending.get("purpose")=="final")
+
+    def check_position():
+        checks = [c for c in view.get("criterion_projection", []) if not sid or c["sprint_id"] == sid]
+        outcome_map = item.get("outcome_dispositions", {})
+        progress = item.get("progress", {})
+        return dict(
+            id=sid,
+            number=order.index(sid) + 1 if sid in order else None,
+            total=len(order),
+            accepted=len(accepted),
+            goal=text(roadmap.get(sid, {}).get("goal"), 800),
+            upcoming=upcoming and bool(sid),
+            stage=item.get("disposition"),
+            department=ROLES.get(active.get("kind") or pending.get("kind")),
+            phase=active.get("phase"),
+            started=active.get("started_at"),
+            strategy=item.get("strategy"),
+            repairs=progress.get("break_fix_rounds", 0),
+            assignments=len(item.get("assignments", [])),
+            outcomes=len(roadmap.get(sid, {}).get("outcomes", [])),
+            implemented=sum(value == "implemented" for value in outcome_map.values()),
+            passed=sum(c["ledger"]["status"] == "passed" for c in checks),
+            checks=len(checks),
+            blocked=message(obj(view.get("blocker")).get("reason")),
+            final=len(accepted) == len(order) or pending.get("purpose") == "final",
+        )
+
+    return check_position()
 
 
 def intake_history(root):

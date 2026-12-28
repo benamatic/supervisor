@@ -14,6 +14,10 @@ The following source links describe the development checkout. The installed ZIP 
 
 [qa_activity.py](../../supervisor/qa_activity.py) records QA activity and resolves the per-project Assisted QA preference. [final_qa.py](../../supervisor/final_qa.py) owns final test selection and routing. [readiness.py](../../supervisor/native_qa/readiness.py) owns setup and health checks. [browser_console.py](../../supervisor/native_qa/browser_console.py) owns QEMU console transport and operator handoff. See [Infrastructure and final testing](../infrastructure-042.md).
 
+## 0.4.5 development checks
+
+The development checkout contains `.github/complexity.py` and `.github/requirements-complexity.txt`. The regression workflow runs the check against Python files in the installer inventory. The [development guide](../development.md#complexity-check) covers measurement and limits. The runtime has no new dependency.
+
 ## Current v2 boundary
 
 This is the current file ownership map for the deterministic v2 sprint workflow. Use the linked topical references for behavior and contracts. Product source, runtime assets and operator control files belong outside the Supervisor source tree. Prior v0.3.x files and generated plans are described by the [compatible historical reference](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/reference/files.md).

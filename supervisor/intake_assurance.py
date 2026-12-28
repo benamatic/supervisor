@@ -84,7 +84,7 @@ def validate_coverage(record, contract, entries):
     return record
 
 
-SPEC = """Supervisor intake specification 0.4.4
+SPEC = """Supervisor intake specification 0.4.5
 Infer a coherent, substantial first product from the request, reference ideas and priorities.
 Preserve useful inferred functionality. Document ordinary assumptions without asking for a feature checklist.
 Never infer permission for external or destructive effects. Clarify only material intent or authority.
@@ -153,6 +153,28 @@ def allowed_statuses(previous=None):
     return [previous, "reopened"]
 
 
+def _summarize_defects(findings, questions, contract, previous, unchanged):
+    defects = [f for f in findings if f["status"] in BLOCKING]
+    if questions and not defects:
+        for f in questions:
+            contract["unknowns"].append(
+                {
+                    "owner": "operator",
+                    "description": f["action"],
+                    "consequential": True,
+                    "applies_to": [f["criterion_id"]],
+                }
+            )
+        return False
+    if defects:
+        stalled = all(
+            f["id"] in previous and previous[f["id"]]["status"] in BLOCKING and unchanged(f["criterion_id"])
+            for f in defects
+        )
+        raise Revision(findings, contract, stalled)
+    return True
+
+
 def assess(result, contract, history):
     cc._validate(result, REVIEW)
     if result["scope_digest"] != scope_digest(contract):
@@ -171,10 +193,8 @@ def assess(result, contract, history):
         return before.get(oid) == current[oid]
     seen, identities = set(), set()
     findings = result["findings"]
-    for f in findings:
-        key, cid, status = f["id"], f["criterion_id"], f["status"]
-        row = rows.get(cid)
-        identity = (cid, f["target_key"], " ".join(f["invariant"].casefold().split()))
+
+    def validate_status():
         if key in seen or (status in BLOCKING and identity in identities):
             raise InvalidReview("Duplicate finding " + key)
         seen.add(key)
@@ -184,6 +204,20 @@ def assess(result, contract, history):
             raise InvalidReview("Unknown criterion or target for " + key)
         if status == "decision" and (not f["action"].strip().endswith("?") or not f["action"].strip(" ?")):
             raise InvalidReview("Missing specific owner question: " + key)
+
+    def check_blocking_transition():
+        if old["status"] in BLOCKING:
+            if status == "resolved" and (unchanged(cid) or f["reason"] == old["reason"]):
+                raise InvalidReview("Explain the changed obligation resolving " + key)
+        elif status == "reopened":
+            if f["reason"].strip().casefold() == old["reason"].strip().casefold():
+                raise InvalidReview("Reopening requires new evidence and a counterexample: " + key)
+
+    for f in findings:
+        key, cid, status = f["id"], f["criterion_id"], f["status"]
+        row = rows.get(cid)
+        identity = (cid, f["target_key"], " ".join(f["invariant"].casefold().split()))
+        validate_status()
         old = previous.get(key)
         if not old:
             if status not in allowed_statuses():
@@ -195,29 +229,14 @@ def assess(result, contract, history):
             if old["status"] in BLOCKING:
                 raise InvalidReview("A defect needs independent resolution: " + key)
             raise InvalidReview("Retain prior disposition or reopen with evidence: " + key)
-        if old["status"] in BLOCKING:
-            if status == "resolved" and (unchanged(cid) or f["reason"] == old["reason"]):
-                raise InvalidReview("Explain the changed obligation resolving " + key)
-        elif status == "reopened":
-            if f["reason"].strip().casefold() == old["reason"].strip().casefold():
-                raise InvalidReview("Reopening requires new evidence and a counterexample: " + key)
+        check_blocking_transition()
         # Keep the original obligation even if the reviewer paraphrased it.
         f["invariant"] = old["invariant"]
     missing = previous.keys() - seen
     if missing:
         raise InvalidReview("Missing independent disposition for " + ", ".join(sorted(missing)))
     questions = [f for f in findings if f["status"] == "decision"]
-    defects = [f for f in findings if f["status"] in BLOCKING]
-    if questions and not defects:
-        for f in questions:
-            contract["unknowns"].append({"owner": "operator", "description": f["action"],
-                                        "consequential": True, "applies_to": [f["criterion_id"]]})
-        return False
-    if defects:
-        stalled = all(f["id"] in previous and previous[f["id"]]["status"] in BLOCKING
-                      and unchanged(f["criterion_id"]) for f in defects)
-        raise Revision(findings, contract, stalled)
-    return True
+    return _summarize_defects(findings, questions, contract, previous, unchanged)
 
 
 def prepare(directory, contract, state, fixed, settings_root, *, findings=None, package=None):

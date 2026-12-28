@@ -1,4 +1,4 @@
-﻿"""Conservative observations of verbose Python unittest runs."""
+"""Conservative observations of verbose Python unittest runs."""
 import re
 
 ROW = re.compile(r"^(test\w+) \(([\w.]+)\)(?:\n[^\n]*)? \.\.\. (ok|FAIL|ERROR)$", re.MULTILINE)
@@ -34,6 +34,19 @@ def supported(argv):
             and "-v" in argv)
 
 
+def _summarize_failures(failed, rows, exit_code, text):
+    if failed:
+        failures = sum(status == "FAIL" for _, _, status in rows)
+        errors = sum(status == "ERROR" for _, _, status in rows)
+        parts = ([f"failures={failures}"] if failures else []) + ([f"errors={errors}"] if errors else [])
+        if exit_code != 1 or not re.search(
+            r"^FAILED \(" + re.escape(", ".join(parts)) + r"\)$", text, re.MULTILINE
+        ):
+            raise ValueError("Unrecognized unittest failure")
+    elif exit_code != 0 or not re.search(r"^OK$", text, re.MULTILINE):
+        raise ValueError("Unrecognized unittest result")
+
+
 def parse(text, exit_code):
     total = validate_command(text, exit_code)
     rows = ROW.findall(text)
@@ -61,14 +74,7 @@ def parse(text, exit_code):
             setup = re.search(r'^  File ".+", line \d+, in (?:setUp|tearDown|setUpClass|tearDownClass|setUpModule|tearDownModule)\s*$', section, re.MULTILINE)
             if infrastructure or setup or not re.search(r'^  File ".+", line \d+, in ' + re.escape(match[2]) + r'\s*$', section, re.MULTILINE):
                 raise ValueError("Unittest setup or infrastructure error")
-    if failed:
-        failures = sum(status == "FAIL" for _, _, status in rows)
-        errors = sum(status == "ERROR" for _, _, status in rows)
-        parts = ([f"failures={failures}"] if failures else []) + ([f"errors={errors}"] if errors else [])
-        if exit_code != 1 or not re.search(r"^FAILED \(" + re.escape(", ".join(parts)) + r"\)$", text, re.MULTILINE):
-            raise ValueError("Unrecognized unittest failure")
-    elif exit_code != 0 or not re.search(r"^OK$", text, re.MULTILINE):
-        raise ValueError("Unrecognized unittest result")
+    _summarize_failures(failed, rows, exit_code, text)
     return {"tests": sorted(identities), "failed": sorted(failed),
             "failure_types": {identity: status for identity, (_, _, status) in zip(identities, rows) if status != "ok"}}
 

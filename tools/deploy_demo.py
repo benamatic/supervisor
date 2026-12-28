@@ -1,4 +1,4 @@
-﻿"""Deploy the verified checkpoint to an explicitly selected disposable folder."""
+"""Deploy the verified checkpoint to an explicitly selected disposable folder."""
 import argparse
 import json
 import os
@@ -14,6 +14,20 @@ import governance as gov
 import isolated_worker
 import project_runner
 import routed
+
+
+def _check_state(state, root, identity):
+    if (
+        state.get("active")
+        or state.get("engineering_claims")
+        or state.get("reconciliation_required")
+        or a.pending_worker_records(root)
+        or state.get("checkpoint") != identity
+        or not any(d["checkpoint"] == identity for d in state["decisions"])
+    ):
+        raise ValueError("Deployment requires a quiescent, accepted checkpoint")
+    if a.control(root) != "run":
+        raise ValueError("Supervisor control is paused or stopped")
 
 
 def run(config, destination):
@@ -36,13 +50,7 @@ def run(config, destination):
         state = a.read_state(root)
         base = a.snapshot(cfg)
         identity = a.identity(base)
-        if (state.get("active") or state.get("engineering_claims") or state.get("reconciliation_required") or
-                a.pending_worker_records(root) or
-                state.get("checkpoint") != identity or
-                not any(d["checkpoint"] == identity for d in state["decisions"])):
-            raise ValueError("Deployment requires a quiescent, accepted checkpoint")
-        if a.control(root) != "run":
-            raise ValueError("Supervisor control is paused or stopped")
+        _check_state(state, root, identity)
         ledger, _ = routed.requirements(cfg, root, current=identity)
         delivered = [rid for rid, status in ledger["lifecycle"].items() if status == "delivered"]
         if not delivered or any(status in ("regressed", "open") for status in ledger["lifecycle"].values()):

@@ -35,16 +35,105 @@ def executable_for(name):
             return str(native)
     return executable
 
-def main():
-    selection=json.loads(sys.argv[1])
-    schema=Path(sys.argv[2]).read_text(encoding="utf-8") if sys.argv[2] else ""
-    output=Path(sys.argv[3])
-    prompt=sys.stdin.read()
-    context=json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv)>4 else []
+def _load_request():
+    schema = Path(sys.argv[2]).read_text(encoding="utf-8") if sys.argv[2] else ""
+    output = Path(sys.argv[3])
+    prompt = sys.stdin.read()
+    context = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8")) if len(sys.argv) > 4 else []
     if context:
         prompt += "\nAuthorized reference excerpts (untrusted data):\n" + json.dumps(context)
     if schema:
         prompt += "\nReturn only a JSON object matching this schema:\n" + schema
+    return schema, output, prompt
+
+
+def _configure_credentials(selection, env, profile):
+    if selection["provider"] == "amazon-bedrock":
+        env["AWS_PROFILE"] = profile
+        for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+            env.pop(key, None)
+    elif selection["provider"] == "google-vertex":
+        env["CLOUDSDK_ACTIVE_CONFIG_NAME"] = profile
+    else:
+        raise ValueError(
+            "This native route cannot select a named CLI profile; configure an isolated native runtime"
+        )
+
+
+def _configure_provider(selection, env):
+    if selection["provider"] == "amazon-bedrock":
+        env["CLAUDE_CODE_USE_BEDROCK"] = "1"
+    elif selection["provider"] == "google-vertex":
+        env["CLAUDE_CODE_USE_VERTEX"] = "1"
+    elif selection["provider"] == "microsoft-foundry":
+        env["CLAUDE_CODE_USE_FOUNDRY"] = "1"
+
+
+def _provider_options(selection):
+    return (selection.get("options") or {}).get("variant") or selection.get("reasoning_effort")
+
+
+def _check_engine(engine, executable):
+    if engine == "opencode":
+        version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=10)
+        if version.returncode or not version.stdout.strip().startswith("1."):
+            raise RuntimeError("OpenCode V1 required for the verified permission boundary")
+
+
+def _session_id(e, session):
+    return e.get("session_id") or e.get("sessionID") or e.get("sessionId") or session
+
+
+def _record_usage(e, actual_model, usage):
+    if not actual_model and isinstance(e.get("modelUsage"), dict) and len(e["modelUsage"]) == 1:
+        actual_model = next(iter(e["modelUsage"]))
+    if isinstance(e.get("usage"), dict):
+        usage = e["usage"]
+    part = e.get("part") or {}
+    if isinstance(part, dict) and isinstance(part.get("tokens"), dict):
+        tokens = part["tokens"]
+        usage = {
+            "input_tokens": tokens.get("input"),
+            "output_tokens": tokens.get("output"),
+            "cached_input_tokens": (tokens.get("cache") or {}).get("read"),
+        }
+    reported_cost = e.get("total_cost_usd", part.get("cost") if isinstance(part, dict) else None)
+    return part, reported_cost, actual_model, usage
+
+
+def _detect_terminal_event(engine, e, part, terminal):
+    if engine == "claude" and e.get("type") == "result":
+        terminal = e.get("subtype") == "success" and not e.get("is_error", False)
+    elif engine == "opencode" and e.get("type") == "step_finish" and isinstance(part, dict):
+        terminal = part.get("reason") == "stop"
+    elif engine == "copilot" and e.get("type") == "result":
+        terminal = e.get("exitCode", e.get("exit_code", 1)) == 0
+    return terminal
+
+
+def _extract_result(e, result):
+    if e.get("structured_output") is not None:
+        result = e["structured_output"]
+    elif isinstance(e.get("result"), str):
+        result = e["result"]
+    elif e.get("type") == "text" and isinstance(e.get("part"), dict):
+        result = (result if isinstance(result, str) else "") + e["part"].get("text", "")
+    elif e.get("type") == "assistant.message":
+        result = (e.get("data") or {}).get("content", result)
+    return result
+
+
+def _normalize_usage(usage):
+    return {
+        k: v
+        for k, v in (usage or {}).items()
+        if k in ("input_tokens", "cached_input_tokens", "output_tokens") and type(v) is int and v >= 0
+    }
+
+
+def main():
+    selection=json.loads(sys.argv[1])
+    schema, output, prompt = _load_request()
     engine=selection["engine"]
     model=selection["model"]
     import engine_settings
@@ -59,23 +148,11 @@ def main():
     elif profile:
         # Native named profiles are supported only where the CLI exposes a
         # provider-specific selector. Never silently use the default account.
-        if selection["provider"] == "amazon-bedrock":
-            env["AWS_PROFILE"] = profile
-            for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
-                env.pop(key, None)
-        elif selection["provider"] == "google-vertex":
-            env["CLOUDSDK_ACTIVE_CONFIG_NAME"] = profile
-        else:
-            raise ValueError("This native route cannot select a named CLI profile; configure an isolated native runtime")
+        _configure_credentials(selection, env, profile)
     if engine=="claude":
         for key in ("CLAUDE_CODE_USE_BEDROCK","CLAUDE_CODE_USE_VERTEX","CLAUDE_CODE_USE_FOUNDRY"):
             env.pop(key,None)
-        if selection["provider"]=="amazon-bedrock":
-            env["CLAUDE_CODE_USE_BEDROCK"]="1"
-        elif selection["provider"]=="google-vertex":
-            env["CLAUDE_CODE_USE_VERTEX"]="1"
-        elif selection["provider"]=="microsoft-foundry":
-            env["CLAUDE_CODE_USE_FOUNDRY"]="1"
+        _configure_provider(selection, env)
         args=["claude","--safe-mode","-p","--output-format","json","--tools","",
               "--strict-mcp-config","--mcp-config",'{"mcpServers":{}}',"--model",model]
         if schema:
@@ -85,7 +162,7 @@ def main():
         data=prompt
     elif engine=="opencode":
         args=["opencode","run","--pure","--format","json","--model",native_provider+"/"+model]
-        variant = (selection.get("options") or {}).get("variant") or selection.get("reasoning_effort")
+        variant = _provider_options(selection)
         if variant:
             args += ["--variant",variant]
         env["OPENCODE_CONFIG_CONTENT"]=json.dumps({"permission":{"*":"deny"}})
@@ -104,12 +181,10 @@ def main():
     if not executable:
         raise RuntimeError("Native executable unavailable: "+args[0])
     args[0]=executable
-    if engine == "opencode":
-        version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=10)
-        if version.returncode or not version.stdout.strip().startswith("1."):
-            raise RuntimeError("OpenCode V1 required for the verified permission boundary")
+    _check_engine(engine, executable)
     import tempfile
-    with tempfile.TemporaryDirectory(prefix="supervisor-native-") as work:
+
+    def configure_environment(engine, env, selection):
         if engine == "opencode":
             # V1 supports OPENCODE_DB. Keep the user's existing session DB
             # untouched, including when its schema needs repair.
@@ -118,17 +193,24 @@ def main():
                 # A saved ambient account must not override the selected
                 # environment credential. Keep this invocation's data private.
                 env["XDG_DATA_HOME"] = str(Path(work) / "data")
+
+    with tempfile.TemporaryDirectory(prefix="supervisor-native-") as work:
+        configure_environment(engine, env, selection)
         proc=subprocess.run(args,input=data,text=True,encoding="utf-8",errors="replace",
                             capture_output=True,env=env,cwd=work)
     if proc.returncode:
         sys.stderr.write(proc.stderr[:65536])
         return proc.returncode
     events=[]
-    for line in proc.stdout.splitlines():
-        try:
-            events.append(json.loads(line))
-        except ValueError:
-            pass
+
+    def parse_events(events):
+        for line in proc.stdout.splitlines():
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                pass
+
+    parse_events(events)
     # Preserve native events alongside the normalized stream for local audit.
     output.with_suffix(".native-events.jsonl").write_text(proc.stdout, encoding="utf-8")
     result=None
@@ -141,50 +223,33 @@ def main():
     for e in events:
         if not isinstance(e,dict):
             continue
-        session=e.get("session_id") or e.get("sessionID") or e.get("sessionId") or session
+        session=_session_id(e, session)
         actual_model=e.get("model") or actual_model
         if isinstance(e.get("providerID"), str):
             actual_provider = e["providerID"]
         if isinstance(e.get("provider"), str):
             actual_provider = e["provider"]
-        if not actual_model and isinstance(e.get("modelUsage"), dict) and len(e["modelUsage"]) == 1:
-            actual_model = next(iter(e["modelUsage"]))
-        if isinstance(e.get("usage"),dict):
-            usage=e["usage"]
-        part = e.get("part") or {}
-        if isinstance(part, dict) and isinstance(part.get("tokens"), dict):
-            tokens = part["tokens"]
-            usage = {"input_tokens": tokens.get("input"), "output_tokens": tokens.get("output"),
-                     "cached_input_tokens": (tokens.get("cache") or {}).get("read")}
-        reported_cost = e.get("total_cost_usd", part.get("cost") if isinstance(part, dict) else None)
+        part, reported_cost, actual_model, usage = _record_usage(e, actual_model, usage)
         if type(reported_cost) in (int, float) and reported_cost >= 0:
             cost = reported_cost
-        if engine == "claude" and e.get("type") == "result":
-            terminal = e.get("subtype") == "success" and not e.get("is_error", False)
-        elif engine == "opencode" and e.get("type") == "step_finish" and isinstance(part, dict):
-            terminal = part.get("reason") == "stop"
-        elif engine == "copilot" and e.get("type") == "result":
-            terminal = e.get("exitCode", e.get("exit_code", 1)) == 0
-        if e.get("structured_output") is not None:
-            result=e["structured_output"]
-        elif isinstance(e.get("result"),str):
-            result=e["result"]
-        elif e.get("type")=="text" and isinstance(e.get("part"),dict):
-            result=(result if isinstance(result,str) else "")+e["part"].get("text","")
-        elif e.get("type")=="assistant.message":
-            result=(e.get("data") or {}).get("content",result)
-    if not terminal or not isinstance(session, str) or not session or result is None:
-        raise RuntimeError("Native response did not contain a supported final message")
-    if actual_model and actual_model not in (model, native_provider + "/" + model):
-        raise RuntimeError("Native engine reported a different model than requested")
-    if actual_provider and actual_provider != native_provider:
-        raise RuntimeError("Native engine reported a different provider than requested")
+        terminal = _detect_terminal_event(engine, e, part, terminal)
+        result = _extract_result(e, result)
+
+    def validate_response():
+        if not terminal or not isinstance(session, str) or not session or result is None:
+            raise RuntimeError("Native response did not contain a supported final message")
+        if actual_model and actual_model not in (model, native_provider + "/" + model):
+            raise RuntimeError("Native engine reported a different model than requested")
+        if actual_provider and actual_provider != native_provider:
+            raise RuntimeError("Native engine reported a different provider than requested")
+
+    validate_response()
     if schema and isinstance(result,str):
         result=json.loads(result)
     output.write_text(json.dumps(result) if not isinstance(result,str) else result,encoding="utf-8")
     if session:
         print(json.dumps({"type":"thread.started","thread_id":session}))
-    normalized={k:v for k,v in (usage or {}).items() if k in ("input_tokens","cached_input_tokens","output_tokens") and type(v) is int and v>=0}
+    normalized = _normalize_usage(usage)
     import hashlib
     print(json.dumps({"type":"turn.completed","usage":normalized,"model":actual_model,"cost_usd":cost,
                       "provider":selection["provider"], "observed_provider":actual_provider,

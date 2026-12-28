@@ -15,6 +15,30 @@ from . import contracts as c
 from . import guest_jobs
 
 
+def _check_observer(observer_account, account):
+    if (
+        not isinstance(observer_account, dict)
+        or not observer_account.get("name")
+        or not isinstance(account, dict)
+        or not account.get("name")
+        or observer_account["name"].casefold() == account["name"].casefold()
+    ):
+        raise ValueError("Separate observer account and candidate probe required")
+    if os.name == "nt" and (
+        not observer_account.get("password_file") or not Path(observer_account["password_file"]).is_file()
+    ):
+        raise ValueError("Observer account credentials unavailable")
+
+
+def _check_account(account, missing, config):
+    if not isinstance(account, dict) or not isinstance(account.get("name"), str) or not account["name"]:
+        missing.append("build_account.name")
+    elif config["platform"] == "windows" and (
+        not isinstance(account.get("password_file"), str) or not Path(account["password_file"]).is_file()
+    ):
+        missing.append("build_account.password_file")
+
+
 def isolation_prerequisites(config, interactive=False, readiness=False):
     """Return only missing configuration keys, never credential values."""
     required = ("build_account", "build_sentinel", "build_network_probe", "build_root", "build_python", "build_path")
@@ -26,18 +50,8 @@ def isolation_prerequisites(config, interactive=False, readiness=False):
     if not observer_account and not readiness:
         missing.append("observer_account")
     elif observer_account and not readiness:
-        if (not isinstance(observer_account, dict) or not observer_account.get("name")
-                or not isinstance(account, dict) or not account.get("name")
-                or observer_account["name"].casefold() == account["name"].casefold()):
-            raise ValueError("Separate observer account and candidate probe required")
-        if os.name == "nt" and (not observer_account.get("password_file") or
-                               not Path(observer_account["password_file"]).is_file()):
-            raise ValueError("Observer account credentials unavailable")
-    if not isinstance(account, dict) or not isinstance(account.get("name"), str) or not account["name"]:
-        missing.append("build_account.name")
-    elif config["platform"] == "windows" and (
-            not isinstance(account.get("password_file"), str) or not Path(account["password_file"]).is_file()):
-        missing.append("build_account.password_file")
+        _check_observer(observer_account, account)
+    _check_account(account, missing, config)
     for key in ("build_sentinel", "build_python"):
         if not isinstance(config[key], str) or not Path(config[key]).is_file():
             missing.append(key)
@@ -116,11 +130,147 @@ def read_windows_job_result(account, path):
     return json.loads(raw)
 
 
-def run(config, request, directory, state):
+def _check_configuration(config, request, state):
     if config.get("disposable_guest") is not True or config["platform"] not in ("windows", "linux"):
         raise ValueError("A disposable desktop guest is required")
     if request["candidate"] != state["candidate"] or request["lease"] != state["lease"]:
         raise ValueError("Guest test lease or candidate differs")
+
+
+def _check_job_binding(job, readiness, diagnostic, request):
+    if job["mode"] == "interactive" and not readiness:
+        raise ValueError(
+            "Interactive guest acceptance requires an isolated cross-identity desktop broker; "
+            "the current console session does not provide one"
+        )
+    if not readiness and not diagnostic and not job.get("probe"):
+        raise ValueError("An independently executed candidate probe is required")
+    if c.digest(job) != request["job_sha256"]:
+        raise ValueError("Guest test identity differs")
+
+
+def _check_payload(raw, MAX_ARTIFACT, bundle):
+    if len(raw) > MAX_ARTIFACT or hashlib.sha256(raw).hexdigest() != bundle["sha256"]:
+        raise ValueError("Guest test source archive differs")
+
+
+def _verify_candidate_files(source, sha, bundle):
+    actual = {p.relative_to(source).as_posix(): sha(p) for p in source.rglob("*") if p.is_file()}
+    if actual != {k: v for k, v in bundle["files"].items() if v is not None}:
+        raise ValueError("Guest test source inventory differs")
+
+
+def _check_application_directory(app):
+    if not app.is_dir() or app.is_symlink():
+        raise ValueError("Installed candidate is unavailable")
+
+
+def _reject_links(path):
+    if path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+        raise ValueError("Unsafe installed application path")
+
+
+def _protect_posix_files(user, tmp, app, work):
+    if user.pw_uid == 0 or os.geteuid() != 0:
+        raise ValueError("A privileged agent and restricted test account are required")
+    tmp.chmod(0o711)
+    # The installed application is owned by the node. Give the test identity read/execute access.
+    for path in [app, *app.rglob("*")]:
+        if path.is_symlink():
+            raise ValueError("Unsafe installed application path")
+        path.chmod(
+            (path.stat().st_mode & 0o777) | (0o055 if path.is_dir() or os.access(path, os.X_OK) else 0o044)
+        )
+    for path in [work, *work.rglob("*")]:
+        os.chown(path, user.pw_uid, user.pw_gid)
+
+
+def _configure_observer(observer_account, pwd, user, work, app):
+    if observer_account:
+        observer_user = pwd.getpwnam(observer_account["name"])
+        if observer_user.pw_uid in (0, user.pw_uid):
+            raise ValueError("Observer must use a distinct unprivileged identity")
+        # The observer only needs to read its reviewed source and write
+        # its working directory. Candidate code runs under build_account.
+        for path in [work, *work.rglob("*")]:
+            os.chown(path, observer_user.pw_uid, observer_user.pw_gid)
+        work.chmod(0o700)
+        for path in [app, *app.rglob("*")]:
+            mode = path.stat().st_mode
+            os.chown(path, 0, user.pw_gid)
+            path.chmod(0o750 if path.is_dir() or mode & 0o111 else 0o640)
+
+
+def _check_hibernation(state, directory, env):
+    if "hibernate_operations" in state.get("recovery_lease", {}):
+        descriptor = directory / "hibernate-broker.json"
+        if not descriptor.is_file() or descriptor.is_symlink():
+            raise ValueError("Owned hibernation broker descriptor is unavailable")
+        env["SQA_HIBERNATE_BROKER"] = str(descriptor)
+
+
+def _resolve_session(config, env):
+    session = config.get("test_session_env") or dict(os.environ)
+    if not isinstance(session, dict) or not session.get("DISPLAY"):
+        raise ValueError("An isolated interactive guest display is not configured")
+    env.update(
+        {
+            k: v
+            for k, v in session.items()
+            if k
+            in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY")
+        }
+    )
+
+
+def _validate_script(argv, observer_file, python):
+    script_index = 2 if len(argv) > 1 and argv[1] == "-I" else 1
+    if not (
+        observer_file(argv[0])
+        or (
+            Path(argv[0]).resolve() == Path(python).resolve()
+            and len(argv) > script_index
+            and observer_file(argv[script_index])
+        )
+    ):
+        raise ValueError("Guest observer must execute a protected reviewed observer file")
+
+
+def _check_output(result):
+    if len(result.stdout) > 65536 or len(result.stderr) > 65536:
+        raise ValueError("Guest observer output exceeds limit")
+
+
+def _collect_evidence(evidence_root, artifacts):
+    for path in sorted(evidence_root.rglob("*")):
+        if path.is_symlink() or not path.resolve().is_relative_to(evidence_root.resolve()):
+            raise ValueError("Unsafe guest evidence path")
+        if path.is_file():
+            if len(artifacts) >= 8 or path.stat().st_size > 1024 * 1024:
+                raise ValueError("Guest evidence exceeds limit")
+            artifacts.append(
+                {
+                    "path": path.relative_to(evidence_root).as_posix(),
+                    "base64": base64.b64encode(path.read_bytes()).decode(),
+                }
+            )
+
+
+def _check_executable(candidate_file, argv, python):
+    if not (
+        candidate_file(argv[0])
+        or (Path(argv[0]).resolve() == Path(python).resolve() and len(argv) >= 2 and candidate_file(argv[1]))
+    ):
+        raise ValueError("Probe must execute an installed candidate file directly")
+
+
+def _check_observation_output(observed):
+    if len(observed.stdout) > 65536 or len(observed.stderr) > 65536:
+        raise ValueError("Independent probe output exceeds limit")
+
+
+def run(config, request, directory, state):
+    _check_configuration(config, request, state)
     job = guest_jobs.validate(request["job"])
     from .setup import restricted_job
     readiness = (job == restricted_job(config["platform"]) and not request.get("bundle"))
@@ -128,13 +278,7 @@ def run(config, request, directory, state):
     if readiness:
         observer_account = None
     diagnostic = request.get("purpose") == "diagnostic"
-    if job["mode"] == "interactive" and not readiness:
-        raise ValueError("Interactive guest acceptance requires an isolated cross-identity desktop broker; "
-                         "the current console session does not provide one")
-    if not readiness and not diagnostic and not job.get("probe"):
-        raise ValueError("An independently executed candidate probe is required")
-    if c.digest(job) != request["job_sha256"]:
-        raise ValueError("Guest test identity differs")
+    _check_job_binding(job, readiness, diagnostic, request)
     missing = isolation_prerequisites(config, job["mode"] == "interactive", readiness)
     if missing:
         raise ValueError("Guest test isolation is not configured: " + ", ".join(missing))
@@ -144,6 +288,127 @@ def run(config, request, directory, state):
     with socket.create_connection((host, int(port)), timeout=3), open(sentinel, "r+b"):
         pass
     root = Path(config["build_root"]).resolve(strict=True)
+
+    def unpack_candidate(relative, source):
+        nonlocal target
+        with zipfile.ZipFile(archive_input) as archive:
+            total = 0
+            for entry in archive.infolist():
+                relative(entry.filename)
+                total += entry.file_size
+                target = source / entry.filename
+                if (
+                    total > 1024**3
+                    or (entry.external_attr >> 16) & 0o170000 == 0o120000
+                    or not target.resolve().is_relative_to(source)
+                ):
+                    raise ValueError("Unsafe guest test source archive")
+                if entry.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(archive.read(entry))
+
+    def protect_windows_files():
+        subprocess.run(
+            ["icacls", str(app), "/grant", account["name"] + ":(OI)(CI)RX", "/T"],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        subprocess.run(
+            ["icacls", str(tmp), "/grant", account["name"] + ":(OI)(CI)RX"],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        if readiness:
+            subprocess.run(
+                ["icacls", str(work), "/grant", account["name"] + ":(OI)(CI)M", "/T"],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+        if bundle:
+            subprocess.run(
+                ["icacls", str(source), "/grant", account["name"] + ":(OI)(CI)RX", "/T"],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+        if observer_account:
+            for path in (observer, work):
+                permission = "RX" if path == observer else "M"
+                subprocess.run(
+                    [
+                        "icacls",
+                        str(path),
+                        "/grant",
+                        observer_account["name"] + ":(OI)(CI)" + permission,
+                        "/T",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+
+    def check_observer_access(check):
+        if observer_account:
+            if os.name == "nt":
+                sid_command = [
+                    python,
+                    "-I",
+                    "-c",
+                    "import subprocess; print(subprocess.check_output(['whoami','/user','/fo','csv','/nh']).decode())",
+                ]
+                candidate_sid = restricted(sid_command, 15)
+                observer_sid = restricted(sid_command, 15, principal=observer_account)
+                if (
+                    candidate_sid.returncode
+                    or observer_sid.returncode
+                    or not candidate_sid.stdout.strip()
+                    or not observer_sid.stdout.strip()
+                    or candidate_sid.stdout == observer_sid.stdout
+                ):
+                    raise ValueError("Observer must use a distinct Windows identity")
+                subprocess.run(
+                    ["icacls", str(app), "/deny", observer_account["name"] + ":(OI)(CI)(RX)", "/T"],
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+            check = restricted(
+                [python, "-I", "-c", probe, sentinel, host, str(port)], 15, principal=observer_account
+            )
+            if check.returncode:
+                raise ValueError("Observer account isolation probe failed")
+        return check
+
+    def launch_test(receipt):
+        if os.name == "nt":
+            receipt = read_windows_job_result(observer_account or account, result_path)
+        else:
+            reader = "import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(p.read_text(encoding='utf-8'))"
+            output = restricted(
+                [python, "-I", "-c", reader, str(result_path)], 15, principal=observer_account
+            )
+            if output.returncode or not output.stdout.strip():
+                raise RuntimeError("Guest test result unavailable")
+            receipt = json.loads(output.stdout)
+        return receipt
+
+    def build_receipt(job, files_sha256, readiness, diagnostic):
+        return dict(
+            receipt,
+            job_sha256=c.digest(job),
+            files_sha256=files_sha256,
+            observer_isolation=(
+                "readiness_only" if readiness else "diagnostic_only" if diagnostic else "separate_principal"
+            ),
+            candidate=state["candidate"],
+            lease=state["lease"],
+        )
+
     with tempfile.TemporaryDirectory(dir=root, prefix="sqa-test-") as tmp:
         tmp = Path(tmp)
         work = tmp / "work"
@@ -169,96 +434,34 @@ def run(config, request, directory, state):
                     raise ValueError("Guest test source archive differs")
             else:
                 raw = base64.b64decode(bundle["source"], validate=True)
-                if len(raw) > MAX_ARTIFACT or hashlib.sha256(raw).hexdigest() != bundle["sha256"]:
-                    raise ValueError("Guest test source archive differs")
+                _check_payload(raw, MAX_ARTIFACT, bundle)
                 archive_input = io.BytesIO(raw)
             source = tmp / "source"
             source.mkdir()
-            with zipfile.ZipFile(archive_input) as archive:
-                total = 0
-                for entry in archive.infolist():
-                    relative(entry.filename)
-                    total += entry.file_size
-                    target = source / entry.filename
-                    if (total > 1024**3 or (entry.external_attr >> 16) & 0o170000 == 0o120000
-                            or not target.resolve().is_relative_to(source)):
-                        raise ValueError("Unsafe guest test source archive")
-                    if entry.is_dir():
-                        target.mkdir(parents=True, exist_ok=True)
-                    else:
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(archive.read(entry))
-            actual = {p.relative_to(source).as_posix(): sha(p) for p in source.rglob("*") if p.is_file()}
-            if actual != {k: v for k, v in bundle["files"].items() if v is not None}:
-                raise ValueError("Guest test source inventory differs")
+            unpack_candidate(relative, source)
+            _verify_candidate_files(source, sha, bundle)
             files_sha256 = c.digest(bundle["files"])
         app = directory / "app"
-        if not app.is_dir() or app.is_symlink():
-            raise ValueError("Installed candidate is unavailable")
+        _check_application_directory(app)
         for path in [app, *app.rglob("*")]:
-            if path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
-                raise ValueError("Unsafe installed application path")
+            _reject_links(path)
         if os.name == "nt":
-            subprocess.run(["icacls", str(app), "/grant", account["name"] + ":(OI)(CI)RX", "/T"],
-                           check=True, capture_output=True, timeout=30)
-            subprocess.run(["icacls", str(tmp), "/grant", account["name"] + ":(OI)(CI)RX"],
-                           check=True, capture_output=True, timeout=30)
-            if readiness:
-                subprocess.run(["icacls", str(work), "/grant", account["name"] + ":(OI)(CI)M", "/T"],
-                               check=True, capture_output=True, timeout=30)
-            if bundle:
-                subprocess.run(["icacls", str(source), "/grant", account["name"] + ":(OI)(CI)RX", "/T"],
-                               check=True, capture_output=True, timeout=30)
-            if observer_account:
-                for path in (observer, work):
-                    permission = "RX" if path == observer else "M"
-                    subprocess.run(["icacls", str(path), "/grant", observer_account["name"] +
-                                    ":(OI)(CI)" + permission, "/T"],
-                                   check=True, capture_output=True, timeout=30)
+            protect_windows_files()
         else:
             import pwd
             user = pwd.getpwnam(account["name"])
-            if user.pw_uid == 0 or os.geteuid() != 0:
-                raise ValueError("A privileged agent and restricted test account are required")
-            tmp.chmod(0o711)
-            # The installed application is owned by the node. Give the test identity read/execute access.
-            for path in [app, *app.rglob("*")]:
-                if path.is_symlink():
-                    raise ValueError("Unsafe installed application path")
-                path.chmod((path.stat().st_mode & 0o777) | (0o055 if path.is_dir() or os.access(path, os.X_OK) else 0o044))
-            for path in [work, *work.rglob("*")]:
-                os.chown(path, user.pw_uid, user.pw_gid)
-            if observer_account:
-                observer_user = pwd.getpwnam(observer_account["name"])
-                if observer_user.pw_uid in (0, user.pw_uid):
-                    raise ValueError("Observer must use a distinct unprivileged identity")
-                # The observer only needs to read its reviewed source and write
-                # its working directory. Candidate code runs under build_account.
-                for path in [work, *work.rglob("*")]:
-                    os.chown(path, observer_user.pw_uid, observer_user.pw_gid)
-                work.chmod(0o700)
-                for path in [app, *app.rglob("*")]:
-                    mode = path.stat().st_mode
-                    os.chown(path, 0, user.pw_gid)
-                    path.chmod(0o750 if path.is_dir() or mode & 0o111 else 0o640)
+            _protect_posix_files(user, tmp, app, work)
+            _configure_observer(observer_account, pwd, user, work, app)
         env = {"PATH": config["build_path"], "HOME": str(work), "TMPDIR": str(work),
                "TEMP": str(work), "TMP": str(work), "SQA_APP_ROOT": str(directory / "app"),
                "SQA_JOB_ROOT": str(work), "SQA_EVIDENCE_ROOT": str(evidence_root)}
-        if "hibernate_operations" in state.get("recovery_lease", {}):
-            descriptor = directory / "hibernate-broker.json"
-            if not descriptor.is_file() or descriptor.is_symlink():
-                raise ValueError("Owned hibernation broker descriptor is unavailable")
-            env["SQA_HIBERNATE_BROKER"] = str(descriptor)
+        _check_hibernation(state, directory, env)
         if bundle:
             env["SQA_SOURCE_ROOT"] = str(source)
         if os.name == "nt":
             env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         elif job["mode"] == "interactive":
-            session = config.get("test_session_env") or dict(os.environ)
-            if not isinstance(session, dict) or not session.get("DISPLAY"):
-                raise ValueError("An isolated interactive guest display is not configured")
-            env.update({k: v for k, v in session.items() if k in
-                        ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY")})
+            _resolve_session(config, env)
         python = config["build_python"]
 
         def restricted(argv, timeout, interactive=False, principal=None):
@@ -347,21 +550,7 @@ for folder in sys.argv[1:]:
             check = restricted([python, "-I", "-c", protect, str(tmp), str(observer), str(work), str(app)], 15)
             if check.returncode:
                 raise ValueError("Candidate can write protected observer or application directories")
-        if observer_account:
-            if os.name == "nt":
-                sid_command = [python, "-I", "-c",
-                               "import subprocess; print(subprocess.check_output(['whoami','/user','/fo','csv','/nh']).decode())"]
-                candidate_sid = restricted(sid_command, 15)
-                observer_sid = restricted(sid_command, 15, principal=observer_account)
-                if (candidate_sid.returncode or observer_sid.returncode or not candidate_sid.stdout.strip()
-                        or not observer_sid.stdout.strip() or candidate_sid.stdout == observer_sid.stdout):
-                    raise ValueError("Observer must use a distinct Windows identity")
-                subprocess.run(["icacls", str(app), "/deny", observer_account["name"] + ":(OI)(CI)(RX)", "/T"],
-                               check=True, capture_output=True, timeout=30)
-            check = restricted([python, "-I", "-c", probe, sentinel, host, str(port)], 15,
-                               principal=observer_account)
-            if check.returncode:
-                raise ValueError("Observer account isolation probe failed")
+        check = check_observer_access(check)
         # The wrapper runs under the restricted account and captures output for both modes.
         wrapper = """import base64,json,subprocess,pathlib,os
 root=pathlib.Path.cwd()
@@ -396,28 +585,16 @@ except Exception as e:
         def observer_file(value):
             p = Path(value)
             return p.is_absolute() and p.is_file() and p.resolve().is_relative_to(observer)
-        script_index = 2 if len(argv) > 1 and argv[1] == "-I" else 1
-        if not (observer_file(argv[0]) or
-                (Path(argv[0]).resolve() == Path(python).resolve() and len(argv) > script_index
-                 and observer_file(argv[script_index]))):
-            raise ValueError("Guest observer must execute a protected reviewed observer file")
+        _validate_script(argv, observer_file, python)
         (work / "__sqa_spec.json").write_text(json.dumps({"argv": argv, "env": env, "timeout": job["timeout"],
             "python": python, "probe": probe, "probe_args": [sentinel, host, str(port)]}), encoding="utf-8")
         if job["mode"] == "background":
             # Capture the reviewed observer's process streams at the node.
             # The candidate cannot supply the coordinator's receipt.
             result = restricted(argv, job["timeout"], principal=observer_account)
-            if len(result.stdout) > 65536 or len(result.stderr) > 65536:
-                raise ValueError("Guest observer output exceeds limit")
+            _check_output(result)
             artifacts = []
-            for path in sorted(evidence_root.rglob("*")):
-                if path.is_symlink() or not path.resolve().is_relative_to(evidence_root.resolve()):
-                    raise ValueError("Unsafe guest evidence path")
-                if path.is_file():
-                    if len(artifacts) >= 8 or path.stat().st_size > 1024 * 1024:
-                        raise ValueError("Guest evidence exceeds limit")
-                    artifacts.append({"path": path.relative_to(evidence_root).as_posix(),
-                                      "base64": base64.b64encode(path.read_bytes()).decode()})
+            _collect_evidence(evidence_root, artifacts)
             receipt = {"completed": True, "exit_code": result.returncode,
                        "stdout": result.stdout.decode(errors="replace"),
                        "stderr": result.stderr.decode(errors="replace"), "artifacts": artifacts}
@@ -427,14 +604,7 @@ except Exception as e:
             if result.returncode:
                 raise RuntimeError("Guest test session failed: " + result.stderr.decode(errors="replace")[-500:])
             result_path = work / "__sqa_result.json"
-            if os.name == "nt":
-                receipt = read_windows_job_result(observer_account or account, result_path)
-            else:
-                reader = "import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(p.read_text(encoding='utf-8'))"
-                output = restricted([python, "-I", "-c", reader, str(result_path)], 15, principal=observer_account)
-                if output.returncode or not output.stdout.strip():
-                    raise RuntimeError("Guest test result unavailable")
-                receipt = json.loads(output.stdout)
+            receipt = launch_test(receipt)
         if not receipt.get("completed"):
             raise RuntimeError("Guest test did not complete: " + str(receipt.get("error")))
         if job.get("probe"):
@@ -444,17 +614,10 @@ except Exception as e:
             def candidate_file(value):
                 path = Path(value)
                 return path.is_absolute() and path.is_file() and path.resolve().is_relative_to(app_root)
-            if not (candidate_file(argv[0]) or
-                    (Path(argv[0]).resolve() == Path(python).resolve() and len(argv) >= 2
-                     and candidate_file(argv[1]))):
-                raise ValueError("Probe must execute an installed candidate file directly")
+            _check_executable(candidate_file, argv, python)
             observed = restricted(argv, job["timeout"])
-            if len(observed.stdout) > 65536 or len(observed.stderr) > 65536:
-                raise ValueError("Independent probe output exceeds limit")
+            _check_observation_output(observed)
             receipt["probe"] = {"argv_sha256": c.digest(raw), "completed": True,
                 "exit_code": observed.returncode, "stdout": observed.stdout.decode(errors="replace"),
                 "stderr": observed.stderr.decode(errors="replace")}
-        return dict(receipt, job_sha256=c.digest(job), files_sha256=files_sha256,
-                    observer_isolation=("readiness_only" if readiness else
-                                        "diagnostic_only" if diagnostic else "separate_principal"),
-                    candidate=state["candidate"], lease=state["lease"])
+        return build_receipt(job, files_sha256, readiness, diagnostic)

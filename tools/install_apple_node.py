@@ -16,6 +16,41 @@ sys.path.insert(0, str(ROOT / "supervisor"))
 from native_qa.setup import HERE, MANIFEST, download, unpack, run
 
 
+def _resolve_node(root):
+    node_root = root / "node"
+    entry = MANIFEST["android"]["node_archives"]["macos"]
+    if not node_root.exists():
+        with tempfile.TemporaryDirectory(dir=root) as td:
+            archive = Path(td) / entry["file"]
+            download("https://nodejs.org/dist/v24.15.0/" + entry["file"], archive, "sha256", entry["sha256"])
+            unpack(archive, Path(td) / "unpacked")
+            (Path(td) / "unpacked").replace(node_root)
+    node = next(p for p in node_root.rglob("node") if p.is_file())
+    npm = next(node_root.rglob("npm-cli.js"))
+    appium = root / "appium"
+    appium.mkdir(exist_ok=True)
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(HERE / "appium" / name, appium / name)
+    env = dict(os.environ, PATH=str(node.parent) + os.pathsep + os.environ.get("PATH", ""))
+    env.pop("APPIUM_HOME", None)
+    lock_hash = hashlib.sha256((appium / "package-lock.json").read_bytes()).hexdigest()
+    marker_file = appium / ".lock-sha256"
+    if not (
+        marker_file.exists()
+        and marker_file.read_text() == lock_hash
+        and (appium / "node_modules/appium").is_dir()
+    ):
+        subprocess.run(
+            [str(node), str(npm), "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+            cwd=appium,
+            env=env,
+            check=True,
+            timeout=1800,
+        )
+        marker_file.write_text(lock_hash)
+    return node, appium
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("csr", "install", "repair", "uninstall"))
@@ -71,28 +106,7 @@ def main():
     run(["xcodebuild", "-version"])
     run(["xcodebuild", "-license", "check"])
     run(["xcrun", "simctl", "list", "runtimes", "-j"])
-    node_root = root / "node"
-    entry = MANIFEST["android"]["node_archives"]["macos"]
-    if not node_root.exists():
-        with tempfile.TemporaryDirectory(dir=root) as td:
-            archive = Path(td) / entry["file"]
-            download("https://nodejs.org/dist/v24.15.0/" + entry["file"], archive, "sha256", entry["sha256"])
-            unpack(archive, Path(td) / "unpacked")
-            (Path(td) / "unpacked").replace(node_root)
-    node = next(p for p in node_root.rglob("node") if p.is_file())
-    npm = next(node_root.rglob("npm-cli.js"))
-    appium = root / "appium"
-    appium.mkdir(exist_ok=True)
-    for name in ("package.json", "package-lock.json"):
-        shutil.copyfile(HERE / "appium" / name, appium / name)
-    env = dict(os.environ, PATH=str(node.parent) + os.pathsep + os.environ.get("PATH", ""))
-    env.pop("APPIUM_HOME", None)
-    lock_hash = hashlib.sha256((appium / "package-lock.json").read_bytes()).hexdigest()
-    marker_file = appium / ".lock-sha256"
-    if not (marker_file.exists() and marker_file.read_text() == lock_hash and (appium / "node_modules/appium").is_dir()):
-        subprocess.run([str(node), str(npm), "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-                       cwd=appium, env=env, check=True, timeout=1800)
-        marker_file.write_text(lock_hash)
+    node, appium = _resolve_node(root)
     config.update(node=str(node), appium_dir=str(appium), state_dir=str(root / "leases"))
     config_path = root / "node.json"
     config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")

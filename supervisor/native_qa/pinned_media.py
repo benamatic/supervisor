@@ -14,6 +14,23 @@ DEVICE_NAMES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
                 *(f"lpt{i}" for i in range(1, 10))}
 
 
+def _invalid_media_path(name, pin):
+    return (
+        relative(name) != name
+        or name == "."
+        or PurePosixPath(name).as_posix() != name
+        or len(name) > 240
+        or any(
+            not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", part)
+            or part.endswith(".")
+            or part.split(".")[0].casefold() in DEVICE_NAMES
+            for part in name.split("/")
+        )
+        or not isinstance(pin, dict)
+        or set(pin) != {"path", "sha256"}
+    )
+
+
 def inputs(recipe):
     pins = recipe.get("pinned_inputs")
     if pins is None:
@@ -27,11 +44,7 @@ def inputs(recipe):
     result, seen = {}, set()
     total = 0
     for name, pin in sorted(pins.items()):
-        if (relative(name) != name or name == "." or PurePosixPath(name).as_posix() != name
-                or len(name) > 240 or any(not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", part)
-                    or part.endswith(".") or part.split(".")[0].casefold() in DEVICE_NAMES
-                    for part in name.split("/"))
-                or not isinstance(pin, dict) or set(pin) != {"path", "sha256"}):
+        if (_invalid_media_path(name, pin)):
             raise ValueError("Invalid pinned media input path")
         folded = name.casefold()
         if any(folded == old or folded.startswith(old + "/") or old.startswith(folded + "/") for old in seen):

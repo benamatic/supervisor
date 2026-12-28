@@ -1,4 +1,4 @@
-﻿"""Apply an explicitly reviewed execution-resource change to a stopped profile."""
+"""Apply an explicitly reviewed execution-resource change to a stopped profile."""
 import argparse
 from pathlib import Path
 import sys
@@ -103,6 +103,20 @@ def apply_v2(profile, review):
     request = read_json(review)
     resources = request.get("resources")
     permitted = {"execution_worker", "toolchain_root", "project_qa", "resource_bindings", "native_qa"}
+
+    def check_resources(resources, permitted, request, file_ref, state):
+        if (
+            not isinstance(resources, dict)
+            or not resources
+            or set(resources) - permitted
+            or request.get("profile_sha256") != file_ref(profile)["sha256"]
+            or request.get("contract_sha256") != state["contract_sha256"]
+            or request.get("checkpoint") != state["checkpoint"]
+            or request.get("resources_sha256") != gov.digest(resources)
+            or not str(request.get("reason", "")).strip()
+        ):
+            raise ValueError("Reviewed profile, contract, checkpoint or resource scope differs")
+
     with agency.ownership(cfg, root):
         state = sprint_state.load(root / "state.json")
         if state["active"] or state["reconciliation_required"] or agency.pending_worker_records(root):
@@ -118,13 +132,7 @@ def apply_v2(profile, review):
                 return history
             if record.get("status") != "prepared" or record.get("prior_profile_sha256") != file_ref(profile)["sha256"]:
                 raise ValueError("Prior binding needs reconciliation")
-        if (not isinstance(resources, dict) or not resources or set(resources)-permitted
-                or request.get("profile_sha256") != file_ref(profile)["sha256"]
-                or request.get("contract_sha256") != state["contract_sha256"]
-                or request.get("checkpoint") != state["checkpoint"]
-                or request.get("resources_sha256") != gov.digest(resources)
-                or not str(request.get("reason", "")).strip()):
-            raise ValueError("Reviewed profile, contract, checkpoint or resource scope differs")
+        check_resources(resources, permitted, request, file_ref, state)
         proposed = dict(previous, **resources)
         if "native_qa" in resources:
             before = previous.get("native_qa", {})

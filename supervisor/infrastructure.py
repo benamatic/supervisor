@@ -161,6 +161,33 @@ def connect(root, data, source=None):
     return result
 
 
+def _write_connections(current, shared, path, console):
+    for file in {current, shared}:
+        previous = read(file).get("root")
+        if previous and Path(previous).is_dir() and Path(previous) != path:
+            view = console.snapshot(Path(previous))
+            if any(m["state"] != "off" or m["retained"] for m in view["instances"]) or any(
+                job["state"] in ("queued", "running") for job in view["jobs"]
+            ):
+                raise ValueError("Finish active tasks and release manual VMs before switching locations.")
+
+
+def _validate_connection(create, info, path, shared, current):
+    if (
+        not create
+        and not info["platforms"]
+        and str(path) != read(shared).get("root")
+        and str(path) != read(current).get("root")
+    ):
+        raise ValueError("No compatible registered providers here. Choose the original managed installation.")
+    if (
+        info["images"]
+        and all(i["missing"] for i in info["images"])
+        and set(info["platforms"]) <= {"linux", "windows"}
+    ):
+        raise ValueError("Missing image or backing disk. Restore the original chain or use clean media.")
+
+
 def _connect(root, data, source):
     from engine_settings import RevisionConflict
     from native_qa.locking import try_lock
@@ -188,13 +215,7 @@ def _connect(root, data, source):
         path = path.resolve()
         if path in (Path(path.anchor), Path.home(), base, root) or (source and path == Path(source).resolve()):
             raise ValueError("Choose a dedicated infrastructure directory.")
-        for file in {current, shared}:
-            previous = read(file).get("root")
-            if previous and Path(previous).is_dir() and Path(previous) != path:
-                view = console.snapshot(Path(previous))
-                if any(m["state"] != "off" or m["retained"] for m in view["instances"]) or any(
-                        job["state"] in ("queued", "running") for job in view["jobs"]):
-                    raise ValueError("Finish active tasks and release manual VMs before switching locations.")
+        _write_connections(current, shared, path, console)
         if path.is_relative_to(root) and path not in (root/"agency/managed-native", base/"managed"):
             raise ValueError("Choose a dedicated directory outside workspace state.")
         marker = path/".supervisor-native-qa"
@@ -207,10 +228,7 @@ def _connect(root, data, source):
         if not marker.is_file() or marker.read_text(encoding="utf8").strip() != "Supervisor native QA v1":
             raise ValueError("Choose the managed folder containing .supervisor-native-qa, or create a new installation.")
         info = inspect_installation(path)
-        if not create and not info["platforms"] and str(path) != read(shared).get("root") and str(path) != read(current).get("root"):
-            raise ValueError("No compatible registered providers here. Choose the original managed installation.")
-        if info["images"] and all(i["missing"] for i in info["images"]) and set(info["platforms"]) <= {"linux","windows"}:
-            raise ValueError("Missing image or backing disk. Restore the original chain or use clean media.")
+        _validate_connection(create, info, path, shared, current)
         catalog = base/"locations.json"
         paths = read(catalog).get("paths", [])
         governance.atomic(catalog, {"paths":list(dict.fromkeys([str(path)] + paths))[:64]})

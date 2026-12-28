@@ -1,4 +1,4 @@
-﻿"""Bounded independent execution-resource readiness through the QA boundary."""
+"""Bounded independent execution-resource readiness through the QA boundary."""
 import json
 import os
 from pathlib import Path
@@ -20,6 +20,14 @@ class Observation(NamedTuple):
     evidence: str | None
 
 
+def _required_commands(cfg):
+    return {argv[0] for group in ("validation_commands", "test_commands") for argv in cfg.get(group, [])}
+
+
+def _can_skip_probe(force, qa):
+    return not (force or qa.get("scratch_root") or qa.get("system_tools") or qa.get("command_probes"))
+
+
 def observe(cfg, *, force=False):
     qa = cfg.get("project_qa") or {}
     try:
@@ -27,7 +35,7 @@ def observe(cfg, *, force=False):
         root = project_scratch.root_for(cfg)
         runtime = project_runner.runtime(cfg)
         toolchains = [Path(t["root"]) for t in cfg["execution_worker"].get("toolchains", [])]
-        commands = {argv[0] for group in ("validation_commands", "test_commands") for argv in cfg.get(group, [])}
+        commands = _required_commands(cfg)
         programs = {name: project_runner.executable(runtime, name, toolchains, tools) for name in sorted(commands)}
         read_roots = project_runner.verified_read_roots(cfg, include_suite=False, verifier=verify_inventory)
         for item in cfg.get("locked_dependencies", []):
@@ -40,29 +48,49 @@ def observe(cfg, *, force=False):
                                for path, item in zip(tools, qa.get("system_tools", []))]])
     except (OSError, ValueError, KeyError) as exc:
         return Observation("Execution resource prerequisite: " + str(exc)[:1000], None)
-    if not (force or qa.get("scratch_root") or qa.get("system_tools") or qa.get("command_probes")):
+    if _can_skip_probe(force, qa):
         return Observation(None, None)
     probes = [[str(p), *item.get("probe_args", ["--version"])]
               for p, item in zip(tools, qa.get("system_tools", []))]
     overrides = qa.get("command_probes", {})
-    if (not isinstance(overrides, dict) or set(overrides) - commands
-            or any(not gov.string_list(args) or any("\0" in arg for arg in args)
-                   for args in overrides.values())):
+
+    def invalid_overrides(overrides):
+        return (
+            not isinstance(overrides, dict)
+            or set(overrides) - commands
+            or any(
+                not gov.string_list(args) or any("\0" in arg for arg in args) for args in overrides.values()
+            )
+        )
+
+    if (invalid_overrides(overrides)):
         return Observation("Execution resource prerequisite: invalid command_probes", None)
     seen = {str(p).casefold() for p in tools}
-    for name, program in programs.items():
+
+    def register_program(program, seen, probes, overrides, name):
         key = str(program).casefold()
         if key not in seen and program != runtime / "python.exe":
             probes.append([str(program), *overrides.get(name, ["--version"])])
             seen.add(key)
+
+    for name, program in programs.items():
+        register_program(program, seen, probes, overrides, name)
     state = Path(cfg["state_dir"])
     receipt = state / "execution-readiness" / (identity + ".json")
+
+    def reusable_probe(saved, log, state):
+        return (
+            saved["identity"] == identity
+            and saved["status"] == "passed"
+            and log.is_relative_to(state / "runs")
+            and sha(log) == saved["sha256"]
+        )
+
     if receipt.is_file():
         try:
             saved = json.loads(receipt.read_text(encoding="utf-8"))
             log = Path(saved["evidence"])
-            if (saved["identity"] == identity and saved["status"] == "passed"
-                    and log.is_relative_to(state / "runs") and sha(log) == saved["sha256"]):
+            if (reusable_probe(saved, log, state)):
                 return Observation(None, str(log))
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -92,10 +120,28 @@ for argv in json.loads(sys.argv[1]):
  subprocess.run(argv,check=True,timeout=15,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
 print('restricted resource probe passed')
 """
-    tool_paths = [p for root in toolchains for p in (root, root / "bin") if p.is_dir()]
-    command_parents = [program.parent for program in programs.values()]
-    env = dict(os.environ, PATH=os.pathsep.join(map(str, [*command_parents, runtime, *tool_paths, *[p.parent for p in tools]])))
-    boundary = dict(boundary_dir=evidence / "worker-boundaries", directory_metadata=[scratch.parent]) if root else {}
+
+    def collect_tool_paths():
+        return [p for root in toolchains for p in (root, root / "bin") if p.is_dir()]
+
+    tool_paths = collect_tool_paths()
+
+    def prepare_environment(tool_paths, evidence, scratch):
+        command_parents = [program.parent for program in programs.values()]
+        env = dict(
+            os.environ,
+            PATH=os.pathsep.join(
+                map(str, [*command_parents, runtime, *tool_paths, *[p.parent for p in tools]])
+            ),
+        )
+        boundary = (
+            dict(boundary_dir=evidence / "worker-boundaries", directory_metadata=[scratch.parent])
+            if root
+            else {}
+        )
+        return env, boundary
+
+    env, boundary = prepare_environment(tool_paths, evidence, scratch)
     error = None
     started = time.monotonic()
     gov.atomic(receipt, {"identity": identity, "status": "running", "cycle": cycle.name, "at": gov.utc()})
@@ -113,9 +159,19 @@ print('restricted resource probe passed')
     except (OSError, ValueError) as exc:
         error = "Execution resource prerequisite: scratch cleanup requires reconciliation: " + str(exc)
     log = evidence / "readiness.worker.log"
-    record = {"identity": identity, "status": "blocked" if error else "passed",
-              "reason": error, "evidence": str(log), "sha256": sha(log) if log.is_file() else None,
-              "elapsed_seconds": time.monotonic() - started, "at": gov.utc()}
+
+    def readiness_record(error, log, started):
+        return {
+            "identity": identity,
+            "status": "blocked" if error else "passed",
+            "reason": error,
+            "evidence": str(log),
+            "sha256": sha(log) if log.is_file() else None,
+            "elapsed_seconds": time.monotonic() - started,
+            "at": gov.utc(),
+        }
+
+    record = readiness_record(error, log, started)
     gov.atomic(cycle / "readiness.json", record)
     gov.atomic(receipt, record)
     gov.atomic(cycle / "result.json", {"outcome": "rejected" if error else "accepted", "readiness": identity, "error": error})

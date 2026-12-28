@@ -162,10 +162,7 @@ def _validate_split(split, allowed, remaining):
         complete.update(eligible)
 
 
-def validate_result(assignment, result, runtime):
-    """Reject stale, incomplete or unverifiable Engineering reports."""
-    project_contract.validate_message("engineering_assignment", assignment)
-    project_contract.validate_message("engineering_result", result)
+def _validate_result_fields(result, assignment, runtime):
     for field in _RESULT_FIELDS:
         if result[field] != assignment[field]:
             raise ValueError(f"Engineering result binding mismatch: {field}")
@@ -174,20 +171,57 @@ def validate_result(assignment, result, runtime):
     _ids(reported, allowed, "report.outcomes")
     if set(reported) != allowed:
         raise ValueError("Engineering report omits original outcomes")
-    remaining = {item["id"] for item in result["outcomes"]
-                 if item["status"] != "implemented"}
+    remaining = {item["id"] for item in result["outcomes"] if item["status"] != "implemented"}
     for outcome in result["outcomes"]:
         _source_refs(outcome["evidence_refs"], assignment, result, runtime)
+    return allowed, remaining
+
+
+def _validate_outcome_references(check, allowed, assignment, runtime):
+    _ids(check["outcome_ids"], allowed, "check.outcome_ids", nonempty=False)
+    if not check["outcome_ids"] and not check.get("limitation"):
+        raise ValueError("Supplemental compatibility check needs its scope limitation")
+    if check["result"] in ("passed", "failed", "blocked"):
+        if "evidence_ref" not in check:
+            raise ValueError("Executed Engineering check lacks measured evidence")
+        _ref(check["evidence_ref"], assignment, runtime)
+    elif not check.get("limitation"):
+        raise ValueError("Unexecuted Engineering check requires its limitation")
+
+
+def _validate_artifacts(result, assignment, runtime):
+    if "candidate" in result:
+        if result["candidate"]["workspace_ref"] != assignment["workspace"]["workspace_ref"]:
+            raise ValueError("Engineering candidate workspace mismatch")
+        _ref(result["candidate"]["workspace_ref"], assignment, runtime)
+        if "checkpoint_ref" in result["candidate"]:
+            _ref(result["candidate"]["checkpoint_ref"], assignment, runtime)
+    if "delivery" in result:
+        delivery = result["delivery"]
+        if not (delivery.get("entrypoint") or delivery["artifacts"]):
+            raise ValueError("Engineering delivery requires runnable entrypoint or artifact")
+        if "build_recipe_ref" in delivery:
+            _source_refs([delivery["build_recipe_ref"]], assignment, result, runtime)
+
+
+def _check_unresolved_work(remaining, result):
+    if remaining or not any(check["outcome_ids"] for check in result["checks"]):
+        raise ValueError(
+            "Ready Engineering candidate requires relevant checks and every implementation outcome"
+        )
+    if any(check["result"] == "failed" for check in result["checks"]):
+        raise ValueError("Failed implementation check prevents ready candidate")
+    if any(check["result"] == "blocked" and not check.get("limitation") for check in result["checks"]):
+        raise ValueError("Blocked independent or deferred check needs explanation")
+
+
+def validate_result(assignment, result, runtime):
+    """Reject stale, incomplete or unverifiable Engineering reports."""
+    project_contract.validate_message("engineering_assignment", assignment)
+    project_contract.validate_message("engineering_result", result)
+    allowed, remaining = _validate_result_fields(result, assignment, runtime)
     for check in result["checks"]:
-        _ids(check["outcome_ids"], allowed, "check.outcome_ids", nonempty=False)
-        if not check["outcome_ids"] and not check.get("limitation"):
-            raise ValueError("Supplemental compatibility check needs its scope limitation")
-        if check["result"] in ("passed", "failed", "blocked"):
-            if "evidence_ref" not in check:
-                raise ValueError("Executed Engineering check lacks measured evidence")
-            _ref(check["evidence_ref"], assignment, runtime)
-        elif not check.get("limitation"):
-            raise ValueError("Unexecuted Engineering check requires its limitation")
+        _validate_outcome_references(check, allowed, assignment, runtime)
     status = result["status"]
     conditional = {
         "candidate_ready": ("candidate", "delivery"),
@@ -202,26 +236,9 @@ def validate_result(assignment, result, runtime):
     for key in ("next_step", "failure", "blocker"):
         if key in result and key not in conditional[status]:
             raise ValueError(f"Engineering {status} cannot include {key}")
-    if "candidate" in result:
-        if result["candidate"]["workspace_ref"] != assignment["workspace"]["workspace_ref"]:
-            raise ValueError("Engineering candidate workspace mismatch")
-        _ref(result["candidate"]["workspace_ref"], assignment, runtime)
-        if "checkpoint_ref" in result["candidate"]:
-            _ref(result["candidate"]["checkpoint_ref"], assignment, runtime)
-    if "delivery" in result:
-        delivery = result["delivery"]
-        if not (delivery.get("entrypoint") or delivery["artifacts"]):
-            raise ValueError("Engineering delivery requires runnable entrypoint or artifact")
-        if "build_recipe_ref" in delivery:
-            _source_refs([delivery["build_recipe_ref"]], assignment, result, runtime)
+    _validate_artifacts(result, assignment, runtime)
     if status == "candidate_ready":
-        if remaining or not any(check["outcome_ids"] for check in result["checks"]):
-            raise ValueError("Ready Engineering candidate requires relevant checks and every implementation outcome")
-        if any(check["result"] == "failed" for check in result["checks"]):
-            raise ValueError("Failed implementation check prevents ready candidate")
-        if any(check["result"] == "blocked" and not check.get("limitation")
-               for check in result["checks"]):
-            raise ValueError("Blocked independent or deferred check needs explanation")
+        _check_unresolved_work(remaining, result)
     if "next_step" in result:
         _source_refs(result["next_step"]["progress_evidence_refs"], assignment, result, runtime)
     if "failure" in result:
@@ -284,6 +301,24 @@ def complete_handoff(report):
         report["next_step"] = {"description": action, "progress_evidence_refs": deepcopy(refs)}
 
 
+def _capture_report(report, runtime, assignment, raw_report):
+    candidate = runtime.capture_candidate(assignment, report) if "candidate" in report else None
+    if candidate is None and report["status"] == "candidate_ready":
+        raise ValueError("Runtime failed to capture ready candidate")
+    if report.get("delivery", {}).get("artifacts"):
+        if candidate is None:
+            raise ValueError("Artifact delivery requires a measured candidate")
+        for artifact in report["delivery"]["artifacts"]:
+            proposed = artifact["candidate_manifest_sha256"]
+            if proposed is not None and proposed != candidate["manifest_sha256"]:
+                raise ValueError("Artifact report names a different candidate manifest")
+            bound = {**artifact, "candidate_manifest_sha256": candidate["manifest_sha256"]}
+            if not runtime.verify_artifact(bound, assignment, candidate):
+                raise ValueError("Artifact bytes do not match the captured candidate")
+            artifact["candidate_manifest_sha256"] = bound["candidate_manifest_sha256"]
+    return {"result": report, "raw_result": raw_report, "candidate": candidate}
+
+
 def admit_report(assignment, raw_report, runtime):
     """Revalidate a persisted terminal response against its original claimed stage."""
     project_contract.validate_message("engineering_assignment", assignment)
@@ -321,21 +356,7 @@ def admit_report(assignment, raw_report, runtime):
             _ref(receipt, assignment, runtime)
             check["evidence_ref"] = receipt
     validate_result(assignment, report, runtime)
-    candidate = runtime.capture_candidate(assignment, report) if "candidate" in report else None
-    if candidate is None and report["status"] == "candidate_ready":
-        raise ValueError("Runtime failed to capture ready candidate")
-    if report.get("delivery", {}).get("artifacts"):
-        if candidate is None:
-            raise ValueError("Artifact delivery requires a measured candidate")
-        for artifact in report["delivery"]["artifacts"]:
-            proposed = artifact["candidate_manifest_sha256"]
-            if proposed is not None and proposed != candidate["manifest_sha256"]:
-                raise ValueError("Artifact report names a different candidate manifest")
-            bound = {**artifact, "candidate_manifest_sha256": candidate["manifest_sha256"]}
-            if not runtime.verify_artifact(bound, assignment, candidate):
-                raise ValueError("Artifact bytes do not match the captured candidate")
-            artifact["candidate_manifest_sha256"] = bound["candidate_manifest_sha256"]
-    return {"result": report, "raw_result": raw_report, "candidate": candidate}
+    return _capture_report(report, runtime, assignment, raw_report)
 
 
 def execute(assignment, runtime):

@@ -134,6 +134,25 @@ def history(reader, cfg, selected):
     if not cfg.get("state_dir"):
         return view
     root = Path(cfg["state_dir"]).resolve()
+
+    def read_activity(folder, receipt, aid, result, status):
+        try:
+            report = reader.state_file(folder, "department-result.json") or {}
+        except (OSError, ValueError):
+            report = {}
+        if (
+            isinstance(report, dict)
+            and governance.digest(report) == receipt["digest"]
+            and report.get("assignment_id") == aid
+            and report.get("status") in ("passed", "failed", "blocked")
+        ):
+            result, status = report, report["status"]
+            if any(row["status"] == "failed" for row in report["results"]):
+                status = "failed"
+        else:
+            status = "unavailable"
+        return result, status
+
     with reader.lock:
         state = reader.state_file(root, "state.json") or {}
         active = state.get("active") or {}
@@ -159,18 +178,7 @@ def history(reader, cfg, selected):
                 view["current"] = folder.name
                 status = "running"
             elif receipt:
-                try:
-                    report = reader.state_file(folder, "department-result.json") or {}
-                except (OSError, ValueError):
-                    report = {}
-                if (isinstance(report, dict) and governance.digest(report) == receipt["digest"]
-                        and report.get("assignment_id") == aid
-                        and report.get("status") in ("passed", "failed", "blocked")):
-                    result, status = report, report["status"]
-                    if any(row["status"] == "failed" for row in report["results"]):
-                        status = "failed"
-                else:
-                    status = "unavailable"
+                result, status = read_activity(folder, receipt, aid, result, status)
             run = dict(id=folder.name, started=text(binding.get("created_at"), 40), status=status,
                        title="Final QA" if binding.get("purpose") == "final" else "Sprint " + text(binding.get("sprint_id")))
             runs.append(run)
@@ -179,6 +187,28 @@ def history(reader, cfg, selected):
             if len(runs) == 50:
                 break
     return view
+
+
+def _invalid_key(key):
+    return not isinstance(key, dict) or not all(
+        isinstance(key.get(k), str) for k in ("criterion_id", "target_key")
+    )
+
+
+def _invalid_attempt(attempt):
+    return attempt.is_symlink() or attempt.resolve() != attempt or attempt.stat().st_size > 1024 * 1024
+
+
+def _include_verdict(check, row, assisted, log, at):
+    if check:
+        verdict = row["status"] if row["status"] in ("passed", "failed") else "untested"
+        check["status"] = verdict
+        for attempt in assisted:
+            if attempt["criterion"] == row["id"]:
+                attempt["verdict"] = verdict
+        log.append(
+            dict(at=at, message=f"{check.get('expected') or check['name']} · {check['target']} · {verdict}")
+        )
 
 
 def _detail(reader, folder, run, result, binding):
@@ -190,7 +220,7 @@ def _detail(reader, folder, run, result, binding):
     except (OSError, ValueError):
         assignment = {}
     for key in binding["criterion_keys"]:
-        if not isinstance(key, dict) or not all(isinstance(key.get(k), str) for k in ("criterion_id", "target_key")):
+        if _invalid_key(key):
             continue
         pair = key["criterion_id"], key["target_key"]
         checks[pair] = dict(name=text(pair[0]), target="Any" if pair[1] == "any" else "Unknown", status="pending")
@@ -204,15 +234,22 @@ def _detail(reader, folder, run, result, binding):
             checks[key].update(expected=text(row.get("expected"), 250), target=text(row["target"].get("platform")).capitalize())
     _events(folder, checks, log)
     assisted = []
+
+    def invalid_reference(pair, checks, ref):
+        return (
+            pair not in checks
+            or ref["run"] != binding["assignment_id"]
+            or ref["candidate"] != assignment.get("candidate_manifest_sha256")
+        )
+
     for attempt in sorted((folder/"evidence").glob("assisted-*.json"))[:100]:
         try:
-            if attempt.is_symlink() or attempt.resolve() != attempt or attempt.stat().st_size > 1024*1024:
+            if _invalid_attempt(attempt):
                 continue
             data = json.loads(attempt.read_bytes())
             ref = data["binding"]
             pair = ref["criterion"], ref["target"]
-            if (pair not in checks or ref["run"] != binding["assignment_id"]
-                    or ref["candidate"] != assignment.get("candidate_manifest_sha256")):
+            if (invalid_reference(pair, checks, ref)):
                 continue
             outcome = text(data["status"],300)
             if run["status"]!="running" and outcome in ("observing","active","recapturing","validating"):
@@ -229,12 +266,6 @@ def _detail(reader, folder, run, result, binding):
         at = datetime.fromtimestamp((folder / "department-result.json").stat().st_mtime, timezone.utc).isoformat()
         for row in result["results"]:
             check = checks.get((row["id"], row["target_key"]))
-            if check:
-                verdict = row["status"] if row["status"] in ("passed", "failed") else "untested"
-                check["status"] = verdict
-                for attempt in assisted:
-                    if attempt["criterion"] == row["id"]:
-                        attempt["verdict"] = verdict
-                log.append(dict(at=at, message=f'{check.get("expected") or check["name"]} · {check["target"]} · {verdict}'))
+            _include_verdict(check, row, assisted, log, at)
         log.append(dict(at=at, message="QA report recorded"))
     return dict(**run, checks=list(checks.values()), log=log[-300:], assisted=assisted)

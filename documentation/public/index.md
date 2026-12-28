@@ -2,7 +2,7 @@
 
 Supervisor coordinates an approved software project from conversational intake through engineering, independent QA, recovery and delivery.
 
-In v0.4.4, review an inferred project contract, configure QEMU under Infrastructure and follow individual runs under Independent QA. Local delivery can include explicit testing gaps. Only verified completion is release ready. Codex is the current execution engine. Windows and Linux application workloads are the focus of the next validation phase.
+In v0.4.5, review an inferred project contract, configure QEMU under Infrastructure and follow individual runs under Independent QA. Local delivery can include explicit testing gaps. Only verified completion is release ready. Codex is the current execution engine. Windows and Linux application workloads are the focus of the next validation phase.
 
 - [Quickstart](quickstart.md) starts the local service.
 - [Adopt a project](adopt.md) explains scope and approval.

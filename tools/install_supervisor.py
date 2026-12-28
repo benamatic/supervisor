@@ -85,17 +85,40 @@ def write_manifest(source):
     return version
 
 
+def _verify_inventory(files):
+    if not files or "tools/supervisor.py" not in files:
+        raise ValueError("Incomplete Supervisor release")
+    if any(
+        not isinstance(n, str)
+        or Path(n).is_absolute()
+        or ".." in Path(n).parts
+        or "\\" in n
+        or ":" in n
+        or not re.fullmatch(r"[a-f0-9]{64}", sha)
+        for n, sha in files.items()
+    ):
+        raise ValueError("Invalid release inventory")
+
+
+def _verify_release(release, present, files, version):
+    if (
+        release.is_symlink()
+        or any(p.is_symlink() for p in release.rglob("*"))
+        or present != set(files) | {MANIFEST}
+        or not (release / MANIFEST).is_file()
+        or json.loads((release / MANIFEST).read_text(encoding="utf-8"))
+        != {"version": version, "files": files}
+        or any(not (release / n).is_file() or digest(release / n) != sha for n, sha in files.items())
+    ):
+        raise ValueError("Existing release failed integrity verification")
+
+
 def install(source, prefix):
     source, prefix = source.resolve(strict=True), prefix.resolve()
     if prefix.is_relative_to(source) or source.is_relative_to(prefix):
         raise ValueError("Choose an installation prefix separate from the source")
     files = inventory(source)
-    if not files or "tools/supervisor.py" not in files:
-        raise ValueError("Incomplete Supervisor release")
-    if any(not isinstance(n, str) or Path(n).is_absolute() or ".." in Path(n).parts
-           or "\\" in n or ":" in n or not re.fullmatch(r"[a-f0-9]{64}", sha)
-           for n, sha in files.items()):
-        raise ValueError("Invalid release inventory")
+    _verify_inventory(files)
     encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
     version = hashlib.sha256(encoded).hexdigest()
     if (source / MANIFEST).is_file():
@@ -113,12 +136,7 @@ def install(source, prefix):
         release = releases / version
         if release.exists():
             present = {p.relative_to(release).as_posix() for p in release.rglob("*") if p.is_file()}
-            if (release.is_symlink() or any(p.is_symlink() for p in release.rglob("*"))
-                    or present != set(files) | {MANIFEST} or not (release / MANIFEST).is_file()
-                    or json.loads((release / MANIFEST).read_text(encoding="utf-8")) !=
-                    {"version": version, "files": files} or any(
-                    not (release / n).is_file() or digest(release / n) != sha for n, sha in files.items())):
-                raise ValueError("Existing release failed integrity verification")
+            _verify_release(release, present, files, version)
         else:
             with tempfile.TemporaryDirectory(dir=releases) as temp:
                 stage = Path(temp) / "release"

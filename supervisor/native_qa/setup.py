@@ -62,13 +62,21 @@ def capability_version(command):
         return {"available": False, "reason": safe_detail(exc)}
 
 
+def _desktop_supported(system, machine):
+    return (
+        system in ("windows", "linux")
+        and machine in ("amd64", "x86_64")
+        or system == "macos"
+        and machine in ("arm64", "aarch64")
+    )
+
+
 def diagnostics(root, qemu_root=None, components=None):
     system = host()
     if components is None or "web" in components:
         docker_path()
     machine = platform.machine().lower()
-    supported = (system in ("windows", "linux") and machine in ("amd64", "x86_64")
-                 or system == "macos" and machine in ("arm64", "aarch64"))
+    supported = (_desktop_supported(system, machine))
     existing = root
     while not existing.exists():
         existing = existing.parent
@@ -693,6 +701,30 @@ def build_role_probe(node, platform, vm):
             "artifact_sha256": response["sha256"]}
 
 
+def _find_browser(browser):
+    candidates = (
+        [
+            Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"))
+            / "Microsoft/Edge/Application/msedge.exe",
+        ]
+        if host() == "windows"
+        else []
+    )
+    browser = next((str(p) for p in candidates if p.is_file()), None)
+    if host() == "macos":
+        candidates += [
+            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        ]
+    return (
+        next((str(p) for p in candidates if p.is_file()), None)
+        or shutil.which("chromium")
+        or shutil.which("google-chrome")
+        or shutil.which("chromium-browser")
+    )
+
+
 def static_browser(root, browser=None):
     """Prepare a pinned Playwright runtime and verify a real artifact and negative control."""
     import sys
@@ -701,15 +733,7 @@ def static_browser(root, browser=None):
     from .build import Builds
     from .manager import Manager
     if not browser:
-        candidates = ([Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe",
-                       Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe"]
-                      if host() == "windows" else [])
-        browser = next((str(p) for p in candidates if p.is_file()), None)
-        if host() == "macos":
-            candidates += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-                           Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")]
-        browser = next((str(p) for p in candidates if p.is_file()), None) or shutil.which("chromium") or \
-            shutil.which("google-chrome") or shutil.which("chromium-browser")
+        browser = _find_browser(browser)
     runtime_dir = root / "static-runtime"
     python = runtime_dir / ("Scripts/python.exe" if host() == "windows" else "bin/python")
     if not python.exists():
@@ -790,6 +814,46 @@ def provider_names(component):
     return names
 
 
+def _include_component_inputs(component, inputs, resource, args):
+    if component in ("windows", "linux"):
+        inputs.update(
+            base=resource(args.vm_disk, args.vm_sha256),
+            qemu=str(args.qemu_root or os.environ.get("SUPERVISOR_QEMU_ROOT") or ""),
+            switch=[args.vm_switch, args.vm_host_address],
+        )
+    if component == "windows":
+        inputs.update(
+            python=resource(args.guest_python_zip, args.guest_python_sha256),
+            windows_iso=[args.windows_install_sha256, args.windows_image_index],
+        )
+        if args.managed_image:
+            image = args.managed_image / "image.json"
+            inputs["base"] = (
+                json.loads(image.read_text(encoding="utf-8"))["sha256"]
+                if image.is_file()
+                else "missing managed image"
+            )
+    elif component == "linux":
+        inputs["linux_tools"] = resource(args.guest_linux_tools, args.guest_linux_tools_sha256)
+    inputs.update(
+        {
+            "web": {"docker": args.docker_installer_sha256},
+            "ios": {
+                "apple": [
+                    args.ssh_target,
+                    args.remote_root,
+                    args.node_host,
+                    args.node_name,
+                    args.node_bind,
+                    args.node_port,
+                ]
+            },
+            "static_web": {"browser": args.browser},
+            "android": {"jdk": str(args.android_jdk or "")},
+        }.get(component, {})
+    )
+
+
 def setup_input_data(component, args):
     """Measure the current effective inputs once per registration selection."""
     from .contracts import digest
@@ -825,23 +889,7 @@ def setup_input_data(component, args):
     inputs = {"version": 3, "files": files, "manifest": manifest, "enrollment": enrollment,
               "base": None, "qemu": None, "switch": None, "python": None, "windows_iso": None,
               "linux_tools": None, "docker": None, "apple": None, "browser": None, "jdk": None}
-    if component in ("windows", "linux"):
-        inputs.update(base=resource(args.vm_disk, args.vm_sha256),
-                      qemu=str(args.qemu_root or os.environ.get("SUPERVISOR_QEMU_ROOT") or ""),
-                      switch=[args.vm_switch, args.vm_host_address])
-    if component == "windows":
-        inputs.update(python=resource(args.guest_python_zip, args.guest_python_sha256),
-                      windows_iso=[args.windows_install_sha256, args.windows_image_index])
-        if args.managed_image:
-            image = args.managed_image / "image.json"
-            inputs["base"] = json.loads(image.read_text(encoding="utf-8"))["sha256"] if image.is_file() else "missing managed image"
-    elif component == "linux":
-        inputs["linux_tools"] = resource(args.guest_linux_tools, args.guest_linux_tools_sha256)
-    inputs.update({"web": {"docker": args.docker_installer_sha256},
-                   "ios": {"apple": [args.ssh_target, args.remote_root, args.node_host, args.node_name,
-                                      args.node_bind, args.node_port]},
-                   "static_web": {"browser": args.browser},
-                   "android": {"jdk": str(args.android_jdk or "")}}.get(component, {}))
+    _include_component_inputs(component, inputs, resource, args)
     if args.probe_config:
         probes = json.loads(args.probe_config.read_text(encoding="utf-8-sig"))
         if not isinstance(probes, dict):
@@ -969,6 +1017,30 @@ def recover_windows_request(root, registration):
         return {}
 
 
+def _receipt_timestamp(folder, args, component):
+    tail = [
+        p for pattern in ("endpoint.json", "vm-input.json", "keys/*") for p in sorted(folder.glob(pattern))
+    ]
+    resource = {
+        "windows": args.guest_python_zip,
+        "linux": args.guest_linux_tools,
+        "web": args.docker_installer,
+    }.get(component)
+    values = (
+        resource,
+        args.probe_config,
+        Path(args.browser) if component == "static_web" and args.browser else None,
+    )
+    tail.extend(p.resolve() for p in values if p)
+    base = args.vm_disk if component in ("windows", "linux") else None
+    stamp = (
+        (str(base.resolve()), base.stat().st_size, base.stat().st_mtime_ns)
+        if base and base.exists()
+        else None
+    )
+    return tail, stamp
+
+
 def legacy_receipt_matches(root, component, args, registration, baseline):
     """Match an absolute historical checkout fingerprint using one resource observation."""
     from .build import sha
@@ -982,13 +1054,7 @@ def legacy_receipt_matches(root, component, args, registration, baseline):
     ordered += sorted((n for n in baseline if n.startswith(prefix + "windows_image/")), key=str.lower)
     ordered += ["tools/native_companion.py", "tools/native_node.py", "tools/install_apple_node.py"]
     folder = root / "enrollment" / component
-    tail = [p for pattern in ("endpoint.json", "vm-input.json", "keys/*") for p in sorted(folder.glob(pattern))]
-    resource = {"windows": args.guest_python_zip, "linux": args.guest_linux_tools,
-                "web": args.docker_installer}.get(component)
-    values = (resource, args.probe_config, Path(args.browser) if component == "static_web" and args.browser else None)
-    tail.extend(p.resolve() for p in values if p)
-    base = args.vm_disk if component in ("windows", "linux") else None
-    stamp = (str(base.resolve()), base.stat().st_size, base.stat().st_mtime_ns) if base and base.exists() else None
+    tail, stamp = _receipt_timestamp(folder, args, component)
     candidates = [repo, *[p for p in repo.parent.iterdir() if p.is_dir() and (p / ".git").exists()]]
     tail_files = [(str(p), sha(p)) for p in tail]
     common = {"base": stamp,
@@ -1320,25 +1386,270 @@ def retain_registration(root, component, registration, name=None):
         save(receipt, registration)
 
 
+def _include_status(registered, report, root):
+    if registered.is_file():
+        report["registration"] = json.loads(registered.read_text(encoding="utf-8"))
+    if (root / "setup-state.json").is_file():
+        report["setup"] = json.loads((root / "setup-state.json").read_text(encoding="utf-8"))
+
+
+def _check_enrollment(args, parser):
+    if not args.accept_licenses or not all(
+        (args.node_platform, args.node_host, args.node_name, args.node_bind)
+    ):
+        parser.error("Enrollment requires license acceptance and node platform, host, name and bind")
+
+
+def _check_install_root(root, marker, parser):
+    if root.exists() and not marker.exists() and any(root.iterdir()):
+        parser.error("Use an empty dedicated directory for first installation")
+
+
+def _check_directory(path):
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif path.is_file() or path.is_symlink():
+        path.unlink()
+
+
+def _validate_selection(selected, parser, args):
+    if not selected or any(
+        x not in ("static_web", "web", "windows", "linux", "android", "ios") for x in selected
+    ):
+        parser.error("Unsupported component")
+    if not args.accept_licenses:
+        parser.error("Review applicable tool licenses, then pass --accept-licenses")
+    if args.provision_timeout < 1:
+        parser.error("--provision-timeout must be positive")
+
+
+def _check_windows_options(args, parser):
+    if (
+        bool(args.windows_install_iso) != bool(args.windows_install_sha256)
+        or args.image_install_timeout < 1
+        or args.windows_image_index < 1
+    ):
+        parser.error("Windows installation requires the ISO and its SHA-256, and a positive timeout")
+    if args.windows_install_iso and args.vm_disk:
+        parser.error("Choose an existing base or installation media")
+
+
+def _require_marker(marker, root, parser):
+    if not marker.exists() and any(root.iterdir()):
+        parser.error("Use an empty dedicated directory for first installation")
+
+
+def _validate_image_selection(selected, args, parser):
+    if selected != ["windows"] or args.vm_disk or args.windows_install_iso:
+        parser.error("--managed-image requires Windows alone and no other image source")
+
+
+def _image_matches(existing, image, disk, chain):
+    return (
+        existing.get("sha256") == image["sha256"]
+        and Path(existing["disk"]).resolve() == disk
+        or any(e["sha256"] == image["sha256"] and Path(e["path"]).resolve() == disk for e in chain)
+    )
+
+
+def _copy_credentials(sha, target, source, parser):
+    for name in ("ca.crt", "ca.key", "server.crt", "server.key", "client.crt", "client.key"):
+        if sha(target / "keys" / name) != sha(source / "enrollment/windows/keys" / name):
+            parser.error("Imported image enrollment differs; use a separate installation root")
+
+
+def _verify_disk(sha, disk, image, target):
+    if sha(disk) != image["sha256"]:
+        raise ValueError("Exported Windows image checksum differs")
+    if target.exists() and any(target.iterdir()):
+        raise ValueError("Incomplete enrollment; preserve and inspect it before importing")
+
+
+def _load_previous_state(capabilities_path, state_path):
+    previous = json.loads(capabilities_path.read_text(encoding="utf-8")) if capabilities_path.exists() else {}
+    prior_state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    return previous, prior_state
+
+
+def _collect_registrations(previous):
+    registered = (
+        previous.get("registered", {}) if previous.get("manifest_version") == MANIFEST["version"] else {}
+    )
+    unavailable = (
+        previous.get("unavailable", {}) if previous.get("manifest_version") == MANIFEST["version"] else {}
+    )
+    return unavailable, registered
+
+
+def _restore_manifest(previous, state, prior_state):
+    if previous.get("manifest_version") == MANIFEST["version"] and "requests" in previous:
+        for key in ("requests", "errors", "failures"):
+            state[key] = previous.get(key, {})
+            prior_state[key] = dict(state[key])
+
+
+def _read_probes(args):
+    probes = json.loads(args.probe_config.read_text(encoding="utf-8")) if args.probe_config else {}
+    for spec in probes.values():
+        spec.pop("build_role", None)
+    return probes
+
+
+def _resolve_component_options(component, copy, args, registered, effective_args):
+    if component == "static_web":
+        effective_args = copy(args)
+        selected_browser = args.browser or registered.get(component, {}).get("runtime", {}).get("browser")
+        effective_args.browser = str(Path(selected_browser).resolve()) if selected_browser else None
+    return effective_args
+
+
+def _host_configuration(report):
+    return {k: v for k, v in report["capabilities"].items() if v.get("reason") != "Not requested"}
+
+
+def _check_docker(report, args):
+    if not report["capabilities"]["docker_cli"]["available"]:
+        docker_install(
+            host(),
+            args.authorize and args.accept_licenses,
+            args.docker_installer,
+            args.docker_installer_sha256,
+        )
+
+
+def _check_android_host(report, root):
+    if report.get("free_bytes", 100 * 1024**3) < 10 * 1024**3 and not (root / "mobile/sdk").exists():
+        raise ValueError("Android setup requires at least 10 GiB free at --root for SDK and AVD.")
+    if host() == "linux" and not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        raise ValueError("Android requires access to /dev/kvm before SDK installation.")
+
+
+def _prepare_android(root, args, saved_jdk):
+    info = mobile(root, host(), args.accept_licenses)
+    suffix = ".exe" if host() == "windows" else ""
+    javac = next((root / "mobile/java").rglob("javac" + suffix), None)
+    jdk = args.android_jdk or (javac.parent.parent if javac else saved_jdk)
+    if not jdk or not (jdk / "bin" / ("javac" + suffix)).is_file():
+        raise ValueError("Pinned Android JDK compiler missing; repair the managed Java runtime.")
+    return info, jdk
+
+
+def _validate_backend(saved, args):
+    if saved.get("backend") == "hyperv" and not args.qemu_root:
+        internal_switch(args.vm_switch or saved["switch"], args.enable_host_features, args.vm_host_address)
+    elif not (saved.get("switch") and not saved.get("qemu") and not args.qemu_root):
+        desktop_host(
+            args.enable_host_features,
+            args.qemu_root or saved.get("qemu", {}).get("root"),
+            args.qemu_accel or saved.get("qemu", {}).get("accel"),
+        )
+
+
+def _restore_qemu(saved, args):
+    if saved.get("qemu"):
+        args.qemu_root = args.qemu_root or Path(saved["qemu"]["root"])
+
+
+def _needs_windows_media(args):
+    return (args.windows_install_iso or args.vm_disk) and not args.guest_python_zip
+
+
+def _resolve_media(args, resources, root, resource, PIN):
+    virtio, python = resources(root, args.windows_virtio_iso) if args.windows_install_iso else (None, None)
+    if python is None:
+        python = resource(root, "python.zip", PIN["python_url"], PIN["python_sha256"])
+    args.guest_python_zip, args.guest_python_sha256 = python, PIN["python_sha256"]
+    return virtio
+
+
+def _requires_ios_setup(component, probes, args):
+    return component == "ios" and component not in probes and args.ssh_target
+
+
+def _missing_ios_probe(component, probes, root):
+    return (
+        component == "ios"
+        and component not in probes
+        and host() == "macos"
+        and not (root / "enrollment/ios/endpoint.json").is_file()
+    )
+
+
+def _exit_status(state, selected):
+    return (
+        1
+        if any(
+            component in state["errors"] and not state["components"].get(component, {}).get("reused")
+            for component in selected
+        )
+        or any(key.startswith("image:") for key in state["errors"])
+        else 0
+    )
+
+
+def _uninstall_managed_runtimes(root, marker, parser):
+    if not marker.is_file():
+        parser.error("Not a managed native QA installation")
+    if (root / "android-node").exists():
+        from .enrollment import stop_android
+
+        stop_android(root)
+    for name in (
+        "android-node",
+        "android-jdk.json",
+        "mobile",
+        "static-runtime",
+        "capabilities.json",
+        "setup-state.json",
+    ):
+        path = root / name
+        _check_directory(path)
+    print("Managed runtimes removed. Enrollment, evidence and Docker images were retained.")
+    return 0
+
+
+def _restore_windows_request(selected, args, root):
+    if "windows" in selected and not any((args.windows_install_iso, args.vm_disk, args.managed_image)):
+        saved_path = root / "capabilities.json"
+        if saved_path.is_file():
+            registration = (
+                json.loads(saved_path.read_text(encoding="utf-8")).get("registered", {}).get("windows", {})
+            )
+            pending = pending_request(root, "windows")
+            restore_request(
+                args, {"setup_request": pending.get("request", recover_windows_request(root, registration))}
+            )
+
+
+def _pull_images(args, parser, state, publish):
+    if args.image:
+        from .web import IMAGE
+
+        for image in args.image:
+            if not IMAGE.fullmatch(image):
+                parser.error("--image requires a digest-pinned image")
+            try:
+                run(["docker", "pull", image], timeout=1800)
+                run(["docker", "image", "inspect", image], timeout=30)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                state["errors"]["image:" + image] = str(exc)
+        publish()
+
+
 def _main(parser, args, root):
     if args.command == "status":
         report = diagnostics(root, args.qemu_root)
         registered = root / "capabilities.json"
-        if registered.is_file():
-            report["registration"] = json.loads(registered.read_text(encoding="utf-8"))
-        if (root / "setup-state.json").is_file():
-            report["setup"] = json.loads((root / "setup-state.json").read_text(encoding="utf-8"))
+        _include_status(registered, report, root)
         print(json.dumps(report, indent=2))
         return 0
     if not args.authorize:
         parser.error("--authorize is required for changes")
     if args.command == "enroll":
-        if not args.accept_licenses or not all((args.node_platform, args.node_host, args.node_name, args.node_bind)):
-            parser.error("Enrollment requires license acceptance and node platform, host, name and bind")
+        _check_enrollment(args, parser)
         import sys
         marker = root / ".supervisor-native-qa"
-        if root.exists() and not marker.exists() and any(root.iterdir()):
-            parser.error("Use an empty dedicated directory for first installation")
+        _check_install_root(root, marker, parser)
         root.mkdir(parents=True, exist_ok=True)
         marker.write_text("Supervisor native QA v1\n", encoding="utf-8")
         return subprocess.run([sys.executable, "-B", str(HERE.parents[1] / "tools/native_companion.py"),
@@ -1347,94 +1658,98 @@ def _main(parser, args, root):
             "--authorize", "--accept-licenses"], check=False).returncode
     marker = root / ".supervisor-native-qa"
     if args.command == "uninstall":
-        if not marker.is_file():
-            parser.error("Not a managed native QA installation")
-        if (root / "android-node").exists():
-            from .enrollment import stop_android
-            stop_android(root)
-        for name in ("android-node", "android-jdk.json", "mobile", "static-runtime", "capabilities.json", "setup-state.json"):
-            path = root / name
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path)
-            elif path.is_file() or path.is_symlink():
-                path.unlink()
-        print("Managed runtimes removed. Enrollment, evidence and Docker images were retained.")
-        return 0
+        return _uninstall_managed_runtimes(root, marker, parser)
     selected = args.components.split(",")
-    if not selected or any(x not in ("static_web", "web", "windows", "linux", "android", "ios") for x in selected):
-        parser.error("Unsupported component")
-    if not args.accept_licenses:
-        parser.error("Review applicable tool licenses, then pass --accept-licenses")
-    if args.provision_timeout < 1:
-        parser.error("--provision-timeout must be positive")
-    if "windows" in selected and not any((args.windows_install_iso, args.vm_disk, args.managed_image)):
-        saved_path = root / "capabilities.json"
+    _validate_selection(selected, parser, args)
+    _restore_windows_request(selected, args, root)
+
+    def load_pending_registration(saved_path):
         if saved_path.is_file():
-            registration = json.loads(saved_path.read_text(encoding="utf-8")).get("registered", {}).get("windows", {})
-            pending = pending_request(root, "windows")
-            restore_request(args, {"setup_request": pending.get("request", recover_windows_request(root, registration))})
+            registration = (
+                json.loads(saved_path.read_text(encoding="utf-8")).get("registered", {}).get("linux", {})
+            )
+            pending = pending_request(root, "linux")
+            restore_request(
+                args, {"setup_request": pending.get("request") or registration.get("setup_request", {})}
+            )
+
     if "linux" in selected and not any((args.vm_disk, args.guest_linux_tools, args.guest_linux_tools_sha256)):
         saved_path = root / "capabilities.json"
-        if saved_path.is_file():
-            registration = json.loads(saved_path.read_text(encoding="utf-8")).get("registered", {}).get("linux", {})
-            pending = pending_request(root, "linux")
-            restore_request(args, {"setup_request": pending.get("request") or registration.get("setup_request", {})})
-    if bool(args.windows_install_iso) != bool(args.windows_install_sha256) or args.image_install_timeout < 1 or args.windows_image_index < 1:
-        parser.error("Windows installation requires the ISO and its SHA-256, and a positive timeout")
-    if args.windows_install_iso and args.vm_disk:
-        parser.error("Choose an existing base or installation media")
+        load_pending_registration(saved_path)
+    _check_windows_options(args, parser)
     report = diagnostics(root, args.qemu_root, selected)
     if not report["supported"]:
         parser.error("Unsupported host")
     root.mkdir(parents=True, exist_ok=True)
-    if not marker.exists() and any(root.iterdir()):
-        parser.error("Use an empty dedicated directory for first installation")
+    _require_marker(marker, root, parser)
     marker.write_text("Supervisor native QA v1\n", encoding="utf-8")
-    if args.managed_image:
-        if selected != ["windows"] or args.vm_disk or args.windows_install_iso:
-            parser.error("--managed-image requires Windows alone and no other image source")
-        from .enrollment import private_directory, save
-        source = args.managed_image.resolve(strict=True)
-        image = json.loads((source / "image.json").read_text(encoding="utf-8"))
-        disk = Path(image["disk"]).resolve(strict=True)
-        from .build import sha
-        target = root / "enrollment/windows"
-        if (target / "endpoint.json").exists():
-            existing = json.loads((target / "vm-input.json").read_text(encoding="utf-8"))
-            chain = existing.get("backing_chain", [])
-            matches = (existing.get("sha256") == image["sha256"] and Path(existing["disk"]).resolve() == disk
-                       or any(e["sha256"] == image["sha256"] and Path(e["path"]).resolve() == disk for e in chain))
-            if not matches:
-                parser.error("Existing enrollment belongs to another image; use a separate installation root")
-            from .build import sha
-            for name in ("ca.crt", "ca.key", "server.crt", "server.key", "client.crt", "client.key"):
-                if sha(target / "keys" / name) != sha(source / "enrollment/windows/keys" / name):
-                    parser.error("Imported image enrollment differs; use a separate installation root")
-        if not (target / "endpoint.json").exists():
-            if sha(disk) != image["sha256"]:
-                raise ValueError("Exported Windows image checksum differs")
-            if target.exists() and any(target.iterdir()):
-                raise ValueError("Incomplete enrollment; preserve and inspect it before importing")
-            private_directory(target)
-            private_directory(target / "keys")
-            for name in ("ca.crt", "ca.key", "server.crt", "server.key", "client.crt", "client.key"):
-                shutil.copyfile(source / "enrollment/windows/keys" / name, target / "keys" / name)
-            endpoint = json.loads((source / "enrollment/windows/endpoint.json").read_text(encoding="utf-8"))
-            endpoint.update(ca=str(target / "keys/ca.crt"), cert=str(target / "keys/client.crt"),
-                            key=str(target / "keys/client.key"))
-            save(target / "endpoint.json", endpoint)
-            saved = json.loads((source / "enrollment/windows/vm-input.json").read_text(encoding="utf-8"))
-            stat = disk.stat()
-            saved.update(disk=str(disk), sha256=image["sha256"], backing_chain=[{
-                "path": str(disk), "sha256": image["sha256"], "format": "qcow2",
-                "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "file_id": stat.st_ino}])
-            save(target / "vm-input.json", saved)
+
+    def restore_role(target, disk, image):
         if args.refresh_managed_role:
             saved = json.loads((target / "vm-input.json").read_text(encoding="utf-8"))
             args.vm_disk, args.vm_sha256 = disk, image["sha256"]
             args.qemu_root = args.qemu_root or Path(saved["qemu"]["root"])
-    elif args.refresh_managed_role:
-        parser.error("--refresh-managed-role requires --managed-image")
+
+
+    def import_managed_image(selected):
+        if args.managed_image:
+            _validate_image_selection(selected, args, parser)
+            from .enrollment import private_directory, save
+
+            source = args.managed_image.resolve(strict=True)
+            image = json.loads((source / "image.json").read_text(encoding="utf-8"))
+            disk = Path(image["disk"]).resolve(strict=True)
+            from .build import sha
+
+            target = root / "enrollment/windows"
+            if (target / "endpoint.json").exists():
+                existing = json.loads((target / "vm-input.json").read_text(encoding="utf-8"))
+                chain = existing.get("backing_chain", [])
+                matches = _image_matches(existing, image, disk, chain)
+                if not matches:
+                    parser.error(
+                        "Existing enrollment belongs to another image; use a separate installation root"
+                    )
+                from .build import sha
+
+                _copy_credentials(sha, target, source, parser)
+            if not (target / "endpoint.json").exists():
+                _verify_disk(sha, disk, image, target)
+                private_directory(target)
+                private_directory(target / "keys")
+                for name in ("ca.crt", "ca.key", "server.crt", "server.key", "client.crt", "client.key"):
+                    shutil.copyfile(source / "enrollment/windows/keys" / name, target / "keys" / name)
+                endpoint = json.loads(
+                    (source / "enrollment/windows/endpoint.json").read_text(encoding="utf-8")
+                )
+                endpoint.update(
+                    ca=str(target / "keys/ca.crt"),
+                    cert=str(target / "keys/client.crt"),
+                    key=str(target / "keys/client.key"),
+                )
+                save(target / "endpoint.json", endpoint)
+                saved = json.loads((source / "enrollment/windows/vm-input.json").read_text(encoding="utf-8"))
+                stat = disk.stat()
+                saved.update(
+                    disk=str(disk),
+                    sha256=image["sha256"],
+                    backing_chain=[
+                        {
+                            "path": str(disk),
+                            "sha256": image["sha256"],
+                            "format": "qcow2",
+                            "size": stat.st_size,
+                            "mtime_ns": stat.st_mtime_ns,
+                            "file_id": stat.st_ino,
+                        }
+                    ],
+                )
+                save(target / "vm-input.json", saved)
+            restore_role(target, disk, image)
+        elif args.refresh_managed_role:
+            parser.error("--refresh-managed-role requires --managed-image")
+
+    import_managed_image(selected)
     state_path = root / "setup-state.json"
     state = {"version": MANIFEST["version"], "components": {}, "errors": {}, "failures": {}, "requests": {}}
     capabilities_path = root / "capabilities.json"
@@ -1444,19 +1759,14 @@ def _main(parser, args, root):
             from .readiness import progress
             progress(root, job, label)
 
-    previous = json.loads(capabilities_path.read_text(encoding="utf-8")) if capabilities_path.exists() else {}
-    prior_state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    previous, prior_state = _load_previous_state(capabilities_path, state_path)
     if prior_state.get("version") == MANIFEST["version"]:
         for key in ("components", "errors", "failures", "requests"):
             state[key].update(prior_state.get(key, {}))
-    registered = previous.get("registered", {}) if previous.get("manifest_version") == MANIFEST["version"] else {}
-    unavailable = previous.get("unavailable", {}) if previous.get("manifest_version") == MANIFEST["version"] else {}
+    unavailable, registered = _collect_registrations(previous)
     # The capability registry owns the current selection and pending request.
     # The detailed setup-state file is its operator-visible projection.
-    if previous.get("manifest_version") == MANIFEST["version"] and "requests" in previous:
-        for key in ("requests", "errors", "failures"):
-            state[key] = previous.get(key, {})
-            prior_state[key] = dict(state[key])
+    _restore_manifest(previous, state, prior_state)
     def publish():
         import governance as gov
         registry = {
@@ -1465,53 +1775,180 @@ def _main(parser, args, root):
                 "requests": state["requests"], "errors": state["errors"], "failures": state["failures"]}
         gov.atomic(capabilities_path, registry)
         gov.atomic(state_path, state)
-    probes = json.loads(args.probe_config.read_text(encoding="utf-8")) if args.probe_config else {}
-    for spec in probes.values():
-        spec.pop("build_role", None)
+    probes = _read_probes(args)
     import time
     from copy import copy
     requested_args = copy(args)
     if requested_args.managed_image:
         requested_args.vm_disk = requested_args.vm_sha256 = None
+
+    def restore_component_state():
+        if component in ("windows", "linux"):
+            if requested_args.vm_disk and not requested_args.managed_image:
+                retain_registration(
+                    root, component, registered[component], "request-" + digest(registered[component])
+                )
+                registered[component]["setup_request"] = setup_request(requested_args)
+            elif component == "windows" and not registered[component].get("setup_request"):
+                registered[component]["setup_request"] = recover_windows_request(root, registered[component])
+        registered[component]["verification_inputs"] = verification_identity(component)
+        registered[component]["setup_inputs"] = inputs
+        if state["requests"].get(component, {}).get("inputs") == inputs:
+            state["requests"].pop(component, None)
+            unavailable.pop(component, None)
+        elif component in state["requests"]:
+            # Reusing the old image does not resolve a different failed request.
+            for key in ("failures", "errors"):
+                if component in prior_state.get(key, {}):
+                    state[key][component] = prior_state[key][component]
+
+    def check_previous_registration(previous_registration, component, state, inputs, requested_args):
+        if previous_registration:
+            retain_registration(root, component, previous_registration)
+        if component in ("windows", "linux"):
+            state["requests"][component] = {"inputs": inputs, "request": setup_request(requested_args)}
+
+    def update_component_options(effective_args):
+        if component in state["components"]:
+            if component in ("windows", "linux"):
+                state["components"][component]["setup_request"] = setup_request(requested_args)
+            state["components"][component]["verification_inputs"] = verification_identity(component)
+            if component == "static_web":
+                effective_args.browser = (
+                    state["components"][component].get("runtime", {}).get("browser") or effective_args.browser
+                )
+            else:
+                effective_args = requested_args
+            state["components"][component]["setup_inputs"] = setup_inputs(component, effective_args)
+            state["components"][component]["setup_seconds"] = round(time.monotonic() - started, 3)
+            registered[component] = state["components"][component]
+            unavailable.pop(component, None)
+            state["requests"].pop(component, None)
+        else:
+            unavailable[component] = state["errors"][component]
+        return effective_args
+
+
+    def prepare_android_node(component):
+        nonlocal operation
+        if component == "android" and component not in probes:
+            jdk_record = root / "android-jdk.json"
+            saved_jdk = Path(json.loads(jdk_record.read_text())["path"]) if jdk_record.exists() else None
+            _check_android_host(report, root)
+            operation = "prepare Android SDK and pinned JDK"
+            info, jdk = _prepare_android(root, args, saved_jdk)
+            from .enrollment import save
+
+            save(jdk_record, {"path": str(jdk.resolve())})
+            emulator = (
+                Path(info["sdk"]) / "emulator" / ("emulator.exe" if host() == "windows" else "emulator")
+            )
+            try:
+                run([emulator, "-accel-check"], timeout=30)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                raise ValueError(
+                    "Android acceleration unavailable. Enable host virtualization and the "
+                    "supported emulator hypervisor, reboot if required, then repair."
+                ) from exc
+            from .enrollment import android_node
+
+            probes[component] = android_node(root, info, jdk.resolve())
+
+
+    def prepare_windows_base(component, needs_probe):
+        nonlocal args, operation
+        if component == "windows":
+            if args.managed_image:
+                # A changed role must be prepared from the selected imported image.
+                saved = json.loads((root / "enrollment/windows/vm-input.json").read_text(encoding="utf-8"))
+                image = json.loads((args.managed_image / "image.json").read_text(encoding="utf-8"))
+                args.vm_disk, args.vm_sha256 = Path(image["disk"]), image["sha256"]
+                _restore_qemu(saved, args)
+            if _needs_windows_media(args):
+                from .windows_base import resources, resource, PIN
+
+                operation = "acquire pinned Windows resources"
+                report_stage("Checking pinned Windows runtime, drivers and guest agent")
+                virtio = _resolve_media(args, resources, root, resource, PIN)
+            if args.windows_install_iso and needs_probe:
+                from .windows_base import install_base, resource, PIN
+                from copy import copy
+
+                operation = "install clean Windows base and verify guest management"
+                virtio = root / "windows-resources" / "virtio-win.iso"
+                if not virtio.is_file():
+                    virtio = resource(
+                        root,
+                        "virtio-win.iso",
+                        PIN["virtio_url"],
+                        PIN["virtio_sha256"],
+                        args.windows_virtio_iso,
+                    )
+                report_stage("Checking the cached Windows base and running Packer if needed")
+                base = install_base(root, args, virtio)
+                args = copy(args)
+                args.vm_disk, args.vm_sha256 = Path(base["disk"]), base["sha256"]
+
+
+    def verify_enrollment(component):
+        nonlocal operation
+        if _requires_ios_setup(component, probes, args):
+            operation = "install authenticated Apple node over SSH"
+            from .enrollment import apple_remote
+
+            apple_remote(root, args)
+        elif _missing_ios_probe(component, probes, root):
+            operation = "install authenticated local Apple node"
+            from .enrollment import apple_local
+
+            apple_local(root, args)
+        if component not in probes and (root / "enrollment" / component / "endpoint.json").is_file():
+            operation = "verify enrolled desktop or node"
+            probes[component] = enrolled_probe(root, component, args)
+        if component not in probes:
+            raise ValueError(
+                "No managed enrollment for "
+                + component
+                + ". Run enroll and install the companion as documented in docs/native-qa.md, "
+                "or supply an operator-managed --probe-config."
+            )
+        operation = "verify positive, negative and restricted roles"
+        report_stage("Running desktop interaction, negative and restricted guest checks")
+        state["components"][component] = smoke_platform(root, component, probes[component])
+        if component == "android" and probes[component].get("managed_node"):
+            from .enrollment import android_startup
+
+            android_startup(root)
+
+
+    def check_desktop_backend(component):
+        needs_probe = component not in probes
+        if needs_probe:
+            saved_path = root / "enrollment" / component / "vm-input.json"
+            saved = json.loads(saved_path.read_text(encoding="utf-8")) if saved_path.exists() else {}
+            _validate_backend(saved, args)
+        return needs_probe
+
     for component in dict.fromkeys(selected):
         started = time.monotonic()
         for key in ("components", "errors", "failures"):
             state[key].pop(component, None)
         from .contracts import digest
         effective_args = args
-        if component == "static_web":
-            effective_args = copy(args)
-            selected_browser = args.browser or registered.get(component, {}).get("runtime", {}).get("browser")
-            effective_args.browser = str(Path(selected_browser).resolve()) if selected_browser else None
+        effective_args = _resolve_component_options(component, copy, args, registered, effective_args)
         observed = setup_input_data(component, effective_args)
         inputs = digest(observed)
         if compatible_registration(root, component, registered.get(component), effective_args, observed=observed):
             if registered[component].get("setup_inputs") != inputs:
                 retain_registration(root, component, registered[component])
-            if component in ("windows", "linux"):
-                if requested_args.vm_disk and not requested_args.managed_image:
-                    retain_registration(root, component, registered[component], "request-" + digest(registered[component]))
-                    registered[component]["setup_request"] = setup_request(requested_args)
-                elif component == "windows" and not registered[component].get("setup_request"):
-                    registered[component]["setup_request"] = recover_windows_request(root, registered[component])
-            registered[component]["verification_inputs"] = verification_identity(component)
-            registered[component]["setup_inputs"] = inputs
-            if state["requests"].get(component, {}).get("inputs") == inputs:
-                state["requests"].pop(component, None)
-                unavailable.pop(component, None)
-            elif component in state["requests"]:
-                # Reusing the old image does not resolve a different failed request.
-                for key in ("failures", "errors"):
-                    if component in prior_state.get(key, {}):
-                        state[key][component] = prior_state[key][component]
+            restore_component_state()
             state["components"][component] = dict(registered[component], reused=True,
                 setup_seconds=round(time.monotonic() - started, 3))
             publish()
             continue
         prior = prior_state.get("failures", {}).get(component, {})
         # Include observed host capabilities so starting a missing service permits progress.
-        host_inputs = {k: v for k, v in report["capabilities"].items()
-                       if v.get("reason") != "Not requested"}
+        host_inputs = _host_configuration(report)
         failure_key = hashlib.sha256(json.dumps([inputs, host_inputs], sort_keys=True).encode()).hexdigest()
         if prior.get("key") == failure_key and not args.retry_failed:
             state["failures"][component] = prior
@@ -1520,10 +1957,7 @@ def _main(parser, args, root):
             publish()
             continue
         previous_registration = registered.get(component)
-        if previous_registration:
-            retain_registration(root, component, previous_registration)
-        if component in ("windows", "linux"):
-            state["requests"][component] = {"inputs": inputs, "request": setup_request(requested_args)}
+        check_previous_registration(previous_registration, component, state, inputs, requested_args)
         unavailable[component] = "Setup interrupted or verification pending"
         publish()
         operation = "preflight"
@@ -1533,76 +1967,16 @@ def _main(parser, args, root):
                 state["components"][component] = static_browser(root, effective_args.browser)
             elif component == "web":
                 if not report["capabilities"]["docker"]["available"]:
-                    if not report["capabilities"]["docker_cli"]["available"]:
-                        docker_install(host(), args.authorize and args.accept_licenses,
-                                       args.docker_installer, args.docker_installer_sha256)
+                    _check_docker(report, args)
                     operation = "start Docker engine"
                     docker_ready(args.authorize)
                 operation = "prepare and verify Compose browser"
                 state["components"][component] = browser(root, args.authorize)
             else:
-                if component == "android" and component not in probes:
-                    jdk_record = root / "android-jdk.json"
-                    saved_jdk = Path(json.loads(jdk_record.read_text())["path"]) if jdk_record.exists() else None
-                    if report.get("free_bytes", 100 * 1024**3) < 10 * 1024**3 and not (root / "mobile/sdk").exists():
-                        raise ValueError("Android setup requires at least 10 GiB free at --root for SDK and AVD.")
-                    if host() == "linux" and not os.access("/dev/kvm", os.R_OK | os.W_OK):
-                        raise ValueError("Android requires access to /dev/kvm before SDK installation.")
-                    operation = "prepare Android SDK and pinned JDK"
-                    info = mobile(root, host(), args.accept_licenses)
-                    suffix = ".exe" if host() == "windows" else ""
-                    javac = next((root / "mobile/java").rglob("javac" + suffix), None)
-                    jdk = args.android_jdk or (javac.parent.parent if javac else saved_jdk)
-                    if not jdk or not (jdk / "bin" / ("javac" + suffix)).is_file():
-                        raise ValueError("Pinned Android JDK compiler missing; repair the managed Java runtime.")
-                    from .enrollment import save
-                    save(jdk_record, {"path": str(jdk.resolve())})
-                    emulator = Path(info["sdk"]) / "emulator" / ("emulator.exe" if host() == "windows" else "emulator")
-                    try:
-                        run([emulator, "-accel-check"], timeout=30)
-                    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-                        raise ValueError("Android acceleration unavailable. Enable host virtualization and the "
-                                         "supported emulator hypervisor, reboot if required, then repair.") from exc
-                    from .enrollment import android_node
-                    probes[component] = android_node(root, info, jdk.resolve())
+                prepare_android_node(component)
                 if component in ("windows", "linux"):
-                    needs_probe = component not in probes
-                    if needs_probe:
-                        saved_path = root / "enrollment" / component / "vm-input.json"
-                        saved = json.loads(saved_path.read_text(encoding="utf-8")) if saved_path.exists() else {}
-                        if saved.get("backend") == "hyperv" and not args.qemu_root:
-                            internal_switch(args.vm_switch or saved["switch"], args.enable_host_features,
-                                            args.vm_host_address)
-                        elif not (saved.get("switch") and not saved.get("qemu") and not args.qemu_root):
-                            desktop_host(args.enable_host_features, args.qemu_root or saved.get("qemu", {}).get("root"),
-                                         args.qemu_accel or saved.get("qemu", {}).get("accel"))
-                    if component == "windows":
-                        if args.managed_image:
-                            # A changed role must be prepared from the selected imported image.
-                            saved = json.loads((root / "enrollment/windows/vm-input.json").read_text(encoding="utf-8"))
-                            image = json.loads((args.managed_image / "image.json").read_text(encoding="utf-8"))
-                            args.vm_disk, args.vm_sha256 = Path(image["disk"]), image["sha256"]
-                            if saved.get("qemu"):
-                                args.qemu_root = args.qemu_root or Path(saved["qemu"]["root"])
-                        if (args.windows_install_iso or args.vm_disk) and not args.guest_python_zip:
-                            from .windows_base import resources, resource, PIN
-                            operation = "acquire pinned Windows resources"
-                            report_stage("Checking pinned Windows runtime, drivers and guest agent")
-                            virtio, python = resources(root, args.windows_virtio_iso) if args.windows_install_iso else (None, None)
-                            if python is None:
-                                python = resource(root, "python.zip", PIN["python_url"], PIN["python_sha256"])
-                            args.guest_python_zip, args.guest_python_sha256 = python, PIN["python_sha256"]
-                        if args.windows_install_iso and needs_probe:
-                            from .windows_base import install_base, resource, PIN
-                            from copy import copy
-                            operation = "install clean Windows base and verify guest management"
-                            virtio = root / "windows-resources" / "virtio-win.iso"
-                            if not virtio.is_file():
-                                virtio = resource(root, "virtio-win.iso", PIN["virtio_url"], PIN["virtio_sha256"], args.windows_virtio_iso)
-                            report_stage("Checking the cached Windows base and running Packer if needed")
-                            base = install_base(root, args, virtio)
-                            args = copy(args)
-                            args.vm_disk, args.vm_sha256 = Path(base["disk"]), base["sha256"]
+                    needs_probe = check_desktop_backend(component)
+                    prepare_windows_base(component, needs_probe)
                     runtime = args.guest_python_zip if component == "windows" else args.guest_linux_tools
                     if needs_probe and runtime:
                         operation = "prepare desktop template and enroll roles"
@@ -1616,28 +1990,7 @@ def _main(parser, args, root):
                         guest_args.vm_chain = prepared["backing_chain"]
                         report_stage("Testing guest authentication and restricted build")
                         probes[component] = enrolled_probe(root, component, guest_args)
-                if component == "ios" and component not in probes and args.ssh_target:
-                    operation = "install authenticated Apple node over SSH"
-                    from .enrollment import apple_remote
-                    apple_remote(root, args)
-                elif (component == "ios" and component not in probes and host() == "macos"
-                      and not (root / "enrollment/ios/endpoint.json").is_file()):
-                    operation = "install authenticated local Apple node"
-                    from .enrollment import apple_local
-                    apple_local(root, args)
-                if component not in probes and (root / "enrollment" / component / "endpoint.json").is_file():
-                    operation = "verify enrolled desktop or node"
-                    probes[component] = enrolled_probe(root, component, args)
-                if component not in probes:
-                    raise ValueError("No managed enrollment for " + component +
-                                     ". Run enroll and install the companion as documented in docs/native-qa.md, "
-                                     "or supply an operator-managed --probe-config.")
-                operation = "verify positive, negative and restricted roles"
-                report_stage("Running desktop interaction, negative and restricted guest checks")
-                state["components"][component] = smoke_platform(root, component, probes[component])
-                if component == "android" and probes[component].get("managed_node"):
-                    from .enrollment import android_startup
-                    android_startup(root)
+                verify_enrollment(component)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             state["components"].pop(component, None)
             detail = safe_detail(exc)
@@ -1656,37 +2009,11 @@ def _main(parser, args, root):
             state["failures"][component] = failure
             state["errors"][component] = failure["summary"]
             print(failure["summary"], file=__import__("sys").stderr, flush=True)
-        if component in state["components"]:
-            if component in ("windows", "linux"):
-                state["components"][component]["setup_request"] = setup_request(requested_args)
-            state["components"][component]["verification_inputs"] = verification_identity(component)
-            if component == "static_web":
-                effective_args.browser = state["components"][component].get("runtime", {}).get("browser") or effective_args.browser
-            else:
-                effective_args = requested_args
-            state["components"][component]["setup_inputs"] = setup_inputs(component, effective_args)
-            state["components"][component]["setup_seconds"] = round(time.monotonic() - started, 3)
-            registered[component] = state["components"][component]
-            unavailable.pop(component, None)
-            state["requests"].pop(component, None)
-        else:
-            unavailable[component] = state["errors"][component]
+        effective_args = update_component_options(effective_args)
         publish()
-    if args.image:
-        from .web import IMAGE
-        for image in args.image:
-            if not IMAGE.fullmatch(image):
-                parser.error("--image requires a digest-pinned image")
-            try:
-                run(["docker", "pull", image], timeout=1800)
-                run(["docker", "image", "inspect", image], timeout=30)
-            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-                state["errors"]["image:" + image] = str(exc)
-        publish()
+    _pull_images(args, parser, state, publish)
     print(json.dumps(state, indent=2))
-    return 1 if any(component in state["errors"] and not state["components"].get(component, {}).get("reused")
-                    for component in selected) or any(
-        key.startswith("image:") for key in state["errors"]) else 0
+    return _exit_status(state, selected)
 
 
 if __name__ == "__main__":

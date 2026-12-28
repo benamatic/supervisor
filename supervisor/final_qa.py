@@ -11,9 +11,64 @@ from supervisor.observation_evidence import screens as screens
 from supervisor import functional_qa as qa, governance, qa_activity, project_contract as cc
 
 
+def _discover_packages(platforms, regs, artifacts, builds):
+    for key, extension in (("linux", "AppImage"), ("windows", "msi")):
+        if key not in platforms or key not in regs:
+            continue
+        packages = [a for a in artifacts if a.lower().endswith("." + extension.lower())]
+        if len(packages) != 1:
+            continue
+        package = packages[0]
+        app = {"extension": extension, "executable": Path(package).name}
+        if key == "windows":
+            app.update(executable=Path(package).stem + ".exe", install_args=[])
+        builds[key] = {
+            "provider": "delivered_package",
+            "output": package,
+            "deployment": {
+                "kind": key,
+                "config": {"vm": regs[key]["vm"], "template": "base", "app": "candidate", "node_app": app},
+            },
+        }
+
+
+def _needs_windows_source(platforms, builds, regs, contract, artifacts):
+    return (
+        "windows" in platforms
+        and "windows" not in builds
+        and "windows" in regs
+        and regs["windows"].get("verified")
+        and regs["windows"].get("managed_node")
+        and regs["windows"]["vm"].get("backend") == "qemu"
+        and contract["authority"].get("local_execution") is True
+        and not artifacts
+    )
+
+
 def discover(cfg):
     """Resolve the service selection for new approvals only. Never replace an explicit policy."""
     from supervisor.native_selection import selection_path
+
+    def select_windows_source(windows_source, saved, snapshot_for, builds, regs):
+        entries = {
+            windows_source.entrypoint(candidate["delivery"].get("entrypoint", ""))
+            for sprint in saved["sprints"].values()
+            for candidate in [sprint.get("retained_candidate")]
+            if candidate
+            and candidate.get("delivery")
+            and all(
+                candidate["identity"][k] == saved["checkpoint"][k]
+                for k in ("manifest_sha256", "tree_id", "candidate_id", "source_id")
+            )
+        }
+        if len(entries) == 1 and None not in entries:
+            entry = entries.pop()
+            try:
+                windows_source.sources(entry, snapshot_for(saved["checkpoint"])["files"])
+                builds["windows"] = windows_source.recipe(entry, regs["windows"]["vm"])
+            except (ValueError, OSError, KeyError) as exc:
+                cfg["_windows_source_gap"] = str(exc)
+
     try:
         receipt = Path(cfg["approval"]["path"])
         intake = receipt.parent
@@ -45,38 +100,11 @@ def discover(cfg):
                          for candidate in [s.get("retained_candidate")]
                          if candidate and candidate["identity"]["manifest_sha256"] == manifest
                          for a in candidate["delivery"].get("artifacts", [])}
-            for key, extension in (("linux","AppImage"), ("windows","msi")):
-                if key not in platforms or key not in regs:
-                    continue
-                packages = [a for a in artifacts if a.lower().endswith("."+extension.lower())]
-                if len(packages) != 1:
-                    continue
-                package = packages[0]
-                app = {"extension":extension,"executable":Path(package).name}
-                if key == "windows":
-                    app.update(executable=Path(package).stem+".exe", install_args=[])
-                builds[key] = {"provider":"delivered_package","output":package,
-                    "deployment":{"kind":key,"config":{"vm":regs[key]["vm"],"template":"base",
-                    "app":"candidate","node_app":app}}}
-            if ("windows" in platforms and "windows" not in builds and "windows" in regs
-                    and regs["windows"].get("verified") and regs["windows"].get("managed_node")
-                    and regs["windows"]["vm"].get("backend") == "qemu"
-                    and contract["authority"].get("local_execution") is True and not artifacts):
+            _discover_packages(platforms, regs, artifacts, builds)
+            if (_needs_windows_source(platforms, builds, regs, contract, artifacts)):
                 from native_qa import windows_source
                 from supervisor.sprint_runtime import snapshot_for
-                entries = {windows_source.entrypoint(candidate["delivery"].get("entrypoint", ""))
-                           for sprint in saved["sprints"].values()
-                           for candidate in [sprint.get("retained_candidate")]
-                           if candidate and candidate.get("delivery") and all(
-                               candidate["identity"][k] == saved["checkpoint"][k]
-                               for k in ("manifest_sha256", "tree_id", "candidate_id", "source_id"))}
-                if len(entries) == 1 and None not in entries:
-                    entry = entries.pop()
-                    try:
-                        windows_source.sources(entry, snapshot_for(saved["checkpoint"])["files"])
-                        builds["windows"] = windows_source.recipe(entry, regs["windows"]["vm"])
-                    except (ValueError, OSError, KeyError) as exc:
-                        cfg["_windows_source_gap"] = str(exc)
+                select_windows_source(windows_source, saved, snapshot_for, builds, regs)
         if builds:
             cfg["native_qa"] = {"project":"p-"+cfg["project_id"],"install_root":str(root),
                                  "builds":builds,"checks":[]}
@@ -244,12 +272,20 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
     return packet, prepared
 
 
+def _noninteractive_coverage(coverage, assisted):
+    return coverage == "noninteractive" or (coverage == "unsupported" and not assisted)
+
+
+def _needs_assistance(coverage, original, program):
+    return coverage in ("unsupported", "explore") or not original or not program["requires_interaction"]
+
+
 def run_program(assignment, runtime, row, plan, stack, prepared, program, *, interactive=False):
     coverage = program.get("coverage","complete" if program["requires_interaction"] else
                            "explore" if plan.get("required_observations") else "unsupported")
     reason = program.get("reason", "Planner declined without a recorded reason")
     assisted = qa_activity.enabled(runtime.config)
-    if coverage == "noninteractive" or (coverage == "unsupported" and not assisted):
+    if _noninteractive_coverage(coverage, assisted):
         return unavailable(row, reason)
     scenario = dict(method="native",criterion_keys=[dict(criterion_id=row["id"],target_key=row["target_key"])],
                     steps=[normalize_step(step) for step in program["steps"]],timeout_seconds=120,
@@ -260,9 +296,42 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
     fallback = "assisted" if assisted else "manual"
     phases = ("script",fallback) if original and program["requires_interaction"] else (fallback,)
     if not interactive and not assisted:
-        if coverage in ("unsupported","explore") or not original or not program["requires_interaction"]:
+        if _needs_assistance(coverage, original, program):
             return unavailable(row, reason)
         phases = ("script",)
+
+    def prepare_script():
+        nonlocal prepared
+        if phase != "script" and original:
+            preserve_expectations(original, scenario["steps"])
+        _, check = desktop_context(assignment, scenario, runtime.config, [row])
+        qa.approved_oracle_selection(assignment, check, [row])
+        governance.atomic(folder / (phase + ".json"), scenario)
+        owned, prepared = prepared, None
+        (measured,) = qa._run_native(
+            assignment,
+            None,
+            runtime,
+            [row],
+            dynamic_scenario=scenario,
+            **({"prepared": owned} if owned else {}),
+        )
+        if measured["status"] == "blocked":
+            raise ValueError(measured["observed"])
+        if phase == "assisted":
+            qa_activity.note(runtime, "assisted_stop", [row], detail="Replay result: " + measured["status"])
+        if coverage == "partial":
+            governance.atomic(folder / "partial.json", measured)
+            summary = "Partial desktop observation only. " + reason
+            if measured["status"] == "passed":
+                summary += " Observed on replay: " + ", ".join(
+                    s["value"] for s in scenario["steps"] if s["verb"] == "expect"
+                )
+            else:
+                summary += " The subset did not complete successfully."
+            return unavailable(row, summary)
+        return measured
+
     for phase in phases:
         if runtime.should_stop():
             raise TimeoutError("QA time budget exhausted")
@@ -283,28 +352,7 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
                 if prepared:
                     stack.close()
                 prepared = None  # Always replay a walkthrough on a clean overlay.
-            if phase != "script" and original:
-                preserve_expectations(original,scenario["steps"])
-            _, check = desktop_context(assignment,scenario,runtime.config,[row])
-            qa.approved_oracle_selection(assignment,check,[row])
-            governance.atomic(folder/(phase+".json"),scenario)
-            owned, prepared = prepared, None
-            measured, = qa._run_native(assignment,None,runtime,[row],dynamic_scenario=scenario,
-                                       **({"prepared": owned} if owned else {}))
-            if measured["status"] == "blocked":
-                raise ValueError(measured["observed"])
-            if phase == "assisted":
-                qa_activity.note(runtime,"assisted_stop",[row],detail="Replay result: "+measured["status"])
-            if coverage == "partial":
-                governance.atomic(folder/"partial.json", measured)
-                summary = "Partial desktop observation only. "+reason
-                if measured["status"] == "passed":
-                    summary += " Observed on replay: "+", ".join(
-                        s["value"] for s in scenario["steps"] if s["verb"]=="expect")
-                else:
-                    summary += " The subset did not complete successfully."
-                return unavailable(row,summary)
-            return measured
+            return prepare_script()
         except (ValueError,OSError,RuntimeError,KeyError,TimeoutError,subprocess.TimeoutExpired) as exc:
             if phase == "script" and not prepared:
                 stack.close()
@@ -323,6 +371,16 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
 def unavailable(row, reason):
     return qa._blocked(row,"Testing unavailable: "+reason[:800],prerequisite="QA capability unavailable")
 
+def _desktop_target(platform, builds, row, plan, catalogue):
+    return (
+        platform in ("windows", "linux")
+        and platform in builds
+        and "native" in qa._oracle_methods(row)
+        and not plan.get("independent_trace")
+        and not any(row["id"] in c["requirements"] for c in catalogue.values())
+    )
+
+
 def execute(assignment, runtime):
     """Only observer limitations are deliverable. Invalid evidence still fails admission."""
     from native_qa import integration
@@ -339,6 +397,27 @@ def execute(assignment, runtime):
     eligible, missing = qa._available(assignment,runtime,catalogue,plans,builds.get("web"))
     results = {}
     desktop_rows = []
+
+    def missing_reason():
+        reason = missing[key]["observed"]
+        if plan.get("independent_trace") or row["target"].get("capability") == "component":
+            needs = [item["description"] for item in plan.get("required_observations", [])]
+            gap = dict(
+                criterion=row["id"],
+                target=row["target_key"],
+                reason=reason,
+                required_observations=plan.get("required_observations", []),
+            )
+            governance.atomic(
+                runtime.cycle / "evidence" / ("missing-" + governance.digest(row)[:16] + ".json"), gap
+            )
+            if needs:
+                reason += ". Requires " + " ".join(needs)
+        if platform == "windows" and runtime.config.get("_windows_source_gap"):
+            reason += " Windows source staging: " + runtime.config["_windows_source_gap"]
+        results[key] = unavailable(row, reason)
+        return reason
+
     for row in assignment["criteria"]:
         key = qa._target_key(row)
         if key not in missing:
@@ -347,22 +426,11 @@ def execute(assignment, runtime):
             raise RuntimeError("QA interrupted by operator")
         platform = row["target"]["platform"]
         plan = plans.get(row["id"],{})
-        if (platform in ("windows","linux") and platform in builds and "native" in qa._oracle_methods(row)
-                and not plan.get("independent_trace") and not any(row["id"] in c["requirements"] for c in catalogue.values())):
+        if (_desktop_target(platform, builds, row, plan, catalogue)):
             desktop_rows.append((row, plan))
             continue
         else:
-            reason = missing[key]["observed"]
-            if plan.get("independent_trace") or row["target"].get("capability") == "component":
-                needs = [item["description"] for item in plan.get("required_observations", [])]
-                gap = dict(criterion=row["id"], target=row["target_key"], reason=reason,
-                           required_observations=plan.get("required_observations", []))
-                governance.atomic(runtime.cycle/"evidence"/("missing-"+governance.digest(row)[:16]+".json"),gap)
-                if needs:
-                    reason += ". Requires " + " ".join(needs)
-            if platform == "windows" and runtime.config.get("_windows_source_gap"):
-                reason += " Windows source staging: " + runtime.config["_windows_source_gap"]
-            results[key] = unavailable(row,reason)
+            reason = missing_reason()
         qa_activity.note(runtime, "missing" if results[key]["status"] == "blocked" else "done", [row])
     if desktop_rows:
         from supervisor import qa_batch
@@ -372,6 +440,28 @@ def execute(assignment, runtime):
         qa._judge(assignment,runtime,results,plans)
     if desktop_rows:
         qa_batch.report(assignment, runtime, desktop_rows, results, start_calls)
+
+    def record_ordinary_results(results):
+        nonlocal reason
+        for result in ordinary["results"]:
+            if result["status"] == "blocked" and result["observed"].startswith(
+                "Windows execution access denied"
+            ):
+                result = unavailable(result, result["observed"])
+            if result["status"] == "blocked" and not result["blocker"].get("diagnostics"):
+                reason = result["observed"]
+                if reason.startswith(
+                    (
+                        "QA selection remains invalid",
+                        "No independent observation",
+                        "Native check blocked:",
+                        "No configured independent observer",
+                        "Independent event capture unavailable",
+                    )
+                ):
+                    result = unavailable(result, reason)
+            results[qa._target_key(result)] = result
+
     if eligible:
         subset = dict(assignment,criteria=eligible)
         from supervisor.sprint_runtime import ObserverUnavailable
@@ -379,15 +469,7 @@ def execute(assignment, runtime):
             ordinary = qa.execute(subset,runtime)
         except ObserverUnavailable as exc:
             ordinary = {"results":[unavailable(row,str(exc)) for row in eligible]}
-        for result in ordinary["results"]:
-            if result["status"] == "blocked" and result["observed"].startswith("Windows execution access denied"):
-                result = unavailable(result,result["observed"])
-            if result["status"] == "blocked" and not result["blocker"].get("diagnostics"):
-                reason = result["observed"]
-                if reason.startswith(("QA selection remains invalid", "No independent observation", "Native check blocked:",
-                                      "No configured independent observer", "Independent event capture unavailable")):
-                    result = unavailable(result,reason)
-            results[qa._target_key(result)] = result
+        record_ordinary_results(results)
     if policy:
         location = Path(runtime.config["state_dir"])/"native-qa"/"native.sqlite"
         if location.exists():

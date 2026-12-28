@@ -179,13 +179,71 @@ def causal_summary(records):
             "repeated": sorted(key for key, count in counts.items() if count >= 2)}
 
 
+def _has_lineage(current):
+    return current.get("lineage") or current.get("origin") or {}
+
+
+def _invalid_current_contract(contract, lineage):
+    return contract.get("contract_hash") != gov.digest(
+        {k: v for k, v in contract.items() if k != "contract_hash"}
+    ) or contract.get("task_id") != lineage.get("parent_task")
+
+
+def _failed_rows(rows):
+    return [r for r in rows["rows"] if r.get("status") == "assertion_mismatch" and not r.get("passed")]
+
+
+def _candidate_mismatch(rows, a, target, failed):
+    return (
+        rows.get("candidate") != a.identity(target)
+        or not failed
+        or any(
+            a.sha_file(Path(r[k])) != r[k + "_sha256"]
+            for r in failed
+            for k in ("plan", "worker_record", "log")
+        )
+    )
+
+
+def _matching_failures(failed, a):
+    return [r for r in failed if worker_behavior(a, Path(r["worker_record"]), r["worker_record_sha256"])]
+
+
+def _collect_worker_ids(failed):
+    ids = [r["requirement_id"] for r in failed]
+    workers = [r["worker_record"] for r in failed]
+    return ids, workers
+
+
+def _collect_command_groups(folder, groups, a):
+    for name in ("test_commands", "validation_commands", "protected_commands"):
+        path = folder / "evidence" / (name + ".json")
+        if path.is_file():
+            groups.append(a.load_json(path))
+
+
+def _relevant_rows(groups, target, a):
+    return [
+        r
+        for g in groups
+        if g.get("source_id") == target["source_id"]
+        for r in g.get("results", [])
+        if r.get("command_exit_code", 0)
+        and not r.get("worker_error")
+        and not r.get("collection_error")
+        and not r.get("integrity_error")
+        and r.get("worker_record")
+        and worker_behavior(a, Path(r["worker_record"]), r.get("worker_record_sha256"))
+    ]
+
+
 def history(a, root, state, task):
     """Count sealed behavioral observations on this assignment and its verified parent lineage."""
     tasks = state.get("routed_tasks", {})
     chain, current, signature = {}, task, a.task_signature(task)
     while current["id"] not in chain:
         chain[current["id"]] = signature
-        lineage = current.get("lineage") or current.get("origin") or {}
+        lineage = _has_lineage(current)
         parent = tasks.get(lineage.get("parent_task"))
         if parent:
             parent_signature = a.task_signature(parent)
@@ -195,8 +253,7 @@ def history(a, root, state, task):
                 break
             try:
                 contract = a.load_json(Path(root) / "runs" / cycle / "task-contract.json")
-                if (contract.get("contract_hash") != gov.digest({k: v for k, v in contract.items() if k != "contract_hash"})
-                        or contract.get("task_id") != lineage.get("parent_task")):
+                if (_invalid_current_contract(contract, lineage)):
                     break
                 parent = {"id": contract["task_id"], "scope": contract["scope"],
                           "requirement_ids": contract["requirement_ids"], "lineage": contract.get("lineage")}
@@ -212,15 +269,37 @@ def history(a, root, state, task):
         current, signature = parent, parent_signature
     rejections = {r["cycle_id"]: r for r in state.get("rejections", [])}
     records, seen = [], set()
+
+    def invalid_cycle():
+        return (
+            cycle in seen
+            or not re.fullmatch(r"cycle-\d+-[a-f0-9]+", cycle)
+            or attempt.get("outcome") != "failed"
+            or rejection.get("classification") != "behavioral"
+            or rejection.get("task_id") != tid
+            or rejection.get("reason") != reason
+            or not any(reason.startswith(x) for x in BEHAVIOR_REASONS)
+        )
+
+    def invalid_history_contract():
+        return (
+            contract.get("contract_hash")
+            != gov.digest({k: v for k, v in contract.items() if k != "contract_hash"})
+            or contract.get("task_id") != tid
+            or contract.get("task_revision") != signature
+            or target.get("source_id") != attempt.get("source_id")
+            or a.identity(saved["target"]) != a.identity(target)
+        )
+
+    def worker_keys():
+        return sorted({key for worker in workers for key in failure_fingerprints(a, worker)})
+
     for tid, signature in chain.items():
         for attempt in state.get("attempts", {}).get(tid, []):
             cycle = attempt.get("cycle_id", "")
             rejection = rejections.get(cycle, {})
             reason = attempt.get("reason", "")
-            if (cycle in seen or not re.fullmatch(r"cycle-\d+-[a-f0-9]+", cycle)
-                    or attempt.get("outcome") != "failed" or rejection.get("classification") != "behavioral"
-                    or rejection.get("task_id") != tid or rejection.get("reason") != reason
-                    or not any(reason.startswith(x) for x in BEHAVIOR_REASONS)):
+            if (invalid_cycle()):
                 continue
             folder = (Path(root) / "runs" / cycle).resolve()
             try:
@@ -230,9 +309,7 @@ def history(a, root, state, task):
                 if not rejection.get("staged_candidate_sha256") or a.sha_file(staged) != rejection["staged_candidate_sha256"]:
                     continue
                 saved = a.load_json(staged)
-                if (contract.get("contract_hash") != gov.digest({k: v for k, v in contract.items() if k != "contract_hash"})
-                        or contract.get("task_id") != tid or contract.get("task_revision") != signature
-                        or target.get("source_id") != attempt.get("source_id") or a.identity(saved["target"]) != a.identity(target)):
+                if (invalid_history_contract()):
                     continue
                 proof = folder / "evidence/local-verification.json"
                 proof_hash = rejection.get("local_verification_sha256")
@@ -240,15 +317,13 @@ def history(a, root, state, task):
                     if not proof_hash or a.sha_file(proof) != proof_hash:
                         continue
                     rows = a.load_json(proof)
-                    failed = [r for r in rows["rows"] if r.get("status") == "assertion_mismatch" and not r.get("passed")]
-                    if rows.get("candidate") != a.identity(target) or not failed or any(
-                            a.sha_file(Path(r[k])) != r[k + "_sha256"] for r in failed for k in ("plan", "worker_record", "log")):
+                    failed = _failed_rows(rows)
+                    if _candidate_mismatch(rows, a, target, failed):
                         continue
-                    failed = [r for r in failed if worker_behavior(a, Path(r["worker_record"]), r["worker_record_sha256"])]
+                    failed = _matching_failures(failed, a)
                     if not failed:
                         continue
-                    ids = [r["requirement_id"] for r in failed]
-                    workers = [r["worker_record"] for r in failed]
+                    ids, workers = _collect_worker_ids(failed)
                 elif reason.startswith("Integration routed to FIX-") and (folder / "evidence/candidate-failure-reproduction.json").is_file():
                     ids = historical_probe(a, folder, state, tid, signature, saved["target"], task)
                     if not ids:
@@ -256,22 +331,15 @@ def history(a, root, state, task):
                     workers = []  # Probe receipt carries its own authenticated observation.
                 else:
                     groups = []
-                    for name in ("test_commands", "validation_commands", "protected_commands"):
-                        path = folder / "evidence" / (name + ".json")
-                        if path.is_file():
-                            groups.append(a.load_json(path))
-                    failed = [r for g in groups if g.get("source_id") == target["source_id"]
-                              for r in g.get("results", []) if r.get("command_exit_code", 0)
-                              and not r.get("worker_error") and not r.get("collection_error")
-                              and not r.get("integrity_error") and r.get("worker_record")
-                              and worker_behavior(a, Path(r["worker_record"]), r.get("worker_record_sha256"))]
+                    _collect_command_groups(folder, groups, a)
+                    failed = _relevant_rows(groups, target, a)
                     if not failed:
                         continue
                     ids = contract.get("requirement_ids", [])
                     workers = [r["worker_record"] for r in failed]
                 if not set(ids) & set(task.get("requirement_ids", [])):
                     continue
-                keys = sorted({key for worker in workers for key in failure_fingerprints(a, worker)})
+                keys = worker_keys()
                 records.append({"causal_keys": keys, "cycle": cycle, "task": tid, "signature": signature, "candidate": a.identity(target),
                                 "reason": reason, "requirements": sorted(set(ids) & set(task.get("requirement_ids", []))),
                                 "receipt": rejection.get("staged_candidate_sha256"),
@@ -381,19 +449,29 @@ def structural_findings(findings, files, scope):
     return sorted(result, key=lambda item: item["id"])
 
 
-def validate_plan(a, plan, bound, task, required, records, within_scope):
-    """Validate authority and complete traceability before asking for independent review."""
+def _validate_redesign_shape(plan, bound, task, records):
     if not isinstance(plan, dict) or plan.get("binding") != bound:
         raise ValueError("Redesign binding differs")
     if not maintenance(task) and len(records) < 3 and not (records and plan.get("structural_findings")):
-        raise ValueError("Redesign requires three behavioral failures or independently established structural cause")
-    scope = plan.get("scope") or []
+        raise ValueError(
+            "Redesign requires three behavioral failures or independently established structural cause"
+        )
+
+
+def _validate_redesign_paths(scope, within_scope, task, plan, bound):
     if any(not isinstance(path, str) or path == "." or any(c.isspace() for c in path) for path in scope):
         raise ValueError("Redesign scope must name concrete relative files or directories")
     if not scope or len(scope) != len(set(scope)) or not within_scope(scope, task["scope"]):
         raise ValueError("Redesign exceeds approved scope")
     if sorted(plan.get("dependencies", [])) != bound["dependencies"]:
         raise ValueError("Redesign dependencies differ")
+
+
+def validate_plan(a, plan, bound, task, required, records, within_scope):
+    """Validate authority and complete traceability before asking for independent review."""
+    _validate_redesign_shape(plan, bound, task, records)
+    scope = plan.get("scope") or []
+    _validate_redesign_paths(scope, within_scope, task, plan, bound)
     ids = set(task.get("requirement_ids", []))
     if not ids or not ids <= set(required):
         raise ValueError("Redesign has no approved requirements")

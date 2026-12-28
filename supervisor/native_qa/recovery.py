@@ -178,17 +178,31 @@ class RecoveryOperation:
         captured = json.loads(self.capture_journal.read_text(encoding="utf-8"))
         seal = captured["capture_seal"]
         data = seal["data"]
-        if (captured["phase"] != "finished" or captured["lease"] != self.lease["id"]
+
+        def capture_identity_mismatch(captured, seal, data):
+            return (
+                captured["phase"] != "finished"
+                or captured["lease"] != self.lease["id"]
                 or captured["candidate"] != json.loads(self.lease["candidate"])
                 or captured["target"] != identity(self.target)
                 or captured["repository"] != identity(self.repository)
-                or seal["sha256"] != c.digest(data) or data["binding"] != captured["binding"]
-                or data["lease"] != self.lease["id"] or data["candidate"] != captured["candidate"]
+                or seal["sha256"] != c.digest(data)
+                or data["binding"] != captured["binding"]
+            )
+
+        def capture_contract_mismatch(data, captured):
+            return (
+                data["lease"] != self.lease["id"]
+                or data["candidate"] != captured["candidate"]
                 or data["machine_sha256"] != c.digest(captured["machine"])
                 or data["plan_sha256"] != self.contract["plan_sha256"]
                 or data["media_sha256"] != self.contract["media_sha256"]
                 or data["logical_sha256"] != self.contract["target_logical_sha256"]
                 or data["logical_bytes"] != self.contract["target_logical_bytes"]
+            )
+
+        if (capture_identity_mismatch(captured, seal, data)
+                or capture_contract_mismatch(data, captured)
                 or proof["journal_sha256"] != sha(self.capture_journal)
                 or proof["snapshot_sha256"] != self.contract["snapshot_sha256"]
                 or proof["repository_identity"] != immutable_identity(self.repository)
@@ -196,6 +210,19 @@ class RecoveryOperation:
                 or data.get("index_sha256") != sha(self.source_index)
                 or self.contract["repository_bytes"] != captured["contract"]["repository_bytes"]):
             raise ValueError("Restore lacks matching independently verified capture provenance")
+
+        def secondary_mismatch(secondary, captured, seal_b):
+            return (
+                secondary.get("phase") != "finished"
+                or secondary.get("lease") != self.lease["id"]
+                or secondary.get("candidate") != captured["candidate"]
+                or secondary.get("machine") != captured["machine"]
+                or secondary.get("contract", {}).get("operation_id")
+                != self.config["recovery"]["secondary_operation_id"]
+                or seal_b.get("sha256") != c.digest(seal_b.get("data"))
+                or seal_b["data"].get("lease") != self.lease["id"]
+            )
+
         if self.secondary:
             primary_restore = self.root / "recovery-data" / self.lease["id"] / "restore-operation.json"
             plain_file(primary_restore)
@@ -212,11 +239,7 @@ class RecoveryOperation:
             secondary = json.loads((folder / "operation.json").read_text(encoding="utf-8"))
             proof_b = json.loads(proof_path.read_text(encoding="utf-8"))
             seal_b = secondary.get("capture_seal") or {}
-            if (secondary.get("phase") != "finished" or secondary.get("lease") != self.lease["id"]
-                    or secondary.get("candidate") != captured["candidate"] or secondary.get("machine") != captured["machine"]
-                    or secondary.get("contract", {}).get("operation_id") != self.config["recovery"]["secondary_operation_id"]
-                    or seal_b.get("sha256") != c.digest(seal_b.get("data"))
-                    or seal_b["data"].get("lease") != self.lease["id"]
+            if (secondary_mismatch(secondary, captured, seal_b)
                     or seal_b["data"].get("candidate") != captured["candidate"]
                     or seal_b["data"].get("plan_sha256") != self.contract["plan_sha256"]
                     or seal_b["data"]["logical_sha256"] == data["logical_sha256"]
@@ -555,14 +578,18 @@ class RecoveryOperation:
         before, after = expected[operation]
         if current["phase"] == after:
             return current
-        if current["phase"] != before:
-            raise ValueError("Recovery step is out of order or requires reconciliation")
-        if operation == "boot_system" and self.contract["version"] == 2:
-            if self.restore:
-                self.verify_capture_provenance()
-            self.verify_restored_target(current)
-        if operation == "boot_system" and self.contract["version"] == 3:
-            self.verify_capture_seal(current)
+
+        def validate_transition(current, before):
+            if current["phase"] != before:
+                raise ValueError("Recovery step is out of order or requires reconciliation")
+            if operation == "boot_system" and self.contract["version"] == 2:
+                if self.restore:
+                    self.verify_capture_provenance()
+                self.verify_restored_target(current)
+            if operation == "boot_system" and self.contract["version"] == 3:
+                self.verify_capture_seal(current)
+
+        validate_transition(current, before)
         if operation.startswith("boot_"):
             if current["launch"] != launch_identity(self.state()):
                 raise ValueError("Recorded recovery launch identity changed")

@@ -374,13 +374,25 @@ class Manager:
         lease = self.lease(lease_id)
         actions = guest_jobs.plan(lease["platform"], actions)
         provider = self.providers[lease["platform"]]
-        budget = (actions["timeout"] * (2 if actions.get("probe") else 1) + 120
-                  if isinstance(actions, dict) else 0)
-        if budget and lease["expires"] - time.time() < budget:
-            if hasattr(provider, "renew"):
-                lease = self.renew(lease_id, min(3600, budget + 30))
-            else:
-                raise ValueError("Native lease cannot cover the guest operation")
+
+        def execution_budget():
+            return (
+                actions["timeout"] * (2 if actions.get("probe") else 1) + 120
+                if isinstance(actions, dict)
+                else 0
+            )
+
+        budget = execution_budget()
+
+        def renew_lease(budget, provider, lease):
+            if budget and lease["expires"] - time.time() < budget:
+                if hasattr(provider, "renew"):
+                    lease = self.renew(lease_id, min(3600, budget + 30))
+                else:
+                    raise ValueError("Native lease cannot cover the guest operation")
+            return lease
+
+        lease = renew_lease(budget, provider, lease)
         with self.db() as db:
             purpose_row = db.execute("SELECT purpose FROM attempt_purposes WHERE attempt=?",
                                      (attempt[0],)).fetchone()
@@ -389,9 +401,86 @@ class Manager:
         started = time.time()
         results, diagnostics = [], {}
         status, last_action = "inconclusive", None
+
+        def _execute_cancelled(lease):
+            return stop() or self.lease(lease_id)["cancelled"] or time.time() >= lease["expires"]
+
+        def execute_provider(provider, bundle, purpose, VM, lease):
+            return provider.execute_job(
+                self.lease(lease_id),
+                actions,
+                bundle=bundle,
+                purpose=purpose,
+                **({"already_launched": True} if prepared_visual else {}),
+                **(
+                    {
+                        "interrupted": lambda: (
+                            stop() or self.lease(lease_id)["cancelled"] or time.time() >= lease["expires"]
+                        )
+                    }
+                    if isinstance(provider, VM) and actions.get("visual_actions")
+                    else {}
+                ),
+            )
+
+        def validate_receipt(purpose, lease, results, status):
+            if receipt.get("files_sha256") != (c.digest(files) if bundle else None):
+                raise ValueError("Guest source receipt differs")
+            live = self.lease(lease_id)
+            if stop() or live["cancelled"] or time.time() >= live["expires"]:
+                raise ValueError("Guest operation cancelled or expired")
+            verdict = guest_jobs.measured(actions, receipt, purpose)
+            if receipt.get("candidate") != json.loads(lease["candidate"]) or receipt.get("lease") != lease_id:
+                raise ValueError("Guest receipt binding differs")
+            results.append({"operation": "guest_test", "receipt": receipt})
+            status = "inconclusive" if verdict is None else "passed" if verdict else "failed"
+            return live, status
+
+        def stop_requested(live):
+            return stop() or live["cancelled"] or time.time() >= live["expires"]
+
+        def has_complete_observation(actual, result):
+            return (
+                isinstance(actual, str)
+                and not result.get("error")
+                and result.get("actual_complete", True)
+                and not result.get("ambiguous")
+            )
+
+        def observe_action(item, result, actual, observed):
+            if item["operation"] == "assert":
+                expected = item["expected"]
+                result["passed"] = bool(
+                    observed
+                    and {
+                        "equal": actual == expected,
+                        "contains": expected in actual if observed else False,
+                        "not_equal": actual != expected,
+                    }[item["operator"]]
+                )
+                # Bind the measured outcome to the approved assertion on the host.
+                result["assertion"] = {k: item[k] for k in ("selector", "operator", "expected")}
+            elif item["operation"] == "http_assert":
+                measured = c.http_assertion_result(item, result)
+                observed = measured is not None
+                result["passed"] = measured is True
+                result["assertion"] = {k: v for k, v in item.items() if k != "operation"}
+                result["actual"] = {"status": result.get("status")}
+                if "expected_body" in item:
+                    result["actual"]["body"] = result.get("body")
+            elif item["operation"] == "http_parallel_assert":
+                measured = c.parallel_assertion_result(item, result)
+                observed = measured is not None
+                result["passed"] = measured is True
+                result["assertion"] = item["requests"]
+            return observed
+
+        def assertion_status(assertion, observed):
+            return "failed" if assertion and observed else "inconclusive"
+
         try:
             if isinstance(actions, dict):
-                if stop() or self.lease(lease_id)["cancelled"] or time.time() >= lease["expires"]:
+                if _execute_cancelled(lease):
                     status = "cancelled"
                 else:
                     import tempfile
@@ -399,57 +488,23 @@ class Manager:
                     with tempfile.TemporaryDirectory() as temp:
                         bundle = guest_jobs.source_bundle(source, files, Path(temp) / "source.zip")
                         from .vm import VM
-                        receipt = provider.execute_job(self.lease(lease_id), actions, bundle=bundle, purpose=purpose,
-                                                       **({"already_launched": True} if prepared_visual else {}),
-                                                       **({"interrupted": lambda: stop() or self.lease(lease_id)["cancelled"]
-                                                           or time.time() >= lease["expires"]}
-                                                          if isinstance(provider, VM)
-                                                          and actions.get("visual_actions") else {}))
-                    if receipt.get("files_sha256") != (c.digest(files) if bundle else None):
-                        raise ValueError("Guest source receipt differs")
-                    live = self.lease(lease_id)
-                    if stop() or live["cancelled"] or time.time() >= live["expires"]:
-                        raise ValueError("Guest operation cancelled or expired")
-                    verdict = guest_jobs.measured(actions, receipt, purpose)
-                    if receipt.get("candidate") != json.loads(lease["candidate"]) or receipt.get("lease") != lease_id:
-                        raise ValueError("Guest receipt binding differs")
-                    results.append({"operation": "guest_test", "receipt": receipt})
-                    status = "inconclusive" if verdict is None else "passed" if verdict else "failed"
+                        receipt = execute_provider(provider, bundle, purpose, VM, lease)
+                    live, status = validate_receipt(purpose, lease, results, status)
             for item in ([] if isinstance(actions, dict) else actions):
                 last_action = item
                 live = self.lease(lease_id)
-                if stop() or live["cancelled"] or time.time() >= live["expires"]:
+                if stop_requested(live):
                     status = "cancelled"
                     break
                 result = dict(provider.execute(live, item))
                 result["operation"] = item["operation"]
                 actual = result.get("actual")
-                observed = (isinstance(actual, str) and not result.get("error")
-                            and result.get("actual_complete", True) and not result.get("ambiguous"))
+                observed = (has_complete_observation(actual, result))
                 assertion = item["operation"] in ("assert", "http_assert", "http_parallel_assert")
-                if item["operation"] == "assert":
-                    expected = item["expected"]
-                    result["passed"] = bool(observed and {
-                        "equal": actual == expected, "contains": expected in actual if observed else False,
-                        "not_equal": actual != expected}[item["operator"]])
-                    # Bind the measured outcome to the approved assertion on the host.
-                    result["assertion"] = {k: item[k] for k in ("selector", "operator", "expected")}
-                elif item["operation"] == "http_assert":
-                    measured = c.http_assertion_result(item, result)
-                    observed = measured is not None
-                    result["passed"] = measured is True
-                    result["assertion"] = {k: v for k, v in item.items() if k != "operation"}
-                    result["actual"] = {"status": result.get("status")}
-                    if "expected_body" in item:
-                        result["actual"]["body"] = result.get("body")
-                elif item["operation"] == "http_parallel_assert":
-                    measured = c.parallel_assertion_result(item, result)
-                    observed = measured is not None
-                    result["passed"] = measured is True
-                    result["assertion"] = item["requests"]
+                observed = observe_action(item, result, actual, observed)
                 results.append(result)
                 if result.get("passed") is not True:
-                    status = "failed" if assertion and observed else "inconclusive"
+                    status = assertion_status(assertion, observed)
                     break
             else:
                 if not isinstance(actions, dict):
@@ -458,6 +513,14 @@ class Manager:
             diagnostics["exception"] = str(exc)[:2000]
             status = "inconclusive"
         interaction_seconds = round(time.time() - started, 3)
+
+        def missing_actions(lease, diagnostics):
+            return (
+                not isinstance(actions, dict)
+                and "logs" in c.OPERATIONS[lease["platform"]]
+                and "runtime" not in diagnostics
+            )
+
         if status != "passed":
             diagnostics["last_action"] = last_action
             # Only reviewed read-only adapter operations are used for capture.
@@ -466,7 +529,7 @@ class Manager:
                     diagnostics["runtime"] = provider.capture(lease, last_action)
             except Exception as exc:
                 diagnostics["capture_error"] = str(exc)[:1000]
-            if not isinstance(actions, dict) and "logs" in c.OPERATIONS[lease["platform"]] and "runtime" not in diagnostics:
+            if missing_actions(lease, diagnostics):
                 try:
                     diagnostics["logs"] = provider.execute(lease, {"operation": "logs"})
                 except Exception as exc:
@@ -504,32 +567,44 @@ class Manager:
             raw = json.dumps(actions, sort_keys=True, ensure_ascii=False).encode("utf-8")
             (self.root / name).write_bytes(raw)
             evidence["job_source"] = {"name": name, "sha256": hashlib.sha256(raw).hexdigest()}
+
+        def check_artifacts(artifacts):
+            if not isinstance(artifacts, list) or len(artifacts) > 8:
+                raise ValueError("Invalid guest evidence")
+
+        def store_artifacts(artifacts, relative, evidence_id, receipt):
+            nonlocal name, raw
+            for n, artifact in enumerate(artifacts):
+                relative(artifact["path"])
+                raw = base64.b64decode(artifact["base64"], validate=True)
+                if len(raw) > 1024 * 1024:
+                    raise ValueError("Guest artifact exceeds limit")
+                name = f"{evidence_id}-guest-{n}.bin"
+                (self.root / name).write_bytes(raw)
+                receipt["artifacts"].append(
+                    {"name": name, "path": artifact["path"], "sha256": hashlib.sha256(raw).hexdigest()}
+                )
+
+        def verify_png(raw):
+            if not raw.startswith(b"\x89PNG\r\n\x1a\n") or len(raw) > 8 * 1024 * 1024:
+                raise ValueError("Invalid screenshot artifact")
+
         for index, result in enumerate(results):
             if result.get("operation") == "guest_test":
                 receipt = result["receipt"]
                 artifacts = receipt.pop("artifacts", [])
                 receipt["artifacts"] = []
                 try:
-                    if not isinstance(artifacts, list) or len(artifacts) > 8:
-                        raise ValueError("Invalid guest evidence")
+                    check_artifacts(artifacts)
                     from .build import relative
-                    for n, artifact in enumerate(artifacts):
-                        relative(artifact["path"])
-                        raw = base64.b64decode(artifact["base64"], validate=True)
-                        if len(raw) > 1024 * 1024:
-                            raise ValueError("Guest artifact exceeds limit")
-                        name = f"{evidence_id}-guest-{n}.bin"
-                        (self.root / name).write_bytes(raw)
-                        receipt["artifacts"].append({"name": name, "path": artifact["path"],
-                                                     "sha256": hashlib.sha256(raw).hexdigest()})
+                    store_artifacts(artifacts, relative, evidence_id, receipt)
                 except (ValueError, OSError, KeyError) as exc:
                     diagnostics["artifact_error"] = str(exc)[:1000]
                     evidence["status"] = "inconclusive"
             if "png_base64" in result:
                 try:
                     raw = base64.b64decode(result.pop("png_base64"), validate=True)
-                    if not raw.startswith(b"\x89PNG\r\n\x1a\n") or len(raw) > 8 * 1024 * 1024:
-                        raise ValueError("Invalid screenshot artifact")
+                    verify_png(raw)
                     name = f"{evidence_id}-{index}.png"
                     (self.root / name).write_bytes(raw)
                     result["artifact"] = {"name": name, "sha256": hashlib.sha256(raw).hexdigest()}
@@ -625,6 +700,44 @@ class Manager:
                                     ON p.attempt=a.seq WHERE a.evidence=?""", (evidence_id,)).fetchone() if has_purposes else None
         if not row or row["state"] != "closed":
             return False
+
+        def acceptable_status(data):
+            return not failed and (
+                not purpose
+                or purpose[0] not in ("verification", "repair")
+                or data.get("purpose") != purpose[0]
+            )
+
+        def native_execution(data):
+            return (
+                data["execution"] == "native"
+                and data["project"] == project
+                and data["platform"] == platform
+                and data["candidate"] == candidate
+                and data["environment"] == c.digest(config)
+                and data["test"] == test_id
+                and data["plan"] == c.digest(guest_jobs.plan(platform, actions))
+            )
+
+        def match_artifact(data):
+            nonlocal common
+            if "artifact_sha256" in config:
+                deployment = data.get("deployment") or {}
+                common = (
+                    common
+                    and deployment.get("platform") == platform
+                    and deployment.get("artifact_sha256") == config["artifact_sha256"]
+                )
+            return (
+                common
+                and data["status"] == ("failed" if failed else "passed")
+                and (
+                    self.guest_observed(actions, data, failed)
+                    if isinstance(actions, dict)
+                    else c.observed_results(actions, data["results"], failed=failed)
+                )
+            )
+
         try:
             if row["data"] and json.loads(row["data"]).get("cleanup", {}).get("status") == "failed":
                 return False
@@ -632,8 +745,7 @@ class Manager:
             if hashlib.sha256(raw).hexdigest() != row["digest"]:
                 return False
             data = json.loads(raw)
-            if not failed and (not purpose or purpose[0] not in ("verification", "repair")
-                               or data.get("purpose") != purpose[0]):
+            if acceptable_status(data):
                 return False
             if isinstance(actions, dict):
                 source = data.get("job_source", {})
@@ -658,17 +770,8 @@ class Manager:
                         return False
                     if hashlib.sha256((self.root / artifact["name"]).read_bytes()).hexdigest() != artifact["sha256"]:
                         return False
-            common = (data["execution"] == "native"
-                    and data["project"] == project and data["platform"] == platform
-                    and data["candidate"] == candidate and data["environment"] == c.digest(config)
-                    and data["test"] == test_id and data["plan"] == c.digest(guest_jobs.plan(platform, actions)))
-            if "artifact_sha256" in config:
-                deployment = data.get("deployment") or {}
-                common = (common and deployment.get("platform") == platform
-                          and deployment.get("artifact_sha256") == config["artifact_sha256"])
-            return (common and data["status"] == ("failed" if failed else "passed")
-                    and (self.guest_observed(actions, data, failed) if isinstance(actions, dict)
-                         else c.observed_results(actions, data["results"], failed=failed)))
+            common = (native_execution(data))
+            return match_artifact(data)
         except (OSError, ValueError, KeyError, TypeError):
             return False
 

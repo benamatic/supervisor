@@ -12,6 +12,21 @@ Push and pull-request jobs run on Windows and Ubuntu. The [regression runner](ht
 
 Regenerate the content inventory with `python -B tools/install_supervisor.py --write-manifest` from a clean source tree. Build the ZIP from the manifest and its listed files. Exclude tests, temporary trials and local credentials. Verify an installation from the extracted ZIP.
 
+## Complexity check
+
+From a development checkout, run these commands in a disposable Python environment. Only the Radon AST visitor is used.
+
+```powershell
+python -m pip install --no-deps --only-binary=:all: --require-hashes -r .github/requirements-complexity.txt
+python -B .github/complexity.py --base b2ee74f
+```
+
+Omit `--base` if the comparison revision is unavailable. After adding distributed files, regenerate the inventory first. CI uses the first parent as its comparison revision.
+
+Radon 6.0.1 scores every Python function and method in the release manifest, including async and nested definitions. Each definition counts once. Class aggregates, tests, lab scripts and other languages are outside this metric. The check fails when the unrounded mean exceeds 8 or any score exceeds 30. It reports new definitions above 10 for review. Prefer a single responsibility and keep new functions at 10 or below where practical.
+
+A low score alone cannot establish correctness. Preserve short-circuit evaluation, early exits, exception handling and the order of evidence and state writes. Check each changed boundary with realistic success and failure cases. See [implementation status](implementation-status.md) for measured results.
+
 ## Focused checks
 
 Follow the root AGENTS testing preference. Choose the smallest relevant check. These are alternatives for affected seams from the checkout:

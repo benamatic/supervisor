@@ -156,6 +156,30 @@ def reverify(root, key, job, expected):
     lock = try_lock(root.parent / ("." + root.name + ".native-qa.lock"))
     if lock is None:
         raise ValueError("Another operation is changing this installation. Wait for it to finish.")
+
+    def locate_registration(old, registry, file_hash, vm, verify_template):
+        pending = setup.pending_request(root, key).get("request", {})
+        if pending and pending != old.get("setup_request"):
+            if (
+                not registry.get("failures", {}).get(key)
+                or not pending.get("vm_disk")
+                or not matches_image(old, pending["vm_disk"])
+                or pending.get("vm_sha256") != file_hash(Path(pending["vm_disk"]))
+            ):
+                raise ValueError(
+                    "A different image is pending. Resolve the pending selection before verifying this desktop."
+                )
+        folder = root / "enrollment" / key
+        if json.loads((folder / "endpoint.json").read_bytes()) != vm["guest"]:
+            raise ValueError("The saved guest identity changed. Restore this image's original enrollment.")
+        progress(root, job, "Checking the enrolled template, backing disks and pinned QEMU tools")
+        qemu.tools(vm["qemu"])
+        verify_template(vm, always_hash=True)
+        for entry in vm.get("backing_chain", []):
+            if file_hash(Path(entry["path"])) != contracts.sha(entry["sha256"]):
+                raise ValueError("Backing disk checksum differs: " + entry["path"])
+        return folder
+
     with lock:
         image_activation.recover(root)
         path = root/"capabilities.json"
@@ -166,21 +190,7 @@ def reverify(root, key, job, expected):
         vm = old["vm"]
         if contracts.digest(vm) != old["template"]:
             raise ValueError("The saved VM configuration differs from the registered template.")
-        pending = setup.pending_request(root, key).get("request", {})
-        if pending and pending != old.get("setup_request"):
-            if (not registry.get("failures", {}).get(key) or not pending.get("vm_disk")
-                    or not matches_image(old, pending["vm_disk"])
-                    or pending.get("vm_sha256") != file_hash(Path(pending["vm_disk"]))):
-                raise ValueError("A different image is pending. Resolve the pending selection before verifying this desktop.")
-        folder = root/"enrollment"/key
-        if json.loads((folder/"endpoint.json").read_bytes()) != vm["guest"]:
-            raise ValueError("The saved guest identity changed. Restore this image's original enrollment.")
-        progress(root, job, "Checking the enrolled template, backing disks and pinned QEMU tools")
-        qemu.tools(vm["qemu"])
-        verify_template(vm, always_hash=True)
-        for entry in vm.get("backing_chain", []):
-            if file_hash(Path(entry["path"])) != contracts.sha(entry["sha256"]):
-                raise ValueError("Backing disk checksum differs: " + entry["path"])
+        folder = locate_registration(old, registry, file_hash, vm, verify_template)
         store = Manager(root/"smoke", {}, readonly=True)
         config = store.evidence_config(old["smoke"])
         if (not config or config.get("vm") != vm or config.get("app") != "fixture"
@@ -249,6 +259,36 @@ def exercise(root, platform, reg):
     return {k:result[k] for k in ("smoke","negative_control","guest_job")}
 
 
+def _desktop_setup(desktop, action, payload, old):
+    return (
+        desktop
+        and action == "infra.setup"
+        and payload.get("authorize") is True
+        and payload.get("licenses") is True
+        and payload.get("media")
+        and not payload.get("tools")
+        and matches_image(old, payload["media"])
+    )
+
+
+def _resolve_folder(payload, env):
+    folder = payload.get("docker") or locations.find("docker")
+    cli = locations.resolve("docker", folder)
+    if cli:
+        env["SUPERVISOR_DOCKER_ROOT"] = str(cli)
+    elif locations.find("docker"):
+        raise ValueError("Docker already exists. Choose its folder containing the Docker CLI.")
+    elif payload.get("install_docker") is not True:
+        raise ValueError("Docker was not found. Choose its folder or explicitly authorize installation.")
+    elif folder:
+        if not Path(folder).is_absolute():
+            raise ValueError("Choose an absolute Docker installation directory.")
+        if Path(folder) != locations.defaults()["docker"]:
+            env["SUPERVISOR_DOCKER_INSTALL"] = folder
+            env["SUPERVISOR_DOCKER_ROOT"] = folder
+    return folder
+
+
 def run(root, action, payload, job):
     if action == "infra.install_qemu":
         progress(root,job,"Installing QEMU with Windows Package Manager")
@@ -258,12 +298,29 @@ def run(root, action, payload, job):
         raise ValueError("Choose a testing platform")
     stamp = root/("health-"+key+".json")
     record = {"ok":False}
+
+    def record_setup(desktop, old, key, record):
+        if desktop and action == "infra.check" and old.get("managed_node"):
+            reg = reverify(root, key, job, old)
+            record["controls"] = {k: reg[k] for k in ("smoke", "negative_control", "guest_job")}
+        else:
+            reg = verify(root, key)
+        if key in ("windows", "linux") and "controls" not in record:
+            progress(root, job, "Running disposable guest, positive and negative controls")
+            record["controls"] = exercise(root, key, reg)
+        roles = (
+            ["Build", "Guest execution", "Desktop interaction"]
+            if key in ("windows", "linux")
+            else ["Browser", "HTTP"]
+            if key in ("web", "static_web")
+            else ["Device"]
+        )
+        record.update(ok=True, registration=contracts.digest(reg), roles=roles)
+
     try:
         old = setup.registered_capabilities(root).get(key)
         desktop = key in ("windows", "linux") and old and old.get("vm", {}).get("qemu")
-        if (desktop and action == "infra.setup" and payload.get("authorize") is True
-                and payload.get("licenses") is True and payload.get("media") and not payload.get("tools")
-                and matches_image(old, payload["media"])):
+        if (_desktop_setup(desktop, action, payload, old)):
             progress(root, job, "Recognized an enrolled disk. Reusing the registered template without setup")
             action = "infra.check"
         if action == "infra.setup":
@@ -276,20 +333,7 @@ def run(root, action, payload, job):
             if key in ("windows","linux"):
                 env["SUPERVISOR_SETUP_JOB"] = job
             if key == "web":
-                folder = payload.get("docker") or locations.find("docker")
-                cli = locations.resolve("docker", folder)
-                if cli:
-                    env["SUPERVISOR_DOCKER_ROOT"] = str(cli)
-                elif locations.find("docker"):
-                    raise ValueError("Docker already exists. Choose its folder containing the Docker CLI.")
-                elif payload.get("install_docker") is not True:
-                    raise ValueError("Docker was not found. Choose its folder or explicitly authorize installation.")
-                elif folder:
-                    if not Path(folder).is_absolute():
-                        raise ValueError("Choose an absolute Docker installation directory.")
-                    if Path(folder) != locations.defaults()["docker"]:
-                        env["SUPERVISOR_DOCKER_INSTALL"] = folder
-                        env["SUPERVISOR_DOCKER_ROOT"] = folder
+                folder = _resolve_folder(payload, env)
             progress(root,job,"Preparing the provider and running setup checks")
             logs = root/"console-logs"
             logs.mkdir(exist_ok=True)
@@ -308,17 +352,7 @@ def run(root, action, payload, job):
             if key in ("windows","linux") and payload.get("qemu"):
                 locations.remember("qemu",payload["qemu"])
         progress(root,job,"Verifying registration and dependencies")
-        if desktop and action == "infra.check" and old.get("managed_node"):
-            reg = reverify(root, key, job, old)
-            record["controls"] = {k:reg[k] for k in ("smoke","negative_control","guest_job")}
-        else:
-            reg = verify(root, key)
-        if key in ("windows","linux") and "controls" not in record:
-            progress(root,job,"Running disposable guest, positive and negative controls")
-            record["controls"] = exercise(root,key,reg)
-        roles = (["Build", "Guest execution", "Desktop interaction"] if key in ("windows","linux")
-                 else ["Browser", "HTTP"] if key in ("web","static_web") else ["Device"])
-        record.update(ok=True, registration=contracts.digest(reg), roles=roles)
+        record_setup(desktop, old, key, record)
         progress(root,job,"Verification passed")
         return {"platform":key, "state":"ready"}
     except Exception as exc:

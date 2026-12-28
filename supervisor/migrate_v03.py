@@ -136,22 +136,20 @@ def _platforms(plan, definition):
     return targets or [{"platform": "any"}]
 
 
-def map_contract(plan, cfg, snapshot, context):
-    """Map original requirements and genuine task dependencies without new AI tasks."""
+def _index_tasks(plan):
     tasks = {row["id"]: row for row in plan["tasks"]}
     definitions = {row["id"]: row for row in plan["requirements"]}
     if len(tasks) != len(plan["tasks"]) or len(definitions) != len(plan["requirements"]):
         raise ValueError("Ambiguous original IDs")
-    order = list(TopologicalSorter({tid: row.get("dependencies", []) for tid, row in tasks.items()}).static_order())
+    order = list(
+        TopologicalSorter({tid: row.get("dependencies", []) for tid, row in tasks.items()}).static_order()
+    )
     if set(order) != set(tasks):
         raise ValueError("Unresolved original task dependency")
-    owners = {}
-    for tid in order:
-        task = tasks[tid]
-        for rid in task["requirement_ids"]:
-            if rid not in definitions:
-                raise ValueError(f"Missing original requirement {rid}")
-            owners.setdefault(rid, []).append(tid)
+    return tasks, definitions, order
+
+
+def _group_engineering(owners, definitions, order, tasks):
     if set(owners) != set(definitions):
         raise ValueError("Original requirements are not fully mapped")
 
@@ -159,6 +157,40 @@ def map_contract(plan, cfg, snapshot, context):
     if not engineering:
         raise ValueError("Legacy plan has no genuine implementation task; review mapping manually")
     group = {tid: tid for tid in engineering}
+    return engineering, group
+
+
+def _merge_tasks(merge, ids, group):
+    merge([tid for tid in ids if tid in group])
+
+
+def _check_dependencies(dependencies, group, tid):
+    if not dependencies or any(dep not in group for dep in dependencies):
+        raise ValueError(f"Verification task {tid} has no clear implementation owner")
+
+
+def _add_outcome(ids, engineering, group, rid, outcome_groups):
+    actual = [tid for tid in ids if tid in engineering]
+    if actual:
+        assigned = {group[tid] for tid in actual}
+    else:
+        assigned = {group[tid] for tid in ids}
+    if len(assigned) != 1:
+        raise ValueError(f"Review required for cross-group requirement {rid}")
+    outcome_groups[rid] = assigned.pop()
+
+
+def map_contract(plan, cfg, snapshot, context):
+    """Map original requirements and genuine task dependencies without new AI tasks."""
+    tasks, definitions, order = _index_tasks(plan)
+    owners = {}
+    for tid in order:
+        task = tasks[tid]
+        for rid in task["requirement_ids"]:
+            if rid not in definitions:
+                raise ValueError(f"Missing original requirement {rid}")
+            owners.setdefault(rid, []).append(tid)
+    engineering, group = _group_engineering(owners, definitions, order, tasks)
 
     def merge(ids):
         groups = {group[tid] for tid in ids}
@@ -169,26 +201,18 @@ def map_contract(plan, cfg, snapshot, context):
                     group[tid] = first
 
     for ids in owners.values():
-        merge([tid for tid in ids if tid in group])
+        _merge_tasks(merge, ids, group)
     # Verification-only tasks derive their relevant implementation ancestry.
     for tid in order:
         if tid in group:
             continue
         dependencies = tasks[tid].get("dependencies", [])
-        if not dependencies or any(dep not in group for dep in dependencies):
-            raise ValueError(f"Verification task {tid} has no clear implementation owner")
+        _check_dependencies(dependencies, group, tid)
         group[tid] = max((group[dep] for dep in dependencies), key=order.index)
 
     outcome_groups = {}
     for rid, ids in owners.items():
-        actual = [tid for tid in ids if tid in engineering]
-        if actual:
-            assigned = {group[tid] for tid in actual}
-        else:
-            assigned = {group[tid] for tid in ids}
-        if len(assigned) != 1:
-            raise ValueError(f"Review required for cross-group requirement {rid}")
-        outcome_groups[rid] = assigned.pop()
+        _add_outcome(ids, engineering, group, rid, outcome_groups)
     groups = dict.fromkeys(group.values())
     dependencies = {gid: set() for gid in groups}
     for tid, task in tasks.items():
@@ -201,8 +225,8 @@ def map_contract(plan, cfg, snapshot, context):
 
     roadmap, mappings, prerequisites = [], [], []
     used_ids = set(definitions)
-    for gid in group_order:
-        outcomes = []
+
+    def map_requirements():
         for rid, definition in definitions.items():
             if outcome_groups[rid] != gid:
                 continue
@@ -214,20 +238,33 @@ def map_contract(plan, cfg, snapshot, context):
                     while cid in used_ids:
                         cid += ":target"
                     used_ids.add(cid)
-                criteria.append({"id": cid, "expected": definition["text"], "target": target,
-                                 "checkpoint": "sprint"})
+                criteria.append(
+                    {"id": cid, "expected": definition["text"], "target": target, "checkpoint": "sprint"}
+                )
             # Exact legacy wording, check definition/signature, derived ancestry,
             # and requirement status survive as reviewed mapping/context.
             outcomes.append({"id": rid, "outcome": definition["text"], "acceptance": criteria})
-            mappings.append({"kind": "requirement", "id": rid, "definition": deepcopy(definition),
-                             "definition_sha256": governance.digest(definition), "sprint_id": gid,
-                             "outcome_id": rid, "criterion_ids": [row["id"] for row in criteria],
-                             "check_sha256": governance.digest(plan["checks"][rid]),
-                             "disposition": "pending_reobserve",
-                             "reason": "Legacy receipts require compatible independent proof before live acceptance"})
+            mappings.append(
+                {
+                    "kind": "requirement",
+                    "id": rid,
+                    "definition": deepcopy(definition),
+                    "definition_sha256": governance.digest(definition),
+                    "sprint_id": gid,
+                    "outcome_id": rid,
+                    "criterion_ids": [row["id"] for row in criteria],
+                    "check_sha256": governance.digest(plan["checks"][rid]),
+                    "disposition": "pending_reobserve",
+                    "reason": "Legacy receipts require compatible independent proof before live acceptance",
+                }
+            )
             reason = plan.get("acceptance_prerequisites", {}).get(rid, {}).get("reason")
             if reason:
                 prerequisites.append({"reason": reason, "applies_to": [rid], "owner": "qa"})
+
+    for gid in group_order:
+        outcomes = []
+        map_requirements()
         if not outcomes:
             raise ValueError(f"Implementation group {gid} has no unambiguous original outcome")
         roadmap.append({"id": gid, "goal": tasks[gid]["summary"],
@@ -406,17 +443,52 @@ def migrate(profile, destination, approved_hash, agency, *, transfer_ownership, 
     report = project_contract.read_json(destination / "migration-review.json")
     contract_path = destination / "contract.json"
     contract = project_contract.read_json(contract_path)
-    if (approved_hash != report["contract_sha256"] or approved_hash != _sha(contract_path)
+
+    def validate_approval(report, contract_path, contract):
+        if (
+            approved_hash != report["contract_sha256"]
+            or approved_hash != _sha(contract_path)
             or approved_hash != project_contract.contract_sha256(contract)
-            or _sha(destination / "review.html") != report["review_sha256"]):
-        raise ValueError("Approval does not match exact rendered migration review")
-    if report["legacy_profile"] != _ref(profile) or report["destination"] != str(destination):
-        raise ValueError("Reviewed profile or migration destination changed")
+            or _sha(destination / "review.html") != report["review_sha256"]
+        ):
+            raise ValueError("Approval does not match exact rendered migration review")
+        if report["legacy_profile"] != _ref(profile) or report["destination"] != str(destination):
+            raise ValueError("Reviewed profile or migration destination changed")
+
+    validate_approval(report, contract_path, contract)
     _require_not_rolled_back(destination)
     cfg = agency.config_from(profile)
     _require_shared_source_lock(cfg)
     source, root = _plain_root(cfg["source_root"]), _plain_root(cfg["state_dir"])
     _disjoint([source, root, destination])
+
+    def initialize_state():
+        if not state_path.exists():
+            state = sprint_state.initialize(
+                contract, project_id, _ref(approval_path), checkpoint, snapshot.get("git_modes")
+            )
+            state["status"] = "stopped"
+            # Old acceptance is implementation history only: no fabricated v2
+            # independent receipts. Pending native and protected gates stay explicit.
+            for row in mappings:
+                if row["kind"] != "requirement":
+                    continue
+                sprint = state["sprints"][row["sprint_id"]]
+                if row["id"] in (legacy_state.get("queue") or {}).get("implemented_requirements", []):
+                    sprint["outcome_dispositions"][row["id"]] = "implemented"
+            sprint_state.commit(state_path, state, -1)
+        else:
+            existing = sprint_state.load(state_path)
+            if (
+                existing["approval_ref"] != _ref(approval_path)
+                or existing["status"] != "stopped"
+                or existing["active"]
+                or existing["checkpoint"] != checkpoint
+            ):
+                raise ValueError(
+                    "Existing migration destination is no longer the stopped imported checkpoint"
+                )
+
     with agency.ownership(cfg, root):
         legacy_state, snapshot, inventory, events, plan = _locked_inputs(agency, cfg)
         if (report["source_identity"] != snapshot or report["inventory"] != inventory
@@ -485,23 +557,7 @@ def migrate(profile, destination, approved_hash, agency, *, transfer_ownership, 
         }
         project_contract.validate_message("migration_receipt", receipt)
         state_path = new_root / "state.json"
-        if not state_path.exists():
-            state = sprint_state.initialize(contract, project_id, _ref(approval_path), checkpoint, snapshot.get("git_modes"))
-            state["status"] = "stopped"
-            # Old acceptance is implementation history only: no fabricated v2
-            # independent receipts. Pending native and protected gates stay explicit.
-            for row in mappings:
-                if row["kind"] != "requirement":
-                    continue
-                sprint = state["sprints"][row["sprint_id"]]
-                if row["id"] in (legacy_state.get("queue") or {}).get("implemented_requirements", []):
-                    sprint["outcome_dispositions"][row["id"]] = "implemented"
-            sprint_state.commit(state_path, state, -1)
-        else:
-            existing = sprint_state.load(state_path)
-            if (existing["approval_ref"] != _ref(approval_path) or existing["status"] != "stopped"
-                    or existing["active"] or existing["checkpoint"] != checkpoint):
-                raise ValueError("Existing migration destination is no longer the stopped imported checkpoint")
+        initialize_state()
         governance.atomic(new_root / "control.json", {"signal": "stop", "at": approval["approved_at"]})
         immutable(destination / "migration-receipt.json", governance.canonical(receipt))
         if _inventory(root) != inventory:
@@ -593,12 +649,22 @@ def rollback(profile, destination, approved_hash, agency, *, acknowledge_ownersh
     receipt = project_contract.validate_message("migration_receipt", project_contract.read_json(destination / "migration-receipt.json"))
     contract_path = destination / "contract.json"
     contract = project_contract.read_json(contract_path)
-    if (approved_hash != report["contract_sha256"] or approved_hash != receipt["contract_sha256"]
-            or approved_hash != _sha(contract_path) or approved_hash != project_contract.contract_sha256(contract)
+
+    def approval_mismatch(report, receipt, contract_path, contract):
+        return (
+            approved_hash != report["contract_sha256"]
+            or approved_hash != receipt["contract_sha256"]
+            or approved_hash != _sha(contract_path)
+            or approved_hash != project_contract.contract_sha256(contract)
             or _sha(destination / "review.html") != report["review_sha256"]
-            or report["legacy_profile"] != _ref(profile) or report["destination"] != str(destination)
-            or receipt["mapping"] != report["mapping"] or receipt["legacy_profile"] != report["legacy_profile"]
-            or receipt["legacy_state"] != report["legacy_state"]):
+            or report["legacy_profile"] != _ref(profile)
+            or report["destination"] != str(destination)
+            or receipt["mapping"] != report["mapping"]
+            or receipt["legacy_profile"] != report["legacy_profile"]
+            or receipt["legacy_state"] != report["legacy_state"]
+        )
+
+    if (approval_mismatch(report, receipt, contract_path, contract)):
         raise ValueError("Rollback requires the exact original reviewed contract and migration receipt")
     cfg = agency.config_from(profile)
     _require_shared_source_lock(cfg)
@@ -610,6 +676,20 @@ def rollback(profile, destination, approved_hash, agency, *, acknowledge_ownersh
     marker_path = old_root / "migration-transfer.json"
     original_transfer_path = destination / "rollback-original-transfer.json"
     new_profile_path = destination / "project.json"
+
+    def receipt_mismatch():
+        return (
+            intent["project_id"] != receipt["project_id"]
+            or intent["contract_sha256"] != approved_hash
+            or intent["migration_receipt"] != _ref(destination / "migration-receipt.json")
+            or intent["original_transfer"] != _ref(original_transfer_path)
+            or project_contract.read_json(original_transfer_path) != expected_marker
+            or intent["state"] != _ref(destination / "state/state.json")
+            or intent["source_identity"] != state["checkpoint"]
+            or intent["inventory_sha256"] != report["inventory_sha256"]
+            or intent["enabled_profile_sha256"] != enabled_sha
+            or intent["disabled_profile_sha256"] != disabled_sha
+        )
 
     with agency.ownership(cfg, old_root):
         legacy_state, snapshot, inventory, events, plan = _locked_inputs(agency, cfg)
@@ -651,15 +731,7 @@ def rollback(profile, destination, approved_hash, agency, *, acknowledge_ownersh
             immutable(intent_path, governance.canonical(intent))
         else:
             intent = project_contract.read_json(intent_path)
-        if (intent["project_id"] != receipt["project_id"] or intent["contract_sha256"] != approved_hash
-                or intent["migration_receipt"] != _ref(destination / "migration-receipt.json")
-                or intent["original_transfer"] != _ref(original_transfer_path)
-                or project_contract.read_json(original_transfer_path) != expected_marker
-                or intent["state"] != _ref(destination / "state/state.json")
-                or intent["source_identity"] != state["checkpoint"]
-                or intent["inventory_sha256"] != report["inventory_sha256"]
-                or intent["enabled_profile_sha256"] != enabled_sha
-                or intent["disabled_profile_sha256"] != disabled_sha):
+        if (receipt_mismatch()):
             raise ValueError("Interrupted rollback intent differs from the original transfer")
         # Fail-safe intermediate state: once an intent exists core execution
         # refuses this profile; disable durably before releasing old ownership.

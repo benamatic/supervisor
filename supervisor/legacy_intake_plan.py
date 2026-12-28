@@ -8,6 +8,33 @@ OBSERVATION = record(id=TEXT, description=TEXT,
     literal={"type": "string"}, terms=array(array(TEXT)), baseline_id={"type": "string"})
 
 
+def _validate_observation_kinds(kinds, row, observations, methods):
+    if not kinds - {"baseline"} or (kinds & {"unchanged", "continuous_input"} and "change" not in kinds):
+        raise ValueError("Missing positive effect for " + row["id"])
+    if "dispatch_trace" in kinds and sum(o["kind"] in ("response", "literal") for o in observations) < 2:
+        raise ValueError("Dispatch trace requires both independent responses for " + row["id"])
+    if "continuous_input" in kinds and methods != {"native"}:
+        raise ValueError("Continuous input requires native verification")
+
+
+def _validate_response_groups(kind, terms, key):
+    if (
+        kind in ("response", "change")
+        and not terms
+        or kind not in ("response", "change", "baseline")
+        and terms
+    ):
+        raise ValueError("Missing or misplaced effect concepts: " + key)
+    for group in terms:
+        if not group or any(
+            not re.search(r"[^\W\d_]", t)
+            or t.strip().casefold()
+            in {"ok", "true", "false", "hello", "success", "error", "pass", "placeholder", "test"}
+            for t in group
+        ):
+            raise ValueError("Require discriminating product concepts for " + key)
+
+
 def validate_plan(contract, digest, oracle):
     """Validate new plans without changing the meaning of approved v1 effects."""
     from supervisor.functional_qa import _oracle_methods
@@ -26,12 +53,7 @@ def validate_plan(contract, digest, oracle):
             raise ValueError("Unsupported or ambiguous methods for " + row["id"])
         observations = plan["required_observations"]
         kinds = {o["kind"] for o in observations}
-        if not kinds - {"baseline"} or (kinds & {"unchanged", "continuous_input"} and "change" not in kinds):
-            raise ValueError("Missing positive effect for " + row["id"])
-        if "dispatch_trace" in kinds and sum(o["kind"] in ("response", "literal") for o in observations) < 2:
-            raise ValueError("Dispatch trace requires both independent responses for " + row["id"])
-        if "continuous_input" in kinds and methods != {"native"}:
-            raise ValueError("Continuous input requires native verification")
+        _validate_observation_kinds(kinds, row, observations, methods)
         baselines = set()
         for o in observations:
             cc._validate(o, OBSERVATION)
@@ -49,14 +71,7 @@ def validate_plan(contract, digest, oracle):
             if kind == "baseline":
                 baselines.add(key)
             terms = o["terms"]
-            if (kind in ("response", "change") and not terms or
-                    kind not in ("response", "change", "baseline") and terms):
-                raise ValueError("Missing or misplaced effect concepts: " + key)
-            for group in terms:
-                if not group or any(not re.search(r"[^\W\d_]", t) or t.strip().casefold() in
-                        {"ok", "true", "false", "hello", "success", "error", "pass", "placeholder", "test"}
-                        for t in group):
-                    raise ValueError("Require discriminating product concepts for " + key)
+            _validate_response_groups(kind, terms, key)
     if rows:
         raise ValueError("Missing QA coverage for " + ", ".join(rows))
     return oracle
@@ -69,6 +84,38 @@ def _missing_trace(observations):
             return "Continuous native input trace unavailable; snapshots cannot establish absence of transient input"
         if observation["kind"] == "dispatch_trace":
             return "Independent ordered dispatch trace unavailable; response text cannot prove consent at dispatch"
+
+
+def _validate_requests(action, effects, index):
+    for item in action.get("requests", [action]):
+        if item.get("operator") != "equal":
+            continue
+        if item["operation"] == "assert":
+            effects.append((index, item["selector"], item["expected"]))
+        elif item["operation"] == "http_assert" and "expected_body" in item:
+            effects.append((index, item["path"], item["expected_body"]))
+
+
+def _select_checks(scenario, step):
+    checks = [a for a in scenario["assertions"] if a["step_id"] == step["id"]]
+    if not any(
+        a["source"] == "exit_code"
+        and a["operator"] == "equals"
+        and type(a["expected"]) is int
+        and 0 <= a["expected"] <= 125
+        for a in checks
+    ):
+        raise ValueError("Require bounded normal exit for each protected step")
+    return checks
+
+
+def _validate_value(value, kind, key, o, matches):
+    if not isinstance(value, str) or (kind != "baseline" and not value.strip()):
+        raise ValueError("Missing measured product response for " + key)
+    if kind == "literal" and value != o["literal"]:
+        raise ValueError("Changed prescribed literal " + key)
+    if not matches(value, o["terms"]):
+        raise ValueError("Output does not establish approved concepts for " + key)
 
 
 def _plan_selection(required, scenario):
@@ -85,19 +132,10 @@ def _plan_selection(required, scenario):
                 effects.append((0, "probe", assertion["expected"]))
     elif "actions" in scenario:
         for index, action in enumerate(scenario["actions"]):
-            for item in action.get("requests", [action]):
-                if item.get("operator") != "equal":
-                    continue
-                if item["operation"] == "assert":
-                    effects.append((index, item["selector"], item["expected"]))
-                elif item["operation"] == "http_assert" and "expected_body" in item:
-                    effects.append((index, item["path"], item["expected_body"]))
+            _validate_requests(action, effects, index)
     else:
         for index, step in enumerate(scenario.get("steps", [])):
-            checks = [a for a in scenario["assertions"] if a["step_id"] == step["id"]]
-            if not any(a["source"] == "exit_code" and a["operator"] == "equals"
-                       and type(a["expected"]) is int and 0 <= a["expected"] <= 125 for a in checks):
-                raise ValueError("Require bounded normal exit for each protected step")
+            checks = _select_checks(scenario, step)
             sources = set()
             for a in checks:
                 if a["criterion_keys"] != scenario["criterion_keys"]:
@@ -117,23 +155,22 @@ def _plan_selection(required, scenario):
         return all(any(re.search(r"(?<!\w)" + re.escape(t.strip()) + r"(?!\w)", value, re.I)
                        for t in group) for group in groups)
     baselines = {}
+
+    def validate_source():
+        if isinstance(source, tuple) and source[0] == "stdout" and index <= prior + 1:
+            raise ValueError("Run the operation between independent reads for " + key)
+        if kind == "change" and (before == value or matches(before, o["terms"])):
+            raise ValueError("No independently observable positive change for " + key)
+        if kind == "unchanged" and before != value:
+            raise ValueError("Expected complete unchanged state for " + key)
+
     for (key, o), (index, source, value) in zip(required.items(), effects):
         kind = o["kind"]
-        if not isinstance(value, str) or (kind != "baseline" and not value.strip()):
-            raise ValueError("Missing measured product response for " + key)
-        if kind == "literal" and value != o["literal"]:
-            raise ValueError("Changed prescribed literal " + key)
-        if not matches(value, o["terms"]):
-            raise ValueError("Output does not establish approved concepts for " + key)
+        _validate_value(value, kind, key, o, matches)
         if kind == "baseline":
             baselines[key] = index, source, value
         if kind in ("change", "unchanged"):
             prior, original, before = baselines[o["baseline_id"]]
             if prior >= index or original != source:
                 raise ValueError("Require ordered same-source evidence for " + key)
-            if isinstance(source, tuple) and source[0] == "stdout" and index <= prior + 1:
-                raise ValueError("Run the operation between independent reads for " + key)
-            if kind == "change" and (before == value or matches(before, o["terms"])):
-                raise ValueError("No independently observable positive change for " + key)
-            if kind == "unchanged" and before != value:
-                raise ValueError("Expected complete unchanged state for " + key)
+            validate_source()

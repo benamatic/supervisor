@@ -23,6 +23,25 @@ def archive_source(tree, destination):
         raise ValueError("Native build source exceeds transfer limit")
 
 
+def _unpack_build(io, raw, source):
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        total = 0
+        for entry in archive.infolist():
+            relative(entry.filename)
+            total += entry.file_size
+            if total > 1024 * 1024 * 1024 or (entry.external_attr >> 16) & 0o170000 == 0o120000:
+                raise ValueError("Unsafe Mac build archive")
+            target = source / entry.filename
+            if not target.resolve().is_relative_to(source):
+                raise ValueError("Unsafe Mac build path")
+            if entry.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.read(entry))
+                target.chmod(0o755 if (entry.external_attr >> 16) & 0o111 else 0o644)
+
+
 def build(config, request):
     if sys.platform != "darwin":
         raise ValueError("Xcode builds require an enrolled Mac")
@@ -42,22 +61,7 @@ def build(config, request):
         source = work / "source"
         source.mkdir()
         import io
-        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            total = 0
-            for entry in archive.infolist():
-                relative(entry.filename)
-                total += entry.file_size
-                if total > 1024 * 1024 * 1024 or (entry.external_attr >> 16) & 0o170000 == 0o120000:
-                    raise ValueError("Unsafe Mac build archive")
-                target = source / entry.filename
-                if not target.resolve().is_relative_to(source):
-                    raise ValueError("Unsafe Mac build path")
-                if entry.is_dir():
-                    target.mkdir(parents=True, exist_ok=True)
-                else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(archive.read(entry))
-                    target.chmod(0o755 if (entry.external_attr >> 16) & 0o111 else 0o644)
+        _unpack_build(io, raw, source)
         expected = request["files"]
         actual = {p.relative_to(source).as_posix(): sha(p) for p in source.rglob("*") if p.is_file()}
         if actual != {k: v for k, v in expected.items() if v is not None}:

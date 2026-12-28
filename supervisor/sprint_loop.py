@@ -167,7 +167,7 @@ def _repair_hold(state, pending, sid, reason, evidence):
 
 def _knowledge_fingerprint(cfg, contract, blocker):
     return {"signature": blocker["signature"], "capability": blocker["department"],
-            "supervisor_version": "0.4.4", "platform": platform.system().lower(),
+            "supervisor_version": "0.4.5", "platform": platform.system().lower(),
             "provider_fingerprint": governance.digest(cfg.get("native_qa", {})),
             "toolchain_fingerprint": governance.digest(cfg.get("recovery", {}).get("runtime_profile") or cfg.get("execution_worker", {})),
             "project_constraints_sha256": governance.digest({
@@ -235,6 +235,46 @@ def _observe_usage(state, cycle, claim, started):
         "provider_launches": None, "child_workers": None, "model_calls": len(invocations)}, governance.utc())
 
 
+def _needs_candidate(pending, retained):
+    return (
+        pending["kind"] in ("qa", "recovery")
+        and retained
+        and pending["candidate"]
+        and (retained["identity"]["manifest_sha256"] == pending["candidate"]["manifest_sha256"])
+    )
+
+
+def _build_context(cfg, progress, state, pending, contract):
+    return {
+        "contract_ref": cfg["contract"],
+        "progress_ref": file_ref(progress),
+        "baseline_ref": file_ref(state["checkpoint"]["identity_file"]),
+        "authority_ref": cfg["contract"],
+        "completed_dependencies": [
+            key for key, item in state["sprints"].items() if item["disposition"] == "accepted"
+        ],
+        "instruction": pending["instruction"]
+        or {"action": "implement", "message": "Implement the approved sprint."},
+        "environment": {"tools": cfg.get("execution_worker", {}), "constraints": contract["constraints"]},
+    }
+
+
+def _include_deliveries(deliveries, context):
+    if deliveries:
+        context["delivery"] = {
+            k: v for k, v in deliveries[0].items() if k not in ("location", "candidate_manifest_sha256")
+        }
+
+
+def _requested_checkpoint(checkpoint_requested, stop, agency, root, cycle):
+    return (
+        checkpoint_requested is not None
+        and not stop()
+        and not agency.pending_worker_records(root)
+        and not _engine_process_pending(cycle)
+    )
+
+
 def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
     from supervisor import engineering
     from supervisor import functional_qa
@@ -247,8 +287,7 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
     cycle = root / "runs" / f"cycle-{state['cycle']+1:06d}-{uuid.uuid4().hex[:8]}"
     cycle.mkdir(parents=True)
     (cycle / "evidence").mkdir()
-    use_retained_stage = pending["kind"] in ("qa", "recovery") and retained and pending["candidate"] and (
-        retained["identity"]["manifest_sha256"] == pending["candidate"]["manifest_sha256"])
+    use_retained_stage = _needs_candidate(pending, retained)
     stage = Path(retained["stage"]) if use_retained_stage else cycle / "stage"
     binding = _binding(state, contract, pending, stage)
     validate_message("assignment_binding", binding)
@@ -267,12 +306,8 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
         "event": "assignment_claimed", "attempt_id": cycle.name, "run_id": state["project_id"],
         "assignment_id": binding["assignment_id"], "operation_id": binding["operation_id"],
         "binding_ref": binding_ref, "state_generation": state["generation"]})
-    try:
-        if not use_retained_stage:
-            _stage_from(agency, cfg, cycle, baseline, retained if pending["kind"] == "engineering" else None, stop)
-    except Exception as exc:
-        diagnostic = cycle / "evidence" / "stage-error.json"
-        governance.atomic(diagnostic, {"assignment_id": binding["assignment_id"], "error": str(exc)})
+
+    def check_stop(exc, diagnostic):
         if stop() and not agency.pending_worker_records(root):
             state["active"] = None
             state["status"] = "paused" if agency.control(root) == "pause" else "stopped"
@@ -282,6 +317,14 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
         else:
             state["active"] = None
             _blocked(state, pending, str(exc), file_ref(diagnostic))
+
+    try:
+        if not use_retained_stage:
+            _stage_from(agency, cfg, cycle, baseline, retained if pending["kind"] == "engineering" else None, stop)
+    except Exception as exc:
+        diagnostic = cycle / "evidence" / "stage-error.json"
+        governance.atomic(diagnostic, {"assignment_id": binding["assignment_id"], "error": str(exc)})
+        check_stop(exc, diagnostic)
         return _save(path, state), None, cycle
     started = time.monotonic()
     request_path = cycle / "evidence" / "checkpoint-request.json"
@@ -327,55 +370,76 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
     runtime = Runtime(agency, cfg, cycle, stage, baseline, contract, binding, assignment_stop)
     progress = cycle / "evidence" / "progress.json"
     governance.atomic(progress, sprint)
-    context = {
-        "contract_ref": cfg["contract"], "progress_ref": file_ref(progress),
-        "baseline_ref": file_ref(state["checkpoint"]["identity_file"]),
-        "authority_ref": cfg["contract"], "completed_dependencies": [
-            key for key, item in state["sprints"].items() if item["disposition"] == "accepted"],
-        "instruction": pending["instruction"] or {"action": "implement", "message": "Implement the approved sprint."},
-        "environment": {"tools": cfg.get("execution_worker", {}), "constraints": contract["constraints"]},
-    }
-    if pending["kind"] == "engineering":
+    context = _build_context(cfg, progress, state, pending, contract)
+
+    def resolve_adapter(context, sprint, engineering):
         native_config = cfg.get("native_qa") or {}
         context["environment"]["configured_qa"] = {
             "local_worker": bool(cfg.get("execution_worker")),
             "build_platforms": sorted(native_config.get("builds", {})),
             "registered_providers": cfg.get("_qa_platforms", []),
-            "registered_checks": [{"platform": c["platform"], "requirements": c.get("requirements", [])}
-                                  for c in native_config.get("checks", [])],
-            "note": "Configuration only. Independent QA establishes availability and acceptance. Preserve all targets."}
+            "registered_checks": [
+                {"platform": c["platform"], "requirements": c.get("requirements", [])}
+                for c in native_config.get("checks", [])
+            ],
+            "note": "Configuration only. Independent QA establishes availability and acceptance. Preserve all targets.",
+        }
         web = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
         deployment = web.get("deployment", {})
         if deployment.get("kind") == "web":
             context["environment"]["web_deployment"] = {
-                "build_command": web["command"], "build_output": web["output"],
-                "entrypoint": deployment["entrypoint"], "target": deployment["target"],
-                "persistent_data_path": "/data" if deployment.get("persistent_data") else None}
+                "build_command": web["command"],
+                "build_output": web["output"],
+                "entrypoint": deployment["entrypoint"],
+                "target": deployment["target"],
+                "persistent_data_path": "/data" if deployment.get("persistent_data") else None,
+            }
         if state.get("execution_overlay"):
             context["execution_overlay"] = state["execution_overlay"]
         if sprint.get("latest_handoff_ref"):
             verified_ref(sprint["latest_handoff_ref"], [root])
             context["latest_handoff_ref"] = sprint["latest_handoff_ref"]
-        adapter = engineering
+        return engineering
+
+    def include_retained(context, retained, cycle):
+        final_retained = next(
+            (
+                item["retained_candidate"]
+                for item in reversed(list(state["sprints"].values()))
+                if item.get("retained_candidate")
+                and item["retained_candidate"]["identity"]["manifest_sha256"]
+                == pending["candidate"]["manifest_sha256"]
+            ),
+            None,
+        )
+        context.update(
+            candidate=pending["candidate"],
+            delivery=(retained or final_retained or {}).get("delivery", {}),
+            project={
+                "id": state["project_id"],
+                "objective": contract["objective"],
+                "contract_ref": cfg["contract"],
+                "context_refs": contract["context"],
+            },
+            context_refs=[{"path": row["path"], "sha256": row["sha256"]} for row in contract["context"]],
+            test_scope={
+                "authority_ref": cfg["contract"],
+                "candidate_read_only": True,
+                "runtime": cfg.get("execution_worker", {}),
+                "scratch_root": str(cycle / "scratch"),
+            },
+        )
+
+    if pending["kind"] == "engineering":
+        adapter = resolve_adapter(context, sprint, engineering)
     elif pending["kind"] == "qa":
         qa_activity.note(runtime, "start")
         adapter = functional_qa
-        final_retained = next((item["retained_candidate"] for item in reversed(list(state["sprints"].values()))
-                               if item.get("retained_candidate") and
-                               item["retained_candidate"]["identity"]["manifest_sha256"] == pending["candidate"]["manifest_sha256"]), None)
-        context.update(candidate=pending["candidate"], delivery=(retained or final_retained or {}).get("delivery", {}),
-                       project={"id": state["project_id"], "objective": contract["objective"],
-                                "contract_ref": cfg["contract"], "context_refs": contract["context"]},
-                       context_refs=[{"path": row["path"], "sha256": row["sha256"]} for row in contract["context"]],
-                       test_scope={"authority_ref": cfg["contract"], "candidate_read_only": True,
-                                   "runtime": cfg.get("execution_worker", {}),
-                                   "scratch_root": str(cycle / "scratch")})
+        include_retained(context, retained, cycle)
         if not context["delivery"]:
             from supervisor.completion import ProfileEvidenceReader
             deliveries = ProfileEvidenceReader(cfg, contract).verified_delivery(contract, state, pending["candidate"])
-            if deliveries:
-                context["delivery"] = {k: v for k, v in deliveries[0].items()
-                                       if k not in ("location", "candidate_manifest_sha256")}
+            _include_deliveries(deliveries, context)
         assurance = contract["project"].get("assurance", {})
         if assurance.get("oracle_ref"):
             verified_ref(assurance["oracle_ref"], [Path(assurance["oracle_ref"]["path"]).parent])
@@ -393,6 +457,30 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
             scope={"authority_ref": cfg["contract"],
                    "allowed_actions": grants,
                    "readonly_candidate_ref": pending["candidate"], "authorized_scratch_root": str(cycle / "scratch")})
+
+    def check_workers(cycle, binding, exc, diagnostic):
+        if agency.pending_worker_records(root) or _engine_process_pending(cycle):
+            state["status"] = "interrupted"
+            state["reconciliation_required"] = True
+        else:
+            state["active"] = None
+            if stop():
+                state["status"] = "paused" if agency.control(root) == "pause" else "stopped"
+            elif pending["kind"] == "recovery":
+                state["blocker"]["attempts"].append(
+                    {
+                        "assignment_id": binding["assignment_id"],
+                        "status": "unresolved",
+                        "reason": str(exc),
+                        "evidence_refs": [file_ref(diagnostic)],
+                        "finished_at": governance.utc(),
+                    }
+                )
+                state["pending_operation"] = state["blocker"]["blocked_operation"]
+                state["status"] = "blocked"
+            else:
+                _blocked(state, pending, str(exc), file_ref(diagnostic))
+
     try:
         assignment = adapter.make_assignment(contract, binding, binding_ref, context)
         governance.atomic(cycle / "department-assignment.json", assignment)
@@ -435,8 +523,7 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
         _observe_usage(state, cycle, claim, started)
         diagnostic = cycle / "evidence" / "dispatch-error.json"
         governance.atomic(diagnostic, {"assignment_id": binding["assignment_id"], "error": str(exc)})
-        if (checkpoint_requested is not None and not stop() and not agency.pending_worker_records(root)
-            and not _engine_process_pending(cycle)):
+        if (_requested_checkpoint(checkpoint_requested, stop, agency, root, cycle)):
             from supervisor.sprint_steering import advance_strategy
             state["active"] = None
             candidate = runtime.capture_candidate(assignment, {})
@@ -458,21 +545,7 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
                 current_sprint["disposition"] = "engineering"
             state = _save(path, state)
             return state, {"checkpoint_steered": True}, cycle
-        if agency.pending_worker_records(root) or _engine_process_pending(cycle):
-            state["status"] = "interrupted"
-            state["reconciliation_required"] = True
-        else:
-            state["active"] = None
-            if stop():
-                state["status"] = "paused" if agency.control(root) == "pause" else "stopped"
-            elif pending["kind"] == "recovery":
-                state["blocker"]["attempts"].append({"assignment_id": binding["assignment_id"],
-                    "status": "unresolved", "reason": str(exc), "evidence_refs": [file_ref(diagnostic)],
-                    "finished_at": governance.utc()})
-                state["pending_operation"] = state["blocker"]["blocked_operation"]
-                state["status"] = "blocked"
-            else:
-                _blocked(state, pending, str(exc), file_ref(diagnostic))
+        check_workers(cycle, binding, exc, diagnostic)
         return _save(path, state), None, cycle
 
 
@@ -544,6 +617,24 @@ def _engineering_result(contract, state, pending, outcome, cycle, cfg=None):
 
 
 
+def _update_evidence(row, ledger):
+    refs = [ref for obs in row["observations"] for ref in obs["evidence_refs"]]
+    ledger["records"].extend(ref for ref in refs if ref not in ledger["records"])
+    ledger["status"] = row["status"]
+    ledger["current_evidence"] = refs[0] if refs else None
+
+
+def _failed_final_review(pending, contract, result):
+    return (
+        pending["purpose"] == "final"
+        and contract["project"].get("qa_policy")
+        and all(
+            r["status"] != "blocked" or r["blocker"]["prerequisite"] == "QA capability unavailable"
+            for r in result["results"]
+        )
+    )
+
+
 def _qa_result(contract, state, pending, outcome, cfg, cycle):
     from supervisor.sprint_steering import advance_strategy, failure_key
     result = outcome["result"]
@@ -552,18 +643,13 @@ def _qa_result(contract, state, pending, outcome, cfg, cycle):
     for row in result["results"]:
         key = criterion_key(row)
         ledger = state["criteria"][key]
-        refs = [ref for obs in row["observations"] for ref in obs["evidence_refs"]]
-        ledger["records"].extend(ref for ref in refs if ref not in ledger["records"])
-        ledger["status"] = row["status"]
-        ledger["current_evidence"] = refs[0] if refs else None
+        _update_evidence(row, ledger)
         ledger["candidate_manifest_sha256"] = result["candidate_manifest_sha256"]
         ledger["disposition_reason"] = row["observed"]
         if row["status"] == "failed":
             failures.append(row)
     if result["status"] == "blocked" and not failures:
-        if pending["purpose"] == "final" and contract["project"].get("qa_policy") and all(
-                r["status"] != "blocked" or r["blocker"]["prerequisite"] == "QA capability unavailable"
-                for r in result["results"]):
+        if _failed_final_review(pending, contract, result):
             for r in result["results"]:
                 if r["status"] == "blocked":
                     state["criteria"][criterion_key(r)]["records"].append(state["last_result"])
@@ -573,6 +659,57 @@ def _qa_result(contract, state, pending, outcome, cfg, cycle):
         details = next(row["blocker"] for row in result["results"] if row["status"] == "blocked")
         _blocked(state, pending, details["reason"], state["last_result"])
         return state
+
+    def update_steering():
+        if pending["purpose"] == "final":
+            retained = next(
+                (
+                    item["retained_candidate"]
+                    for item in state["sprints"].values()
+                    if item.get("retained_candidate")
+                    and item["retained_candidate"]["identity"]["manifest_sha256"]
+                    == pending["candidate"]["manifest_sha256"]
+                ),
+                None,
+            )
+            sprint["retained_candidate"] = {
+                "identity": pending["candidate"],
+                "stage": str(cycle / "stage"),
+                "delivery": (retained or {}).get("delivery", {}),
+            }
+        sprint["defects"].extend(failures)
+        keys = [
+            failure_key(
+                sid,
+                [{"criterion_id": row["id"], "target_key": row["target_key"]}],
+                "behavior",
+                state["criteria"][criterion_key(row)]["expected_sha256"],
+                row["observed"],
+                row["target"],
+            )
+            for row in failures
+        ]
+        return advance_strategy(
+            contract,
+            sprint,
+            {
+                "kind": "qa_failed",
+                "candidate_manifest_sha256": result["candidate_manifest_sha256"],
+                "failure_keys": keys,
+                "verified": True,
+                "defects": failures,
+                "verified_criterion_keys": sorted(
+                    k
+                    for k, v in state["criteria"].items()
+                    if v["sprint_id"] == sid and v["status"] == "passed"
+                ),
+                "assignment_id": result["assignment_id"],
+                "at": governance.utc(),
+            },
+            {"now": governance.utc()},
+            cfg.get("steering"),
+        )
+
     if failures:
         if sid is None:
             affected = {state["criteria"][criterion_key(row)]["sprint_id"] for row in failures}
@@ -581,23 +718,7 @@ def _qa_result(contract, state, pending, outcome, cfg, cycle):
             # The ledger retains every other finding until the integrated candidate is retested.
             failures = [r for r in failures if state["criteria"][criterion_key(r)]["sprint_id"] == sid]
         sprint = state["sprints"][sid]
-        if pending["purpose"] == "final":
-            retained = next((item["retained_candidate"] for item in state["sprints"].values()
-                if item.get("retained_candidate") and item["retained_candidate"]["identity"]["manifest_sha256"] ==
-                    pending["candidate"]["manifest_sha256"]), None)
-            sprint["retained_candidate"] = {"identity": pending["candidate"], "stage": str(cycle / "stage"),
-                                             "delivery": (retained or {}).get("delivery", {})}
-        sprint["defects"].extend(failures)
-        keys = [failure_key(sid, [{"criterion_id": row["id"], "target_key": row["target_key"]}],
-                             "behavior", state["criteria"][criterion_key(row)]["expected_sha256"],
-                             row["observed"], row["target"]) for row in failures]
-        steering = advance_strategy(contract, sprint, {
-            "kind": "qa_failed", "candidate_manifest_sha256": result["candidate_manifest_sha256"],
-            "failure_keys": keys, "verified": True, "defects": failures,
-            "verified_criterion_keys": sorted(k for k,v in state["criteria"].items()
-                if v["sprint_id"] == sid and v["status"] == "passed"),
-            "assignment_id": result["assignment_id"], "at": governance.utc(),
-        }, {"now": governance.utc()}, cfg.get("steering"))
+        steering = update_steering()
         for field in ("strategy", "strategy_history", "progress"):
             sprint[field] = steering[field]
         sprint["disposition"] = "repair"
@@ -722,18 +843,26 @@ def _reconcile_owned(agency, cfg, root, path, state, *, acknowledge=False):
                 raise ValueError("Recorded engine process identity cannot be verified")
             record.update(state="released", reconciled_at=governance.utc(), reconciled_by="explicit owner acknowledgement")
             governance.atomic(process_ref, record)
-    if active and active.get("leases"):
-        raise ValueError("Recorded provider leases must reconcile before retry")
-    if acknowledge:
-        for record in agency.pending_worker_records(root):
-            isolated_worker.reconcile_record(record, root, cfg.get("toolchain_root"), cfg)
-    if agency.pending_worker_records(root):
-        raise ValueError("Owned worker boundary remains active")
-    if active and active.get("kind") in ("engineering", "qa", "recovery") and "usage" in state:
-        identity = active["assignment_id"]
-        if identity not in state["usage"]["events"]:
-            sprint_state.record_usage(state, identity, {"active_seconds": None, "model_tokens": None,
-                "cost_usd": None, "model_calls": None}, governance.utc())
+
+    def resolve_active_record(active, isolated_worker):
+        if active and active.get("leases"):
+            raise ValueError("Recorded provider leases must reconcile before retry")
+        if acknowledge:
+            for record in agency.pending_worker_records(root):
+                isolated_worker.reconcile_record(record, root, cfg.get("toolchain_root"), cfg)
+        if agency.pending_worker_records(root):
+            raise ValueError("Owned worker boundary remains active")
+        if active and active.get("kind") in ("engineering", "qa", "recovery") and "usage" in state:
+            identity = active["assignment_id"]
+            if identity not in state["usage"]["events"]:
+                sprint_state.record_usage(
+                    state,
+                    identity,
+                    {"active_seconds": None, "model_tokens": None, "cost_usd": None, "model_calls": None},
+                    governance.utc(),
+                )
+
+    resolve_active_record(active, isolated_worker)
     current = agency.snapshot(cfg)
     if active and active["kind"] == "promote":
         cycle = Path(active["directory"]).resolve()
@@ -1203,6 +1332,127 @@ def _manual_readiness(cfg, state, root):
         return None
 
 
+def _validate_approval(state, profile):
+    if state["approval_ref"] != profile["approval"]:
+        raise ValueError("approved receipt changed")
+    if not profile["enabled"]:
+        raise ValueError("project disabled")
+
+
+def _require_idle_state(state):
+    if state["active"] or state["reconciliation_required"] or state["blocker"]:
+        raise ValueError(
+            "Resolve the owned boundary through normal resume/reconciliation before requesting QA"
+        )
+
+
+def _check_qa_eligibility(pending, project_status, profile, state):
+    if (pending or {}).get("kind") != "qa" and project_status(profile, state).get(
+        "completion_decision"
+    ) != "qa_required":
+        raise ValueError("No outstanding independent QA operation is eligible")
+
+
+def _needs_reconciliation(resume, state):
+    return resume and (state["active"] or state["reconciliation_required"])
+
+
+def _can_retry_blocker(resume, state):
+    return resume and state["blocker"] and not state["active"] and not state["reconciliation_required"]
+
+
+def _delivery_readiness(cfg, state, root, contract):
+    return (
+        _manual_delivery_binding_readiness(cfg, state, root, contract)
+        or _manual_static_selector_readiness(cfg, state, root)
+        or _manual_qa_selection_readiness(cfg, state, root)
+        or _manual_protected_readiness(cfg, state, root)
+        or _manual_model_timeout_readiness(cfg, state, root)
+    )
+
+
+def _manual_action(manual_engineering, manual_selection, cfg, state, root):
+    return manual_engineering or manual_selection or _manual_readiness(cfg, state, root)
+
+
+def _requires_manual_action(manual, manual_engineering, manual_selection, cfg, state):
+    return manual and (
+        manual_engineering
+        or manual_selection
+        or not qa_activity.enabled(cfg)
+        or len(state["blocker"]["attempts"]) >= 2
+    )
+
+
+def _check_qa_operation(qa_only, kind):
+    if qa_only and kind not in ("qa", "final_evaluate", "pause", "stop", "completed", "wait", "blocked"):
+        raise ValueError("Outstanding QA changed; use normal continuation")
+
+
+def _verify_live_profile(current_profile, profile):
+    if (
+        current_profile["contract"] != profile["contract"]
+        or current_profile["approval"] != profile["approval"]
+    ):
+        raise ValueError("Approved project binding changed")
+
+
+def _can_enter_recovery(kind, state):
+    return (
+        kind != "recovery"
+        and state["status"] == "blocked"
+        and not state["active"]
+        and not state["reconciliation_required"]
+    )
+
+
+def _qa_complete(qa_only, state):
+    return qa_only and not state["pending_operation"] and not state["blocker"]
+
+
+def _record_recovery_attempt(blocker, outcome):
+    blocker["attempts"].append(
+        {
+            "assignment_id": outcome["result"]["assignment_id"],
+            "status": outcome["result"]["status"],
+            "actions_digest": governance.digest(outcome["result"]["actions"]),
+            "readiness_refs": [ref for row in outcome["result"]["readiness"] for ref in row["evidence_refs"]],
+            "finished_at": governance.utc(),
+        }
+    )
+
+
+def _affected_outcomes(contract, blocker):
+    return [
+        o["id"]
+        for s in contract["roadmap"]
+        for o in s["outcomes"]
+        if s["id"] == blocker["original_sprint_id"]
+        or any(c["id"] == key["criterion_id"] for c in o["acceptance"] for key in blocker["criterion_keys"])
+    ]
+
+
+def _prepare_qa_retest(qa_only, profile, path, state):
+    if qa_only:
+        from supervisor.completion import project_status
+
+        _require_idle_state(state)
+        if state["status"] == "delivered" and project_status(profile, state)["completion_decision"] in (
+            "delivered",
+            "qa_required",
+        ):
+            for row in state["criteria"].values():
+                if row["status"] == "blocked":
+                    row["status"] = "pending"
+                    row["disposition_reason"] = "Owner requested retest"
+            state["completion"] = None
+            state["status"] = "running"
+            state = _save(path, state)
+        pending = state["pending_operation"]
+        _check_qa_eligibility(pending, project_status, profile, state)
+    return state
+
+
 def run(profile, *, cycles=None, resume=False, qa_only=False):
     """Normal uncapped dispatch, with explicitly bounded diagnostic cycles."""
     agency = agency_module()
@@ -1210,29 +1460,75 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
     cfg = config(profile)
     root = Path(cfg["state_dir"])
     path = root / "state.json"
+
+    def resume_control(state):
+        if resume and not state["active"] and not state["reconciliation_required"]:
+            agency.signal_control(root, "run")
+        stop = lambda: agency.STOPPED or agency.control(root) != "run"
+        if resume and state["blocker"] and not state["active"] and not state["reconciliation_required"]:
+            recovered = _retry_result_admission(agency, cfg, root, path, state, contract, stop)
+            if recovered is not None:
+                state = recovered
+        return stop, state
+
+    def prepare_recovery(kind, state, action, manual):
+        if kind == "recovery":
+            blocked = state["blocker"]
+            pending = operation(
+                "recovery",
+                blocked["original_sprint_id"],
+                purpose="recovery",
+                candidate=blocked["candidate"],
+                criteria=blocked["criterion_keys"],
+            )
+            pending["retry_of"] = manual
+            manual = None
+        else:
+            pending = state["pending_operation"] or operation(kind, action["sprint_id"])
+        return manual, pending
+
+    def check_qa_outcome():
+        if kind == "qa" and outcome["result"]["status"] == "passed":
+            try:
+                _learn_verified_retry(cfg, contract, pending, state)
+            except (ValueError, OSError, KeyError) as exc:
+                governance.atomic(cycle / "evidence" / "knowledge-update-pending.json", {"reason": str(exc)})
+
+
+    def resume_blocked_work(state):
+        manual = None
+        if _can_retry_blocker(resume, state):
+            repaired = _recheck_committed_delivery(profile, agency, cfg, root, state, contract, approval)
+            if repaired is not None:
+                state = _save(path, repaired)
+                state = _final_evaluate(profile, contract, state, path)
+        if _can_retry_blocker(resume, state):
+            manual_engineering = _manual_engineering_report_readiness(
+                agency, cfg, state, contract, root, stop
+            )
+            manual_selection = _delivery_readiness(cfg, state, root, contract)
+            manual = _manual_action(manual_engineering, manual_selection, cfg, state, root)
+            if _requires_manual_action(manual, manual_engineering, manual_selection, cfg, state):
+                state["pending_operation"] = state["blocker"]["blocked_operation"]
+                state["pending_operation"]["recovery_history"] = list(state["blocker"]["attempts"])
+                state["pending_operation"]["recovery_retries"] = state["blocker"]["retry_count"] + 1
+                state["pending_operation"]["retry_of"] = manual
+                if manual_engineering:
+                    state["pending_operation"]["instruction"] = {
+                        "action": "continue",
+                        "message": "Retain the staged implementation. Rerun relevant component tests using the available sandbox tools. Correct the report using measured source references and separate command evidence. Independent QA will test the original behavior.",
+                    }
+                state["blocker"] = None
+                state["status"] = "running"
+                state = _save(path, state)
+        return manual, state
+
     with agency.ownership(cfg, root):
         from supervisor.migrate_v03 import verify_migration_ownership
         verify_migration_ownership(profile)
         state = sprint_state.load(path)
-        if state["approval_ref"] != profile["approval"]:
-            raise ValueError("approved receipt changed")
-        if not profile["enabled"]:
-            raise ValueError("project disabled")
-        if qa_only:
-            from supervisor.completion import project_status
-            if state["active"] or state["reconciliation_required"] or state["blocker"]:
-                raise ValueError("Resolve the owned boundary through normal resume/reconciliation before requesting QA")
-            if state["status"] == "delivered" and project_status(profile, state)["completion_decision"] in ("delivered", "qa_required"):
-                for row in state["criteria"].values():
-                    if row["status"] == "blocked":
-                        row["status"] = "pending"
-                        row["disposition_reason"] = "Owner requested retest"
-                state["completion"] = None
-                state["status"] = "running"
-                state = _save(path, state)
-            pending = state["pending_operation"]
-            if (pending or {}).get("kind") != "qa" and project_status(profile, state).get("completion_decision") != "qa_required":
-                raise ValueError("No outstanding independent QA operation is eligible")
+        _validate_approval(state, profile)
+        state = _prepare_qa_retest(qa_only, profile, path, state)
 
         if resume and state["status"] == "completed":
             from supervisor.completion import project_status
@@ -1242,43 +1538,13 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
             state["status"] = "running"
             state["pending_operation"] = operation("final_evaluate", None, candidate=state["checkpoint"], purpose="final")
             state = _save(path, state)
-        if resume and (state["active"] or state["reconciliation_required"]):
+        if _needs_reconciliation(resume, state):
             try:
                 state = _reconcile_owned(agency, cfg, root, path, state)
             except (OSError, ValueError, RuntimeError):
                 return state
-        if resume and not state["active"] and not state["reconciliation_required"]:
-            agency.signal_control(root, "run")
-        stop = lambda: agency.STOPPED or agency.control(root) != "run"
-        if resume and state["blocker"] and not state["active"] and not state["reconciliation_required"]:
-            recovered = _retry_result_admission(agency, cfg, root, path, state, contract, stop)
-            if recovered is not None:
-                state = recovered
-        manual = None
-        if resume and state["blocker"] and not state["active"] and not state["reconciliation_required"]:
-            repaired = _recheck_committed_delivery(profile, agency, cfg, root, state, contract, approval)
-            if repaired is not None:
-                state = _save(path, repaired)
-                state = _final_evaluate(profile, contract, state, path)
-        if resume and state["blocker"] and not state["active"] and not state["reconciliation_required"]:
-            manual_engineering = _manual_engineering_report_readiness(agency, cfg, state, contract, root, stop)
-            manual_selection = (_manual_delivery_binding_readiness(cfg, state, root, contract) or
-                                _manual_static_selector_readiness(cfg, state, root) or
-                                _manual_qa_selection_readiness(cfg, state, root) or _manual_protected_readiness(cfg, state, root)
-                                or _manual_model_timeout_readiness(cfg, state, root))
-            manual = manual_engineering or manual_selection or _manual_readiness(cfg, state, root)
-            if manual and (manual_engineering or manual_selection or not qa_activity.enabled(cfg) or
-                           len(state["blocker"]["attempts"]) >= 2):
-                state["pending_operation"] = state["blocker"]["blocked_operation"]
-                state["pending_operation"]["recovery_history"] = list(state["blocker"]["attempts"])
-                state["pending_operation"]["recovery_retries"] = state["blocker"]["retry_count"] + 1
-                state["pending_operation"]["retry_of"] = manual
-                if manual_engineering:
-                    state["pending_operation"]["instruction"] = {"action": "continue",
-                        "message": "Retain the staged implementation. Rerun relevant component tests using the available sandbox tools. Correct the report using measured source references and separate command evidence. Independent QA will test the original behavior."}
-                state["blocker"] = None
-                state["status"] = "running"
-                state = _save(path, state)
+        stop, state = resume_control(state)
+        manual, state = resume_blocked_work(state)
         completed = 0
         while cycles is None or completed < cycles:
             from supervisor.blocker_recovery import eligible
@@ -1289,8 +1555,7 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                                                manual=bool(manual))}
             action = next_action(contract, state, facts, agency.control(root), governance.utc())
             kind = action["kind"]
-            if qa_only and kind not in ("qa", "final_evaluate", "pause", "stop", "completed", "wait", "blocked"):
-                raise ValueError("Outstanding QA changed; use normal continuation")
+            _check_qa_operation(qa_only, kind)
             if kind in ("pause", "stop"):
                 state = _save(path, sprint_state.apply_event(state, _event("control", signal=kind)))
                 break
@@ -1309,8 +1574,7 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
             if kind == "final_evaluate":
                 if profile.get("_config_path"):
                     current_profile = read_json(profile["_config_path"])
-                    if current_profile["contract"] != profile["contract"] or current_profile["approval"] != profile["approval"]:
-                        raise ValueError("Approved project binding changed")
+                    _verify_live_profile(current_profile, profile)
                     profile = dict(current_profile, _config_path=profile["_config_path"])
                 cfg = config(profile)
                 state = _final_evaluate(profile, contract, state, path)
@@ -1326,20 +1590,12 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                 state["blocker"]["recovery_enabled"] = False
                 state = _save(path, state)
                 break
-            if kind == "recovery":
-                blocked = state["blocker"]
-                pending = operation("recovery", blocked["original_sprint_id"],
-                                    purpose="recovery", candidate=blocked["candidate"],
-                                    criteria=blocked["criterion_keys"])
-                pending["retry_of"] = manual
-                manual = None
-            else:
-                pending = state["pending_operation"] or operation(kind, action["sprint_id"])
+            manual, pending = prepare_recovery(kind, state, action, manual)
             state["status"] = "running"
             state, outcome, cycle = _claim_department(
                 agency, cfg, root, path, state, contract, pending, stop)
             if outcome is None:
-                if kind != "recovery" and state["status"] == "blocked" and not state["active"] and not state["reconciliation_required"]:
+                if _can_enter_recovery(kind, state):
                     completed += 1
                     continue
                 break
@@ -1350,15 +1606,12 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                 state = _engineering_result(contract, state, pending, outcome, cycle, cfg)
             elif kind == "qa":
                 state = _qa_result(contract, state, pending, outcome, cfg, cycle)
-                if qa_only and not state["pending_operation"] and not state["blocker"]:
+                if _qa_complete(qa_only, state):
                     state = _save(path, state)
                     return _final_evaluate(profile, contract, state, path)
             else:
                 blocker = state["blocker"]
-                blocker["attempts"].append({"assignment_id": outcome["result"]["assignment_id"],
-                    "status": outcome["result"]["status"], "actions_digest": governance.digest(outcome["result"]["actions"]),
-                    "readiness_refs": [ref for row in outcome["result"]["readiness"] for ref in row["evidence_refs"]],
-                    "finished_at": governance.utc()})
+                _record_recovery_attempt(blocker, outcome)
                 state["pending_operation"] = blocker["blocked_operation"]
                 if outcome.get("retry_ready"):
                     state["pending_operation"]["recovery_history"] = list(blocker["attempts"])
@@ -1371,10 +1624,7 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                     if outcome["result"]["status"] == "needs_user":
                         from supervisor.blocker_recovery import user_request
                         details = outcome["result"]["user_request"]
-                        affected = [o["id"] for s in contract["roadmap"] for o in s["outcomes"]
-                            if s["id"] == blocker["original_sprint_id"] or
-                            any(c["id"] == key["criterion_id"] for c in o["acceptance"]
-                                for key in blocker["criterion_keys"])]
+                        affected = _affected_outcomes(contract, blocker)
                         if not affected:
                             raise ValueError("Operator request lacks affected original outcomes")
                         blocker["user_request"] = user_request(blocker, state["contract_sha256"],
@@ -1382,11 +1632,7 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                             {"requested_input": details["description"], "expected_impact": details["reason"]},
                             affected)
             state = _save(path, state)
-            if kind == "qa" and outcome["result"]["status"] == "passed":
-                try:
-                    _learn_verified_retry(cfg, contract, pending, state)
-                except (ValueError, OSError, KeyError) as exc:
-                    governance.atomic(cycle / "evidence" / "knowledge-update-pending.json", {"reason": str(exc)})
+            check_qa_outcome()
             completed += 1
             if state["status"] == "paused":
                 break

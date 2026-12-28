@@ -1,4 +1,4 @@
-﻿"""Build only inside a disposable desktop guest under a restricted account."""
+"""Build only inside a disposable desktop guest under a restricted account."""
 import base64
 from contextlib import nullcontext
 import hashlib
@@ -59,11 +59,7 @@ def safe_diagnostic(detail):
     return json.dumps(result, ensure_ascii=True)[:1800]
 
 
-def build(config, request):
-    if config.get("disposable_guest") is not True or config["platform"] not in ("windows", "linux"):
-        raise ValueError("Native builds require a disposable desktop guest")
-    from .guest_test import isolation_prerequisites
-    missing = isolation_prerequisites(config)
+def _prepare_recipe(missing, request, config):
     if missing:
         raise ValueError("Guest build isolation is not configured: " + ", ".join(missing))
     name = c.identifier(request["name"])
@@ -79,10 +75,34 @@ def build(config, request):
         recipe = supplied
     if not isinstance(recipe, dict):
         raise ValueError("Named guest build contract is missing")
+    return recipe
+
+
+def _validate_argv(argv):
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or any(not isinstance(v, str) or not v or "\0" in v for v in argv)
+    ):
+        raise ValueError("Invalid approved guest command")
+
+
+def _verify_output(request, work):
+    expected = {k: v for k, v in request["files"].items() if v is not None}
+    actual = {p.relative_to(work).as_posix(): sha(p) for p in work.rglob("*") if p.is_file()}
+    if actual != expected:
+        raise ValueError("Guest source inventory differs")
+
+
+def build(config, request):
+    if config.get("disposable_guest") is not True or config["platform"] not in ("windows", "linux"):
+        raise ValueError("Native builds require a disposable desktop guest")
+    from .guest_test import isolation_prerequisites
+    missing = isolation_prerequisites(config)
+    recipe = _prepare_recipe(missing, request, config)
     for key in ("command", "toolchain_command"):
         argv = recipe.get(key)
-        if not isinstance(argv, list) or not argv or any(not isinstance(v, str) or not v or "\0" in v for v in argv):
-            raise ValueError("Invalid approved guest command")
+        _validate_argv(argv)
     if not isinstance(recipe.get("toolchain"), str) or not recipe["toolchain"]:
         raise ValueError("A pinned guest toolchain identity is required")
     relative(recipe["output"])
@@ -109,12 +129,8 @@ def build(config, request):
     root = Path(config["build_root"]).resolve(strict=True)
     controls = (tempfile.TemporaryDirectory(dir=Path(sentinel).parent, prefix="build-control-")
                 if os.name == "nt" else nullcontext())
-    with tempfile.TemporaryDirectory(dir=root, prefix="sqa-build-") as tmp, controls as control_dir:
-        tmp = Path(tmp)
-        if os.name != "nt":
-            tmp.chmod(0o711)
-        work = tmp / "work"
-        work.mkdir()
+
+    def archive_inputs(work):
         with zipfile.ZipFile(archive_input) as archive:
             total = 0
             for entry in archive.infolist():
@@ -132,10 +148,15 @@ def build(config, request):
                     dest.write_bytes(archive.read(entry))
                     if os.name != "nt" and (entry.external_attr >> 16) & 0o111:
                         dest.chmod(0o755)
-        expected = {k: v for k, v in request["files"].items() if v is not None}
-        actual = {p.relative_to(work).as_posix(): sha(p) for p in work.rglob("*") if p.is_file()}
-        if actual != expected:
-            raise ValueError("Guest source inventory differs")
+
+    with tempfile.TemporaryDirectory(dir=root, prefix="sqa-build-") as tmp, controls as control_dir:
+        tmp = Path(tmp)
+        if os.name != "nt":
+            tmp.chmod(0o711)
+        work = tmp / "work"
+        work.mkdir()
+        archive_inputs(work)
+        _verify_output(request, work)
         if os.name == "nt":
             subprocess.run(["icacls", str(work), "/grant", account["name"] + ":(OI)(CI)M"],
                            check=True, capture_output=True, timeout=30)

@@ -156,6 +156,19 @@ def supported_route(engine, provider, discovered=None):
     return engine == "opencode" and (discovered is None or provider in discovered)
 
 
+def _validate_environment(environment, engine):
+    if (
+        not isinstance(environment, dict)
+        or not environment
+        or set(environment) - PROFILE_KEYS[engine]
+        or any(
+            not isinstance(v, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", v)
+            for v in environment.values()
+        )
+    ):
+        raise ValueError("Invalid native environment references")
+
+
 def validate_connections(value, root=None):
     if not isinstance(value, dict) or set(value) != {"version", "connections"} or value["version"] != 1:
         raise ValueError("Unsupported connection registry")
@@ -177,10 +190,7 @@ def validate_connections(value, root=None):
             raise ValueError("Invalid native profile")
         environment = item.get("environment")
         if environment is not None:
-            if (not isinstance(environment, dict) or not environment or set(environment) - PROFILE_KEYS[engine]
-                    or any(not isinstance(v, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", v)
-                           for v in environment.values())):
-                raise ValueError("Invalid native environment references")
+            _validate_environment(environment, engine)
             required = {
                 ("codex", "openai"): ({"CODEX_HOME"},),
                 ("claude", "anthropic"): ({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},),

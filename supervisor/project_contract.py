@@ -29,6 +29,24 @@ def read_json(path):
                       parse_constant=invalid)
 
 
+def _check_length(value, schema, path):
+    if len(value) < schema.get("minLength", 0) or (schema.get("minLength", 0) and not value.strip()):
+        raise ValueError(f"{path}: empty text")
+    if "maxLength" in schema and len(value) > schema["maxLength"]:
+        raise ValueError(f"{path}: text exceeds maximum length")
+    if any(ord(c) < 32 and c not in "\n\r\t" for c in value):
+        raise ValueError(f"{path}: control character")
+
+
+def _validate_number(value, path, schema):
+    if type(value) is float and not math.isfinite(value):
+        raise ValueError(f"{path}: nonfinite number")
+    if type(value) in (int, float) and "minimum" in schema and value < schema["minimum"]:
+        raise ValueError(f"{path}: below minimum")
+    if type(value) in (int, float) and "maximum" in schema and value > schema["maximum"]:
+        raise ValueError(f"{path}: above maximum")
+
+
 def _validate(value, schema, path="$"):
     if "anyOf" in schema:
         for option in schema["anyOf"]:
@@ -49,22 +67,10 @@ def _validate(value, schema, path="$"):
     if "enum" in schema and value not in schema["enum"]:
         raise ValueError(f"{path}: invalid value")
     if isinstance(value, str):
-        if len(value) < schema.get("minLength", 0) or (
-            schema.get("minLength", 0) and not value.strip()
-        ):
-            raise ValueError(f"{path}: empty text")
-        if "maxLength" in schema and len(value) > schema["maxLength"]:
-            raise ValueError(f"{path}: text exceeds maximum length")
-        if any(ord(c) < 32 and c not in "\n\r\t" for c in value):
-            raise ValueError(f"{path}: control character")
+        _check_length(value, schema, path)
         if "pattern" in schema and not re.fullmatch(schema["pattern"], value):
             raise ValueError(f"{path}: invalid format")
-    if type(value) is float and not math.isfinite(value):
-        raise ValueError(f"{path}: nonfinite number")
-    if type(value) in (int, float) and "minimum" in schema and value < schema["minimum"]:
-        raise ValueError(f"{path}: below minimum")
-    if type(value) in (int, float) and "maximum" in schema and value > schema["maximum"]:
-        raise ValueError(f"{path}: above maximum")
+    _validate_number(value, path, schema)
     if isinstance(value, list):
         if "maxItems" in schema and len(value) > schema["maxItems"]:
             raise ValueError(f"{path}: too many items")
@@ -72,19 +78,23 @@ def _validate(value, schema, path="$"):
             raise ValueError(f"{path}: too few items")
         for index, item in enumerate(value):
             _validate(item, schema.get("items", {}), f"{path}/{index}")
-    if isinstance(value, dict):
-        properties = schema.get("properties", {})
-        missing = set(schema.get("required", [])) - value.keys()
-        extra = value.keys() - properties.keys()
-        if missing:
-            raise ValueError(f"{path}: missing {sorted(missing)}")
-        if extra and schema.get("additionalProperties") is False:
-            raise ValueError(f"{path}: unknown fields {sorted(extra)}")
-        for key, item in value.items():
-            if key in properties:
-                _validate(item, properties[key], f"{path}/{key}")
-            elif isinstance(schema.get("additionalProperties"), dict):
-                _validate(item, schema["additionalProperties"], f"{path}/{key}")
+
+    def validate_members():
+        if isinstance(value, dict):
+            properties = schema.get("properties", {})
+            missing = set(schema.get("required", [])) - value.keys()
+            extra = value.keys() - properties.keys()
+            if missing:
+                raise ValueError(f"{path}: missing {sorted(missing)}")
+            if extra and schema.get("additionalProperties") is False:
+                raise ValueError(f"{path}: unknown fields {sorted(extra)}")
+            for key, item in value.items():
+                if key in properties:
+                    _validate(item, properties[key], f"{path}/{key}")
+                elif isinstance(schema.get("additionalProperties"), dict):
+                    _validate(item, schema["additionalProperties"], f"{path}/{key}")
+
+    validate_members()
 
 
 def validate_message(name, value):
@@ -95,21 +105,30 @@ def validate_message(name, value):
     return value
 
 
+def _validate_project(project):
+    if "root" in project and not os.path.isabs(project["root"]):
+        raise ValueError("source root must be absolute")
+    if "repository" in project:
+        url = urlsplit(project["repository"]["url"])
+        if (
+            url.scheme != "https"
+            or url.netloc != "github.com"
+            or url.query
+            or url.fragment
+            or len(url.path.strip("/").split("/")) != 2
+        ):
+            raise ValueError("expected canonical GitHub repository URL")
+    if "delivery" in project:
+        project["delivery"].setdefault("targets", [])
+
+
 def validate_contract(value):
     value = copy.deepcopy(value)
     validate_message("project_contract", value)
     project = value["project"]
     if project["mode"] == "existing" and not project.get("root"):
         raise ValueError("existing source root required")
-    if "root" in project and not os.path.isabs(project["root"]):
-        raise ValueError("source root must be absolute")
-    if "repository" in project:
-        url = urlsplit(project["repository"]["url"])
-        if (url.scheme != "https" or url.netloc != "github.com" or
-                url.query or url.fragment or len(url.path.strip("/").split("/")) != 2):
-            raise ValueError("expected canonical GitHub repository URL")
-    if "delivery" in project:
-        project["delivery"].setdefault("targets", [])
+    _validate_project(project)
     from supervisor.project_scope import canonical_scope
     authority = value["authority"]
     for key, default in (

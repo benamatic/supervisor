@@ -112,14 +112,35 @@ def delivered_retry(a, root, state, task):
     return feedback
 
 
+def _reviewed_rows(state, task, root, a):
+    rows = [r for r in state.get("rejections", []) if r.get("task_id") == task["id"]]
+    if (
+        rows
+        and rows[-1].get("reason", "").startswith("Cannot read JSON ")
+        and "delivered_design_review.result.json" in rows[-1]["reason"]
+    ):
+        retry = root / "runs" / rows[-1]["cycle_id"] / "staged-seed.json"
+        if (
+            retry.is_file()
+            and len(rows) > 1
+            and a.load_json(retry).get("previous_cycle") == rows[-2]["cycle_id"]
+        ):
+            rows = rows[:-1]
+    return rows
+
+
+def _worker_mismatch(worker, a, saved, log):
+    return (
+        worker["candidate"] != a.identity(saved["target"])
+        or a.sha_file(log) != worker["log_sha256"]
+        or not any((worker.get("unittest_summary") or {}).get(k, 0) for k in ("failures", "errors"))
+    )
+
+
 def reviewed_failure_feedback(a, root, state, task):
     """Read a distinct measured check failure on a reviewed engineering stage."""
     from codex_access import project_check_evidence
-    rows = [r for r in state.get("rejections", []) if r.get("task_id") == task["id"]]
-    if rows and rows[-1].get("reason", "").startswith("Cannot read JSON ") and "delivered_design_review.result.json" in rows[-1]["reason"]:
-        retry = root / "runs" / rows[-1]["cycle_id"] / "staged-seed.json"
-        if retry.is_file() and len(rows) > 1 and a.load_json(retry).get("previous_cycle") == rows[-2]["cycle_id"]:
-            rows = rows[:-1]
+    rows = _reviewed_rows(state, task, root, a)
     if not rows or rows[-1].get("reason") != "Deterministic validation failed":
         return None
     try:
@@ -136,8 +157,7 @@ def reviewed_failure_feedback(a, root, state, task):
         project_check_evidence(cycle / "evidence/test_commands.json", cycle)
         worker = a.load_json(cycle / "evidence/test_commands-0.worker.json")
         log = Path(worker["log"])
-        if (worker["candidate"] != a.identity(saved["target"]) or a.sha_file(log) != worker["log_sha256"]
-                or not any((worker.get("unittest_summary") or {}).get(k, 0) for k in ("failures", "errors"))):
+        if (_worker_mismatch(worker, a, saved, log)):
             return None
         text = log.read_text(encoding="utf-8", errors="replace")
         failures = [line for line in text.splitlines() if line.startswith(("FAIL: ", "ERROR: "))]
@@ -167,6 +187,53 @@ def reviewed_failure_feedback(a, root, state, task):
 SELECTION_FAILURE = "Independent local observation unavailable: Invalid independently selected local observation"
 
 
+def _matching_records(state, task_id, block):
+    return [
+        r
+        for r in state.get("rejections", [])
+        if r.get("task_id") == task_id
+        and r.get("reason") == SELECTION_FAILURE
+        and r.get("classification") == "infrastructure"
+        and r.get("baseline") == block.get("tree_id")
+    ]
+
+
+def _checkpoint_mismatch(checkpoint, candidate, selection, rejection):
+    return (
+        checkpoint["candidate"] != candidate
+        or selection["candidate"] != candidate
+        or checkpoint["baseline"]["tree_id"] != rejection["baseline"]
+        or selection["configuration"] != checkpoint["local_gate"]
+    )
+
+
+def _task_mismatch(task, task_id, saved):
+    return (
+        task["task_id"] != task_id
+        or saved["task_signature"] != task["task_revision"]
+        or gov.digest({k: v for k, v in task.items() if k != "contract_hash"}) != task["contract_hash"]
+    )
+
+
+def _binding_mismatch(binding, task_id, cycle, candidate, task):
+    return (
+        binding.get("task_id") != task_id
+        or binding.get("attempt_id") != cycle.name
+        or any(binding.get(k) != candidate[k] for k in ("candidate_id", "source_id", "tree_id"))
+        or binding.get("contract_hash") != task["contract_hash"]
+    )
+
+
+def _check_events(events, json, messages):
+    for line in events.read_text(encoding="utf-8").splitlines():
+        item = json.loads(line).get("item", {})
+        if item.get("type") == "agent_message":
+            try:
+                messages.append(json.loads(item["text"]))
+            except (ValueError, KeyError, TypeError):
+                continue
+
+
 def selection_failure_recoverable(a, root, state, task_id, block):
     """Recognize the recorded failed-criterion selection bug without crediting its QA."""
     from isolated_worker import pending
@@ -174,9 +241,7 @@ def selection_failure_recoverable(a, root, state, task_id, block):
     try:
         if block.get("reason") != SELECTION_FAILURE:
             return False
-        matches = [r for r in state.get("rejections", []) if r.get("task_id") == task_id
-                   and r.get("reason") == SELECTION_FAILURE and r.get("classification") == "infrastructure"
-                   and r.get("baseline") == block.get("tree_id")]
+        matches = _matching_records(state, task_id, block)
         if not matches:
             return False
         rejection = matches[-1]
@@ -195,33 +260,22 @@ def selection_failure_recoverable(a, root, state, task_id, block):
         checkpoint = a.load_json(cycle / "qa-checkpoint.json")
         selection = a.load_json(cycle / "evidence/local-request-selection.json")
         candidate = a.identity(saved["target"])
-        if (checkpoint["candidate"] != candidate or selection["candidate"] != candidate
-                or checkpoint["baseline"]["tree_id"] != rejection["baseline"]
-                or selection["configuration"] != checkpoint["local_gate"]):
+        if (_checkpoint_mismatch(checkpoint, candidate, selection, rejection)):
             return False
         task = a.load_json(cycle / "task-contract.json")
-        if (task["task_id"] != task_id or saved["task_signature"] != task["task_revision"]
-                or gov.digest({k: v for k, v in task.items() if k != "contract_hash"}) != task["contract_hash"]):
+        if (_task_mismatch(task, task_id, saved)):
             return False
         selected = {r["requirement_id"] for r in selection["requests"]}
         for path in cycle.glob("routed_qa.observations*.result.json"):
             review = a.load_json(path)
             binding = review.get("binding", {})
-            if (binding.get("task_id") != task_id or binding.get("attempt_id") != cycle.name
-                    or any(binding.get(k) != candidate[k] for k in ("candidate_id", "source_id", "tree_id"))
-                    or binding.get("contract_hash") != task["contract_hash"]):
+            if (_binding_mismatch(binding, task_id, cycle, candidate, task)):
                 continue
             events = path.with_name(path.name.replace(".result.json", ".events.jsonl"))
             if events.stat().st_size > 32 * 1024 * 1024:
                 continue
             messages = []
-            for line in events.read_text(encoding="utf-8").splitlines():
-                item = json.loads(line).get("item", {})
-                if item.get("type") == "agent_message":
-                    try:
-                        messages.append(json.loads(item["text"]))
-                    except (ValueError, KeyError, TypeError):
-                        continue
+            _check_events(events, json, messages)
             if review not in messages:
                 continue
             failed = {c["id"] for c in review["criteria"] if c["status"] == "fail"}
@@ -232,6 +286,58 @@ def selection_failure_recoverable(a, root, state, task_id, block):
         return False
     except (OSError, ValueError, KeyError, TypeError, a.AgencyError):
         return False
+
+
+def _attempt_status(root, cycle, a, rejection, evidence):
+    return (
+        gov.attempt_state(root, cycle.name) != "failed"
+        or a.load_json(cycle / "result.json") != rejection
+        or not rejection.get("staged_candidate_sha256")
+        or any(cycle.glob("promotion.json"))
+        or any(
+            path
+            for pattern in (
+                "native-verification.json",
+                "*.worker.json",
+                "worker-boundaries/*.json",
+                "scratch-ownership/*.json",
+                "project-worker-*",
+            )
+            for path in evidence.glob(pattern)
+        )
+    )
+
+
+def _contract_mismatch(contract, contract_binding, plan, plan_binding):
+    return (
+        any(contract.get(k) != v for k, v in contract_binding.items())
+        or any(plan.get(k) != v for k, v in plan_binding.items())
+        or gov.digest({k: v for k, v in contract.items() if k != "contract_hash"})
+        != contract["contract_hash"]
+    )
+
+
+def _classify_frames(re, lines, runner, project_runner, cfg):
+    frames = [
+        re.fullmatch(r'  File "(.+)", line [0-9]+, in (.+)', line)
+        for line in lines
+        if line.startswith('  File "')
+    ]
+    expected = [
+        (runner, phase) for phase in ("<module>", "main", "run", "_run", "runtime", "verify_inventory")
+    ]
+    expected.append((runner.with_name("inventory.py"), "verify_inventory"))
+    if (
+        lines[0] != "Traceback (most recent call last):"
+        or lines[-1] != "ValueError: Tool inventory differs from the pinned manifest"
+        or [(Path(match[1]), match[2]) for match in frames if match] != expected
+        or "    root = runtime(config)" not in lines
+    ):
+        return False
+    # Verify the current approved contents, not a relaxed or rewritten
+    # manifest. Runtime verifies its pinned toolchains as well.
+    project_runner.runtime(cfg)
+    return True
 
 
 def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
@@ -249,12 +355,7 @@ def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
 
     evidence = cycle / "evidence"
     try:
-        if (gov.attempt_state(root, cycle.name) != "failed"
-                or a.load_json(cycle / "result.json") != rejection
-                or not rejection.get("staged_candidate_sha256")
-                or any(cycle.glob("promotion.json"))
-                or any(path for pattern in ("native-verification.json", "*.worker.json", "worker-boundaries/*.json",
-                                            "scratch-ownership/*.json", "project-worker-*") for path in evidence.glob(pattern))):
+        if (_attempt_status(root, cycle, a, rejection, evidence)):
             return False
         plan = a.load_json(evidence / "project-qa-plan.json")
         contract = a.load_json(cycle / "task-contract.json")
@@ -264,9 +365,7 @@ def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
         plan_binding = {"task_id": task["id"], "candidate": candidate, "files": saved["target"]["files"],
                         "contract_hash": contract["contract_hash"],
                         "configuration_sha256": project_runner.check_configuration(cfg)}
-        if (any(contract.get(k) != v for k, v in contract_binding.items())
-                or any(plan.get(k) != v for k, v in plan_binding.items())
-                or gov.digest({k: v for k, v in contract.items() if k != "contract_hash"}) != contract["contract_hash"]):
+        if (_contract_mismatch(contract, contract_binding, plan, plan_binding)):
             return False
         failures = []
         for group in ("validation_commands", "test_commands", "protected_commands"):
@@ -296,42 +395,87 @@ def pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
         if set(project_check_evidence(evidence / (group + ".json"), cycle)) != {stdout, stderr}:
             return False
         lines = stderr.read_text(encoding="utf-8", errors="strict").splitlines()
-        frames = [re.fullmatch(r'  File "(.+)", line [0-9]+, in (.+)', line) for line in lines if line.startswith('  File "')]
-        expected = [(runner, phase) for phase in ("<module>", "main", "run", "_run", "runtime", "verify_inventory")]
-        expected.append((runner.with_name("inventory.py"), "verify_inventory"))
-        if (lines[0] != "Traceback (most recent call last):"
-                or lines[-1] != "ValueError: Tool inventory differs from the pinned manifest"
-                or [(Path(match[1]), match[2]) for match in frames if match] != expected
-                or "    root = runtime(config)" not in lines):
-            return False
-        # Verify the current approved contents, not a relaxed or rewritten
-        # manifest. Runtime verifies its pinned toolchains as well.
-        project_runner.runtime(cfg)
-        return True
+        return _classify_frames(re, lines, runner, project_runner, cfg)
     except (OSError, ValueError, KeyError, IndexError, TypeError, a.AgencyError):
         return False
 
 
+def _selection_rejected(rejection, seed, permission):
+    return rejection.get("classification") == "behavioral" and not (
+        seed
+        and (
+            rejection.get("reason") == "Independent local observation measured an application mismatch"
+            or permission
+            and rejection.get("cycle_id") == permission["cycle"]
+        )
+    )
+
+
+def _infrastructure_seed(seed, infrastructure, rejection, a, root):
+    return (
+        seed
+        and infrastructure
+        and rejection.get("reason") == "Delivered architecture review incomplete"
+        and delivered_feedback(a, root / "runs" / rejection.get("cycle_id", ""), rejection)
+    )
+
+
+def _invalid_seed(seed, selection_failure, delivered, permitted, rejection):
+    return (
+        seed
+        and not selection_failure
+        and not delivered
+        and not permitted
+        and (
+            not rejection.get("staged_candidate_sha256")
+            or not rejection.get("reason", "").startswith(
+                (
+                    "Independent QA evidence insufficient:",
+                    "Independent QA observation selection:",
+                    "Independent QA sufficiency review differs",
+                    "Independent local observation measured an application mismatch",
+                )
+            )
+        )
+    )
+
+
+def _stale_gate(seed, saved, gate, cfg):
+    return (
+        not seed
+        and saved["gate"] != gate
+        and not (
+            saved.get("version") == 2 and compatible(saved["engineering_binding"], engineering_binding(cfg))
+        )
+    )
+
+
 def find(a, cfg, root, state, base, task, gate, *, seed=False):
     permission = reviewed_failure_feedback(a, root, state, task) if seed else None
+
+    def unsupported_rejection():
+        return (
+            rejection.get("classification") != "staged"
+            and not permitted
+            and not (infrastructure and qa_recoverable(rejection.get("reason", "")))
+            and not resource_failure
+            and not selection_failure
+            and not delivered
+        )
+
     for rejection in reversed(state.get("rejections", [])):
         if rejection.get("task_id") != task["id"]:
             continue
-        if rejection.get("classification") == "behavioral" and not (
-                seed and (rejection.get("reason") == "Independent local observation measured an application mismatch"
-                          or permission and rejection.get("cycle_id") == permission["cycle"])):
+        if _selection_rejected(rejection, seed, permission):
             break
         infrastructure = rejection.get("classification") == "infrastructure"
         resource_failure = infrastructure and rejection.get("reason") == "Isolated check infrastructure failed; inspect check evidence"
         selection_failure = (infrastructure and rejection.get("reason") == SELECTION_FAILURE
             and selection_failure_recoverable(a, root, state, task["id"],
                 {"reason": SELECTION_FAILURE, "tree_id": rejection.get("baseline")}))
-        delivered = (seed and infrastructure and rejection.get("reason") == "Delivered architecture review incomplete"
-                     and delivered_feedback(a, root / "runs" / rejection.get("cycle_id", ""), rejection))
+        delivered = (_infrastructure_seed(seed, infrastructure, rejection, a, root))
         permitted = permission and rejection.get("cycle_id") == permission["cycle"]
-        if (rejection.get("classification") != "staged" and not permitted
-                and not (infrastructure and qa_recoverable(rejection.get("reason", "")))
-                and not resource_failure and not selection_failure and not delivered):
+        if (unsupported_rejection()):
             continue
         name = rejection.get("cycle_id", "")
         cycle = root / "runs" / name
@@ -348,15 +492,9 @@ def find(a, cfg, root, state, base, task, gate, *, seed=False):
         saved = a.load_json(path)
         if saved["task_signature"] != a.task_signature(task):
             continue
-        if seed and not selection_failure and not delivered and not permitted and (not rejection.get("staged_candidate_sha256") or
-                     not rejection.get("reason", "").startswith(
-                         ("Independent QA evidence insufficient:", "Independent QA observation selection:",
-                          "Independent QA sufficiency review differs",
-                          "Independent local observation measured an application mismatch"))):
+        if _invalid_seed(seed, selection_failure, delivered, permitted, rejection):
             continue
-        if not seed and saved["gate"] != gate and not (
-                saved.get("version") == 2 and
-                compatible(saved["engineering_binding"], engineering_binding(cfg))):
+        if _stale_gate(seed, saved, gate, cfg):
             continue
         if resource_failure and not pinned_runtime_failure(a, cfg, root, cycle, rejection, task, saved):
             continue

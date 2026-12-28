@@ -1,4 +1,10 @@
-# Supervisor v0.4.4
+# Supervisor v0.4.5
+
+- Separate coordinator recovery decisions, per-scenario QA execution, protected evidence checks and provider setup into named helpers. The CLI and v2 approval contract remain unchanged.
+- Check Python complexity against the installer inventory in CI. The mean must stay at or below 8 and each function at or below 30. See the [development guide](documentation/development.md#complexity-check).
+- Refresh the release inventory and recheck enrolled runtime readiness after upgrading. Keep existing approvals and historical evidence with their pinned runtime.
+
+## Supervisor v0.4.4
 
 - Plan up to eight compatible desktop cases together. Check VM readiness before planning, collect separate evidence per criterion and require a second independent observation before routing a desktop defect for repair.
 - Run bounded desktop actions locally. Group semantic review and cap optional Assisted QA decisions across the assignment.

@@ -521,21 +521,145 @@ class SnapshotReader:
     def cycle_projection(self, *, root, state, decisions, active_cycles, dead_cycles, task_map, now):
         """Project retained lifecycle events once per cycle, caching terminal results."""
         grouped = dict(self.event_groups)
-        for decision in decisions + rows(state.get("rejections")):
-            aid = decision.get("cycle_id")
+
+        def index_cycle(aid, grouped):
             if isinstance(aid, str) and CYCLE.fullmatch(aid):
                 grouped.setdefault(aid, [])
-        for aid in active_cycles:
-            if CYCLE.fullmatch(aid):
-                grouped.setdefault(aid, [])
-        decision_records = {d.get("cycle_id"): d for d in decisions}
-        decision_cycles = set(decision_records)
-        rejection_records = {d.get("cycle_id"): d for d in rows(state.get("rejections"))}
+
+        for decision in decisions + rows(state.get("rejections")):
+            aid = decision.get("cycle_id")
+            index_cycle(aid, grouped)
+
+        def include_active_cycles(grouped):
+            for aid in active_cycles:
+                if CYCLE.fullmatch(aid):
+                    grouped.setdefault(aid, [])
+
+        include_active_cycles(grouped)
+
+        def index_decisions():
+            decision_records = {d.get("cycle_id"): d for d in decisions}
+            decision_cycles = set(decision_records)
+            rejection_records = {d.get("cycle_id"): d for d in rows(state.get("rejections"))}
+            return decision_records, decision_cycles, rejection_records
+
+        decision_records, decision_cycles, rejection_records = index_decisions()
         reject_cycles = set(rejection_records)
         sprints, intervals, roles = [], [], defaultdict(list)
         usage_fields = ("input_tokens", "output_tokens", "cached_input_tokens")
         usage_totals = {key: [] for key in usage_fields}
         model_calls = 0
+
+        def can_reuse_projection(cached, cache_key, aid):
+            return cached and cached[0] == cache_key and aid not in active_cycles
+
+        def resolve_transition(history, aid, decision_cycles, reject_cycles):
+            transition = [e for e in history if e.get("event") == "transition"]
+            last = transition[-1] if transition else {}
+            status = last.get("to")
+            if aid in decision_cycles:
+                status = "accepted"
+            elif not status and aid in reject_cycles:
+                status = "failed"
+            elif not status and aid in active_cycles:
+                status = "executing"
+            status = (
+                status
+                if status in TERMINAL | {"assigned", "executing", "validating", "prepared"}
+                else "unknown"
+            )
+            return transition, last, status
+
+        def terminal_time(status, last, aid, history):
+            return (
+                stamp(last.get("at"))
+                if status in TERMINAL
+                else now
+                if aid in active_cycles and aid not in dead_cycles
+                else stamp(history[-1].get("at"))
+                if aid in dead_cycles and history
+                else None
+            )
+
+        def measure_queue_wait(transition):
+            queue_wait = None
+            assigned = next((stamp(e.get("at")) for e in transition if e.get("to") == "assigned"), None)
+            executing = next((stamp(e.get("at")) for e in transition if e.get("to") == "executing"), None)
+            if assigned is not None and executing is not None and executing >= assigned:
+                queue_wait = round(executing - assigned, 1)
+            return queue_wait
+
+        def event_role(event, role):
+            return identifier(event.get("role")) or role or "unknown"
+
+        def accumulate_usage(usage_fields, usage, totals):
+            for key in usage_fields:
+                value = number(usage.get(key))
+                if value is not None:
+                    totals[key].append(value)
+
+        def add_phase_event(role, phase, phases, event):
+            if role and phase in phases:
+                phases[phase]["finished"] = iso(stamp(event.get("at")))
+                phases[phase]["observed_model"] = identifier(event.get("model"))
+
+        def resolve_task(last, active, decision):
+            return identifier(last.get("task_id") or active.get("task_id") or decision.get("task_id"))
+
+        def finalize_phases(phases, aid, status, contributions, task_id):
+            for phase in phases.values():
+                phase["active"] = (
+                    phase["finished"] is None
+                    and aid in active_cycles
+                    and aid not in dead_cycles
+                    and status not in TERMINAL
+                )
+                phase["seconds"] = elapsed(
+                    stamp(phase["started"]),
+                    stamp(phase["finished"]) if phase["finished"] else now if phase["active"] else None,
+                )
+                phase["phase"] = phase["phase"].split(".", 1)[0]
+                contributions.append(dict(phase, task=task_id, sprint=aid, sprint_status=status))
+
+        def sprint_record():
+            return {
+                "id": aid,
+                "task": task_id,
+                "status": status,
+                "started": iso(start),
+                "finished": iso(end) if status in TERMINAL else None,
+                "assignment_wait_seconds": queue_wait,
+                "revision": identifier(decision.get("task_signature") or last.get("contract_hash")),
+                "candidate": identifier(
+                    decision.get("checkpoint", {}).get("candidate_id")
+                    if isinstance(decision.get("checkpoint"), dict)
+                    else last.get("candidate_id")
+                ),
+                "classification": identifier(rejection_records.get(aid, {}).get("classification")),
+                "seconds": elapsed(start, end),
+                "queue": task_map.get(task_id, {}).get("queue"),
+                "model_calls": calls if history else None,
+                "tokens": {k: sum(v) if v else None for k, v in totals.items()},
+                "contributions": list(phases.values()),
+                "invocations": invocations,
+            }
+
+        def cache_terminal_cycle():
+            if status in TERMINAL and aid not in active_cycles:
+                self.cycle_projections[aid] = (cache_key, (sprint, start, end, contributions, totals, calls))
+
+        def update_terminal_history(history, aid):
+            if sprint["status"] in TERMINAL and history:
+                resource_key = history[-1]["id"]
+                if self.resource_projections.get(aid, (None,))[0] != resource_key:
+                    result_path = root / "runs" / aid / "result.json"
+                    result = obj(self.state_file(root, "runs", aid, "result.json"))
+                    self.checked.pop(result_path, None)
+                    self.resource_projections[aid] = (
+                        resource_key,
+                        resource_values(obj(result.get("sprint_metrics"))),
+                    )
+
         for aid, history in sorted(grouped.items(), key=lambda x: int(x[0].split("-")[1])):
             decision = decision_records.get(aid, {})
             active = active_cycles.get(aid, {})
@@ -543,26 +667,13 @@ class SnapshotReader:
             cache_key = (history[-1]["id"] if history else None, len(history), bool(aid in decision_cycles),
                          aid in reject_cycles, task_hint, task_map.get(task_hint, {}).get("queue"))
             cached = self.cycle_projections.get(aid)
-            if cached and cached[0] == cache_key and aid not in active_cycles:
+            if can_reuse_projection(cached, cache_key, aid):
                 sprint, start, end, contributions, totals, calls = cached[1]
             else:
-                transition = [e for e in history if e.get("event") == "transition"]
-                last = transition[-1] if transition else {}
-                status = last.get("to")
-                if aid in decision_cycles:
-                    status = "accepted"
-                elif not status and aid in reject_cycles:
-                    status = "failed"
-                elif not status and aid in active_cycles:
-                    status = "executing"
-                status = status if status in TERMINAL | {"assigned", "executing", "validating", "prepared"} else "unknown"
+                transition, last, status = resolve_transition(history, aid, decision_cycles, reject_cycles)
                 start = stamp(history[0].get("at")) if history else stamp(active.get("started_at"))
-                end = stamp(last.get("at")) if status in TERMINAL else now if aid in active_cycles and aid not in dead_cycles else stamp(history[-1].get("at")) if aid in dead_cycles and history else None
-                queue_wait = None
-                assigned = next((stamp(e.get("at")) for e in transition if e.get("to") == "assigned"), None)
-                executing = next((stamp(e.get("at")) for e in transition if e.get("to") == "executing"), None)
-                if assigned is not None and executing is not None and executing >= assigned:
-                    queue_wait = round(executing - assigned, 1)
+                end = terminal_time(status, last, aid, history)
+                queue_wait = measure_queue_wait(transition)
                 phases, totals, calls = {}, {key: [] for key in usage_fields}, 0
                 invocations = []
                 for event in history:
@@ -577,7 +688,7 @@ class SnapshotReader:
                     elif event.get("event") == "phase_finished":
                         usage = obj(event.get("usage"))
                         invocations.append({
-                            "role": identifier(event.get("role")) or role or "unknown",
+                            "role": event_role(event, role),
                             "engine": identifier(event.get("engine")) or "unknown",
                             "provider": identifier(event.get("provider")) or "unknown",
                             "observed_provider": identifier(event.get("observed_provider")),
@@ -598,37 +709,14 @@ class SnapshotReader:
                             "usage": {k: number(usage.get(k)) for k in usage_fields},
                             "cost": number(event.get("cost_usd")),
                         })
-                        for key in usage_fields:
-                            value = number(usage.get(key))
-                            if value is not None:
-                                totals[key].append(value)
-                        if role and phase in phases:
-                            phases[phase]["finished"] = iso(stamp(event.get("at")))
-                            phases[phase]["observed_model"] = identifier(event.get("model"))
-                task_id = identifier(last.get("task_id") or active.get("task_id") or decision.get("task_id"))
+                        accumulate_usage(usage_fields, usage, totals)
+                        add_phase_event(role, phase, phases, event)
+                task_id = resolve_task(last, active, decision)
                 contributions = []
-                for phase in phases.values():
-                    phase["active"] = phase["finished"] is None and aid in active_cycles and aid not in dead_cycles and status not in TERMINAL
-                    phase["seconds"] = elapsed(stamp(phase["started"]), stamp(phase["finished"]) if phase["finished"] else now if phase["active"] else None)
-                    phase["phase"] = phase["phase"].split(".", 1)[0]
-                    contributions.append(dict(phase, task=task_id, sprint=aid, sprint_status=status))
-                sprint = {"id": aid, "task": task_id, "status": status, "started": iso(start), "finished": iso(end) if status in TERMINAL else None,
-                          "assignment_wait_seconds": queue_wait,
-                          "revision": identifier(decision.get("task_signature") or last.get("contract_hash")),
-                          "candidate": identifier(decision.get("checkpoint", {}).get("candidate_id") if isinstance(decision.get("checkpoint"), dict) else last.get("candidate_id")),
-                          "classification": identifier(rejection_records.get(aid, {}).get("classification")),
-                          "seconds": elapsed(start, end), "queue": task_map.get(task_id, {}).get("queue"),
-                          "model_calls": calls if history else None, "tokens": {k: sum(v) if v else None for k, v in totals.items()},
-                          "contributions": list(phases.values()), "invocations": invocations}
-                if status in TERMINAL and aid not in active_cycles:
-                    self.cycle_projections[aid] = (cache_key, (sprint, start, end, contributions, totals, calls))
-            if sprint["status"] in TERMINAL and history:
-                resource_key = history[-1]["id"]
-                if self.resource_projections.get(aid, (None,))[0] != resource_key:
-                    result_path = root / "runs" / aid / "result.json"
-                    result = obj(self.state_file(root, "runs", aid, "result.json"))
-                    self.checked.pop(result_path, None)
-                    self.resource_projections[aid] = (resource_key, resource_values(obj(result.get("sprint_metrics"))))
+                finalize_phases(phases, aid, status, contributions, task_id)
+                sprint = sprint_record()
+                cache_terminal_cycle()
+            update_terminal_history(history, aid)
             if elapsed(start, end) is not None:
                 intervals.append((start, end))
             model_calls += calls
@@ -861,36 +949,62 @@ class SnapshotReader:
         self.v2_state_signature = None
         raw_state = self.state_file(root, "state.json", limit=None)
         raw_ledger = self.state_file(root, "requirements.json", limit=None)
-        if raw_state is not None and (not isinstance(raw_state, dict) or raw_state.get("version") != 1 or not isinstance(raw_state.get("decisions"), list)):
-            raise ValueError("Invalid supervisor state record")
-        if raw_ledger is not None and (not isinstance(raw_ledger, dict) or raw_ledger.get("version") not in (1, 2) or not isinstance(raw_ledger.get("active"), dict)):
-            raise ValueError("Invalid requirement record")
+
+        def validate_raw_state(raw_state, raw_ledger):
+            if raw_state is not None and (
+                not isinstance(raw_state, dict)
+                or raw_state.get("version") != 1
+                or not isinstance(raw_state.get("decisions"), list)
+            ):
+                raise ValueError("Invalid supervisor state record")
+            if raw_ledger is not None and (
+                not isinstance(raw_ledger, dict)
+                or raw_ledger.get("version") not in (1, 2)
+                or not isinstance(raw_ledger.get("active"), dict)
+            ):
+                raise ValueError("Invalid requirement record")
+
+        validate_raw_state(raw_state, raw_ledger)
         self.history_root = root
         state = obj(raw_state)
         ledger = obj(raw_ledger)
         control = obj(self.state_file(root, "control.json"))
-        if self.event_root != root:
-            self.event_root, self.event_offset, self.event_id = root, 0, None
-            self.event_groups.clear()
-            self.cycle_projections.clear()
-            self.resource_projections.clear()
-        offset, last_id, additions = governance.events_since(root, self.event_offset, self.event_id)
-        if offset != self.event_offset:
-            self.event_groups.clear()
-            self.cycle_projections.clear()
-            self.resource_projections.clear()
-        for event in additions:
-            aid = event.get("attempt_id")
+
+        def read_new_events(root):
+            if self.event_root != root:
+                self.event_root, self.event_offset, self.event_id = root, 0, None
+                self.event_groups.clear()
+                self.cycle_projections.clear()
+                self.resource_projections.clear()
+            offset, last_id, additions = governance.events_since(root, self.event_offset, self.event_id)
+            if offset != self.event_offset:
+                self.event_groups.clear()
+                self.cycle_projections.clear()
+                self.resource_projections.clear()
+            return offset, last_id, additions
+
+        offset, last_id, additions = read_new_events(root)
+
+        def index_event(aid, event):
             if isinstance(aid, str) and CYCLE.fullmatch(aid):
                 self.event_groups[aid].append(event)
+
+        for event in additions:
+            aid = event.get("attempt_id")
+            index_event(aid, event)
         self.event_offset = offset + len(additions)
         self.event_id = last_id
         events = self.event_offset
         task_path = self.configured_path(config, "tasks_file")
         spec_path = self.configured_path(config, "requirements_file")
-        tasks = self.read(task_path) if task_path else None
-        tasks = rows(tasks.get("tasks")) if isinstance(tasks, dict) else rows(tasks)
-        spec = obj(self.read(spec_path)) if spec_path else {}
+
+        def load_task_spec(task_path, spec_path):
+            tasks = self.read(task_path) if task_path else None
+            tasks = rows(tasks.get("tasks")) if isinstance(tasks, dict) else rows(tasks)
+            spec = obj(self.read(spec_path)) if spec_path else {}
+            return tasks, spec
+
+        tasks, spec = load_task_spec(task_path, spec_path)
         binding = obj(config.get("approved_plan"))
         roadmap = None
         plan = {}
@@ -908,18 +1022,46 @@ class SnapshotReader:
             roadmap = plan.get("roadmap")
         now = time.time()
         current = obj(state.get("checkpoint"))
-        claims = obj(state.get("engineering_claims"))
-        actives = [obj(state.get("active")), *(obj(obj(c).get("active")) for c in claims.values())]
-        active_tasks = {a.get("task_id") for a in actives if a.get("task_id")}
-        active_cycles = {a.get("cycle_id"): a for a in actives if a.get("cycle_id")}
-        dead_cycles = {aid for aid, active in active_cycles.items() if pid_alive(active.get("pid")) is False}
-        decisions = [d for d in rows(state.get("decisions")) if d.get("outcome") == "accepted"]
-        accepted_tasks = {(d.get("task_id"), d.get("task_signature")) for d in decisions}
-        accepted_ids = {d.get("task_id") for d in decisions}
-        block_records = {tid: b for tid, b in obj(state.get("task_blocks")).items()
-                         if obj(b).get("permanent") or (current.get("tree_id") and obj(b).get("tree_id") == current["tree_id"])}
-        current_blockers = obj(state.get("queue")).get("blockers", obj(state.get("last_result")).get("blockers"))
-        block_records.update({b["id"]: b for b in rows(current_blockers) + rows(config.get("blockers")) if identifier(b.get("id"))})
+
+        def classify_active_cycles(state):
+            claims = obj(state.get("engineering_claims"))
+            actives = [obj(state.get("active")), *(obj(obj(c).get("active")) for c in claims.values())]
+            active_tasks = {a.get("task_id") for a in actives if a.get("task_id")}
+            active_cycles = {a.get("cycle_id"): a for a in actives if a.get("cycle_id")}
+            dead_cycles = {
+                aid for aid, active in active_cycles.items() if pid_alive(active.get("pid")) is False
+            }
+            return active_tasks, active_cycles, dead_cycles
+
+        active_tasks, active_cycles, dead_cycles = classify_active_cycles(state)
+
+        def filter_decisions(state):
+            return [d for d in rows(state.get("decisions")) if d.get("outcome") == "accepted"]
+
+        decisions = filter_decisions(state)
+
+        def classify_tasks(decisions, state, current, config):
+            accepted_tasks = {(d.get("task_id"), d.get("task_signature")) for d in decisions}
+            accepted_ids = {d.get("task_id") for d in decisions}
+            block_records = {
+                tid: b
+                for tid, b in obj(state.get("task_blocks")).items()
+                if obj(b).get("permanent")
+                or (current.get("tree_id") and obj(b).get("tree_id") == current["tree_id"])
+            }
+            current_blockers = obj(state.get("queue")).get(
+                "blockers", obj(state.get("last_result")).get("blockers")
+            )
+            block_records.update(
+                {
+                    b["id"]: b
+                    for b in rows(current_blockers) + rows(config.get("blockers"))
+                    if identifier(b.get("id"))
+                }
+            )
+            return accepted_tasks, accepted_ids, block_records
+
+        accepted_tasks, accepted_ids, block_records = classify_tasks(decisions, state, current, config)
         blocks = set(block_records)
         tasks, task_map, reqs, definitions, native, matrix = self.scope_projection(
             root=root, config=config, state=state, ledger=ledger, spec=spec, tasks=tasks,
@@ -938,75 +1080,219 @@ class SnapshotReader:
          test_failed, assertion_passed, assertion_failed, observed_regressions) = self.recent_evidence(
             root=root, recent=recent, decision_records=decision_records, rejection_records=rejection_records,
             task_map=task_map, blocks=blocks, reqs=reqs, definitions=definitions)
-        proposals = {s["proposal"] for s in recent if "proposal" in s}
+
+        def index_proposals(recent):
+            return {s["proposal"] for s in recent if "proposal" in s}
+
+        proposals = index_proposals(recent)
         resources = Counter()
         for _, values in self.resource_projections.values():
             resources.update(values)
-        classifications = Counter(r.get("classification") or "unclassified" for r in rejection_records.values())
-        counts = Counter(r["status"] for r in reqs.values())
-        total = len(reqs) - counts["superseded"]
-        outcomes = Counter(s["status"] for s in sprints)
-        queue_totals = Counter(s["queue"] for s in sprints if s["queue"] and s["id"] not in proposals and s["status"] != "transferred")
+
+        def classify_sprints(rejection_records):
+            return Counter(
+                r.get("classification") or "unclassified" for r in rejection_records.values()
+            )
+
+        classifications = classify_sprints(rejection_records)
+
+        def count_outcomes(reqs, sprints):
+            counts = Counter(r["status"] for r in reqs.values())
+            total = len(reqs) - counts["superseded"]
+            outcomes = Counter(s["status"] for s in sprints)
+            return counts, total, outcomes
+
+        counts, total, outcomes = count_outcomes(reqs, sprints)
+
+        def count_queues(sprints, proposals):
+            return Counter(
+                s["queue"]
+                for s in sprints
+                if s["queue"] and s["id"] not in proposals and s["status"] != "transferred"
+            )
+
+        queue_totals = count_queues(sprints, proposals)
         accepted_count = sum(t["status"] == "delivered" for t in task_map.values())
         attempts = defaultdict(list)
-        for sprint in recent:
-            rejection = rejection_records.get(sprint["id"], {})
-            if rejection.get("classification") in ("scheduling", "infrastructure", "cancelled"):
-                continue
-            if sprint["task"] and sprint.get("revision") and sprint["status"] in ("accepted", "failed", "blocked"):
-                attempts[(sprint["task"], sprint["revision"])].append(sprint["status"])
-        finished_tasks = {tid for tid, values in attempts.items() if "accepted" in values}
-        first_pass = sum(attempts[tid][0] == "accepted" for tid in finished_tasks)
-        retried = sum(any(v in ("failed", "blocked") for v in values[:-1]) for values in attempts.values())
+
+        def count_first_passes(recent, rejection_records, attempts):
+            for sprint in recent:
+                rejection = rejection_records.get(sprint["id"], {})
+                if rejection.get("classification") in ("scheduling", "infrastructure", "cancelled"):
+                    continue
+                if (
+                    sprint["task"]
+                    and sprint.get("revision")
+                    and sprint["status"] in ("accepted", "failed", "blocked")
+                ):
+                    attempts[(sprint["task"], sprint["revision"])].append(sprint["status"])
+            finished_tasks = {tid for tid, values in attempts.items() if "accepted" in values}
+            first_pass = sum(attempts[tid][0] == "accepted" for tid in finished_tasks)
+            return finished_tasks, first_pass
+
+        finished_tasks, first_pass = count_first_passes(recent, rejection_records, attempts)
+
+        def count_retries(attempts):
+            return sum(
+                any(v in ("failed", "blocked") for v in values[:-1]) for values in attempts.values()
+            )
+
+        retried = count_retries(attempts)
         starts = [value for s in sprints if (value := stamp(s["started"])) is not None]
         ends = [value for s in sprints if (value := stamp(s["finished"])) is not None]
-        days = max(1, (max(ends) - min(starts)) / 86400) if starts and ends else None
+
+        def elapsed_days(starts, ends):
+            return max(1, (max(ends) - min(starts)) / 86400) if starts and ends else None
+
+        days = elapsed_days(starts, ends)
         view_roles = []
-        supervisor_status = state.get("status") if state.get("status") in ("idle", "running", "blocked", "no_work", "paused", "stopped", "interrupted") else "unavailable"
-        supervisor_active = obj(state.get("active"))
-        view_roles.append({"name": "Supervisor", "status": supervisor_status, "assignments": sorted(x for t in active_tasks if (x := identifier(t))),
-                           "seconds": elapsed(stamp(supervisor_active.get("started_at")), now) if supervisor_active else None,
-                           "last": {"task": identifier(supervisor_active.get("task_id")), "phase": identifier(supervisor_active.get("phase")), "finished": None, "seconds": None} if supervisor_active else None})
+
+        def add_supervisor_role(state, now):
+            supervisor_status = (
+                state.get("status")
+                if state.get("status")
+                in ("idle", "running", "blocked", "no_work", "paused", "stopped", "interrupted")
+                else "unavailable"
+            )
+            supervisor_active = obj(state.get("active"))
+            view_roles.append(
+                {
+                    "name": "Supervisor",
+                    "status": supervisor_status,
+                    "assignments": sorted(x for t in active_tasks if (x := identifier(t))),
+                    "seconds": elapsed(stamp(supervisor_active.get("started_at")), now)
+                    if supervisor_active
+                    else None,
+                    "last": {
+                        "task": identifier(supervisor_active.get("task_id")),
+                        "phase": identifier(supervisor_active.get("phase")),
+                        "finished": None,
+                        "seconds": None,
+                    }
+                    if supervisor_active
+                    else None,
+                }
+            )
+            return supervisor_status
+
+        supervisor_status = add_supervisor_role(state, now)
+
+        def running_phases(contributions):
+            return [p for p in contributions if p["active"]]
+
+        def add_role(view_roles, name, running, last):
+            view_roles.append(
+                {
+                    "name": name,
+                    "status": "active" if running else "idle" if last else "unobserved",
+                    "assignments": list(dict.fromkeys(p["task"] for p in running if p["task"])),
+                    "seconds": max((p["seconds"] for p in running if p["seconds"] is not None), default=None),
+                    "last": {
+                        "task": last["task"],
+                        "phase": last["phase"],
+                        "finished": last["finished"],
+                        "seconds": last["seconds"],
+                        "sprint_status": last["sprint_status"],
+                        "requested_model": last.get("requested_model"),
+                        "reasoning_effort": last.get("reasoning_effort"),
+                        "observed_model": last.get("observed_model"),
+                    }
+                    if last
+                    else None,
+                }
+            )
+
         for name in ("Coordinator", "Researcher", "Integration engineer", "Break-fix engineer", "Reviewer", "QA tester", "QA oversight"):
             contributions = roles.get(name, [])
-            running = [p for p in contributions if p["active"]]
+            running = running_phases(contributions)
             last = contributions[-1] if contributions else None
-            view_roles.append({"name": name, "status": "active" if running else "idle" if last else "unobserved",
-                               "assignments": list(dict.fromkeys(p["task"] for p in running if p["task"])),
-                               "seconds": max((p["seconds"] for p in running if p["seconds"] is not None), default=None),
-                               "last": {"task": last["task"], "phase": last["phase"], "finished": last["finished"], "seconds": last["seconds"],
-                                        "sprint_status": last["sprint_status"],
-                                        "requested_model": last.get("requested_model"),
-                                        "reasoning_effort": last.get("reasoning_effort"),
-                                        "observed_model": last.get("observed_model")} if last else None})
+            add_role(view_roles, name, running, last)
         # A roadmap is free-form Markdown in the current plan format; only explicit IDs may be linked.
         milestones = []
+
+        def summarize_milestone(reqs, line, task_map, milestones):
+            linked = [rid for rid in reqs if re.search(r"(?<![\w:-])" + re.escape(rid) + r"(?![\w:-])", line)]
+            task_links = [
+                tid for tid in task_map if re.search(r"(?<![\w:-])" + re.escape(tid) + r"(?![\w:-])", line)
+            ]
+            linked = list(
+                dict.fromkeys(
+                    linked
+                    + [rid for tid in task_links for rid in task_map[tid]["requirements"] if rid in reqs]
+                )
+            )
+            milestones.append(
+                {
+                    "title": text(line, 700),
+                    "requirements": linked,
+                    "tasks": task_links,
+                    "percent": percentage(
+                        sum(reqs[rid]["status"] == "delivered" for rid in linked), len(linked)
+                    ),
+                    "blocked": any(reqs[rid]["status"] in ("blocked", "regressed") for rid in linked),
+                }
+            )
+
         if isinstance(roadmap, str):
             for line in re.split(r"\n|(?<=\s)(?=\d+\.\s)", roadmap)[:60]:
                 if not line.strip():
                     continue
-                linked = [rid for rid in reqs if re.search(r"(?<![\w:-])" + re.escape(rid) + r"(?![\w:-])", line)]
-                task_links = [tid for tid in task_map if re.search(r"(?<![\w:-])" + re.escape(tid) + r"(?![\w:-])", line)]
-                linked = list(dict.fromkeys(linked + [rid for tid in task_links for rid in task_map[tid]["requirements"] if rid in reqs]))
-                milestones.append({"title": text(line, 700), "requirements": linked, "tasks": task_links,
-                                   "percent": percentage(sum(reqs[rid]["status"] == "delivered" for rid in linked), len(linked)),
-                                   "blocked": any(reqs[rid]["status"] in ("blocked", "regressed") for rid in linked)})
+                summarize_milestone(reqs, line, task_map, milestones)
         repair_streak = 0
         feature_tasks = set()
-        for sprint in sprints:
-            if sprint["status"] == "accepted" and sprint["queue"] == "integration" and sprint["task"] and sprint["task"] not in feature_tasks:
+
+        def update_repair_streak(sprint, feature_tasks, repair_streak):
+            if (
+                sprint["status"] == "accepted"
+                and sprint["queue"] == "integration"
+                and sprint["task"]
+                and sprint["task"] not in feature_tasks
+            ):
                 feature_tasks.add(sprint["task"])
                 repair_streak = 0
             elif sprint["queue"] == "break-fix" and sprint["status"] in ("accepted", "failed", "blocked"):
                 repair_streak += 1
-        has_records = bool(state or ledger or events or tasks or spec)
+            return repair_streak
+
+        for sprint in sprints:
+            repair_streak = update_repair_streak(sprint, feature_tasks, repair_streak)
+
+        def has_history(state, ledger, events, tasks, spec):
+            return bool(state or ledger or events or tasks or spec)
+
+        has_records = has_history(state, ledger, events, tasks, spec)
         owner_missing = bool(dead_cycles)
-        notice = "Recorded active owner is absent. Supervisor reconciliation may be required." if owner_missing else None
-        if not has_records:
-            notice = "No project records have been written yet. Metrics will appear when the supervisor records work."
+
+        def status_notice(owner_missing, has_records):
+            notice = (
+                "Recorded active owner is absent. Supervisor reconciliation may be required."
+                if owner_missing
+                else None
+            )
+            if not has_records:
+                notice = "No project records have been written yet. Metrics will appear when the supervisor records work."
+            return notice
+
+        notice = status_notice(owner_missing, has_records)
         import qa_oversight
         change_view = self.change_projection(root, state)
         native_view = self.native_projection(root, config, state)
+
+        def count_passes(assertion_passed, assertion_failed):
+            return assertion_passed if assertion_passed or assertion_failed else None
+
+        def count_failures(assertion_passed, assertion_failed):
+            return assertion_failed if assertion_passed or assertion_failed else None
+
+        def count_regressions(history_points, seen_delivered, observed_regressions):
+            return observed_regressions if history_points and seen_delivered else None
+
+        def aggregate_usage(usage_totals):
+            return {k: sum(v) if v else None for k, v in usage_totals.items()}
+
+        def count_repairs(sprints):
+            return sum(s["queue"] == "break-fix" and s["status"] == "accepted" for s in sprints)
+
         view = {"change_qa": change_view, "native_qa": native_view, "independent_qa": qa_oversight.view(state, now),
                 "qa_matrix": matrix,
                 "available": True, "stale": owner_missing, "observed_at": iso(now), "notice": notice,
@@ -1031,58 +1317,101 @@ class SnapshotReader:
                             "integration": queue_totals["integration"], "break_fix": queue_totals["break-fix"],
                             "test_rate": percentage(test_passed, test_passed + test_failed), "test_passed": test_passed, "test_failed": test_failed,
                             "checks_passed": checks_passed, "checks_failed": checks_failed,
-                            "assertions_passed": assertion_passed if assertion_passed or assertion_failed else None,
-                            "assertions_failed": assertion_failed if assertion_passed or assertion_failed else None,
+                            "assertions_passed": count_passes(assertion_passed, assertion_failed),
+                            "assertions_failed": count_failures(assertion_passed, assertion_failed),
                             "resources": dict(resources), "rejection_classes": dict(classifications),
-                            "candidate_regressions": observed_regressions if history_points and seen_delivered else None,
+                            "candidate_regressions": count_regressions(history_points, seen_delivered, observed_regressions),
                             "velocity": round(len(finished_tasks) / days, 2) if days else None,
                             "operating_seconds": union_time(intervals), "model_calls": model_calls if events else None,
-                            "tokens": {k: sum(v) if v else None for k, v in usage_totals.items()},
+                            "tokens": aggregate_usage(usage_totals),
                             "first_pass_rate": percentage(first_pass, len(finished_tasks)), "retry_rate": percentage(retried, len(attempts)),
                             "acceptance_rate": percentage(len(finished_tasks), len(attempts)),
                             "cycle_acceptance_rate": percentage(outcomes["accepted"], outcomes["accepted"] + outcomes["failed"] + outcomes["blocked"]),
-                            "repairs_accepted": sum(s["queue"] == "break-fix" and s["status"] == "accepted" for s in sprints),
+                            "repairs_accepted": count_repairs(sprints),
                             "repair_streak": repair_streak},
                 "requirements": list(reqs.values()), "tasks": list(task_map.values()), "milestones": milestones,
                 "sprints": list(reversed(recent)), "roles": view_roles, "history": history_points, "evidence": evidence}
         metrics = view["metrics"]
         cohorts = {}
-        for sprint in sprints:
-            for call in sprint.get("invocations", []):
-                key = tuple(call[k] for k in ("engine", "provider", "model", "role"))
-                cohort = cohorts.setdefault(key, {"calls": 0, "known_cost": 0, "unknown_cost": 0,
-                    "cost_usd": None, "usage": {}, "unknown_usage": 0})
-                cohort["calls"] += 1
-                cost = call["cost"]
-                if cost is None:
-                    cohort["unknown_cost"] += 1
-                else:
-                    cohort["known_cost"] += 1
-                    cohort["cost_usd"] = (cohort["cost_usd"] or 0) + cost
-                if any(v is None for v in call["usage"].values()):
-                    cohort["unknown_usage"] += 1
-                for field, value in call["usage"].items():
-                    if value is not None:
-                        cohort["usage"][field] = cohort["usage"].get(field, 0) + value
-        view["engine_metrics"] = [dict(zip(("engine", "provider", "model", "role"), key), **value)
-                                  for key, value in sorted(cohorts.items())]
-        view["cohort_scope"] = "Recorded finished invocations across retained lifecycle history"
+
+        def add_cost(cost, cohort):
+            if cost is None:
+                cohort["unknown_cost"] += 1
+            else:
+                cohort["known_cost"] += 1
+                cohort["cost_usd"] = (cohort["cost_usd"] or 0) + cost
+
+        def track_missing_usage(call, cohort):
+            if any(v is None for v in call["usage"].values()):
+                cohort["unknown_usage"] += 1
+
+
+        def summarize_engines(sprints, cohorts, view):
+            for sprint in sprints:
+                for call in sprint.get("invocations", []):
+                    key = tuple(call[k] for k in ("engine", "provider", "model", "role"))
+                    cohort = cohorts.setdefault(
+                        key,
+                        {
+                            "calls": 0,
+                            "known_cost": 0,
+                            "unknown_cost": 0,
+                            "cost_usd": None,
+                            "usage": {},
+                            "unknown_usage": 0,
+                        },
+                    )
+                    cohort["calls"] += 1
+                    cost = call["cost"]
+                    add_cost(cost, cohort)
+                    track_missing_usage(call, cohort)
+                    for field, value in call["usage"].items():
+                        if value is not None:
+                            cohort["usage"][field] = cohort["usage"].get(field, 0) + value
+            view["engine_metrics"] = [
+                dict(zip(("engine", "provider", "model", "role"), key), **value)
+                for key, value in sorted(cohorts.items())
+            ]
+            view["cohort_scope"] = "Recorded finished invocations across retained lifecycle history"
+
+        summarize_engines(sprints, cohorts, view)
         from kpi_projection import project as project_kpis
         contract = {"plan": plan, "sha256": binding.get("sha256")} if plan else None
         self.kpi_inputs = (sprints, list(reqs.values()), list(task_map.values()), evidence, state, now, matrix, contract)
         view["kpis"] = project_kpis(sprints, list(reqs.values()), list(task_map.values()), evidence,
                                     state=state, now=now, matrix=matrix, contract=contract)
-        if not state:
-            metrics["active_assignments"] = None
-        if not state and not events:
-            for key in ("completed_sprints", "accepted_sprints", "rejected_sprints", "integration", "break_fix", "repairs_accepted", "repair_streak"):
-                metrics[key] = None
-        if not any(item["checks"] for item in evidence.values()):
-            for key in ("checks_passed", "checks_failed", "test_passed", "test_failed"):
-                metrics[key] = None
-        if not has_records:
-            for key in ("requirements", "delivered", "pending", "blocked", "regressed", "tasks", "completed_tasks", "remaining_tasks"):
-                metrics[key] = None
+
+        def finalize_metrics(state, metrics, events, evidence, has_records):
+            if not state:
+                metrics["active_assignments"] = None
+            if not state and not events:
+                for key in (
+                    "completed_sprints",
+                    "accepted_sprints",
+                    "rejected_sprints",
+                    "integration",
+                    "break_fix",
+                    "repairs_accepted",
+                    "repair_streak",
+                ):
+                    metrics[key] = None
+            if not any(item["checks"] for item in evidence.values()):
+                for key in ("checks_passed", "checks_failed", "test_passed", "test_failed"):
+                    metrics[key] = None
+            if not has_records:
+                for key in (
+                    "requirements",
+                    "delivered",
+                    "pending",
+                    "blocked",
+                    "regressed",
+                    "tasks",
+                    "completed_tasks",
+                    "remaining_tasks",
+                ):
+                    metrics[key] = None
+
+        finalize_metrics(state, metrics, events, evidence, has_records)
         self.history_pages = [{"id": s["id"], "task": s["task"], "status": s["status"],
                                "started": s["started"], "finished": s["finished"],
                                "seconds": s["seconds"], "model_calls": s["model_calls"]}

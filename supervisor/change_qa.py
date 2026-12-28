@@ -1,4 +1,4 @@
-﻿"""Conservative, operator-declared behavioral impact and retained proof."""
+"""Conservative, operator-declared behavioral impact and retained proof."""
 from pathlib import Path
 import hashlib
 import json
@@ -158,19 +158,73 @@ def dependency_inputs(ids, rows):
     return reached, {path for rid in reached for path in rows.get(rid, {}).get("paths", [])}
 
 
+def _changed_paths(before, after):
+    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+
+
+def _policy_fallback(force, cfg, rows, required):
+    fallback = force
+    if policy(cfg).get("mode", "full") != "targeted":
+        fallback = fallback or "full policy"
+    if any(
+        r not in rows
+        or not rows[r].get("complete")
+        or not rows[r].get("paths")
+        or any(d not in rows for d in rows[r].get("depends_on", []))
+        for r in required
+    ):
+        fallback = fallback or "incomplete dependency mapping"
+    return fallback
+
+
+def _check_transitive_mapping(row, fallback):
+    if not row.get("complete") or not row.get("paths"):
+        fallback = fallback or "incomplete transitive dependency mapping"
+    return fallback
+
+
+def _check_changed_paths(before, after, changed, explicit, fallback):
+    if any(p not in before or p not in after for p in changed):
+        fallback = fallback or "added, deleted or renamed input"
+    if any(
+        not any(matches(p, s) for row in explicit.values() for s in row.get("paths", [])) for p in changed
+    ):
+        fallback = fallback or "unmapped changed input"
+    return fallback
+
+
+def _check_configuration(configuration_change, fallback):
+    if configuration_change:
+        fallback = fallback or "project configuration changed"
+    return fallback
+
+
+def _expand_dependencies(rows, impacted, reasons):
+    while True:
+        added = {r for r in rows if set(rows[r].get("depends_on", [])) & impacted} - impacted
+        if not added:
+            break
+        for r in added:
+            reasons[r] = ["affected dependency"]
+        impacted.update(added)
+
+
+def _apply_fallback(fallback, review_scoped, required, reasons, impacted):
+    if fallback and not review_scoped:
+        impacted = set(required)
+        for r in impacted:
+            reasons.setdefault(r, []).append(fallback)
+    return impacted
+
+
 def select(cfg, required, rules, before, after, assigned=(), force=None, *, review=False):
     """A complete mapping is an operator assertion of a closed dependency boundary."""
     explicit, source = mappings(cfg)
     rows = derived_mappings(cfg, required, rules)
-    changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+    changed = _changed_paths(before, after)
     impacted = set(assigned) & required.keys()
     reasons = {r: ["assigned requirement"] for r in impacted}
-    fallback = force
-    if policy(cfg).get("mode", "full") != "targeted":
-        fallback = fallback or "full policy"
-    if any(r not in rows or not rows[r].get("complete") or not rows[r].get("paths")
-           or any(d not in rows for d in rows[r].get("depends_on", [])) for r in required):
-        fallback = fallback or "incomplete dependency mapping"
+    fallback = _policy_fallback(force, cfg, rows, required)
     pending = list(required)
     seen = set()
     while pending:
@@ -179,32 +233,25 @@ def select(cfg, required, rules, before, after, assigned=(), force=None, *, revi
             continue
         seen.add(rid)
         row = rows.get(rid, {})
-        if not row.get("complete") or not row.get("paths"):
-            fallback = fallback or "incomplete transitive dependency mapping"
+        fallback = _check_transitive_mapping(row, fallback)
         pending.extend(row.get("depends_on", []))
-    if any(p not in before or p not in after for p in changed):
-        fallback = fallback or "added, deleted or renamed input"
-    if any(not any(matches(p, s) for row in explicit.values() for s in row.get("paths", [])) for p in changed):
-        fallback = fallback or "unmapped changed input"
+    fallback = _check_changed_paths(before, after, changed, explicit, fallback)
     configuration_change = any(Path(p).name.lower() in {"pyproject.toml", "setup.cfg", "setup.py", "package.json", "package-lock.json",
                                    "yarn.lock", "pnpm-lock.yaml", "cargo.toml", "cargo.lock", "go.mod", "go.sum",
                                    "requirements.txt", "uv.lock", "tsconfig.json"} for p in changed)
-    if configuration_change:
-        fallback = fallback or "project configuration changed"
-    for rid, row in rows.items():
+    fallback = _check_configuration(configuration_change, fallback)
+
+    def include_direct_impacts(changed, row, impacted, rid, reasons):
         if any(matches(p, s) for p in changed for s in row.get("paths", [])):
             impacted.add(rid)
             reasons.setdefault(rid, []).append("changed dependency")
         if rid in required and (row.get("invariant") or required[rid].get("invariant")):
             impacted.add(rid)
             reasons.setdefault(rid, []).append("required invariant")
-    while True:
-        added = {r for r in rows if set(rows[r].get("depends_on", [])) & impacted} - impacted
-        if not added:
-            break
-        for r in added:
-            reasons[r] = ["affected dependency"]
-        impacted.update(added)
+
+    for rid, row in rows.items():
+        include_direct_impacts(changed, row, impacted, rid, reasons)
+    _expand_dependencies(rows, impacted, reasons)
     impacted &= required.keys()
     # Scope hints can focus read-only review without authorizing proof reuse.
     # Unknown changes, missing scopes and broad input changes still expand it.
@@ -215,21 +262,28 @@ def select(cfg, required, rules, before, after, assigned=(), force=None, *, revi
                      and all(p in before and p in after and any(matches(p, s)
                          for row in rows.values() for s in row.get("paths", [])) for p in changed)
                      and fallback in (None, "incomplete dependency mapping", "incomplete transitive dependency mapping"))
-    if fallback and not review_scoped:
-        impacted = set(required)
-        for r in impacted:
-            reasons.setdefault(r, []).append(fallback)
+    impacted = _apply_fallback(fallback, review_scoped, required, reasons, impacted)
     checks = []
-    for i, rule in enumerate(rules):
+
+    def select_rule():
         ids = set(rule.get("requirement_ids") or required) & required.keys()
         why = sorted({reason for r in ids & impacted for reason in reasons.get(r, [])})
         if not rule.get("requirement_ids"):
             why.append("shared protected check")
         dependencies, scopes = dependency_inputs(ids, rows)
-        checks.append({"index": i, "requirements": sorted(ids), "reasons": why,
-                       "dependency_requirements": sorted(dependencies),
-                       "changed_inputs": [p for p in changed if any(matches(p, s) for s in scopes)],
-                       "selected": bool(why or (fallback and not review_scoped))})
+        checks.append(
+            {
+                "index": i,
+                "requirements": sorted(ids),
+                "reasons": why,
+                "dependency_requirements": sorted(dependencies),
+                "changed_inputs": [p for p in changed if any(matches(p, s) for s in scopes)],
+                "selected": bool(why or (fallback and not review_scoped)),
+            }
+        )
+
+    for i, rule in enumerate(rules):
+        select_rule()
     return {"version": VERSION, "changed_paths": changed, "impacted": sorted(impacted),
             "reasons": reasons, "checks": checks, "fallback": fallback, "review_scoped": review_scoped,
             "mapping_source": source,
@@ -301,7 +355,41 @@ def previous(a, root, state):
     return {}
 
 
+def _expected_tests(rule, worker):
+    expected = rule.get("expected_tests") if rule else None
+    recorded_tests = worker.get("expected_tests") or []
+    return expected, recorded_tests
+
+
+def _expand_command(rule, cfg):
+    return (
+        [v.replace("{suite}", cfg["protected_suite"]["root"]) for v in rule["argv"]] if rule and cfg else None
+    )
+
+
+def _wrong_verification_purpose(cfg, worker):
+    return (
+        cfg
+        and cfg.get("approved_plan")
+        and (worker.get("attempt") or {}).get("purpose", "verification") != "verification"
+    )
+
+
 def valid_origin(a, root, proof, rule=None, cfg=None, cache=None):
+    def find_origin():
+        return next(r for r in document["results"] if r.get("check_index") == proof["index"])
+
+    def matches_candidate(row):
+        return (
+            all(document.get(k) == proof["candidate"].get(k) for k in ("source_id", "tree_id"))
+            and not row.get("exit_code")
+            and not row.get("worker_error")
+            and not row.get("collection_error")
+            and (not rule or proof.get("check") == gov.digest(rule))
+            and proof.get("worker_record") == row.get("worker_record")
+            and proof.get("worker_sha256") == row.get("worker_record_sha256")
+        )
+
     try:
         import codex_access
         path = Path(proof["summary"]).resolve()
@@ -317,19 +405,13 @@ def valid_origin(a, root, proof, rule=None, cfg=None, cache=None):
             document = a.load_json(path)
             if cache is not None:
                 cache[key] = (document, files)
-        row = next(r for r in document["results"] if r.get("check_index") == proof["index"])
+        row = find_origin()
         worker = a.load_json(Path(row["worker_record"]))
-        expected = rule.get("expected_tests") if rule else None
-        recorded_tests = worker.get("expected_tests") or []
-        command = ([v.replace("{suite}", cfg["protected_suite"]["root"]) for v in rule["argv"]]
-                   if rule and cfg else None)
-        if cfg and cfg.get("approved_plan") and (worker.get("attempt") or {}).get("purpose", "verification") != "verification":
+        expected, recorded_tests = _expected_tests(rule, worker)
+        command = _expand_command(rule, cfg)
+        if _wrong_verification_purpose(cfg, worker):
             return False
-        return (all(document.get(k) == proof["candidate"].get(k) for k in ("source_id", "tree_id"))
-                and not row.get("exit_code") and not row.get("worker_error") and not row.get("collection_error")
-                and (not rule or proof.get("check") == gov.digest(rule))
-                and proof.get("worker_record") == row.get("worker_record")
-                and proof.get("worker_sha256") == row.get("worker_record_sha256")
+        return (matches_candidate(row)
                 and (not command or row.get("project_command") == command)
                 and not worker.get("collection_error") and not worker.get("failed_test_identities")
                 and (not expected or (recorded_tests == expected
@@ -405,6 +487,20 @@ def finish(a, report, rules, summary, root=None, cfg=None):
     return report
 
 
+def _validate_probe_scope(rid, allowed, command, probe):
+    if (
+        rid not in allowed
+        or command.get("requirement_id") != rid
+        or not isinstance(probe["reason"], str)
+        or len(probe["reason"].strip()) < 12
+        or probe["field"] not in ("output", "exit_code")
+        or probe["operator"] not in ("equal", "contains", "not_equal")
+        or not isinstance(probe["expected"], str)
+        or len(probe["expected"]) > 4096
+    ):
+        raise ValueError("Unapproved behavioral probe")
+
+
 def probe_rules(cfg, proposals, allowed):
     """Compile bounded data to the same restricted assertion grammar as approved checks."""
     import protected_assertions
@@ -417,12 +513,7 @@ def probe_rules(cfg, proposals, allowed):
             raise ValueError("Invalid probe fields")
         rid = probe["requirement_id"]
         command = p.get("probe_commands", {}).get(probe["command_id"], {})
-        if (rid not in allowed or command.get("requirement_id") != rid
-                or not isinstance(probe["reason"], str) or len(probe["reason"].strip()) < 12
-                or probe["field"] not in ("output", "exit_code")
-                or probe["operator"] not in ("equal", "contains", "not_equal")
-                or not isinstance(probe["expected"], str) or len(probe["expected"]) > 4096):
-            raise ValueError("Unapproved behavioral probe")
+        _validate_probe_scope(rid, allowed, command, probe)
         argv = command.get("argv")
         if not isinstance(argv, list) or not argv or any(not isinstance(x, str) for x in argv):
             raise ValueError("Invalid probe command")
@@ -510,11 +601,21 @@ def replay_binding(a, cfg, root, summary, digest, index, candidate):
         raise ValueError("Diagnostic worker missing or ambiguous")
     row, worker = matching[0]
     calls = row.get("candidate_calls", [])
-    if (not row.get("exit_code") or row.get("worker_error") or row.get("collection_error")
-            or worker.get("worker_released") is not True or worker.get("candidate") != candidate
-            or worker.get("failed_test_identities") != [identity] or len(calls) != 1
+
+    def invalid_replay_result(row, worker, identity, calls, probe):
+        return (
+            not row.get("exit_code")
+            or row.get("worker_error")
+            or row.get("collection_error")
+            or worker.get("worker_released") is not True
+            or worker.get("candidate") != candidate
+            or worker.get("failed_test_identities") != [identity]
+            or len(calls) != 1
             or calls[0].get("test_identity") != identity
-            or (probe["field"] == "output" and calls[0].get("exit_code") != 0)):
+            or (probe["field"] == "output" and calls[0].get("exit_code") != 0)
+        )
+
+    if (invalid_replay_result(row, worker, identity, calls, probe)):
         raise ValueError("Diagnostic did not establish a behavioral failure")
     return {"summary": str(path), "sha256": digest, "index": index, "candidate": candidate,
             "identity": identity, "requirement": probe["requirement_id"],

@@ -9,6 +9,48 @@ COMPARISONS = {ast.Eq: "assertEqual", ast.NotEq: "assertNotEqual", ast.In: "asse
 ASSERTIONS = set(COMPARISONS.values())
 
 
+def _validate_test_class(require, cls, classname):
+    require(
+        isinstance(cls, ast.ClassDef)
+        and cls.name == classname
+        and not cls.keywords
+        and not cls.decorator_list
+        and len(cls.bases) == 1
+        and len(cls.body) == 1
+        and ast.dump(cls.bases[0]) == ast.dump(ast.parse("unittest.TestCase", mode="eval").body)
+    )
+
+
+def _parse_assignment(require, statement, commands, literal, steps):
+    require(len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name))
+    name = statement.targets[0].id
+    call = statement.value
+    require(
+        name not in commands
+        and isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "check"
+        and len(call.args) == 1
+        and not call.keywords
+    )
+    argv = literal(call.args[0])
+    require(isinstance(argv, list) and bool(argv) and all(isinstance(arg, str) for arg in argv))
+    commands[name] = argv
+    steps.append(("check", name, argv))
+    return call
+
+
+def _validate_call(require, call):
+    require(
+        isinstance(call.func, ast.Attribute)
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id == "self"
+        and call.func.attr in ASSERTIONS
+        and len(call.args) == 2
+        and not call.keywords
+    )
+
+
 def parse(source, classname, method):
     """Accept only literal candidate commands and assertions of their results."""
     def require(condition):
@@ -26,9 +68,7 @@ def parse(source, classname, method):
     require(isinstance(first, ast.Import) and [(n.name, n.asname) for n in first.names] == [("unittest", None)])
     require(isinstance(second, ast.ImportFrom) and second.level == 0 and second.module == "supervisor_blackbox"
             and [(n.name, n.asname) for n in second.names] == [("check", None)])
-    require(isinstance(cls, ast.ClassDef) and cls.name == classname and not cls.keywords
-            and not cls.decorator_list and len(cls.bases) == 1 and len(cls.body) == 1
-            and ast.dump(cls.bases[0]) == ast.dump(ast.parse("unittest.TestCase", mode="eval").body))
+    _validate_test_class(require, cls, classname)
     test = cls.body[0]
     require(isinstance(test, ast.FunctionDef) and test.name == method and not test.decorator_list
             and not test.returns and ast.dump(test.args) == ast.dump(ast.parse("def f(self): pass").body[0].args))
@@ -56,15 +96,7 @@ def parse(source, classname, method):
     steps = []
     for statement in test.body:
         if isinstance(statement, ast.Assign):
-            require(len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name))
-            name = statement.targets[0].id
-            call = statement.value
-            require(name not in commands and isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-                    and call.func.id == "check" and len(call.args) == 1 and not call.keywords)
-            argv = literal(call.args[0])
-            require(isinstance(argv, list) and bool(argv) and all(isinstance(arg, str) for arg in argv))
-            commands[name] = argv
-            steps.append(("check", name, argv))
+            call = _parse_assignment(require, statement, commands, literal, steps)
             continue
         if isinstance(statement, ast.Assert):
             comparison = statement.test
@@ -75,9 +107,7 @@ def parse(source, classname, method):
         else:
             require(isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call))
             call = statement.value
-            require(isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name)
-                    and call.func.value.id == "self" and call.func.attr in ASSERTIONS
-                    and len(call.args) == 2 and not call.keywords)
+            _validate_call(require, call)
             assertion, args = call.func.attr, call.args
         left, right = map(operand, args)
         require({left[0], right[0]} == {"literal", "result"})

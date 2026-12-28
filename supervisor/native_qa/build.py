@@ -156,14 +156,18 @@ class Builds:
     def _resolve(self, key, candidate, recipe, source, files, stop):
         folder = self.root / key
         receipt = folder / "receipt.json"
-        if receipt.is_file():
-            data = json.loads(receipt.read_text(encoding="utf-8"))
+
+        def verify_cache(data, folder):
             if data.get("key") != key or data.get("candidate") != candidate or data.get("recipe") != recipe:
                 raise ValueError("Native build receipt differs")
             if files is not None and data.get("inputs") != c.digest(files):
                 raise ValueError("Native build receipt input inventory differs")
             if sha(folder / "artifact") != data["sha256"]:
                 raise ValueError("Native build artifact changed")
+
+        if receipt.is_file():
+            data = json.loads(receipt.read_text(encoding="utf-8"))
+            verify_cache(data, folder)
             if data.get("reused_from"):
                 self.original_build_receipt(candidate, recipe, data)
             return self.config(data, folder)
@@ -172,12 +176,21 @@ class Builds:
         reused = self.reuse_guest_build(key, candidate, recipe, files, folder, stop)
         if reused is not None:
             return reused
+
+        def check_artifact(artifact, name):
+            if (
+                artifact.is_symlink()
+                or not artifact.resolve().is_relative_to(Path(source).resolve())
+                or not files.get(name)
+                or sha(artifact) != files[name]
+                or stop()
+            ):
+                raise ValueError("Delivered application package is unavailable or changed")
+
         if recipe.get("provider") == "delivered_package":
             name = relative(recipe["output"])
             artifact = Path(source) / name
-            if (artifact.is_symlink() or not artifact.resolve().is_relative_to(Path(source).resolve())
-                    or not files.get(name) or sha(artifact) != files[name] or stop()):
-                raise ValueError("Delivered application package is unavailable or changed")
+            check_artifact(artifact, name)
             folder.mkdir(exist_ok=True)
             shutil.copyfile(artifact, folder / "artifact")
             if sha(folder / "artifact") != files[name]:
@@ -192,20 +205,27 @@ class Builds:
             return self.static_build(key, candidate, recipe, source, files, stop)
         remote = recipe.get("remote")
         guest = recipe.get("guest_build")
-        if not remote and not guest:
+
+        def prepare_command():
             if not IMAGE.fullmatch(recipe["image"]):
                 raise ValueError("Build toolchain image must be digest pinned")
             check_image(recipe["image"])
             command = recipe["command"]
-            if not isinstance(command, list) or not command or any(not isinstance(v, str) or not v for v in command):
+            if (
+                not isinstance(command, list)
+                or not command
+                or any(not isinstance(v, str) or not v for v in command)
+            ):
                 raise ValueError("Invalid approved build command")
             output = relative(recipe["output"])
+            return command, output
+
+        if not remote and not guest:
+            command, output = prepare_command()
         self.root.mkdir(parents=True, exist_ok=True)
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(dir=self.root) as temp:
-            temp = Path(temp)
-            tree = temp / "source"
-            tree.mkdir()
+
+        def verify_inputs(tree):
             for name, expected in files.items():
                 relative(name)
                 if expected is None:
@@ -218,6 +238,82 @@ class Builds:
                 shutil.copy2(src, dest)
                 if sha(dest) != expected:
                     raise ValueError("Candidate build input changed: " + name)
+
+        def check_output(artifact_path, MAX_ARTIFACT, guest):
+            if (
+                not artifact_path.is_file()
+                or artifact_path.stat().st_size > MAX_ARTIFACT
+                or sha(artifact_path) != response["sha256"]
+                or response["recipe_sha256"] != c.digest(guest["contract"])
+                or response["files_sha256"] != c.digest(files)
+            ):
+                raise ValueError("Guest native build receipt differs")
+
+        def verify_payload(artifact, MAX_ARTIFACT, response, remote):
+            if (
+                len(artifact) > MAX_ARTIFACT
+                or hashlib.sha256(artifact).hexdigest() != response["sha256"]
+                or response["recipe_sha256"] != c.digest(remote["contract"])
+                or response["files_sha256"] != c.digest(files)
+            ):
+                raise ValueError("Remote native build receipt differs")
+
+        def select_image(deploy, artifact, temp, image):
+            if deploy.get("kind") == "web":
+                runtime = deploy["runtime_image"]
+                entrypoint = deploy["entrypoint"]
+                if (
+                    not IMAGE.fullmatch(runtime)
+                    or not isinstance(entrypoint, list)
+                    or not entrypoint
+                    or any(not isinstance(v, str) or not v for v in entrypoint)
+                ):
+                    raise ValueError("Pinned runtime and approved entrypoint required")
+                check_image(runtime)
+                runtime_name = "sqa-image-" + uuid.uuid4().hex
+                try:
+                    docker(
+                        [
+                            "create",
+                            "--pull",
+                            "never",
+                            "--name",
+                            runtime_name,
+                            "--network",
+                            "none",
+                            "--workdir",
+                            "/app",
+                            "--entrypoint",
+                            entrypoint[0],
+                            runtime,
+                            *entrypoint[1:],
+                        ]
+                    )
+                    copy_executable(artifact, runtime_name, temp)
+                    image = docker(
+                        [
+                            "commit",
+                            "--change",
+                            "ENTRYPOINT " + json.dumps(entrypoint),
+                            "--change",
+                            "CMD []",
+                            runtime_name,
+                        ]
+                    )
+                finally:
+                    try:
+                        docker(["rm", "--force", runtime_name], timeout=30)
+                    except (OSError, RuntimeError, subprocess.SubprocessError):
+                        pass
+                if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+                    raise ValueError("Invalid built image identity")
+            return image
+
+        with tempfile.TemporaryDirectory(dir=self.root) as temp:
+            temp = Path(temp)
+            tree = temp / "source"
+            tree.mkdir()
+            verify_inputs(tree)
             if stop():
                 raise RuntimeError("Build cancelled")
             if guest:
@@ -248,10 +344,7 @@ class Builds:
                 finally:
                     manager.close(lease)
                 artifact_path = temp / "built-artifact"
-                if (not artifact_path.is_file() or artifact_path.stat().st_size > MAX_ARTIFACT or sha(artifact_path) != response["sha256"]
-                        or response["recipe_sha256"] != c.digest(guest["contract"])
-                        or response["files_sha256"] != c.digest(files)):
-                    raise ValueError("Guest native build receipt differs")
+                check_output(artifact_path, MAX_ARTIFACT, guest)
                 folder.mkdir(exist_ok=True)
                 shutil.copyfile(artifact_path, folder / "artifact")
                 data = {"key": key, "candidate": candidate, "recipe": recipe, "inputs": c.digest(files),
@@ -273,10 +366,7 @@ class Builds:
                     "source_sha256": hashlib.sha256(raw).hexdigest(),
                     "source": base64.b64encode(raw).decode()}, timeout=650)
                 artifact = base64.b64decode(response["artifact"], validate=True)
-                if (len(artifact) > MAX_ARTIFACT or hashlib.sha256(artifact).hexdigest() != response["sha256"]
-                        or response["recipe_sha256"] != c.digest(remote["contract"])
-                        or response["files_sha256"] != c.digest(files)):
-                    raise ValueError("Remote native build receipt differs")
+                verify_payload(artifact, MAX_ARTIFACT, response, remote)
                 folder.mkdir(exist_ok=True)
                 (folder / "artifact").write_bytes(artifact)
                 data = {"key": key, "candidate": candidate, "recipe": recipe, "inputs": c.digest(files),
@@ -306,27 +396,7 @@ class Builds:
                     raise ValueError("Build output must be a regular file")
                 image = None
                 deploy = recipe["deployment"]
-                if deploy.get("kind") == "web":
-                    runtime = deploy["runtime_image"]
-                    entrypoint = deploy["entrypoint"]
-                    if (not IMAGE.fullmatch(runtime) or not isinstance(entrypoint, list) or not entrypoint
-                            or any(not isinstance(v, str) or not v for v in entrypoint)):
-                        raise ValueError("Pinned runtime and approved entrypoint required")
-                    check_image(runtime)
-                    runtime_name = "sqa-image-" + uuid.uuid4().hex
-                    try:
-                        docker(["create", "--pull", "never", "--name", runtime_name, "--network", "none",
-                                "--workdir", "/app", "--entrypoint", entrypoint[0], runtime, *entrypoint[1:]])
-                        copy_executable(artifact, runtime_name, temp)
-                        image = docker(["commit", "--change", "ENTRYPOINT " + json.dumps(entrypoint),
-                                        "--change", "CMD []", runtime_name])
-                    finally:
-                        try:
-                            docker(["rm", "--force", runtime_name], timeout=30)
-                        except (OSError, RuntimeError, subprocess.SubprocessError):
-                            pass
-                    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
-                        raise ValueError("Invalid built image identity")
+                image = select_image(deploy, artifact, temp, image)
                 data = {"key": key, "candidate": candidate, "recipe": recipe,
                         "inputs": c.digest(files), "sha256": sha(artifact), "image": image,
                         "seconds": round(time.monotonic() - started, 3)}

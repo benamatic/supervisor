@@ -11,6 +11,25 @@ def image_command(tool, args):
     return json.loads(result.stdout)
 
 
+def _unsupported_layout(details, info):
+    return (
+        details.get("extended-l2")
+        or details.get("lazy-refcounts")
+        or details.get("bitmaps")
+        or details.get("corrupt")
+        or info.get("dirty-flag")
+        or details.get("compat") != "1.1"
+        or details.get("refcount-bits") != 16
+    )
+
+
+def _validate_extent(start, cluster, length, offset, size):
+    if start % cluster or length % cluster or offset % cluster:
+        raise ValueError("Unaligned allocated QCOW2 extent")
+    if start < 0 or length <= 0 or start + length > size or offset < 0:
+        raise ValueError("Invalid allocated QCOW2 extent")
+
+
 def allocation_bound(tool, path, info):
     """Bound growth without assuming QCOW allocation is host allocation.
 
@@ -26,9 +45,7 @@ def allocation_bound(tool, path, info):
     size = info.get("virtual-size")
     if (cluster != 65536 or type(size) is not int or size <= 0 or size % cluster
             or info.get("snapshots") or info.get("encrypted") or details.get("data-file")
-            or details.get("extended-l2") or details.get("lazy-refcounts") or details.get("bitmaps")
-            or details.get("corrupt") or info.get("dirty-flag")
-            or details.get("compat") != "1.1" or details.get("refcount-bits") != 16):
+            or _unsupported_layout(details, info)):
         raise ValueError("Unsupported QCOW2 allocation layout")
     check = image_command(tool, ["check", "--output=json", "-f", "qcow2", path])
     if check.get("check-errors") != 0 or check.get("corruptions", 0) or check.get("leaks", 0):
@@ -41,10 +58,7 @@ def allocation_bound(tool, path, info):
         if row.get("compressed") or "offset" not in row:
             raise ValueError("Unsupported allocated QCOW2 extent")
         start, length, offset = row["start"], row["length"], row["offset"]
-        if start % cluster or length % cluster or offset % cluster:
-            raise ValueError("Unaligned allocated QCOW2 extent")
-        if start < 0 or length <= 0 or start + length > size or offset < 0:
-            raise ValueError("Invalid allocated QCOW2 extent")
+        _validate_extent(start, cluster, length, offset, size)
         logical.append((start, start + length))
         physical.append((offset, offset + length))
     for ranges in (logical, physical):

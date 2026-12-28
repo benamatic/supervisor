@@ -1,4 +1,4 @@
-﻿"""Owned QEMU guests using an explicitly pinned portable or system toolchain."""
+"""Owned QEMU guests using an explicitly pinned portable or system toolchain."""
 import json
 import os
 from pathlib import Path
@@ -128,6 +128,99 @@ def guest_channel_open(state):
     return channel["frontend-open"]
 
 
+def _validate_recovery(recovery, retained, bootstrap_port, authorize):
+    if recovery is not None and (
+        not retained
+        or bootstrap_port is not None
+        or recovery.get("mode") not in ("recovery", "system")
+        or recovery.get("target_access") not in ("read_only", "restore_write")
+        or (recovery.get("target_access") == "restore_write" and recovery.get("mode") != "recovery")
+        or not callable(authorize)
+    ):
+        raise ValueError("Recovery boot requires a stopped retained QA overlay without bootstrap access")
+
+
+def _firmware_hashes(share):
+    return {
+        p.name: sha(p)
+        for pattern in ("bios*.bin", "vgabios*.bin", "efi-*.rom", "pxe-*.rom")
+        for p in sorted(share.glob(pattern))
+    }
+
+
+def _check_windows_state(platform, state, retained, directory, machine):
+    if (
+        platform == "windows"
+        and state.get("source_guest_tools")
+        and not retained
+        and os.environ.get("SUPERVISOR_QA_LAB_DEVICES") in [str(p) for p in directory.resolve().parents]
+        and "supervisor-qa-lab" in directory.resolve().parts
+    ):
+        machine["lab_devices"] = True
+
+
+def _verify_boot_mode(recovery, receipt):
+    if not (
+        (
+            recovery["mode"] == "recovery"
+            and recovery["target_access"] == "restore_write"
+            and receipt.get("kind") == "bounded_restore"
+        )
+        or (recovery["mode"] == "system" and receipt.get("kind") == "system_quota")
+    ):
+        raise ValueError("Bounded transport differs from approved boot mode")
+
+
+def _check_disk_info(bounded, info_args, disk, flags, base):
+    if bounded is not None:
+        info_args.append("-U")  # read-only metadata while the owned NBD service holds the image
+    info = json.loads(
+        subprocess.run(
+            [*info_args, str(disk)],
+            capture_output=True,
+            check=True,
+            timeout=60,
+            text=True,
+            creationflags=flags,
+        ).stdout
+    )
+    backing = info.get("full-backing-filename") or info.get("backing-filename")
+    if info.get("format") != "qcow2" or not backing or Path(backing).resolve() != base:
+        raise ValueError("Retained overlay backing differs from selected template")
+
+
+def _configure_recovery_media(recovery, state, disk, argv):
+    if recovery["mode"] == "system" and recovery.get("repository_read_only") is not True:
+        raise ValueError("System repository observation must be read-only")
+    lease_id = state["name"].removeprefix("sqa-")
+    folder = disk.parents[2] / "recovery-data" / lease_id
+    if recovery.get("secondary") is True:
+        folder = folder / "secondary"
+    expected_repo = folder / "repository.qcow2"
+    if (
+        Path(recovery["repository"]) != expected_repo
+        or recovery.get("serial") != repository_serial(lease_id)
+        or (
+            recovery["mode"] == "recovery"
+            and recovery.get("repository_read_only", False) != (recovery["target_access"] == "restore_write")
+        )
+    ):
+        raise ValueError("Recovery repository device differs from its owned lease")
+    repository = recovery["repository"].replace(",", ",,")
+    access = ",readonly=on" if recovery.get("repository_read_only") is True else ""
+    argv += [
+        "-drive",
+        f"file={repository},if=none,id=recoveryrepo,format=qcow2{access}",
+        "-device",
+        f"virtio-blk-pci,drive=recoveryrepo,serial={repository_serial(lease_id)}",
+    ]
+    return folder, argv
+
+
+def _needs_key_media(recovery):
+    return recovery is not None and ("key_media" in recovery or "key_sha256" in recovery)
+
+
 def launch(directory, state, vm, memory, state_path, platform="windows", bootstrap_port=None, *, retained=False,
            recovery=None, authorize=None):
     import governance as gov
@@ -145,50 +238,40 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
     cpu = "max" if spec["accel"] == "tcg" else "host"
     interface = "virtio" if platform == "linux" else "ide"
     network_device = "virtio-net-pci" if platform == "linux" else "e1000e"
-    if recovery is not None and (not retained or bootstrap_port is not None
-                                or recovery.get("mode") not in ("recovery", "system")
-                                or recovery.get("target_access") not in ("read_only", "restore_write")
-                                or (recovery.get("target_access") == "restore_write" and recovery.get("mode") != "recovery")
-                                or not callable(authorize)):
-        raise ValueError("Recovery boot requires a stopped retained QA overlay without bootstrap access")
+    _validate_recovery(recovery, retained, bootstrap_port, authorize)
     # These are the x86 BIOS and boot ROM families available to the existing
     # q35 firmware search path. Do not scan unrelated architecture firmware.
-    firmware = {p.name: sha(p) for pattern in ("bios*.bin", "vgabios*.bin", "efi-*.rom", "pxe-*.rom")
-                for p in sorted(share.glob(pattern))}
+    firmware = _firmware_hashes(share)
     machine = {"qemu": spec, "firmware": firmware, "platform": platform,
                "memory": memory, "cpu": cpu, "machine_type": "q35", "vcpus": 2,
                "system_disk_interface": interface, "network_device": network_device,
                "bootstrap": bootstrap_port is not None}
-    if (platform == "windows" and state.get("source_guest_tools") and not retained
-            and os.environ.get("SUPERVISOR_QA_LAB_DEVICES") in [str(p) for p in directory.resolve().parents]
-            and "supervisor-qa-lab" in directory.resolve().parts):
-        machine["lab_devices"] = True
-    if retained:
-        expected = directory.resolve() / "guest.qcow2"
-        if (Path(state["disk"]).resolve() != expected or disk.resolve() != expected
-                or disk.stat().st_nlink != 1 or not state.get("name")):
+    _check_windows_state(platform, state, retained, directory, machine)
+
+    def configure_disk(expected, disk, machine, base_identity):
+        if (
+            Path(state["disk"]).resolve() != expected
+            or disk.resolve() != expected
+            or disk.stat().st_nlink != 1
+            or not state.get("name")
+        ):
             raise ValueError("Retained overlay ownership mismatch")
         confirm_stopped(state)
         if state.get("machine") is not None and state["machine"] != machine:
             raise ValueError("Retained QEMU machine configuration changed")
         if state.get("base_identity") is not None and state["base_identity"] != base_identity:
             raise ValueError("Retained QEMU base identity changed")
-        bounded = (recovery or {}).get("bounded_transport")
+        return (recovery or {}).get("bounded_transport")
+
+    if retained:
+        expected = directory.resolve() / "guest.qcow2"
+        bounded = configure_disk(expected, disk, machine, base_identity)
         if bounded is not None:
             from .filter_service import validate_receipt
             receipt = validate_receipt(bounded, disk)
-            if not ((recovery["mode"] == "recovery" and recovery["target_access"] == "restore_write"
-                     and receipt.get("kind") == "bounded_restore")
-                    or (recovery["mode"] == "system" and receipt.get("kind") == "system_quota")):
-                raise ValueError("Bounded transport differs from approved boot mode")
+            _verify_boot_mode(recovery, receipt)
         info_args = [str(image), "info", "--output=json"]
-        if bounded is not None:
-            info_args.append("-U")  # read-only metadata while the owned NBD service holds the image
-        info = json.loads(subprocess.run([*info_args, str(disk)],
-                          capture_output=True, check=True, timeout=60, text=True, creationflags=flags).stdout)
-        backing = info.get("full-backing-filename") or info.get("backing-filename")
-        if info.get("format") != "qcow2" or not backing or Path(backing).resolve() != base:
-            raise ValueError("Retained overlay backing differs from selected template")
+        _check_disk_info(bounded, info_args, disk, flags, base)
         state.pop("pid")
     else:
         subprocess.run([str(image), "create", "-f", "qcow2", "-F", "qcow2", "-b", str(base), str(disk)],
@@ -210,56 +293,80 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         drive = recovery["bounded_transport"]["url"]
         target_format = "raw"
     recovery_boot = recovery is not None and recovery["mode"] == "recovery"
-    if recovery_boot:
-        if recovery["target_access"] == "restore_write" and not recovery.get("bounded_transport"):
-            raise ValueError("Writable recovery requires the approved bounded target")
-        target_drive = f"file={drive},if=none,format={target_format},id=systemdisk"
-    else:
-        target_drive = f"file={drive},if={interface},index=0,format={target_format},id=systemdisk"
-    if recovery is not None and recovery["mode"] == "recovery" and recovery["target_access"] == "read_only":
-        target_drive += ",readonly=on"
-    network = f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{guest_port}-:9443"
-    # A guest-external TCP sink exercises the restricted account's outbound
-    # firewall without exposing any host service or enabling outside networking.
-    if platform in ("windows", "linux"):
-        network += ",guestfwd=tcp:10.0.2.100:9444-chardev:isolationsink"
-    argv = [str(system), "-name", state["name"], "-accel", spec["accel"], "-machine", "q35",
-            "-cpu", cpu, "-m", str(memory), "-smp", "2", "-display", "none", "-monitor", "none",
-            "-drive", target_drive,
-            "-netdev", network,
-            "-device", network_device + ",netdev=net0",
-            "-device", "qemu-xhci", "-device", "usb-tablet",
-            "-qmp", f"tcp:127.0.0.1:{control_port},server=on,wait=off"]
-    if machine.get("lab_devices"):
-        argv += ["-audiodev","none,id=qa",
-                 "-device","ich9-intel-hda","-device","hda-output,audiodev=qa"]
-    if recovery_boot:
-        # IDE hard disks reject read-only block nodes. The Linux recovery
-        # environment uses virtio for both platforms. Normal system boot
-        # retains the original interface needed for hibernation resume.
-        argv += ["-device", "virtio-blk-pci,drive=systemdisk,serial=" + RECOVERY_TARGET_SERIAL]
+
+    def add_boot_arguments():
+        if recovery_boot:
+            if recovery["target_access"] == "restore_write" and not recovery.get("bounded_transport"):
+                raise ValueError("Writable recovery requires the approved bounded target")
+            target_drive = f"file={drive},if=none,format={target_format},id=systemdisk"
+        else:
+            target_drive = f"file={drive},if={interface},index=0,format={target_format},id=systemdisk"
+        if (
+            recovery is not None
+            and recovery["mode"] == "recovery"
+            and recovery["target_access"] == "read_only"
+        ):
+            target_drive += ",readonly=on"
+        network = f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{guest_port}-:9443"
+        # A guest-external TCP sink exercises the restricted account's outbound
+        # firewall without exposing any host service or enabling outside networking.
+        if platform in ("windows", "linux"):
+            network += ",guestfwd=tcp:10.0.2.100:9444-chardev:isolationsink"
+        argv = [
+            str(system),
+            "-name",
+            state["name"],
+            "-accel",
+            spec["accel"],
+            "-machine",
+            "q35",
+            "-cpu",
+            cpu,
+            "-m",
+            str(memory),
+            "-smp",
+            "2",
+            "-display",
+            "none",
+            "-monitor",
+            "none",
+            "-drive",
+            target_drive,
+            "-netdev",
+            network,
+            "-device",
+            network_device + ",netdev=net0",
+            "-device",
+            "qemu-xhci",
+            "-device",
+            "usb-tablet",
+            "-qmp",
+            f"tcp:127.0.0.1:{control_port},server=on,wait=off",
+        ]
+        if machine.get("lab_devices"):
+            argv += [
+                "-audiodev",
+                "none,id=qa",
+                "-device",
+                "ich9-intel-hda",
+                "-device",
+                "hda-output,audiodev=qa",
+            ]
+        if recovery_boot:
+            # IDE hard disks reject read-only block nodes. The Linux recovery
+            # environment uses virtio for both platforms. Normal system boot
+            # retains the original interface needed for hibernation resume.
+            argv += ["-device", "virtio-blk-pci,drive=systemdisk,serial=" + RECOVERY_TARGET_SERIAL]
+        return argv
+
+    argv = add_boot_arguments()
     if platform in ("windows", "linux"):
         argv[1:1] = ["-chardev", "null,id=isolationsink"]
     if recovery is not None and "repository" in recovery:
         # Only the reviewed recovery owner supplies this exact lease-local
         # attachment. System-mode observation can never write the repository.
-        if recovery["mode"] == "system" and recovery.get("repository_read_only") is not True:
-            raise ValueError("System repository observation must be read-only")
-        lease_id = state["name"].removeprefix("sqa-")
-        folder = disk.parents[2] / "recovery-data" / lease_id
-        if recovery.get("secondary") is True:
-            folder = folder / "secondary"
-        expected_repo = folder / "repository.qcow2"
-        if (Path(recovery["repository"]) != expected_repo
-                or recovery.get("serial") != repository_serial(lease_id)
-                or (recovery["mode"] == "recovery" and recovery.get("repository_read_only", False)
-                    != (recovery["target_access"] == "restore_write"))):
-            raise ValueError("Recovery repository device differs from its owned lease")
-        repository = recovery["repository"].replace(",", ",,")
-        access = ",readonly=on" if recovery.get("repository_read_only") is True else ""
-        argv += ["-drive", f"file={repository},if=none,id=recoveryrepo,format=qcow2{access}",
-                 "-device", f"virtio-blk-pci,drive=recoveryrepo,serial={repository_serial(lease_id)}"]
-    if recovery is not None and ("key_media" in recovery or "key_sha256" in recovery):
+        folder, argv = _configure_recovery_media(recovery, state, disk, argv)
+    if _needs_key_media(recovery):
         if recovery["mode"] != "recovery" or not {"key_media", "key_sha256"} <= set(recovery):
             raise ValueError("Archive key medium is restricted to recovery boot")
         from . import key_media
@@ -274,29 +381,47 @@ def launch(directory, state, vm, memory, state_path, platform="windows", bootstr
         key_drive = str(key_path).replace(",", ",,")
         argv += ["-drive", f"file={key_drive},if=none,id=archivekey,format=raw,readonly=on",
                  "-device", f"virtio-blk-pci,drive=archivekey,serial={ARCHIVE_KEY_SERIAL}"]
-    if recovery is not None and recovery["mode"] == "recovery":
-        media = recovery["media"].replace(",", ",,")
-        argv += ["-drive", f"file={media},if=ide,index=2,media=cdrom,readonly=on,format=raw,id=recoverymedia",
-                 "-boot", "order=d,strict=on"]
 
-    if bootstrap_port is not None:
-        # This channel exists only on the owned preparation VM, never on leases.
-        argv += ["-device", "virtio-serial-pci", "-chardev",
-                 f"socket,id=qga,host=127.0.0.1,port={bootstrap_port},server=on,wait=off",
-                 "-device", "virtserialport,chardev=qga,name=org.qemu.guest_agent.0"]
-    if platform=="windows" and state.get("source_guest_tools") is True and bootstrap_port is None:
-        tools_port=port()
-        while tools_port in (guest_port,control_port):
-            tools_port=port()
-        state["guest_tool_port"]=tools_port
-        # A dedicated unprivileged serial endpoint. It is not QEMU Guest Agent
-        # and has no shell, filesystem or management command surface.
-        argv += ["-chardev", f"socket,id=sqatools,host=127.0.0.1,port={tools_port},server=on,wait=off",
-                 "-serial","chardev:sqatools"]
-    if platform == "linux":
-        argv += ["-serial", "file:" + str(directory / "serial.log")]
-    if share.is_dir():
-        argv += ["-L", str(share)]
+    def add_devices(guest_port, control_port, share, argv):
+        if recovery is not None and recovery["mode"] == "recovery":
+            media = recovery["media"].replace(",", ",,")
+            argv += [
+                "-drive",
+                f"file={media},if=ide,index=2,media=cdrom,readonly=on,format=raw,id=recoverymedia",
+                "-boot",
+                "order=d,strict=on",
+            ]
+
+        if bootstrap_port is not None:
+            # This channel exists only on the owned preparation VM, never on leases.
+            argv += [
+                "-device",
+                "virtio-serial-pci",
+                "-chardev",
+                f"socket,id=qga,host=127.0.0.1,port={bootstrap_port},server=on,wait=off",
+                "-device",
+                "virtserialport,chardev=qga,name=org.qemu.guest_agent.0",
+            ]
+        if platform == "windows" and state.get("source_guest_tools") is True and bootstrap_port is None:
+            tools_port = port()
+            while tools_port in (guest_port, control_port):
+                tools_port = port()
+            state["guest_tool_port"] = tools_port
+            # A dedicated unprivileged serial endpoint. It is not QEMU Guest Agent
+            # and has no shell, filesystem or management command surface.
+            argv += [
+                "-chardev",
+                f"socket,id=sqatools,host=127.0.0.1,port={tools_port},server=on,wait=off",
+                "-serial",
+                "chardev:sqatools",
+            ]
+        if platform == "linux":
+            argv += ["-serial", "file:" + str(directory / "serial.log")]
+        if share.is_dir():
+            argv += ["-L", str(share)]
+        return argv
+
+    argv = add_devices(guest_port, control_port, share, argv)
     if recovery is not None:
         authorize()
         verify_host_slot()

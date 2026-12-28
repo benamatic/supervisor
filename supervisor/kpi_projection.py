@@ -208,6 +208,76 @@ def timing_metrics(selected, tasks, state, scope, dimensions, lo, hi, metric):
     queue_wait_metrics(tasks, state, scope, dimensions, lo, hi, metric)
 
 
+def _record_attempt(attempt, groups, key, selected_ids):
+    started = timestamp(attempt.get("started")) or 0
+    group = groups.setdefault(key, {"first": None, "accepted": None, "count": 0, "selected": False})
+    group["count"] += 1
+    group["selected"] |= attempt["id"] in selected_ids
+    if group["first"] is None or started < group["first"][0]:
+        group["first"] = (started, attempt)
+    if attempt["status"] == "accepted" and (group["accepted"] is None or started < group["accepted"][0]):
+        group["accepted"] = (started, attempt)
+    return group
+
+
+def _report_percentiles(durations, metric):
+    for key, label, fraction in (
+        ("cycle_median", "Median cycle time", 0.5),
+        ("cycle_p90", "P90 cycle time", 0.9),
+    ):
+        n = len(durations)
+        value = (
+            round((durations[(n - 1) // 2][0] + durations[n // 2][0]) / 2, 1)
+            if fraction == 0.5 and n
+            else round(durations[ceil(n * fraction) - 1][0], 1)
+            if n >= 10
+            else None
+        )
+        metric(
+            key,
+            label,
+            "Flow",
+            "seconds",
+            value,
+            samples=n,
+            records=[a for _, a in durations],
+            quality="observed" if n else "unavailable",
+        )
+
+
+def _measure_repairs(metric, behavioral, selected, accepted, attempts):
+    metric(
+        "interruptions",
+        "System and cancelled outcomes",
+        "Quality",
+        "attempts",
+        len(behavioral),
+        len(behavioral),
+        len(selected),
+        len(selected),
+        [a["id"] for a in behavioral],
+    )
+    repairs = [a for a in selected if a.get("queue") == "break-fix" and a.get("id") != a.get("proposal")]
+    metric(
+        "repair_activity",
+        "Break-fix attempts",
+        "Quality",
+        "attempts",
+        len(repairs),
+        len(repairs),
+        len(selected),
+        len(selected),
+        [a["id"] for a in repairs],
+    )
+    changed = {(a.get("task"), a.get("revision")) for a in accepted}
+    repaired = {
+        (a.get("lineage", {}).get("parent_task"), a.get("lineage", {}).get("parent_signature"))
+        for a in attempts
+        if a.get("lineage", {}).get("parent_task") and a.get("lineage", {}).get("parent_signature")
+    }
+    return changed, repaired
+
+
 def revision_metrics(attempts, selected, selected_ids, metric, rate):
     """Compute behavioral revision, delivery and linked-repair measures."""
     # Keep only the earliest attempt and earliest acceptance for each revision.
@@ -218,21 +288,12 @@ def revision_metrics(attempts, selected, selected_ids, metric, rate):
         if not all(key) or attempt.get("status") not in ("accepted", "failed") or attempt.get("classification") in (
                 "infrastructure", "scheduling", "cancelled"):
             continue
-        started = timestamp(attempt.get("started")) or 0
-        group = groups.setdefault(key, {"first": None, "accepted": None, "count": 0, "selected": False})
-        group["count"] += 1
-        group["selected"] |= attempt["id"] in selected_ids
-        if group["first"] is None or started < group["first"][0]:
-            group["first"] = (started, attempt)
-        if attempt["status"] == "accepted" and (group["accepted"] is None or started < group["accepted"][0]):
-            group["accepted"] = (started, attempt)
+        group = _record_attempt(attempt, groups, key, selected_ids)
     accepted, first, retried, eligible = [], [], [], []
     durations = []
     retry_base = 0
-    for group in groups.values():
-        if not group["selected"]:
-            continue
-        retry_base += 1
+
+    def compare_revision():
         initial = group["first"][1]
         first_accept = group["accepted"][1] if group["accepted"] else None
         if first_accept and first_accept["id"] in selected_ids:
@@ -246,6 +307,12 @@ def revision_metrics(attempts, selected, selected_ids, metric, rate):
                 first.append(initial)
         if group["count"] > 1:
             retried.append(initial)
+
+    for group in groups.values():
+        if not group["selected"]:
+            continue
+        retry_base += 1
+        compare_revision()
     metric("throughput", "Accepted task revisions", "Flow", "revisions", len(accepted),
            len(accepted), None, len(accepted), [a["id"] for a in accepted])
     deliveries = {}
@@ -260,26 +327,200 @@ def revision_metrics(attempts, selected, selected_ids, metric, rate):
     rate("first_pass", "First attempt acceptance", "Quality", len(first), len(eligible), [a["id"] for a in eligible])
     rate("retry_rate", "Behavioral retry rate", "Quality", len(retried), retry_base, [a["id"] for a in retried])
     durations.sort()
-    for key, label, fraction in (("cycle_median", "Median cycle time", .5), ("cycle_p90", "P90 cycle time", .9)):
-        n = len(durations)
-        value = (round((durations[(n-1)//2][0] + durations[n//2][0]) / 2, 1) if fraction == .5 and n else
-                 round(durations[ceil(n*fraction)-1][0], 1) if n >= 10 else None)
-        metric(key, label, "Flow", "seconds", value, samples=n, records=[a for _, a in durations],
-               quality="observed" if n else "unavailable")
+    _report_percentiles(durations, metric)
     behavioral = [a for a in selected if a.get("classification") in ("infrastructure", "scheduling", "cancelled")]
-    metric("interruptions", "System and cancelled outcomes", "Quality", "attempts", len(behavioral),
-           len(behavioral), len(selected), len(selected), [a["id"] for a in behavioral])
-    repairs = [a for a in selected if a.get("queue") == "break-fix" and a.get("id") != a.get("proposal")]
-    metric("repair_activity", "Break-fix attempts", "Quality", "attempts", len(repairs),
-           len(repairs), len(selected), len(selected), [a["id"] for a in repairs])
-    changed = {(a.get("task"), a.get("revision")) for a in accepted}
-    repaired = {(a.get("lineage", {}).get("parent_task"), a.get("lineage", {}).get("parent_signature"))
-                for a in attempts if a.get("lineage", {}).get("parent_task") and
-                a.get("lineage", {}).get("parent_signature")}
+    changed, repaired = _measure_repairs(metric, behavioral, selected, accepted, attempts)
     rate("linked_rework", "Accepted revisions with linked repair", "Quality",
          len(changed & repaired), len(changed), [a["id"] for a in accepted
                                                 if (a.get("task"), a.get("revision")) in repaired],
          "partial")
+
+
+def _build_task_filter(scope):
+    return {key: scope[key] for key in ("task", "queue") if key in scope}
+
+
+def _scope_tasks(task_filter, requirements, tasks):
+    task_scope = {"id" if key == "task" else key: value for key, value in task_filter.items()}
+    tasks = [t for t in tasks if matches(t, task_scope)]
+    ids = {rid for t in tasks for rid in t.get("requirements", [])}
+    requirements = [r for r in requirements if r["id"] in ids]
+    return task_scope, ids, requirements, tasks
+
+
+def _filter_matrix(matrix, ids):
+    return [r for r in matrix if r["criterion"] in ids]
+
+
+def _filter_attempts(attempts, task_filter):
+    return [a for a in attempts if matches(a, task_filter)]
+
+
+def _validate_time_window(since, lo, until, hi, scope):
+    if (since and lo is None) or (until and hi is None) or (lo is not None and hi is not None and lo >= hi):
+        raise ValueError("Invalid UTC time window")
+    return {
+        field: scope[key] for key, field in (("attempt", "id"), ("outcome", "status")) if key in scope
+    }
+
+
+def _select_attempts(attempts, terminal_filter, lo, hi):
+    return [
+        a
+        for a in attempts
+        if matches(a, terminal_filter) and inside_window(timestamp(a.get("finished")), lo, hi)
+    ]
+
+
+def _active_requirements(requirements, rate):
+    active = [r for r in requirements if r.get("status") != "superseded"]
+    delivered = [r for r in active if r.get("status") == "delivered"]
+    rate(
+        "requirement_coverage",
+        "Verified requirements",
+        "Scope",
+        len(delivered),
+        len(active),
+        [r["id"] for r in delivered],
+    )
+    return active
+
+
+def _add_approval(approval, rate):
+    if approval is not None:
+        originals = approval["originals"]
+        obligations = [ob for row in originals for ob in row["obligations"] if ob["platform"] != "host"]
+        rate(
+            "matrix_original_coverage",
+            "Original matrix IDs fully verified",
+            "Scope",
+            sum(r["verified"] for r in originals),
+            len(originals),
+            [r["id"] for r in originals],
+        )
+        rate(
+            "matrix_platform_coverage",
+            "Original matrix platform obligations verified",
+            "Scope",
+            sum(r["verified"] for r in obligations),
+            len(obligations),
+            [r["criterion"] for r in obligations],
+        )
+        derived = approval["derived_engineering"]
+        rate(
+            "derived_engineering_coverage",
+            "Derived engineering requirements delivered",
+            "Scope",
+            len(derived["verified"]),
+            len(derived["total"]),
+            derived["verified"],
+        )
+
+
+def _record_coverage(rate, matrix):
+    rate(
+        "criterion_coverage",
+        "Current criterion coverage",
+        "QA",
+        sum(r["status"] == "verified" for r in matrix),
+        len(matrix),
+        [r["criterion"] for r in matrix],
+    )
+
+
+def _record_platform_coverage(rate, platform, subset):
+    rate(
+        "criterion_" + platform,
+        "Current proof · " + platform,
+        "QA",
+        sum(r["status"] == "verified" for r in subset),
+        len(subset),
+        [r["criterion"] for r in subset],
+    )
+
+
+def _open_attempts(attempts):
+    return [
+        a
+        for a in attempts
+        if not a.get("finished") and a.get("status") in ("assigned", "executing", "validating", "prepared")
+    ]
+
+
+def _report_work_age(metric, ages, selected):
+    metric(
+        "oldest_work",
+        "Oldest active work",
+        "Flow",
+        "seconds",
+        round(max(ages)[0], 1) if ages else None,
+        samples=len(ages),
+        records=[aid for _, aid in sorted(ages, reverse=True)],
+    )
+    waits = [
+        (a["assignment_wait_seconds"], a["id"])
+        for a in selected
+        if a.get("assignment_wait_seconds") is not None
+    ]
+    metric(
+        "assignment_wait",
+        "Recorded assignment wait",
+        "Flow",
+        "seconds",
+        round(sum(v for v, _ in waits), 1) if waits else None,
+        len(waits),
+        len(selected),
+        len(selected),
+        [aid for _, aid in waits],
+        measurement_coverage(len(waits), len(selected)),
+    )
+
+
+def _collect_receipts(selected, evidence, rate):
+    receipts = [c for a in selected for c in evidence.get(a["id"], {}).get("checks", [])]
+    checks = [c for c in receipts if c.get("status") in ("pass", "fail")]
+    rate(
+        "command_pass",
+        "Observed command pass rate",
+        "QA",
+        sum(c["status"] == "pass" for c in checks),
+        len(checks),
+        [a["id"] for a in selected if a["id"] in evidence],
+        "partial",
+    )
+    effort = check_effort(
+        [{"results": [dict(c, reused_from=c.get("reused_from") or c.get("reused")) for c in receipts]}]
+    )
+    return receipts, effort
+
+
+def _has_observations(receipts):
+    return any(c.get("worker_record_sha256") or c.get("worker_record") for c in receipts)
+
+
+def _review_status(oversight, metric, now):
+    review = oversight.get("last") or {}
+    reviewed_at = timestamp(review.get("at"))
+    metric(
+        "review_lag",
+        "Time since recorded review",
+        "QA",
+        "seconds",
+        round(max(0, now - reviewed_at), 1) if now is not None and reviewed_at is not None else None,
+        samples=int(reviewed_at is not None),
+    )
+    findings = (oversight.get("findings") or {}).values()
+    for severity in ("critical", "high", "medium", "low"):
+        opened = [f for f in findings if f.get("severity") == severity and f.get("status") == "verified"]
+        metric(
+            "findings_" + severity,
+            "Open verified findings · " + severity,
+            "QA",
+            "findings",
+            len(opened) if oversight else None,
+            samples=len(opened),
+        )
+    return review
 
 
 def project(attempts, requirements, tasks, evidence, *, state=None, now=None, since=None, until=None, matrix=(), dimensions=None, scope=None, contract=None):
@@ -290,19 +531,14 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     scope = scope or {}
     validate_filters(scope, {"task", "queue", "attempt", "outcome"}, "scope")
     approval = approved_coverage(contract, matrix, requirements)
-    task_filter = {key: scope[key] for key in ("task", "queue") if key in scope}
+    task_filter = _build_task_filter(scope)
     if task_filter:
-        task_scope = {"id" if key == "task" else key: value for key, value in task_filter.items()}
-        tasks = [t for t in tasks if matches(t, task_scope)]
-        ids = {rid for t in tasks for rid in t.get("requirements", [])}
-        requirements = [r for r in requirements if r["id"] in ids]
-        matrix = [r for r in matrix if r["criterion"] in ids]
-        attempts = [a for a in attempts if matches(a, task_filter)]
+        task_scope, ids, requirements, tasks = _scope_tasks(task_filter, requirements, tasks)
+        matrix = _filter_matrix(matrix, ids)
+        attempts = _filter_attempts(attempts, task_filter)
     lo, hi = timestamp(since), timestamp(until)
-    if (since and lo is None) or (until and hi is None) or (lo is not None and hi is not None and lo >= hi):
-        raise ValueError("Invalid UTC time window")
-    terminal_filter = {field: scope[key] for key, field in (("attempt", "id"), ("outcome", "status")) if key in scope}
-    selected = [a for a in attempts if matches(a, terminal_filter) and inside_window(timestamp(a.get("finished")), lo, hi)]
+    terminal_filter = _validate_time_window(since, lo, until, hi, scope)
+    selected = _select_attempts(attempts, terminal_filter, lo, hi)
     selected_ids = {a["id"] for a in selected}
     metrics = []
     def metric(key, label, family, unit, value, numerator=None, denominator=None, samples=0, records=(), quality="observed"):
@@ -316,20 +552,8 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     def rate(key, label, family, good, total, records=(), quality="observed"):
         metric(key, label, family, "%", percentage(good, total),
                good, total, total, records, quality)
-    active = [r for r in requirements if r.get("status") != "superseded"]
-    delivered = [r for r in active if r.get("status") == "delivered"]
-    rate("requirement_coverage", "Verified requirements", "Scope", len(delivered), len(active),
-         [r["id"] for r in delivered])
-    if approval is not None:
-        originals = approval["originals"]
-        obligations = [ob for row in originals for ob in row["obligations"] if ob["platform"] != "host"]
-        rate("matrix_original_coverage", "Original matrix IDs fully verified", "Scope",
-             sum(r["verified"] for r in originals), len(originals), [r["id"] for r in originals])
-        rate("matrix_platform_coverage", "Original matrix platform obligations verified", "Scope",
-             sum(r["verified"] for r in obligations), len(obligations), [r["criterion"] for r in obligations])
-        derived = approval["derived_engineering"]
-        rate("derived_engineering_coverage", "Derived engineering requirements delivered", "Scope",
-             len(derived["verified"]), len(derived["total"]), derived["verified"])
+    active = _active_requirements(requirements, rate)
+    _add_approval(approval, rate)
     task_status = by_field(tasks, "status")
     requirement_status = by_field(requirements, "status")
     for status in ("pending", "in_progress", "blocked", "regressed", "awaiting_verification"):
@@ -345,43 +569,52 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
         rows = task_status[status]
         metric("tasks_" + status, "Tasks " + status.replace("_", " "), "Flow", "tasks",
                len(rows), len(rows), len(tasks), len(tasks), [t["id"] for t in rows])
-    rate("criterion_coverage", "Current criterion coverage", "QA",
-         sum(r["status"] == "verified" for r in matrix), len(matrix), [r["criterion"] for r in matrix])
+    _record_coverage(rate, matrix)
     platforms = defaultdict(list)
     for row in matrix:
         platforms[row.get("platform") or "unknown"].append(row)
     for platform, subset in sorted(platforms.items()):
-        rate("criterion_" + platform, "Current proof · " + platform, "QA",
-             sum(r["status"] == "verified" for r in subset), len(subset), [r["criterion"] for r in subset])
+        _record_platform_coverage(rate, platform, subset)
     scopes = []
     active_index = {r["id"]: (i, r) for i, r in enumerate(active)}
-    for task in tasks:
-        linked = set(task.get("requirements", []))
-        task_scope = [r for _, r in sorted(active_index[rid] for rid in linked if rid in active_index)]
-        if task_scope:
-            scopes.append({"task": task["id"], "requirements": [r["id"] for r in task_scope],
-                           "verified": sum(r.get("status") == "delivered" for r in task_scope), "applicable": len(task_scope)})
-    open_work = [a for a in attempts if not a.get("finished") and a.get("status") in
-                 ("assigned", "executing", "validating", "prepared")]
+
+    def include_task(active_index, scopes):
+        nonlocal task_scope
+        for task in tasks:
+            linked = set(task.get("requirements", []))
+            task_scope = [r for _, r in sorted(active_index[rid] for rid in linked if rid in active_index)]
+            if task_scope:
+                scopes.append(
+                    {
+                        "task": task["id"],
+                        "requirements": [r["id"] for r in task_scope],
+                        "verified": sum(r.get("status") == "delivered" for r in task_scope),
+                        "applicable": len(task_scope),
+                    }
+                )
+
+    include_task(active_index, scopes)
+    open_work = _open_attempts(attempts)
     metric("wip", "Work in progress", "Flow", "attempts", len(open_work),
            len(open_work), len(attempts), len(attempts), [a["id"] for a in open_work])
     ages = [(max(0, now - t), a["id"]) for a in open_work
             if now is not None and (t := timestamp(a.get("started"))) is not None]
-    metric("oldest_work", "Oldest active work", "Flow", "seconds", round(max(ages)[0], 1) if ages else None,
-           samples=len(ages), records=[aid for _, aid in sorted(ages, reverse=True)])
-    waits = [(a["assignment_wait_seconds"], a["id"]) for a in selected
-             if a.get("assignment_wait_seconds") is not None]
-    metric("assignment_wait", "Recorded assignment wait", "Flow", "seconds",
-           round(sum(v for v, _ in waits), 1) if waits else None, len(waits), len(selected), len(selected),
-           [aid for _, aid in waits], measurement_coverage(len(waits), len(selected)))
+    _report_work_age(metric, ages, selected)
     revision_metrics(attempts, selected, selected_ids, metric, rate)
-    receipts = [c for a in selected for c in evidence.get(a["id"], {}).get("checks", [])]
-    checks = [c for c in receipts if c.get("status") in ("pass", "fail")]
-    rate("command_pass", "Observed command pass rate", "QA", sum(c["status"] == "pass" for c in checks),
-         len(checks), [a["id"] for a in selected if a["id"] in evidence], "partial")
-    effort = check_effort([{"results": [dict(c, reused_from=c.get("reused_from") or c.get("reused"))
-                                        for c in receipts]}])
-    observed = any(c.get("worker_record_sha256") or c.get("worker_record") for c in receipts)
+    receipts, effort = _collect_receipts(selected, evidence, rate)
+    observed = _has_observations(receipts)
+
+    def record_resource():
+        metric(
+            key,
+            label,
+            "Resources",
+            unit,
+            round(effort[key], 3) if observed else None,
+            samples=len(receipts),
+            quality="partial" if effort["unknown_check_measurements"] else "observed",
+        )
+
     for key, label, unit in (
             ("check_seconds", "Fresh check effort", "seconds"),
             ("retained_check_seconds", "Retained original check effort", "seconds"),
@@ -389,8 +622,7 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
             ("retained_check_receipts", "Retained check receipts", "records"),
             ("host_batch_seconds", "Fresh host batch effort", "seconds"),
             ("fresh_host_batches", "Fresh host batches", "records")):
-        metric(key, label, "Resources", unit, round(effort[key], 3) if observed else None,
-               samples=len(receipts), quality="partial" if effort["unknown_check_measurements"] else "observed")
+        record_resource()
     cohort_rows = invocation_metrics(selected, dimensions, metric, rate)
     timing_metrics(selected, tasks, state, scope, dimensions, lo, hi, metric)
     series = defaultdict(lambda: {"accepted": 0, "failed": 0, "blocked": 0})
@@ -399,28 +631,41 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
         if a["status"] in series[day]:
             series[day][a["status"]] += 1
     oversight = state.get("independent_qa") or {}
-    review = oversight.get("last") or {}
-    reviewed_at = timestamp(review.get("at"))
-    metric("review_lag", "Time since recorded review", "QA", "seconds",
-           round(max(0, now - reviewed_at), 1) if now is not None and reviewed_at is not None else None,
-           samples=int(reviewed_at is not None))
-    findings = (oversight.get("findings") or {}).values()
-    for severity in ("critical", "high", "medium", "low"):
-        opened = [f for f in findings if f.get("severity") == severity and f.get("status") == "verified"]
-        metric("findings_" + severity, "Open verified findings · " + severity, "QA", "findings",
-               len(opened) if oversight else None, samples=len(opened))
-    return with_scorecard({"version": 1, "window": {"since": since, "until": until, "timezone": "UTC", "end_exclusive": True},
-            "scope": "Current requirements and tasks; retained terminal attempt history for time measures",
-            "identity": {"checkpoint": state.get("checkpoint"), "plan_sha256": approval["plan_sha256"] if approval else None},
-            "approved_coverage": approval,
-            "sample_count": len(selected), "retained_attempts": len(attempts), "metrics": metrics,
-            "dimensions": dimensions, "scope_filters": scope, "task_scopes": scopes,
-            "criteria": [{k: r.get(k) for k in ("criterion", "platform", "status", "candidate", "proofs")} for r in matrix],
-            "series": [{"date": d, **v} for d, v in sorted(series.items())], "invocations": cohort_rows,
-            "review": {"last": review.get("at")},
-            "limitations": ["Command evidence may be limited to recent retained detail",
-                            "Queue wait, deployment and billing require recorded transitions or receipts",
-                            "Original matrix coverage describes the whole approved plan, regardless of task and queue filters"]})
+    review = _review_status(oversight, metric, now)
+
+    def _project_scorecard():
+        return with_scorecard(
+            {
+                "version": 1,
+                "window": {"since": since, "until": until, "timezone": "UTC", "end_exclusive": True},
+                "scope": "Current requirements and tasks; retained terminal attempt history for time measures",
+                "identity": {
+                    "checkpoint": state.get("checkpoint"),
+                    "plan_sha256": approval["plan_sha256"] if approval else None,
+                },
+                "approved_coverage": approval,
+                "sample_count": len(selected),
+                "retained_attempts": len(attempts),
+                "metrics": metrics,
+                "dimensions": dimensions,
+                "scope_filters": scope,
+                "task_scopes": scopes,
+                "criteria": [
+                    {k: r.get(k) for k in ("criterion", "platform", "status", "candidate", "proofs")}
+                    for r in matrix
+                ],
+                "series": [{"date": d, **v} for d, v in sorted(series.items())],
+                "invocations": cohort_rows,
+                "review": {"last": review.get("at")},
+                "limitations": [
+                    "Command evidence may be limited to recent retained detail",
+                    "Queue wait, deployment and billing require recorded transitions or receipts",
+                    "Original matrix coverage describes the whole approved plan, regardless of task and queue filters",
+                ],
+            }
+        )
+
+    return _project_scorecard()
 
 
 def native_operations(root, since=None, until=None):
@@ -462,6 +707,39 @@ def native_operations(root, since=None, until=None):
         return None
 
 
+def _report_capacity(infra, add):
+    cap = infra.get("capacity") or {}
+    add(
+        "vm_capacity",
+        "Charged VM slots",
+        "Infrastructure",
+        "VMs",
+        cap.get("active"),
+        cap.get("active"),
+        cap.get("max_active"),
+    )
+    add(
+        "vm_memory",
+        "Charged VM memory",
+        "Infrastructure",
+        "MiB",
+        cap.get("memory_mb"),
+        cap.get("memory_mb"),
+        cap.get("max_memory_mb"),
+    )
+    images = [i for i in infra.get("images", []) if i.get("selected")]
+    add(
+        "image_roles",
+        "Selected image registrations",
+        "Infrastructure",
+        "images",
+        len(images) if infra else None,
+        len(images),
+        len(images),
+        [i["version"] for i in images if i.get("version")],
+    )
+
+
 def operations(view, observation, native=None):
     """Add recorded service and capacity measurements without probing a guest."""
     window = view.get("window") or {}
@@ -499,14 +777,7 @@ def operations(view, observation, native=None):
         round(max(0, __import__("time").time() - observed), 1) if isinstance(observed, (int, float)) else None,
         int(isinstance(observed, (int, float))), 1)
     infra = observation.get("infrastructure") or {}
-    cap = infra.get("capacity") or {}
-    add("vm_capacity", "Charged VM slots", "Infrastructure", "VMs", cap.get("active"),
-        cap.get("active"), cap.get("max_active"))
-    add("vm_memory", "Charged VM memory", "Infrastructure", "MiB", cap.get("memory_mb"),
-        cap.get("memory_mb"), cap.get("max_memory_mb"))
-    images = [i for i in infra.get("images", []) if i.get("selected")]
-    add("image_roles", "Selected image registrations", "Infrastructure", "images",
-        len(images) if infra else None, len(images), len(images), [i["version"] for i in images if i.get("version")])
+    _report_capacity(infra, add)
     for key, label in (("acquired", "Native leases acquired"),
                        ("failed_acquisitions", "Native acquisitions failed"),
                        ("attempts", "Native observation attempts"),

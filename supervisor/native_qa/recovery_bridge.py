@@ -19,12 +19,7 @@ from .pinned_media import resolve as resolve_media
 from .recovery import RecoveryOperation, immutable_identity
 
 
-def contract(check):
-    r = check.get("recovery")
-    fields = {"operation_id", "media_build", "nbd_sha256", "target_logical_bytes",
-              "repository_bytes", "capture_job", "archive_key_sha256", "system_write_quota_bytes"}
-    if isinstance(r, dict) and "restore" in r:
-        fields.add("restore")
+def _validate_resources(r, fields, check):
     if isinstance(r, dict) and "secondary" in r:
         fields.add("secondary")
     if isinstance(r, dict) and "hibernate_broker" in r:
@@ -32,8 +27,65 @@ def contract(check):
         if r["hibernate_broker"] is not True:
             raise ValueError("Invalid native hibernation broker approval")
     if any(str(rid).split(":")[0] == "SNAP-12" for rid in check.get("requirements", [])) and (
-            not isinstance(r, dict) or "secondary" not in r):
+        not isinstance(r, dict) or "secondary" not in r
+    ):
         raise ValueError("Native A/B acceptance requires both retained captures and restores")
+
+
+def _invalid_layout(layout, relative, PurePosixPath):
+    return (
+        not isinstance(layout, dict)
+        or set(layout) != {"path", "offset", "length", "parent_job", "child_job"}
+        or relative(layout["path"]) == "."
+        or PurePosixPath(layout["path"]).as_posix() != layout["path"]
+        or type(layout["offset"]) is not int
+        or type(layout["length"]) is not int
+        or layout["offset"] < 0
+    )
+
+
+def _invalid_alignment(layout, r):
+    return (
+        layout["offset"] % 512
+        or layout["length"] < 4096
+        or layout["length"] % 512
+        or layout["offset"] + layout["length"] > r["repository_bytes"]
+        or c.identifier(layout["parent_job"]) == c.identifier(layout["child_job"])
+    )
+
+
+def _require_application(b):
+    if (
+        not any("{app}" in arg for arg in b["capture_job"]["argv"] + b["capture_job"].get("probe", []))
+        or not b["restore_job"].get("probe")
+        or any(b[name]["mode"] != "background" for name in ("seed_job", "mutate_job"))
+    ):
+        raise ValueError("Secondary capture and restore require installed candidate and live observations")
+
+
+def _validate_commands(r, check):
+    if not any("{app}" in arg for arg in r["capture_job"]["argv"] + r["capture_job"].get("probe", [])):
+        raise ValueError("Capture must invoke the installed candidate")
+    if (
+        not check.get("guest_job")
+        or check["guest_job"].get("visual_actions")
+        or not check["guest_job"].get("probe")
+    ):
+        raise ValueError("Recovery requires an independent archive reader and candidate probe")
+    guest_jobs.session_job(check["platform"], check["guest_job"])
+    if "restore" in r and check["guest_job"]["mode"] != "background":
+        raise ValueError("Live resume observation must avoid guest result files")
+    if not isinstance(r["media_build"], dict):
+        raise ValueError("Reviewed recovery media build is required")
+
+
+def contract(check):
+    r = check.get("recovery")
+    fields = {"operation_id", "media_build", "nbd_sha256", "target_logical_bytes",
+              "repository_bytes", "capture_job", "archive_key_sha256", "system_write_quota_bytes"}
+    if isinstance(r, dict) and "restore" in r:
+        fields.add("restore")
+    _validate_resources(r, fields, check)
     if not isinstance(r, dict) or set(r) != fields:
         raise ValueError("Invalid reviewed native capture contract")
     c.identifier(r["operation_id"])
@@ -69,28 +121,11 @@ def contract(check):
         layout = b["store"]
         from .build import relative
         from pathlib import PurePosixPath
-        if (not isinstance(layout, dict) or set(layout) != {"path", "offset", "length", "parent_job", "child_job"}
-                or relative(layout["path"]) == "." or PurePosixPath(layout["path"]).as_posix() != layout["path"]
-                or type(layout["offset"]) is not int
-                or type(layout["length"]) is not int or layout["offset"] < 0 or layout["offset"] % 512
-                or layout["length"] < 4096 or layout["length"] % 512
-                or layout["offset"] + layout["length"] > r["repository_bytes"]
-                or c.identifier(layout["parent_job"]) == c.identifier(layout["child_job"])):
+        if (_invalid_layout(layout, relative, PurePosixPath) or _invalid_alignment(layout, r)):
             raise ValueError("A bounded, distinct persistent repository layout is required")
-        if (not any("{app}" in arg for arg in b["capture_job"]["argv"] + b["capture_job"].get("probe", []))
-                or not b["restore_job"].get("probe")
-                or any(b[name]["mode"] != "background" for name in ("seed_job", "mutate_job"))):
-            raise ValueError("Secondary capture and restore require installed candidate and live observations")
+        _require_application(b)
     guest_jobs.validate(r["capture_job"])
-    if not any("{app}" in arg for arg in r["capture_job"]["argv"] + r["capture_job"].get("probe", [])):
-        raise ValueError("Capture must invoke the installed candidate")
-    if not check.get("guest_job") or check["guest_job"].get("visual_actions") or not check["guest_job"].get("probe"):
-        raise ValueError("Recovery requires an independent archive reader and candidate probe")
-    guest_jobs.session_job(check["platform"], check["guest_job"])
-    if "restore" in r and check["guest_job"]["mode"] != "background":
-        raise ValueError("Live resume observation must avoid guest result files")
-    if not isinstance(r["media_build"], dict):
-        raise ValueError("Reviewed recovery media build is required")
+    _validate_commands(r, check)
     c.recovery_contract({"version": 3, "operation_id": r["operation_id"], "plan_sha256": "0"*64,
         "media_sha256": "0"*64, "target_access": "read_only", "nbd_sha256": r["nbd_sha256"],
         "target_logical_bytes": r["target_logical_bytes"], "repository_bytes": r["repository_bytes"],
@@ -404,14 +439,22 @@ def verify_store(cfg, p, record, folder, layout, host_a, host_b, lease):
             or result["journal_sha256"] != [sha(x / "operation.json") for x in roots]
             or result["key_sha256"] != host_b["key_sha256"] or spec["size"] != json.loads(lease["config"])["recovery"]["repository_bytes"]):
         return False
-    for item, expected, root, host in zip(spec["indexes"], spec["expected"], roots, (host_a, host_b)):
-        path = root / "archive-chunks.bin"
-        plain_file(path)
-        if (str(path) != item["path"] or sha(path) != item["sha256"] or item["sha256"] != host["chunk_index_sha256"]
+
+    def verify_store_entries(spec, roots, plain_file, result):
+        for item, expected, root, host in zip(spec["indexes"], spec["expected"], roots, (host_a, host_b)):
+            path = root / "archive-chunks.bin"
+            plain_file(path)
+            if (
+                str(path) != item["path"]
+                or sha(path) != item["sha256"]
+                or item["sha256"] != host["chunk_index_sha256"]
                 or item["logical_bytes"] != host["logical_bytes"]
-                or expected != {k: host[k] for k in ("logical_bytes", "logical_sha256")}):
-            return False
-    return (result["reused_objects"] > 0 and result["new_objects"] > 0 and result["new_stored_bytes"] > 0)
+                or expected != {k: host[k] for k in ("logical_bytes", "logical_sha256")}
+            ):
+                return False
+        return result["reused_objects"] > 0 and result["new_objects"] > 0 and result["new_stored_bytes"] > 0
+
+    return verify_store_entries(spec, roots, plain_file, result)
 
 
 def restore_operation(manager, operation, current, host, archive, observations, r, candidate,
@@ -550,19 +593,27 @@ def reusable(cfg, p, root, candidate, check, config, identity, actions, exclude)
     return row if verify(cfg, p, root, candidate, check, config, row, identity, actions) else None
 
 
+def _check_concurrency(p, check):
+    if p.get("max_active", 2) != 1 or check["platform"] not in ("windows", "linux"):
+        raise ValueError("Recovery requires an exclusive desktop lease")
+
+
+def _verify_candidate(built, candidate, media_path, media_sha):
+    if built["candidate"] != candidate or sha(media_path) != media_sha:
+        raise ValueError("Recovery medium is not bound to this candidate build")
+
+
 def run(cfg, p, root, candidate, check, config, source, files, stop, identity, actions):
     r = contract(check)
     binding = approved(cfg, check)
-    if p.get("max_active", 2) != 1 or check["platform"] not in ("windows", "linux"):
-        raise ValueError("Recovery requires an exclusive desktop lease")
+    _check_concurrency(p, check)
     from .integration import manager
     m = manager(root, p)
     built = resolve_media(Builds(root), candidate, r["media_build"], source, files, stop)
     artifact = built["artifact"]
     media_path = Path(artifact["path"])
     media_sha = c.sha(artifact["sha256"])
-    if built["candidate"] != candidate or sha(media_path) != media_sha:
-        raise ValueError("Recovery medium is not bound to this candidate build")
+    _verify_candidate(built, candidate, media_path, media_sha)
     staged = media.stage(m.root, media_path, media_sha)
     config = recovery_config(config, r, binding, media_sha, p)
     if stop():
@@ -572,6 +623,33 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
                          check.get("memory_mb", 2048), recovery_seconds(r["target_logical_bytes"]))
     armed = False
     marker = m.root / "recovery-requests" / (lease_id + ".json")
+
+    def require_restore(restore, r, m, evidence):
+        if not (restore and "secondary" in r) and not m.verify(
+            evidence,
+            project=p["project"],
+            platform=check["platform"],
+            candidate=candidate,
+            config=config,
+            test_id=identity,
+            actions=actions,
+        ):
+            raise ValueError("Independent recovery observer receipt did not verify")
+
+    def verify_sessions(m, bevidence, bobs, bid):
+        if session_token(m, bevidence) != session_token(m, bobs["seed"]):
+            raise ValueError("Restored live session differs from retained B")
+        if not m.verify(
+            bevidence,
+            project=p["project"],
+            platform=check["platform"],
+            candidate=candidate,
+            config=config,
+            test_id=bid,
+            actions=actions,
+        ):
+            raise ValueError("Secondary independent recovery observer did not verify")
+
     try:
         lease = m.lease(lease_id)
         op = RecoveryOperation(m.root, m.providers[check["platform"]], lease, "0"*64, lambda: None)
@@ -652,10 +730,7 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
                             "journal_sha256": sha(journal), "trigger": trigger})
         evidence = observation(m, lease_id, candidate, config, identity, actions, stop, source, files,
                                keep=bool(restore and "secondary" in r))
-        if not (restore and "secondary" in r) and not m.verify(
-                evidence, project=p["project"], platform=check["platform"], candidate=candidate,
-                config=config, test_id=identity, actions=actions):
-            raise ValueError("Independent recovery observer receipt did not verify")
+        require_restore(restore, r, m, evidence)
         if restore:
             if session_token(m, evidence) != seed_token:
                 raise ValueError("Restored live session did not match captured state A")
@@ -676,11 +751,7 @@ def run(cfg, p, root, candidate, check, config, source, files, stop, identity, a
             brestore = restore_operation(m, bop, bcurrent, bhost, barchive, bobs, br, candidate,
                 binding["sha256"], bid, config, stop, source, files, secondary=True)
             bevidence = observation(m, lease_id, candidate, config, bid, actions, stop, source, files, keep=False)
-            if session_token(m, bevidence) != session_token(m, bobs["seed"]):
-                raise ValueError("Restored live session differs from retained B")
-            if not m.verify(bevidence, project=p["project"], platform=check["platform"], candidate=candidate,
-                            config=config, test_id=bid, actions=actions):
-                raise ValueError("Secondary independent recovery observer did not verify")
+            verify_sessions(m, bevidence, bobs, bid)
             brecord = {"candidate": candidate, "check": check["id"], "plan": binding["sha256"],
                 "lease": lease_id, "approval_sha256": bapproval, "journal": str(bop.journal),
                 "journal_sha256": sha(bop.journal), "observer": bevidence, "archive": barchive,
@@ -728,20 +799,45 @@ def verify_restore_record(manager, record, journal, seal, r, candidate, config, 
     contract = data["contract"]
     lease = manager.lease(record["lease"])
     expected_binding = operation_binding(lease, restored["approval_sha256"], contract, secondary=secondary)
-    if (data["phase"] != "finished" or data["binding"] != expected_binding or data["lease"] != lease["id"]
-            or data["candidate"] != candidate or data["approval_sha256"] != restored["approval_sha256"]
-            or contract["version"] != 2 or contract["operation_id"] != r["restore"]["operation_id"]
-            or contract["plan_sha256"] != record["plan"] or contract["snapshot_sha256"] != record["host_archive"]["snapshot_sha256"]
+
+    def restore_mismatch(data, expected_binding, lease, restored, contract):
+        return (
+            data["phase"] != "finished"
+            or data["binding"] != expected_binding
+            or data["lease"] != lease["id"]
+            or data["candidate"] != candidate
+            or data["approval_sha256"] != restored["approval_sha256"]
+            or contract["version"] != 2
+            or contract["operation_id"] != r["restore"]["operation_id"]
+        )
+
+    def contract_mismatch(contract, plan):
+        return (
+            contract["plan_sha256"] != record["plan"]
+            or contract["snapshot_sha256"] != record["host_archive"]["snapshot_sha256"]
             or contract["target_logical_sha256"] != seal["data"]["logical_sha256"]
             or contract["target_logical_bytes"] != seal["data"]["logical_bytes"]
             or contract["archive_key_sha256"] != r["archive_key_sha256"]
             or contract["archive_key_path"] != config["recovery"]["archive_key_path"]
-            or contract["bounded_plan_sha256"] != c.digest(plan) or restored["plan_sha256"] != c.digest(plan)
-            or plan["binding"] != c.digest([lease["id"], candidate, record["plan"], seal["sha256"], r["restore"]["operation_id"]])
+            or contract["bounded_plan_sha256"] != c.digest(plan)
+        )
+
+    def plan_mismatch():
+        return (
+            restored["plan_sha256"] != c.digest(plan)
+            or plan["binding"]
+            != c.digest(
+                [lease["id"], candidate, record["plan"], seal["sha256"], r["restore"]["operation_id"]]
+            )
             or sha(folder / "source-index.bin") != seal["data"]["index_sha256"]
-            or approval["contract"] != contract or approval["capture_proof_sha256"] != sha(proof_path)
+            or approval["contract"] != contract
+            or approval["capture_proof_sha256"] != sha(proof_path)
             or approval["capture_journal_sha256"] != sha(journal)
-            or proof["journal_sha256"] != sha(journal) or proof["lease"] != lease["id"]
+            or proof["journal_sha256"] != sha(journal)
+        )
+
+    if (restore_mismatch(data, expected_binding, lease, restored, contract)
+            or contract_mismatch(contract, plan) or plan_mismatch() or proof["lease"] != lease["id"]
             or proof["host_archive"] != record["host_archive"] or proof["archive"] != record["archive"]
             or proof["archive_evidence"] != record["observations"]["archive"]):
         return False
@@ -757,8 +853,118 @@ def verify_restore_record(manager, record, journal, seal, r, candidate, config, 
     return True
 
 
+def _candidate_mismatch(record, candidate, check, binding, row):
+    return (
+        record["candidate"] != candidate
+        or record["check"] != check["id"]
+        or record["plan"] != binding["sha256"]
+        or record["observer"] != row["evidence"]
+    )
+
+
+def _binding_mismatch(data, expected_binding, approval, lease, candidate):
+    return (
+        data["binding"] != expected_binding
+        or approval["lease"] != lease["id"]
+        or approval["candidate"] != candidate
+        or approval["contract"] != data["contract"]
+        or approval["machine_sha256"] != c.digest(data["machine"])
+    )
+
+
+def _seal_mismatch(seal, lease, data, r):
+    return (
+        seal["data"]["lease"] != lease["id"]
+        or seal["data"]["machine_sha256"] != c.digest(data["machine"])
+        or seal["data"]["media_sha256"] != data["contract"]["media_sha256"]
+        or seal["data"]["logical_bytes"] != r["target_logical_bytes"]
+    )
+
+
+def _finish_observations(data):
+    return [item["observation"] for item in data["history"] if item["phase"] == "finished"]
+
+
+def _recovery_identity(actual, secondary):
+    expected_recovery = dict(actual["recovery"]) if actual else {}
+    if secondary:
+        expected_recovery["operation_id"] = expected_recovery.pop("secondary_operation_id")
+    return expected_recovery
+
+
 def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, secondary=False):
     from .integration import manager
+
+    def capture_mismatch(data, record, seal, binding, expected_binding):
+        return (
+            data["phase"] != "finished"
+            or data["candidate"] != candidate
+            or data["lease"] != record["lease"]
+            or seal["sha256"] != c.digest(seal["data"])
+            or seal["data"]["candidate"] != candidate
+            or seal["data"]["plan_sha256"] != binding["sha256"]
+            or seal["data"]["binding"] != expected_binding
+        )
+
+    def observation_mismatch(actual, record, expected_recovery, data, r):
+        return (
+            not actual
+            or c.digest(actual) != record["config_sha256"]
+            or {k: v for k, v in actual.items() if k != "recovery"} != config
+            or expected_recovery != data["contract"]
+            or actual["recovery"]["nbd_sha256"] != r["nbd_sha256"]
+            or actual["recovery"]["archive_key_sha256"] != r["archive_key_sha256"]
+            or actual["recovery"]["archive_key_path"]
+            != str(archive_reader.key_path(p["archive_keys"], r["archive_key_sha256"]))
+        )
+
+    def archive_mismatch(brecord, host, record, m, brow):
+        return (
+            brecord["parent_host_archive"] != host
+            or brecord["lease"] != record["lease"]
+            or brecord["observations"]["seed"] != record["observations"]["mutate"]
+            and session_token(m, brecord["observations"]["seed"])
+            != session_token(m, record["observations"]["mutate"])
+            or session_token(m, brecord["observations"]["mutate"]) != session_token(m, row["evidence"])
+            or session_token(m, brow["evidence"]) != session_token(m, brecord["observations"]["seed"])
+            or brecord["host_archive"]["logical_sha256"] == host["logical_sha256"]
+        )
+
+
+    def media_matches(built, actual):
+        if (
+            built["candidate"] != candidate
+            or built["artifact"]["sha256"] != actual["recovery"]["media_sha256"]
+        ):
+            return False
+        return True
+
+
+    def verify_secondary_archive():
+        if "secondary" in original and not secondary:
+            brow = record.get("secondary")
+            bid = c.digest([identity, "secondary"])
+            if not brow or not verify(
+                cfg, p, root, candidate, check, config, brow, bid, actions, secondary=True
+            ):
+                return False
+            bpath = Path(brow["recovery"]["path"])
+            brecord = json.loads(bpath.read_text(encoding="utf-8"))
+            if archive_mismatch(brecord, host, record, m, brow):
+                return False
+        elif record.get("secondary"):
+            return False
+        return True
+
+
+    def verify_host_archive(host, repository, r):
+        if (
+            host["repository_identity"] != immutable_identity(repository)
+            or host["key_sha256"] != r["archive_key_sha256"]
+        ):
+            return False
+        return True
+
     try:
         original = contract(check)
         r = secondary_contract(original) if secondary else original
@@ -769,8 +975,7 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, se
         if path.parent != m.root / "recovery-receipts" or sha(path) != ref["sha256"]:
             return False
         record = json.loads(path.read_text(encoding="utf-8"))
-        if (record["candidate"] != candidate or record["check"] != check["id"]
-                or record["plan"] != binding["sha256"] or record["observer"] != row["evidence"]):
+        if (_candidate_mismatch(record, candidate, check, binding, row)):
             return False
         folder = m.root / "recovery-data" / c.identifier(record["lease"])
         if secondary:
@@ -785,44 +990,28 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, se
             return False
         approval = json.loads(approval_path.read_text(encoding="utf-8"))
         expected_binding = operation_binding(lease, record["approval_sha256"], secondary=secondary)
-        if (data["binding"] != expected_binding or approval["lease"] != lease["id"]
-                or approval["candidate"] != candidate or approval["contract"] != data["contract"]
-                or approval["machine_sha256"] != c.digest(data["machine"])):
+        if (_binding_mismatch(data, expected_binding, approval, lease, candidate)):
             return False
         seal = data["capture_seal"]
         from .filter_service import verify_quota
         verify_quota(data["system_transport"])
-        if (data["phase"] != "finished" or data["candidate"] != candidate or data["lease"] != record["lease"]
-                or seal["sha256"] != c.digest(seal["data"]) or seal["data"]["candidate"] != candidate
-                or seal["data"]["plan_sha256"] != binding["sha256"]
-                or seal["data"]["binding"] != expected_binding or seal["data"]["lease"] != lease["id"]
-                or seal["data"]["machine_sha256"] != c.digest(data["machine"])
-                or seal["data"]["media_sha256"] != data["contract"]["media_sha256"]
-                or seal["data"]["logical_bytes"] != r["target_logical_bytes"]):
+        if (capture_mismatch(data, record, seal, binding, expected_binding) or _seal_mismatch(seal, lease, data, r)):
             return False
         if r.get("hibernate_broker"):
             from .hibernate_broker import binding as broker_binding, verify_receipt
             from .lease_budget import recovery_binding
-            finishes = [item["observation"] for item in data["history"] if item["phase"] == "finished"]
+            finishes = _finish_observations(data)
             if len(finishes) != 1:
                 return False
             expected = broker_binding(lease["id"], candidate, recovery_binding(
                 json.loads(lease["config"])["recovery"], json.loads(lease["config"])["vm"]["sha256"]))
             verify_receipt(finishes[0]["hibernate_receipt"], expected, r["operation_id"])
         actual = m.evidence_config(row["evidence"])
-        expected_recovery = dict(actual["recovery"]) if actual else {}
-        if secondary:
-            expected_recovery["operation_id"] = expected_recovery.pop("secondary_operation_id")
-        if (not actual or c.digest(actual) != record["config_sha256"]
-                or {k:v for k,v in actual.items() if k != "recovery"} != config
-                or expected_recovery != data["contract"]
-                or actual["recovery"]["nbd_sha256"] != r["nbd_sha256"]
-                or actual["recovery"]["archive_key_sha256"] != r["archive_key_sha256"]
-                or actual["recovery"]["archive_key_path"] != str(archive_reader.key_path(
-                    p["archive_keys"], r["archive_key_sha256"]))):
+        expected_recovery = _recovery_identity(actual, secondary)
+        if (observation_mismatch(actual, record, expected_recovery, data, r)):
             return False
         built = resolve_media(Builds(root), candidate, r["media_build"])
-        if built["candidate"] != candidate or built["artifact"]["sha256"] != actual["recovery"]["media_sha256"]:
+        if not media_matches(built, actual):
             return False
         if not trigger_observation(m, record["trigger"], lease["id"], candidate, actual, identity, r["capture_job"]):
             return False
@@ -831,8 +1020,7 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, se
             return False
         repository = journal.parent / "repository.qcow2"
         host = record["host_archive"]
-        if (host["repository_identity"] != immutable_identity(repository)
-                or host["key_sha256"] != r["archive_key_sha256"]):
+        if not verify_host_archive(host, repository, r):
             return False
         if "restore" in r:
             if not record.get("restore") or not verify_restore_record(m, record, journal, seal, r, candidate,
@@ -844,21 +1032,7 @@ def verify(cfg, p, root, candidate, check, config, row, identity, actions, *, se
             if secondary and not verify_store(cfg, p, record, folder, original["secondary"]["store"],
                                               record["parent_host_archive"], host, lease):
                 return False
-            if "secondary" in original and not secondary:
-                brow = record.get("secondary")
-                bid = c.digest([identity, "secondary"])
-                if not brow or not verify(cfg, p, root, candidate, check, config, brow, bid, actions, secondary=True):
-                    return False
-                bpath = Path(brow["recovery"]["path"])
-                brecord = json.loads(bpath.read_text(encoding="utf-8"))
-                if (brecord["parent_host_archive"] != host or brecord["lease"] != record["lease"]
-                        or brecord["observations"]["seed"] != record["observations"]["mutate"]
-                           and session_token(m, brecord["observations"]["seed"]) != session_token(m, record["observations"]["mutate"])
-                        or session_token(m, brecord["observations"]["mutate"]) != session_token(m, row["evidence"])
-                        or session_token(m, brow["evidence"]) != session_token(m, brecord["observations"]["seed"])
-                        or brecord["host_archive"]["logical_sha256"] == host["logical_sha256"]):
-                    return False
-            elif record.get("secondary"):
+            if not verify_secondary_archive():
                 return False
         else:
             if record.get("restore"):

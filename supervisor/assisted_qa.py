@@ -50,6 +50,14 @@ def decide(runtime, image, packet, stop, seconds):
         return cc.validate_message("qa_assisted",cc.read_json(output))
 
 
+def _observe_step(tools, steps):
+    return tools.observe(steps[-1]["value"] if steps and steps[-1]["verb"] == "type" else None)
+
+
+def _needs_replay(replayable, steps):
+    return replayable and any(step["verb"] in ("click", "type") for step in steps)
+
+
 def operate(assignment,runtime,row,original,trigger,desktop):
     from native_qa import browser_console, host_visual
     manager, lease, state = desktop
@@ -73,7 +81,7 @@ def operate(assignment,runtime,row,original,trigger,desktop):
             save("active")
             for _ in range(20):
                 guard()
-                screen=tools.observe(steps[-1]["value"] if steps and steps[-1]["verb"]=="type" else None)
+                screen = _observe_step(tools, steps)
                 raw=Path(screen["screenshot_path"]).read_bytes()
                 png=browser_console.png(raw)
                 width,height=(int.from_bytes(png[i:i+4],"big") for i in (16,20))
@@ -117,7 +125,7 @@ def operate(assignment,runtime,row,original,trigger,desktop):
                     if move["value"] not in fresh["text"]:
                         record["observed"] = False
                         save("expectation missing")
-                        if replayable and any(step["verb"] in ("click","type") for step in steps):
+                        if _needs_replay(replayable, steps):
                             return steps+[dict(verb="expect",label="",value=move["value"])]
                         raise ValueError("Assisted expectation not observed")
                     steps.append(dict(verb=action,label="",value=move["value"]))

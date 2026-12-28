@@ -38,6 +38,20 @@ def safe_path(stage, name, scope):
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
+def _prepare_content(path, change, name):
+    if path.exists() and not path.is_file():
+        raise ValueError("Proposed path is not a regular file")
+    if path.is_file() and path.stat().st_nlink > 1:
+        raise ValueError("Hard-linked proposal target")
+    before = sha(path.read_bytes()) if path.is_file() else None
+    if change["before_sha256"] != before:
+        raise ValueError("Proposal precondition changed: " + name)
+    content = change["content"]
+    if content is not None and (not isinstance(content, str) or "\0" in content):
+        raise ValueError("Only text file proposals are supported")
+    return content
+
+
 def apply_changes(stage, scope, changes):
     stage = Path(stage).resolve(strict=True)
     if not isinstance(changes, list) or not 1 <= len(changes) <= 32:
@@ -54,16 +68,7 @@ def apply_changes(stage, scope, changes):
         if key in seen:
             raise ValueError("Duplicate proposed file")
         seen.add(key)
-        if path.exists() and not path.is_file():
-            raise ValueError("Proposed path is not a regular file")
-        if path.is_file() and path.stat().st_nlink > 1:
-            raise ValueError("Hard-linked proposal target")
-        before = sha(path.read_bytes()) if path.is_file() else None
-        if change["before_sha256"] != before:
-            raise ValueError("Proposal precondition changed: " + name)
-        content = change["content"]
-        if content is not None and (not isinstance(content, str) or "\0" in content):
-            raise ValueError("Only text file proposals are supported")
+        content = _prepare_content(path, change, name)
         data = content.encode("utf-8") if content is not None else None
         if data is None:
             raise ValueError("Native proposals cannot delete files")

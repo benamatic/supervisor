@@ -186,18 +186,36 @@ class WriteFilter:
         self.thread.start()
 
     def _serve(self):
+        def check_flags(flags):
+            if not flags & 1 or flags & ~3:
+                raise ValueError("Invalid NBD client flags")
+
+        def check_options(magic, length):
+            if magic != OPTIONS or length > 4096:
+                raise ValueError("Invalid NBD option")
+
+        def valid_extent(length, offset):
+            return length > 0 and offset % 512 == 0 and length % 512 == 0 and offset + length <= self.size
+
+        def flush_request(command, offset, length):
+            return command == 3 and offset == 0 and length == 0
+
+        def permitted_write(command, valid_range):
+            return command == 1 and valid_range and self.quota is not None
+
+        def unmetered_write(command, offset, length):
+            return command == 1 and self.quota is None and permitted(offset, length, self.size, self.allowed)
+
         try:
             self.client, _ = self.listener.accept()
             with self.client as sock:
                 sock.settimeout(None)
                 sock.sendall(struct.pack(">QQH", MAGIC, OPTIONS, 3))
                 flags = struct.unpack(">I", receive(sock, 4))[0]
-                if not flags & 1 or flags & ~3:
-                    raise ValueError("Invalid NBD client flags")
+                check_flags(flags)
                 while True:
                     magic, opt, length = struct.unpack(">QII", receive(sock, 16))
-                    if magic != OPTIONS or length > 4096:
-                        raise ValueError("Invalid NBD option")
+                    check_options(magic, length)
                     payload = receive(sock, length)
                     if opt == 1:  # EXPORT_NAME
                         if payload != self.name.encode():
@@ -227,21 +245,20 @@ class WriteFilter:
                     if command == 2:
                         return
                     data = receive(sock, length) if command == 1 else b""
-                    valid_range = (length > 0 and offset % 512 == 0 and length % 512 == 0
-                                   and offset + length <= self.size)
+                    valid_range = (valid_extent(length, offset))
                     error, response = 0, b""
                     if flags or command not in (0, 1, 3):
                         error = 22
-                    elif command == 3 and offset == 0 and length == 0:
+                    elif flush_request(command, offset, length):
                         self.backend.request(3, 0, 0)
                     elif command == 0 and valid_range:
                         response = self.backend.request(0, offset, length)
-                    elif command == 1 and valid_range and self.quota is not None:
+                    elif permitted_write(command, valid_range):
                         if self.quota.reserve(offset, length):
                             self.backend.request(1, offset, length, data)
                         else:
                             error = 28
-                    elif command == 1 and self.quota is None and permitted(offset, length, self.size, self.allowed):
+                    elif unmetered_write(command, offset, length):
                         self.backend.request(1, offset, length, data)
                     else:
                         error = 22

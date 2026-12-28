@@ -12,6 +12,49 @@ def _decision(status, reason, **details):
     return {"status": status, "reason": reason, **details}
 
 
+def _validate_final_state(digest, state, approval, evidence_reader, live_candidate):
+    if not (
+        digest == state["contract_sha256"] == approval["contract_sha256"]
+        and approval["project_id"] == state["project_id"]
+    ):
+        raise ValueError("Contract/approval/state binding mismatch")
+    if evidence_reader.read_ref(state["approval_ref"]) != approval:
+        raise ValueError("Approved receipt changed")
+    if not live_candidate or live_candidate != state["checkpoint"]:
+        raise ValueError("Live source is inconsistent with the accepted checkpoint")
+    if state["active"] or state["reconciliation_required"]:
+        raise ValueError("Active or unreconciled operation")
+
+
+def _check_pending_operation(pending):
+    if pending and pending["kind"] != "final_evaluate":
+        raise ValueError("An ordinary operation is still pending")
+
+
+def _ledger_changed(ledger, row):
+    return (
+        ledger["expected_sha256"] != governance.digest(row)
+        or ledger["sprint_id"] != row["sprint_id"]
+        or ledger["criterion_id"] != row["id"]
+        or ledger["target_key"] != row["target_key"]
+    )
+
+
+def _failed_criteria(criteria, sid, state):
+    return [
+        _key(row)
+        for row in criteria
+        if row["sprint_id"] == sid
+        and state["criteria"][project_contract.criterion_key(row)]["status"] == "failed"
+    ]
+
+
+def _missing_acceptance(ledger, sprint):
+    return ledger["disposition"] != "accepted" or any(
+        ledger["outcome_dispositions"].get(row["id"]) != "implemented" for row in sprint["outcomes"]
+    )
+
+
 def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader):
     """Evaluate the exact approved checkpoint without modifying any project state.
 
@@ -25,18 +68,9 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
         project_contract.validate_message("approval_receipt", approval)
         sprint_state.validate(state)
         digest = project_contract.contract_sha256(contract)
-        if not (digest == state["contract_sha256"] == approval["contract_sha256"]
-                and approval["project_id"] == state["project_id"]):
-            raise ValueError("Contract/approval/state binding mismatch")
-        if evidence_reader.read_ref(state["approval_ref"]) != approval:
-            raise ValueError("Approved receipt changed")
-        if not live_candidate or live_candidate != state["checkpoint"]:
-            raise ValueError("Live source is inconsistent with the accepted checkpoint")
-        if state["active"] or state["reconciliation_required"]:
-            raise ValueError("Active or unreconciled operation")
+        _validate_final_state(digest, state, approval, evidence_reader, live_candidate)
         pending = state["pending_operation"]
-        if pending and pending["kind"] != "final_evaluate":
-            raise ValueError("An ordinary operation is still pending")
+        _check_pending_operation(pending)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         return _decision("blocked", str(exc))
     if state["blocker"]:
@@ -48,10 +82,7 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
         return _decision("blocked", "Original criterion ledger is inconsistent with the contract")
     for key, row in expected.items():
         ledger = state["criteria"][key]
-        if (ledger["expected_sha256"] != governance.digest(row)
-                or ledger["sprint_id"] != row["sprint_id"]
-                or ledger["criterion_id"] != row["id"]
-                or ledger["target_key"] != row["target_key"]):
+        if (_ledger_changed(ledger, row)):
             return _decision("blocked", "Original criterion definition binding changed", criterion_keys=[_key(row)])
 
     # Repair returns to its owning original sprint, including a late final defect.
@@ -60,14 +91,11 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
         ledger = state["sprints"].get(sid)
         if not ledger:
             return _decision("blocked", f"Missing original sprint {sid}")
-        failed = [_key(row) for row in criteria
-                  if row["sprint_id"] == sid and state["criteria"][project_contract.criterion_key(row)]["status"] == "failed"]
+        failed = _failed_criteria(criteria, sid, state)
         if failed:
             return _decision("engineering_required", "Observed product defect requires repair",
                              sprint_id=sid, criterion_keys=failed)
-        if (ledger["disposition"] != "accepted" or any(
-                ledger["outcome_dispositions"].get(row["id"]) != "implemented"
-                for row in sprint["outcomes"])):
+        if (_missing_acceptance(ledger, sprint)):
             return _decision("engineering_required", "Original implementation remains outstanding", sprint_id=sid)
 
     # Require real delivery metadata and verify the live location and byte lineage.
@@ -307,6 +335,24 @@ class ProfileEvidenceReader:
         if retained is None:
             return []
         delivery = deepcopy(retained.get("delivery", {}))
+
+        def collect_observed_targets(verify_receipt, observed):
+            for row in state["criteria"].values():
+                if (
+                    row["status"] != "passed"
+                    or row["candidate_manifest_sha256"] != candidate["manifest_sha256"]
+                ):
+                    continue
+                receipt = verify_receipt(row["current_evidence"], self)
+                if (
+                    receipt["status"] == "passed"
+                    and receipt["method"] == "browser"
+                    and receipt["candidate_manifest_sha256"] == candidate["manifest_sha256"]
+                    and receipt.get("native_refs")
+                ):
+                    observed = True
+            return observed
+
         if not delivery.get("instructions") or not delivery.get("target"):
             # Older static-web contracts may predate delivery metadata. Derive
             # the entry point only from a current, independently observed
@@ -317,15 +363,7 @@ class ProfileEvidenceReader:
                 return []
             from supervisor.observation_evidence import verify_receipt
             observed = False
-            for row in state["criteria"].values():
-                if (row["status"] != "passed" or
-                        row["candidate_manifest_sha256"] != candidate["manifest_sha256"]):
-                    continue
-                receipt = verify_receipt(row["current_evidence"], self)
-                if (receipt["status"] == "passed" and receipt["method"] == "browser" and
-                        receipt["candidate_manifest_sha256"] == candidate["manifest_sha256"] and
-                        receipt.get("native_refs")):
-                    observed = True
+            observed = collect_observed_targets(verify_receipt, observed)
             if not observed:
                 return []
             delivery = {"target": "local", "entrypoint": "index.html", "artifacts": [],

@@ -37,6 +37,18 @@ def initialize(contract, project_id, approval_ref, checkpoint, checkpoint_git_mo
     }
 
 
+def _invalid_delivery(state):
+    return state["status"] == "delivered" and (
+        not state["completion"]
+        or state["active"]
+        or state["blocker"]
+        or state["pending_operation"]
+        or state["reconciliation_required"]
+        or not any(row["status"] == "blocked" for row in state["criteria"].values())
+        or any(row["status"] not in ("passed", "blocked") for row in state["criteria"].values())
+    )
+
+
 def validate(state):
     validate_message("sprint_state.schema", state)
     if state.get("version") != 2 or type(state.get("generation")) is not int:
@@ -54,11 +66,7 @@ def validate(state):
             raise ValueError("criterion ledger key or ancestry mismatch")
         if row["status"] == "passed" and (not row["current_evidence"] or not row["candidate_manifest_sha256"]):
             raise ValueError("passed criterion lacks current independent evidence")
-    if state["status"] == "delivered" and (
-        not state["completion"] or state["active"] or state["blocker"] or state["pending_operation"] or state["reconciliation_required"]
-        or not any(row["status"] == "blocked" for row in state["criteria"].values())
-        or any(row["status"] not in ("passed", "blocked") for row in state["criteria"].values())
-    ):
+    if _invalid_delivery(state):
         raise ValueError("invalid delivery with testing gaps")
     if state["status"] == "completed" and (
         not state["completion"] or state["active"] or state["blocker"] or state["pending_operation"] or state["reconciliation_required"] or
@@ -151,6 +159,15 @@ def execution_order(contract, state):
     return order, deps
 
 
+def _validate_order(proposed, new_deps, contract, edge_set, deps):
+    positions = {sid: n for n, sid in enumerate(proposed)}
+    if any(positions[dep] >= positions[sid] for sid, ds in new_deps.items() for dep in ds):
+        raise ValueError("cyclic or out-of-order technical dependency")
+    original = {s["id"]: set(s.get("depends_on", [])) for s in contract["roadmap"]}
+    if any((sid, dep) not in edge_set and dep not in original[sid] for sid, ds in deps.items() for dep in ds):
+        raise ValueError("cannot remove committed technical dependency")
+
+
 def revise_execution(contract, state, proposal, proposal_ref):
     order, deps = execution_order(contract, state)
     revision = state.get("execution_overlay", {}).get("revision", 0)
@@ -173,12 +190,7 @@ def revise_execution(contract, state, proposal, proposal_ref):
         if sid in locked and dep not in deps[sid]:
             raise ValueError("cannot change active or accepted dependencies")
         new_deps[sid].add(dep)
-    positions = {sid: n for n, sid in enumerate(proposed)}
-    if any(positions[dep] >= positions[sid] for sid, ds in new_deps.items() for dep in ds):
-        raise ValueError("cyclic or out-of-order technical dependency")
-    original = {s["id"]: set(s.get("depends_on", [])) for s in contract["roadmap"]}
-    if any((sid, dep) not in edge_set and dep not in original[sid] for sid, ds in deps.items() for dep in ds):
-        raise ValueError("cannot remove committed technical dependency")
+    _validate_order(proposed, new_deps, contract, edge_set, deps)
     state["execution_overlay"] = {"revision": revision + 1, "contract_sha256": state["contract_sha256"],
         "ordered_sprint_ids": list(proposed), "added_dependencies": deepcopy(edges), "proposal_ref": proposal_ref}
     return state

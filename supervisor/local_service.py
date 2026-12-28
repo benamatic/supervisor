@@ -1,4 +1,4 @@
-﻿"""Loopback project control using the existing onboarding and agency commands."""
+"""Loopback project control using the existing onboarding and agency commands."""
 import argparse
 import hashlib
 import http.client
@@ -206,6 +206,19 @@ def detached(argv, output):
 SUBMISSION_PATHS = ("spec", "handoff", "acceptance_matrix", "runtime")
 
 
+def _validate_source(data):
+    if data.get("source") and data.get("location"):
+        raise ValueError("Choose one project location")
+    if not isinstance(data.get("references", []), list) or any(
+        not isinstance(p, str) for p in data.get("references", [])
+    ):
+        raise ValueError("Invalid references")
+    if not isinstance(data.get("attachments", []), list) or any(
+        not isinstance(p, (str, dict)) for p in data.get("attachments", [])
+    ):
+        raise ValueError("Invalid attachments")
+
+
 def validate(data):
     """One submission boundary for the direct CLI, service and dashboard."""
     allowed = set(SUBMISSION_PATHS) | {
@@ -240,12 +253,7 @@ def validate(data):
     for key in ("location", "source", "repository_ref", *SUBMISSION_PATHS, "session_handoff", "runtime_profile"):
         if key in data and (not isinstance(data[key], str) or not data[key]):
             raise ValueError("Invalid input: " + key)
-    if data.get("source") and data.get("location"):
-        raise ValueError("Choose one project location")
-    if not isinstance(data.get("references", []), list) or any(not isinstance(p, str) for p in data.get("references", [])):
-        raise ValueError("Invalid references")
-    if not isinstance(data.get("attachments", []), list) or any(not isinstance(p, (str, dict)) for p in data.get("attachments", [])):
-        raise ValueError("Invalid attachments")
+    _validate_source(data)
     return data
 
 
@@ -442,6 +450,26 @@ def worker(source, jid):
         lock.rmdir()
 
 
+def _collect_prerequisites(executable, runtime, native):
+    return [
+        x
+        for x, ok in (
+            ("Install Git", bool(__import__("shutil").which("git"))),
+            ("Install and authenticate " + executable, bool(__import__("shutil").which(executable))),
+            ("Use a Windows coordinator for supported native workflows", os.name == "nt"),
+            (
+                "Configure the pinned Windows runtime",
+                bool(runtime and (Path(runtime) / "python.exe").is_file()),
+            ),
+            (
+                "Configure a native VM installation",
+                bool(native and (Path(native) / "capabilities.json").is_file()),
+            ),
+        )
+        if not ok
+    ]
+
+
 def status(source):
     root = control(source)
     compatibility = compatibility_status(root)
@@ -473,19 +501,26 @@ def status(source):
     from service_web import settings_root
     selected = engine_settings.read_settings(settings_root(root))["default"]["engine"]
     executable = {"codex": "codex", "claude": "claude", "opencode": "opencode", "copilot": "copilot"}[selected]
-    prerequisites = [x for x, ok in (("Install Git", bool(__import__("shutil").which("git"))),
-                ("Install and authenticate " + executable, bool(__import__("shutil").which(executable))),
-                ("Use a Windows coordinator for supported native workflows", os.name == "nt"),
-                ("Configure the pinned Windows runtime", bool(runtime and (Path(runtime) / "python.exe").is_file())),
-                ("Configure a native VM installation", bool(native and (Path(native) / "capabilities.json").is_file()))) if not ok]
+    prerequisites = _collect_prerequisites(executable, runtime, native)
     from supervisor import project_intake
     current_intake = project_intake.status(root)
     if current_intake:
         prerequisites = []
+
+    def status_payload(current_intake, profile, config, progress, jobs):
+        return {
+            "intake": current_intake,
+            "profile": str(profile),
+            "source_root": config["source_root"],
+            **progress,
+            "progress": progress,
+            "jobs": [job_status(source, p.name) for p in sorted(jobs.iterdir()) if p.is_dir()]
+            if jobs.exists()
+            else [],
+        }
+
     if config.get("profile_version") == 2:
-        return {"intake": current_intake, "profile": str(profile), "source_root": config["source_root"],
-                **progress, "progress": progress,
-                "jobs": [job_status(source, p.name) for p in sorted(jobs.iterdir()) if p.is_dir()] if jobs.exists() else []}
+        return status_payload(current_intake, profile, config, progress, jobs)
     return {"intake": current_intake, "source": str(Path(source).resolve()), "control": str(root), "profile": str(profile) if profile.exists() else None,
             "plan": str(plan) if plan.exists() else None, "onboarding": state,
             "intake_plan": str(intake / "plan.json") if directory != intake else None,
@@ -528,38 +563,109 @@ def blocker_response(value):
     return raw
 
 
-def lifecycle(source, action, data):
-    root = control(source)
-    require_current_profile(root)
-    profile = project_profile(root)
+def _validate_intake_action(action, root, source):
     if action in ("clarify", "approve", "decision-options", "local-plan"):
         active = read(root / "local-service-active/job.json", {})
         if active and job_status(source, active["id"])["state"] in ("starting", "running"):
             raise ValueError("Wait for the active onboarding job")
+
+
+def _pending_intake(current, action):
+    return current and (
+        current["phase"] == "clarification"
+        if action == "decision-options"
+        else current["phase"] == "review" and current.get("planning_only")
+    )
+
+
+def _validate_answer(data):
+    if (
+        set(data) - {"answer", "intake_id", "reviewed_sha256"}
+        or not isinstance(data.get("answer"), str)
+        or not data["answer"].strip()
+    ):
+        raise ValueError("An answer is required")
+
+
+def _require_review(current, data, expected, RevisionConflict):
+    if (current.get("phase") == "review" and data.get("reviewed_sha256") != expected) or (
+        data.get("reviewed_sha256") and data["reviewed_sha256"] != expected
+    ):
+        raise RevisionConflict("Stale review correction; inspect the current review")
+
+
+def _validate_approval(data):
+    if (
+        set(data) - {"sha256", "intake_id", "runtime_profile"}
+        or not isinstance(data.get("sha256"), str)
+        or len(data["sha256"]) != 64
+        or any(c not in "0123456789abcdef" for c in data["sha256"])
+    ):
+        raise ValueError("An exact reviewed contract SHA256 is required")
+
+
+def _verify_existing_file(path, raw):
+    if path.exists():
+        if path.read_bytes() != raw:
+            raise ValueError("Blocker response identity changed")
+    else:
+        write_endpoint(path, raw)
+
+
+def _resume_agency(root, action, profile, try_lock, argv):
+    prior = read(root / "agency-launch.json", {})
+    if prior.get("identity") and process_identity(prior.get("pid")) == prior["identity"]:
+        if action == "qa-request":
+            raise ValueError("Coordinator is already running; outstanding QA uses the same owned runtime")
+        config = read(profile)
+        state = (profile.parent / config["state_dir"]).resolve()
+        if read(state / "control.json", {}).get("signal", "run") != "run":
+            raise ValueError("Coordinator is still stopping; retry resume after it exits")
+        return {"started_pid": prior["pid"], "state": "running"}
+    config = read(profile)
+    state = (profile.parent / config["state_dir"]).resolve()
+    owner_path = state / "agency.lock"
+    if owner_path.exists():
+        owner = try_lock(owner_path)
+        if owner is None:
+            if action == "qa-request":
+                raise ValueError("Coordinator ownership is active; outstanding QA cannot start concurrently")
+            return {"state": "running"}
+        owner.close()
+    if action == "resume":
+        argv[-1:] = ["serve", "--resume"]
+    proc = detached(argv, root / "agency-service.log")
+    write(
+        root / "agency-launch.json",
+        {"pid": proc.pid, "identity": process_identity(proc.pid), "operation": action},
+    )
+    return {"started_pid": proc.pid, "state": "starting", "log": str(root / "agency-service.log")}
+
+
+def lifecycle(source, action, data):
+    root = control(source)
+    require_current_profile(root)
+    profile = project_profile(root)
+    _validate_intake_action(action, root, source)
     if action in ("decision-options", "local-plan"):
         from supervisor import project_intake
         current = project_intake.status(root)
-        valid = current and (current["phase"] == "clarification" if action == "decision-options"
-                             else current["phase"] == "review" and current.get("planning_only"))
+        valid = _pending_intake(current, action)
         if (not valid or
                 data != {"intake_id": current["intake_id"], "reviewed_sha256": current["current_review_sha256"]}):
             raise ValueError("Refresh the current review before continuing")
         return start_job(source, data, operation=action)
     if action == "clarify":
-        if set(data) - {"answer", "intake_id", "reviewed_sha256"} or not isinstance(data.get("answer"), str) or not data["answer"].strip():
-            raise ValueError("An answer is required")
+        _validate_answer(data)
         from supervisor import project_intake
         from engine_settings import RevisionConflict
         directory = project_intake.intake_dir(root, data.get("intake_id"))
         current = project_intake.cc.read_json(directory / "intake.json")
         expected = current.get("current_review_sha256")
-        if ((current.get("phase") == "review" and data.get("reviewed_sha256") != expected) or
-                (data.get("reviewed_sha256") and data["reviewed_sha256"] != expected)):
-            raise RevisionConflict("Stale review correction; inspect the current review")
+        _require_review(current, data, expected, RevisionConflict)
         return start_job(source, data, operation="clarify")
     elif action == "approve":
-        if set(data) - {"sha256", "intake_id", "runtime_profile"} or not isinstance(data.get("sha256"), str) or len(data["sha256"]) != 64 or any(c not in "0123456789abcdef" for c in data["sha256"]):
-            raise ValueError("An exact reviewed contract SHA256 is required")
+        _validate_approval(data)
         from supervisor import project_intake
         directory = project_intake.intake_dir(root, data.get("intake_id"))
         current = project_intake.cc.read_json(directory / "intake.json")
@@ -584,11 +690,7 @@ def lifecycle(source, action, data):
         folder = root / "blocker-responses"
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / (hashlib.sha256(raw).hexdigest() + ".json")
-        if path.exists():
-            if path.read_bytes() != raw:
-                raise ValueError("Blocker response identity changed")
-        else:
-            write_endpoint(path, raw)
+        _verify_existing_file(path, raw)
         argv = [sys.executable, "-B", str(ROOT / "supervisor/agency.py"), "--config",
                 str(profile), "resolve-blocker", "--response-file", str(path)]
     elif action in ("pause", "stop", "resume", "release-check", "qa-request"):
@@ -609,31 +711,7 @@ def lifecycle(source, action, data):
             if lock is None:
                 raise ValueError("Coordinator launch is already being requested")
             try:
-                prior = read(root / "agency-launch.json", {})
-                if prior.get("identity") and process_identity(prior.get("pid")) == prior["identity"]:
-                    if action == "qa-request":
-                        raise ValueError("Coordinator is already running; outstanding QA uses the same owned runtime")
-                    config = read(profile)
-                    state = (profile.parent / config["state_dir"]).resolve()
-                    if read(state / "control.json", {}).get("signal", "run") != "run":
-                        raise ValueError("Coordinator is still stopping; retry resume after it exits")
-                    return {"started_pid": prior["pid"], "state": "running"}
-                config = read(profile)
-                state = (profile.parent / config["state_dir"]).resolve()
-                owner_path = state / "agency.lock"
-                if owner_path.exists():
-                    owner = try_lock(owner_path)
-                    if owner is None:
-                        if action == "qa-request":
-                            raise ValueError("Coordinator ownership is active; outstanding QA cannot start concurrently")
-                        return {"state": "running"}
-                    owner.close()
-                if action == "resume":
-                    argv[-1:] = ["serve", "--resume"]
-                proc = detached(argv, root / "agency-service.log")
-                write(root / "agency-launch.json", {"pid": proc.pid, "identity": process_identity(proc.pid),
-                                                    "operation": action})
-                return {"started_pid": proc.pid, "state": "starting", "log": str(root / "agency-service.log")}
+                return _resume_agency(root, action, profile, try_lock, argv)
             finally:
                 lock.close()
     else:
@@ -824,30 +902,110 @@ def _serve(source, print_operator_link=True):
                 except (ValueError, KeyError, TypeError):
                     return self.send_error(400)
             machine_authenticated = secrets.compare_digest(self.headers.get("Authorization", ""), "Bearer " + token)
-            browser = (self.path in ("/api/control", "/api/intake-attachment", "/api/console", "/api/browse", "/api/workspace") and origin == "http://" + expected and
-                       valid_session(self.headers.get("Cookie")) and
-                       secrets.compare_digest(self.headers.get("X-Supervisor-CSRF", ""), csrf_token))
-            if host != expected or (origin is not None and origin != "http://" + expected) or not (machine_authenticated or browser):
+
+            def control_endpoint(origin, expected):
+                return (
+                    self.path
+                    in (
+                        "/api/control",
+                        "/api/intake-attachment",
+                        "/api/console",
+                        "/api/browse",
+                        "/api/workspace",
+                    )
+                    and origin == "http://" + expected
+                    and valid_session(self.headers.get("Cookie"))
+                    and secrets.compare_digest(self.headers.get("X-Supervisor-CSRF", ""), csrf_token)
+                )
+
+            browser = (control_endpoint(origin, expected))
+
+            def foreign_origin(host, expected, origin, machine_authenticated, browser):
+                return (
+                    host != expected
+                    or (origin is not None and origin != "http://" + expected)
+                    or not (machine_authenticated or browser)
+                )
+
+            if foreign_origin(host, expected, origin, machine_authenticated, browser):
                 self.send_error(403)
                 return
+
+            def check_upload_size(browser, size):
+                if not browser or not 0 < size <= 128:
+                    raise ValueError("Invalid workspace request")
+
+            def check_submission_size(browser, size):
+                if not browser or not 0 < size <= 128:
+                    raise ValueError("Invalid location request")
+
+            def check_browser_request(browser, size):
+                if not browser or not 0 < size <= 1024:
+                    raise ValueError("Invalid console session")
+
+            def submit_intake(size, project_intake, unquote):
+                if not 0 < size <= project_intake.MAX_ATTACHMENT:
+                    raise ValueError("Attachment size exceeds limit")
+                raw = self.rfile.read(size)
+                if len(raw) != size:
+                    raise ValueError("Incomplete attachment")
+                draft = self.headers.get("X-Onboarding-Session")
+                filename = unquote(self.headers.get("X-Attachment-Name", ""))
+                attachment_id = (
+                    onboarding_queue.upload(root, draft, filename, raw)
+                    if draft
+                    else project_intake.store_attachment(root, filename, raw)
+                )
+                return self.reply(
+                    200, "application/json", json.dumps({"attachment_id": attachment_id}).encode()
+                )
+
+            def read_request(size):
+                if not 0 < size <= 65536 or self.path not in ("/control", "/api/control"):
+                    raise ValueError("Invalid request")
+                req = json.loads(self.rfile.read(size))
+                if (
+                    set(req) - {"action", "data", "request_id", "queue"}
+                    or not {"action", "data"} <= set(req)
+                    or not isinstance(req["data"], dict)
+                ):
+                    raise ValueError("Invalid request")
+                return req
+
+            def dispatch_request(req, service_web):
+                nonlocal result
+                anchor, target = source, root
+                if req["action"] in ("infrastructure", "infrastructure-installation"):
+                    anchor, target = None, machine
+                elif req["action"] in ("queue-submit", "queue-set-aside", "queue-auto"):
+                    target = machine
+                elif req["action"] in ("clarify", "approve", "decision-options", "local-plan") and req.pop(
+                    "queue", False
+                ):
+                    anchor = onboarding_queue.active(root, req["data"]["intake_id"])
+                    target = control(anchor)
+                if "request_id" in req:
+                    result = mutate_once(anchor, target, req["action"], req["data"], req["request_id"])
+                else:
+                    result = service_web.result_view(
+                        req["action"], service_web.mutate(anchor, target, req["action"], req["data"])
+                    )
+
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if self.path == "/api/workspace":
                     from supervisor.workspaces import switch
-                    if not browser or not 0 < size <= 128:
-                        raise ValueError("Invalid workspace request")
+                    check_upload_size(browser, size)
                     result = switch(root, json.loads(self.rfile.read(size))["id"])
                     return self.reply(200, "application/json",json.dumps(result).encode())
                 if self.path == "/api/browse":
                     from supervisor.infrastructure import browse
-                    if not browser or not 0 < size <= 128:
-                        raise ValueError("Invalid location request")
+                    check_submission_size(browser, size)
                     result = browse(json.loads(self.rfile.read(size))["kind"])
                     return self.reply(200, "application/json", json.dumps(result).encode())
                 if self.path == "/api/console":
                     from supervisor import service_web
-                    if not browser or not 0 < size <= 1024:
-                        raise ValueError("Invalid console session")
+                    check_browser_request(browser, size)
                     try:
                         command = json.loads(self.rfile.read(size))
                         frame = service_web.console_request(root if command.get("agency") else machine, command)
@@ -859,35 +1017,11 @@ def _serve(source, print_operator_link=True):
                 if self.path == "/api/intake-attachment":
                     from supervisor import project_intake
                     from urllib.parse import unquote
-                    if not 0 < size <= project_intake.MAX_ATTACHMENT:
-                        raise ValueError("Attachment size exceeds limit")
-                    raw = self.rfile.read(size)
-                    if len(raw) != size:
-                        raise ValueError("Incomplete attachment")
-                    draft = self.headers.get("X-Onboarding-Session")
-                    filename = unquote(self.headers.get("X-Attachment-Name", ""))
-                    attachment_id = (onboarding_queue.upload(root, draft, filename, raw) if draft else
-                                     project_intake.store_attachment(root, filename, raw))
-                    return self.reply(200, "application/json", json.dumps({"attachment_id": attachment_id}).encode())
-                if not 0 < size <= 65536 or self.path not in ("/control", "/api/control"):
-                    raise ValueError("Invalid request")
-                req = json.loads(self.rfile.read(size))
-                if set(req) - {"action", "data", "request_id", "queue"} or not {"action", "data"} <= set(req) or not isinstance(req["data"], dict):
-                    raise ValueError("Invalid request")
+                    return submit_intake(size, project_intake, unquote)
+                req = read_request(size)
                 if self.path == "/api/control":
                     from supervisor import service_web
-                    anchor, target = source, root
-                    if req["action"] in ("infrastructure", "infrastructure-installation"):
-                        anchor, target = None, machine
-                    elif req["action"] in ("queue-submit", "queue-set-aside", "queue-auto"):
-                        target = machine
-                    elif req["action"] in ("clarify", "approve", "decision-options", "local-plan") and req.pop("queue", False):
-                        anchor = onboarding_queue.active(root, req["data"]["intake_id"])
-                        target = control(anchor)
-                    if "request_id" in req:
-                        result = mutate_once(anchor, target, req["action"], req["data"], req["request_id"])
-                    else:
-                        result = service_web.result_view(req["action"], service_web.mutate(anchor, target, req["action"], req["data"]))
+                    dispatch_request(req, service_web)
                 else:
                     if req["action"] == "operator-link" and not req["data"]:
                         result = {"url": operator_link(self.server.server_port)}
@@ -957,17 +1091,11 @@ def request(source, action, data):
         conn.close()
 
 
-def main(command, argv):
-    if command == "_worker":
-        worker(Path(argv[0]), argv[1])
-        return
-    p = argparse.ArgumentParser(prog="supervisor.py " + command)
-    p.add_argument("--workspace", type=Path, default=Path.cwd())
-    p.add_argument("--json", action="store_true")
+def _dispatch_service_command(command, p):
     if command == "serve":
         p.add_argument("--no-operator-link", action="store_true", help=argparse.SUPPRESS)
     if command == "submit":
-        p.add_argument("--name","--project-name", dest="project_name", required=True)
+        p.add_argument("--name", "--project-name", dest="project_name", required=True)
         p.add_argument("--objective", required=True)
         p.add_argument("--location")
         p.add_argument("--source")
@@ -992,6 +1120,16 @@ def main(command, argv):
         p.add_argument("--runtime-profile")
     if command == "resolve-blocker":
         p.add_argument("--response-file", type=Path, required=True)
+
+
+def main(command, argv):
+    if command == "_worker":
+        worker(Path(argv[0]), argv[1])
+        return
+    p = argparse.ArgumentParser(prog="supervisor.py " + command)
+    p.add_argument("--workspace", type=Path, default=Path.cwd())
+    p.add_argument("--json", action="store_true")
+    _dispatch_service_command(command, p)
     args = p.parse_args(argv)
     source = args.workspace.resolve()
     if command == "serve":

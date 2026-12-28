@@ -25,6 +25,7 @@ The development checkout's v0.4.0 implementation plan and acceptance matrix dist
 | v0.4.0 core | Canonical v2 contract, deterministic Supervisor, flexible Engineering, protected independent QA, scoped recovery and final delivery, compatible reviewed migration and installable local core. |
 | v0.4.1 (included in 0.4.2) | Shared intake rules, tracked independent corrections and protected implementation evidence. Focused synthetic checks precede owner evaluation. |
 | v0.4.2 | Guided infrastructure setup, VM console, independent final testing, optional QA recovery and explicit testing gaps. |
+| v0.4.5 | Reduce branching in coordinator, onboarding, providers, QA and reporting. Enforce Python complexity limits in release CI. |
 | v0.4.4 | Grouped desktop QA, scoped repair, Windows source staging, shared workspaces and project prompt controls. |
 | Subsequent Windows/Linux qualification | Owner-led testing on actual application workloads. Fix concrete defects and verify affected behavior as needed. Preserve existing project checkpoints and approved criteria. |
 | v0.5.0 | Additional coding engines and harnesses using the established departmental interfaces. Require dynamic onboarding decisions and review continuity across supported onboarding engines (SUP-21). Retain exact scope, evidence, role isolation and acceptance requirements. |

@@ -122,15 +122,22 @@ class Service:
             if ("hibernate_operations" in recovery and
                     self.config.get("allow_hibernate_broker") is not True):
                 raise ValueError("Native hibernation broker is not authorized")
-        if not time.time() < expires <= time.time() + max_seconds:
-            raise ValueError("Invalid lease expiration")
-        active = []
-        for other in self.root.iterdir():
-            if other.is_dir():
-                active.append(self.load(other.name))
-        if (len(active) >= self.config["max_active"]
-                or sum(s["memory"] for s in active) + memory > self.config["max_memory_mb"]):
-            raise ValueError("Node budget exhausted")
+
+        def check_capacity(expires, max_seconds, memory):
+            if not time.time() < expires <= time.time() + max_seconds:
+                raise ValueError("Invalid lease expiration")
+            active = []
+            for other in self.root.iterdir():
+                if other.is_dir():
+                    active.append(self.load(other.name))
+            if (
+                len(active) >= self.config["max_active"]
+                or sum(s["memory"] for s in active) + memory > self.config["max_memory_mb"]
+            ):
+                raise ValueError("Node budget exhausted")
+            return active
+
+        active = check_capacity(expires, max_seconds, memory)
         if artifact_path is None:
             raw = base64.b64decode(r["artifact"], validate=True)
             if len(raw) > MAX_ARTIFACT or hashlib.sha256(raw).hexdigest() != c.sha(r["artifact_sha256"]):
@@ -139,19 +146,31 @@ class Service:
             from .build import sha
             if artifact_path.stat().st_size > MAX_ARTIFACT or sha(artifact_path) != c.sha(r["artifact_sha256"]):
                 raise ValueError("Artifact integrity check failed")
-        used = {s["slot"] for s in active}
-        slot = next(i for i in range(self.config["max_active"]) if i not in used)
-        directory.mkdir()
-        state = {"lease": lease, "project": project, "candidate": r["candidate"], "app": r["app"],
-                 "expires": expires, "memory": memory, "slot": slot}
-        if recovery is not None:
-            state["recovery_lease"] = recovery
-        if self.config.get("managed_apps") and "application" in r:
-            state["application"] = app
-        if self.platform == "android":
-            state["port"] = 5554 + 2 * slot
-            if state["port"] > 5682:
-                raise ValueError("Android emulator port budget exhausted")
+
+        def allocate_slot():
+            used = {s["slot"] for s in active}
+            slot = next(i for i in range(self.config["max_active"]) if i not in used)
+            directory.mkdir()
+            state = {
+                "lease": lease,
+                "project": project,
+                "candidate": r["candidate"],
+                "app": r["app"],
+                "expires": expires,
+                "memory": memory,
+                "slot": slot,
+            }
+            if recovery is not None:
+                state["recovery_lease"] = recovery
+            if self.config.get("managed_apps") and "application" in r:
+                state["application"] = app
+            if self.platform == "android":
+                state["port"] = 5554 + 2 * slot
+                if state["port"] > 5682:
+                    raise ValueError("Android emulator port budget exhausted")
+            return state
+
+        state = allocate_slot()
         self.backend.save(directory, state)
         try:
             extension = ("apk" if self.platform == "android" else "zip" if self.platform == "ios"
@@ -193,24 +212,31 @@ class Service:
                 return build(self.config, r)
             from .mac_build import build
             return build(self.config, r)
+
+        def check_recovery_policy(report):
+            if self.config.get("allow_recovery_leases") is True:
+                report["capabilities"].append("recovery_lease")
+                if self.config.get("allow_hibernate_broker") is True:
+                    report["capabilities"].append("hibernate_broker")
+
+        def check_desktop_policy():
+            if self.config.get("desktop_observer"):
+                authority = self.config.get("test_session_env", {}).get("XAUTHORITY")
+                if not authority or not Path(authority).is_file():
+                    raise ValueError("Restricted Linux desktop session is not ready")
+
         if op == "health":
             report = {"platform": self.platform, "protocol": 2,
                       "capabilities": ["upload", "blob_exists", "renew", "build_download"],
                       "max_artifact": MAX_ARTIFACT}
             if self.platform in ("windows", "linux") and self.config.get("disposable_guest") is True:
-                if self.config.get("allow_recovery_leases") is True:
-                    report["capabilities"].append("recovery_lease")
-                    if self.config.get("allow_hibernate_broker") is True:
-                        report["capabilities"].append("hibernate_broker")
+                check_recovery_policy(report)
                 from .guest_test import isolation_prerequisites
                 if self.config.get("interactive_runner"):
                     from .windows_session import session_ready
                     if not session_ready(self.config["build_account"]["name"]):
                         raise ValueError("Restricted Windows console session is not ready")
-                if self.config.get("desktop_observer"):
-                    authority = self.config.get("test_session_env", {}).get("XAUTHORITY")
-                    if not authority or not Path(authority).is_file():
-                        raise ValueError("Restricted Linux desktop session is not ready")
+                check_desktop_policy()
                 report["roles"] = {
                     "build": {"missing": isolation_prerequisites(self.config, readiness=True),
                               "approved_contracts": self.config.get("allow_approved_build_contracts") is True,
@@ -226,8 +252,8 @@ class Service:
             return self.create(r)
         if op == "destroy":
             return self.destroy(r["lease"])
-        if op in ("hibernate_arm", "hibernate_commit", "hibernate_receipt"):
-            state = self.load(r["lease"])
+
+        def read_live_state(state, op):
             if state["expires"] <= time.time() or state["candidate"] != r["candidate"]:
                 raise ValueError("Hibernation receipt lease differs")
             broker = self.brokers.get(r["lease"])
@@ -238,16 +264,23 @@ class Service:
             if op == "hibernate_commit":
                 return broker.commit(c.identifier(r["operation_id"]))
             return broker.receipt(r["operation_id"])
+
+        if op in ("hibernate_arm", "hibernate_commit", "hibernate_receipt"):
+            state = self.load(r["lease"])
+            return read_live_state(state, op)
         if op == "renew":
             with self.state_lock:
                 return self.renew(r)
-        if op == "test_job":
-            state = self.load(r["lease"])
+
+        def validate_lease(state):
             if state["expires"] <= time.time():
                 raise ValueError("Lease expired")
-            if ("hibernate_operations" in state.get("recovery_lease", {}) and
-                    r["lease"] not in self.brokers):
+            if "hibernate_operations" in state.get("recovery_lease", {}) and r["lease"] not in self.brokers:
                 raise ValueError("Hibernation broker is unavailable")
+
+        if op == "test_job":
+            state = self.load(r["lease"])
+            validate_lease(state)
             from .guest_test import run
             bundle = r.get("bundle")
             if bundle and "blob" in bundle:
@@ -264,20 +297,28 @@ class Service:
             from .build import sha
             path = self.blob(r["lease"], r["sha256"])
             return path.is_file() and sha(path) == r["sha256"]
-        if op in ("action", "ready", "reset"):
-            state = self.load(r["lease"])
-            if state["expires"] <= time.time():
-                raise ValueError("Lease expired")
-            apps = ({state["app"]: state["application"]} if "application" in state
-                    else self.config["projects"][state["project"]]["apps"])
-            if op == "ready":
-                return self.backend.ready(self.directory(r["lease"]), state, apps)
-            if op == "reset":
-                if self.platform not in ("android", "ios"):
-                    raise ValueError("Application data reset is unavailable")
-                return self.backend.reset(self.directory(r["lease"]), state, apps)
-            return self.backend.execute(self.directory(r["lease"]), state, r["action"], apps)
-        raise ValueError("Unsupported node operation")
+
+        def dispatch_action(op):
+            nonlocal state
+            if op in ("action", "ready", "reset"):
+                state = self.load(r["lease"])
+                if state["expires"] <= time.time():
+                    raise ValueError("Lease expired")
+                apps = (
+                    {state["app"]: state["application"]}
+                    if "application" in state
+                    else self.config["projects"][state["project"]]["apps"]
+                )
+                if op == "ready":
+                    return self.backend.ready(self.directory(r["lease"]), state, apps)
+                if op == "reset":
+                    if self.platform not in ("android", "ios"):
+                        raise ValueError("Application data reset is unavailable")
+                    return self.backend.reset(self.directory(r["lease"]), state, apps)
+                return self.backend.execute(self.directory(r["lease"]), state, r["action"], apps)
+            raise ValueError("Unsupported node operation")
+
+        return dispatch_action(op)
 
     def renew(self, r):
             state = self.load(r["lease"])
@@ -304,6 +345,17 @@ def serve(config, stop_file=None):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
+            def validate_request(size):
+                if not 0 < size <= MAX_ARTIFACT:
+                    raise ValueError("Invalid artifact upload")
+                if (
+                    "source_path" in metadata
+                    or "output_path" in metadata
+                    or metadata.get("operation") not in ("create", "blob", "build")
+                    or metadata.get("platform") != service.platform
+                ):
+                    raise ValueError("Invalid artifact metadata")
+
             try:
                 peer = hashlib.sha256(self.connection.getpeercert(binary_form=True)).hexdigest()
                 if peer not in allowed:
@@ -325,11 +377,7 @@ def serve(config, stop_file=None):
                         if len(header) > 65536:
                             raise ValueError("Invalid artifact metadata")
                         metadata = json.loads(base64.b64decode(header, validate=True))
-                    if not 0 < size <= MAX_ARTIFACT:
-                        raise ValueError("Invalid artifact upload")
-                    if ("source_path" in metadata or "output_path" in metadata or
-                            metadata.get("operation") not in ("create", "blob", "build") or metadata.get("platform") != service.platform):
-                        raise ValueError("Invalid artifact metadata")
+                    validate_request(size)
                     with tempfile.TemporaryDirectory() as temp:
                         path = Path(temp) / "artifact"
                         remaining = size

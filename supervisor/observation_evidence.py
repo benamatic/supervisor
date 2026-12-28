@@ -93,6 +93,37 @@ def require_judgment(review, identity, ids):
             raise ValueError("Independent QA could not establish " + item["id"] + ". " + item["reason"])
 
 
+def _check_schema(plan, receipt, desktop_failure, runtime):
+    if plan["schema_version"] == 3 and (receipt["status"] == "passed" or desktop_failure):
+        payload = dict(receipt)
+        payload.pop("observation_id")
+        decision = payload.pop("behavior_review", None)
+        if not decision or not runtime.verify_evidence(decision) or reference(decision["path"]) != decision:
+            raise ValueError("Missing or changed independent QA assessment")
+        review = validate_message("qa_behavior_review", read_json(decision["path"]))
+        ids = receipt.get("oracle_observation_ids", [])
+        if desktop_failure:
+            failure_screens(receipt)
+            ids = ["confirmed-defect"]
+        require_judgment(review, governance.digest(payload), ids)
+
+
+def _check_browser_request(request, qa, scenario, rows, receipt):
+    if "dynamic_browser" in request:
+        qa._validate_dynamic_browser(scenario, rows)
+        if not receipt["native_refs"]:
+            raise ValueError("Missing browser evidence")
+    elif (
+        receipt["method"] not in ("local_command", "component")
+        or not qa._allowed_local(rows[0], receipt["method"])
+        or "actions" in scenario
+        or not scenario["steps"]
+        or len(receipt["worker_refs"]) != len(scenario["steps"])
+        or len({r["path"] for r in receipt["worker_refs"]}) != len(scenario["steps"])
+    ):
+        raise ValueError("Missing independent local worker evidence")
+
+
 def verify_plan(receipt, contract, runtime):
     """Recheck measured requests and applicable QA decisions outside the original assignment."""
     from supervisor import functional_qa as qa, project_contract as cc
@@ -113,18 +144,7 @@ def verify_plan(receipt, contract, runtime):
             or receipt.get("oracle_sha256") != ref["sha256"]):
         raise ValueError("Protected evidence binding changed")
     desktop_failure = receipt["status"] == "failed" and "dynamic_desktop" in receipt["assertion_request"]
-    if plan["schema_version"] == 3 and (receipt["status"] == "passed" or desktop_failure):
-        payload = dict(receipt)
-        payload.pop("observation_id")
-        decision = payload.pop("behavior_review", None)
-        if not decision or not runtime.verify_evidence(decision) or reference(decision["path"]) != decision:
-            raise ValueError("Missing or changed independent QA assessment")
-        review = validate_message("qa_behavior_review", read_json(decision["path"]))
-        ids = receipt.get("oracle_observation_ids", [])
-        if desktop_failure:
-            failure_screens(receipt)
-            ids = ["confirmed-defect"]
-        require_judgment(review, governance.digest(payload), ids)
+    _check_schema(plan, receipt, desktop_failure, runtime)
     assignment = {"criteria": rows, "test_scope": {"oracle_ref": ref}}
     request = receipt["assertion_request"]
     if "dynamic_desktop" in request:
@@ -144,15 +164,7 @@ def verify_plan(receipt, contract, runtime):
         scenario = request.get("dynamic_browser") or request["scenario"]
         if scenario["method"] != receipt["method"] or qa._keys(scenario["criterion_keys"]) != qa._keys(keys):
             raise ValueError("Measured scenario differs from approved target")
-        if "dynamic_browser" in request:
-            qa._validate_dynamic_browser(scenario, rows)
-            if not receipt["native_refs"]:
-                raise ValueError("Missing browser evidence")
-        elif (receipt["method"] not in ("local_command", "component")
-                or not qa._allowed_local(rows[0], receipt["method"]) or "actions" in scenario
-                or not scenario["steps"] or len(receipt["worker_refs"]) != len(scenario["steps"])
-                or len({r["path"] for r in receipt["worker_refs"]}) != len(scenario["steps"])):
-            raise ValueError("Missing independent local worker evidence")
+        _check_browser_request(request, qa, scenario, rows, receipt)
         binding = qa.oracle_selection(assignment, scenario)
     if any(receipt.get(k) != v for k, v in binding.items()):
         raise ValueError("Missing or changed protected observations")
@@ -183,6 +195,32 @@ def _verify_measurement(receipt, runtime):
         raise ValueError("Observation action order differs")
     criterion_keys = {(row["criterion_id"], row["target_key"]) for row in receipt["criterion_keys"]}
     statuses, outputs = [], {}
+
+    def verify_assertion_source():
+        if source == "exit_code":
+            actual = action["exit_code"]
+        elif source == "stdout":
+            actual = log_ref["sha256"] if hash_assertion else output
+        else:
+            ref = measurement["value_ref"]
+            if ref not in receipt["evidence_refs"]:
+                raise ValueError("Unbound measured observation output")
+            actual = (
+                ref["sha256"]
+                if hash_assertion
+                else Path(ref["path"]).read_text(encoding="utf-8", errors="replace")
+            )
+        expected = functional_qa._resolve_output_reference(assertion["expected"], outputs)
+        passed = functional_qa._assert_value(actual, assertion["operator"], expected)
+        if (
+            actual != measurement["actual"]
+            or expected != measurement.get("expected", assertion["expected"])
+            or passed is not measurement["passed"]
+        ):
+            raise ValueError("Recomputed assertion differs")
+        if criterion_keys & functional_qa._keys(assertion["criterion_keys"]):
+            statuses.append(passed)
+
     for step, action in zip(scenario["steps"], actions):
         resolved = functional_qa._resolve_step(step, outputs)
         if (resolved["argv"][1:] != action["argv"][1:] or resolved["cwd"] != action["cwd"]):
@@ -199,22 +237,7 @@ def _verify_measurement(receipt, runtime):
             measurement = measurements[assertion["id"]]
             source = assertion["source"]
             hash_assertion = assertion["operator"] == "matches_sha256"
-            if source == "exit_code":
-                actual = action["exit_code"]
-            elif source == "stdout":
-                actual = log_ref["sha256"] if hash_assertion else output
-            else:
-                ref = measurement["value_ref"]
-                if ref not in receipt["evidence_refs"]:
-                    raise ValueError("Unbound measured observation output")
-                actual = ref["sha256"] if hash_assertion else Path(ref["path"]).read_text(encoding="utf-8", errors="replace")
-            expected = functional_qa._resolve_output_reference(assertion["expected"], outputs)
-            passed = functional_qa._assert_value(actual, assertion["operator"], expected)
-            if (actual != measurement["actual"] or expected != measurement.get("expected", assertion["expected"])
-                    or passed is not measurement["passed"]):
-                raise ValueError("Recomputed assertion differs")
-            if criterion_keys & functional_qa._keys(assertion["criterion_keys"]):
-                statuses.append(passed)
+            verify_assertion_source()
         outputs[step["id"]] = output
     if not statuses or receipt["status"] != ("passed" if all(statuses) else "failed"):
         raise ValueError("Observation verdict differs from recomputed assertions")
@@ -312,6 +335,19 @@ def _verify_native_report(receipt, config, check, report, environment):
         raise ValueError("Native evidence or environment failed revalidation")
 
 
+def _resolve_evidence_rows(receipt, assignment, check):
+    keys = {(key["criterion_id"], key["target_key"]) for key in receipt["criterion_keys"]}
+    rows = [row for row in assignment["criteria"] if (row["id"], row["target_key"]) in keys]
+    if not check or set(check["requirements"]) != {row["id"] for row in rows}:
+        raise ValueError("Protected native check binding changed")
+    return rows
+
+
+def _verify_approved_target(check, _approved_target, criterion):
+    if not check or not _approved_target(criterion, check) or criterion["id"] not in check["requirements"]:
+        raise ValueError("Approved evidence target mismatch")
+
+
 def admit(assignment, ref, runtime):
     receipt = verify_receipt(ref, runtime)
     for key in ("assignment_id", "project_id", "contract_sha256", "sprint_id",
@@ -340,10 +376,7 @@ def admit(assignment, ref, runtime):
         elif request.get("approved_check_id"):
             from supervisor.functional_qa import approved_oracle_selection
             check = _approved_catalogue(runtime.config).get(request["approved_check_id"])
-            keys = {(key["criterion_id"], key["target_key"]) for key in receipt["criterion_keys"]}
-            rows = [row for row in assignment["criteria"] if (row["id"], row["target_key"]) in keys]
-            if not check or set(check["requirements"]) != {row["id"] for row in rows}:
-                raise ValueError("Protected native check binding changed")
+            rows = _resolve_evidence_rows(receipt, assignment, check)
             binding = approved_oracle_selection(assignment, check, rows)
         else:
             raise ValueError("Protected oracle lacks effect-bound observation")
@@ -357,8 +390,7 @@ def admit(assignment, ref, runtime):
         approved = receipt["assertion_request"].get("approved_check_id")
         if approved:
             check = _approved_catalogue(runtime.config).get(approved)
-            if not check or not _approved_target(criterion, check) or criterion["id"] not in check["requirements"]:
-                raise ValueError("Approved evidence target mismatch")
+            _verify_approved_target(check, _approved_target, criterion)
         elif receipt["assertion_request"].get("dynamic_desktop"):
             if receipt["method"] != "native" or not receipt["native_refs"]:
                 raise ValueError("Missing desktop evidence")

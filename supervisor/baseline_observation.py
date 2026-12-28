@@ -43,14 +43,19 @@ def ensure(a, cfg, state, root, base, stop):
     rows = observations(a, commands, results)
     if record is None and state.get("decisions") and any(row["failed"] for row in rows):
         raise ValueError("A new baseline after delivery must pass completely")
-    if record:
-        # Reconciliation may change the source or gates. Only unchanged commands
-        # may retain previously observed failures, and test inputs stay pinned.
+
+    def verify_prior_commands(rows):
         old = {gov.digest(row["command"]): row for row in record["observations"]}
         previous_tests = {test for row in old.values() for test in row["tests"]}
         current_tests = {test for row in rows for test in row["tests"]}
         if not previous_tests <= current_tests:
             raise ValueError("Re-observation removed previously collected tests")
+        return old
+
+    if record:
+        # Reconciliation may change the source or gates. Only unchanged commands
+        # may retain previously observed failures, and test inputs stay pinned.
+        old = verify_prior_commands(rows)
         for row in rows:
             prior = old.get(gov.digest(row["command"]))
             if row["failed"] and (not prior or not observation.permits(prior, row)):

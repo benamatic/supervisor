@@ -5,16 +5,26 @@ import local_observation as local
 from project_scope import canonical_scope, within
 
 
+def _missing_execution(request, row, passed):
+    return (
+        not request.get("fresh_execution")
+        or not request.get("failure_reproduction")
+        or request["cwd"] != "."
+        or "-c" not in request["argv"]
+        or row["requirement_id"] != request["requirement_id"]
+        or row.get("passed") is not passed
+        or row.get("status") != ("passed" if passed else "assertion_mismatch")
+        or any(key in row for key in ("reused_from", "shared_observation", "measured_command"))
+    )
+
+
 def verify_probe(a, row, cycle, candidate, files, required, configuration, scope, *, passed=False):
     """Authenticate a fresh direct worker, its exact plan and its actual output."""
     evidence = cycle / "evidence"
     request = local.validate(row["request"], required)
     local.validate_entrypoint(request, files)
     failure_probe.validate_program(request["argv"], files)
-    if (not request.get("fresh_execution") or not request.get("failure_reproduction") or request["cwd"] != "." or "-c" not in request["argv"]
-            or row["requirement_id"] != request["requirement_id"]
-            or row.get("passed") is not passed or row.get("status") != ("passed" if passed else "assertion_mismatch")
-            or any(key in row for key in ("reused_from", "shared_observation", "measured_command"))):
+    if (_missing_execution(request, row, passed)):
         raise ValueError("Candidate reproduction is not a fresh direct probe")
     paths = {k: Path(row[k]).resolve() for k in ("plan", "worker_record", "log")}
     if (any(p.parent != evidence for p in paths.values()) or any(
@@ -46,6 +56,21 @@ def verify_probe(a, row, cycle, candidate, files, required, configuration, scope
     return source
 
 
+def _verify_assessment(assessment, receipt, selection, summary, candidate):
+    if (
+        assessment.get("evidence_sha256") != receipt["evidence_sha256"]
+        or selection.get("evidence_sha256") != receipt["evidence_sha256"]
+        or not any(
+            {k: f.get(k) for k in ("summary", "scope", "criteria", "requirement_ids")} == receipt["finding"]
+            and f.get("basis") == "candidate"
+            for f in assessment.get("findings", [])
+        )
+        or summary.get("candidate") != candidate
+        or len(summary.get("rows", [])) != 1
+    ):
+        raise ValueError("Candidate reproduction review binding differs")
+
+
 def verify_receipt(a, path, cycle, candidate, files, required, task, finding, cfg):
     """Recheck the exact independent selection and failed execution before reuse."""
     path = Path(path).resolve()
@@ -68,12 +93,7 @@ def verify_receipt(a, path, cycle, candidate, files, required, task, finding, cf
     assessment = a.load_json(Path(receipt["assessment"]["path"]))
     selection = a.load_json(Path(receipt["selection"]["path"]))
     summary = a.load_json(Path(receipt["summary"]["path"]))
-    if (assessment.get("evidence_sha256") != receipt["evidence_sha256"]
-            or selection.get("evidence_sha256") != receipt["evidence_sha256"]
-            or not any({k: f.get(k) for k in ("summary", "scope", "criteria", "requirement_ids")} == receipt["finding"]
-                       and f.get("basis") == "candidate" for f in assessment.get("findings", []))
-            or summary.get("candidate") != candidate or len(summary.get("rows", [])) != 1):
-        raise ValueError("Candidate reproduction review binding differs")
+    _verify_assessment(assessment, receipt, selection, summary, candidate)
     row = summary["rows"][0]
     selected = selection.get("local_requests", [])
     if (len(selected) != 1 or dict(local.pin_python(selected[0], cfg), fresh_execution=True, failure_reproduction=True) != row["request"]

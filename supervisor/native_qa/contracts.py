@@ -87,19 +87,24 @@ def recovery_contract(value):
         size = value["target_logical_bytes"]
         if type(size) is not int or not 1024**2 <= size < 2**63 or size % 512:
             raise ValueError("Invalid approved logical target size")
-    if version == 2:
-        if value["target_access"] != "restore_write":
-            raise ValueError("Version 2 requires explicit restore-only access")
-        sha(value["nbd_sha256"])
-        sha(value["snapshot_sha256"])
-        sha(value["target_logical_sha256"])
-        size = value["target_logical_bytes"]
-        if type(size) is not int or not 1024**2 <= size < 2**63 or size % 512:
-            raise ValueError("Invalid approved logical target size")
-    if version in (2, 3):
-        quota = value["system_write_quota_bytes"]
-        if type(quota) is not int or not 64 * 1024**2 <= quota <= 2 * 1024**3 or quota % 65536:
-            raise ValueError("Invalid approved system write quota")
+
+    def validate_archive_size(version):
+        nonlocal size
+        if version == 2:
+            if value["target_access"] != "restore_write":
+                raise ValueError("Version 2 requires explicit restore-only access")
+            sha(value["nbd_sha256"])
+            sha(value["snapshot_sha256"])
+            sha(value["target_logical_sha256"])
+            size = value["target_logical_bytes"]
+            if type(size) is not int or not 1024**2 <= size < 2**63 or size % 512:
+                raise ValueError("Invalid approved logical target size")
+        if version in (2, 3):
+            quota = value["system_write_quota_bytes"]
+            if type(quota) is not int or not 64 * 1024**2 <= quota <= 2 * 1024**3 or quota % 65536:
+                raise ValueError("Invalid approved system write quota")
+
+    validate_archive_size(version)
     size = value["repository_bytes"]
     if type(size) is not int or not 1024**2 <= size < 2**63:
         raise ValueError("Invalid approved recovery repository size")
@@ -111,6 +116,88 @@ def validate_basic_auth(auth):
             or any(not isinstance(v, str) or not 1 <= len(v) <= 256 or any(c in v for c in "\r\n\x00")
                    for v in auth.values()) or ":" in auth["username"]):
         raise ValueError("Invalid bounded local test credentials")
+
+
+def _select_fields(op, value, fields):
+    if op == "authenticate":
+        validate_basic_auth({key: value.get(key) for key in ("username", "password")})
+    if op == "http_assert" and "method" in value:
+        fields |= {"method"}
+    if op in ("http", "http_assert") and "json_body" in value:
+        fields |= {"json_body", "method"}
+    if op == "http_assert" and ("expected_body" in value or "operator" in value):
+        fields |= {"expected_body", "operator"}
+    return fields
+
+
+def _check_fields(fields, value):
+    for key in fields:
+        v = value[key]
+        if key == "basic_auth":
+            continue
+        if key == "expected_status":
+            if type(v) is not int or not 100 <= v <= 599:
+                raise ValueError("Invalid expected HTTP status")
+        elif not isinstance(v, str) or len(v) > 4096 or "\x00" in v:
+            raise ValueError("Invalid native action value")
+
+
+def _validate_selector(op, value):
+    if op == "wait" and value["seconds"] not in {str(n) for n in range(1, 11)}:
+        raise ValueError("Wait requires one to ten seconds")
+    if "selector" in value and not value["selector"]:
+        raise ValueError("Selector required")
+
+
+def _validate_path(value, op):
+    if "path" in value and (
+        not value["path"].startswith("/")
+        or value["path"].startswith("//")
+        or "\\" in value["path"]
+        or ".." in value["path"]
+    ):
+        raise ValueError("Only application-relative paths are permitted")
+    if op == "assert" and value["operator"] not in ("equal", "contains", "not_equal"):
+        raise ValueError("Unsupported assertion")
+
+
+def _validate_input(op, value):
+    if op == "scroll" and value["direction"] not in ("up", "down", "left", "right"):
+        raise ValueError("Unsupported scroll direction")
+    if op == "key" and value["key"] not in {
+        "tab",
+        "enter",
+        "escape",
+        "backspace",
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end",
+        "ctrl+a",
+        "ctrl+z",
+        "ctrl+y",
+        "shift+tab",
+    }:
+        raise ValueError("Guest key is unavailable")
+    if op == "drag" and (not value["selector"] or not value["destination"]):
+        raise ValueError("Drag requires visible source and destination selectors")
+
+
+def _validate_http(op, value):
+    if op in ("http", "http_assert") and "method" in value:
+        method = value["method"]
+        if method not in ("GET", "POST", "PUT", "DELETE") or (
+            method in ("POST", "PUT") and "json_body" not in value
+        ):
+            raise ValueError("Unsupported bounded HTTP request")
+        if "json_body" in value:
+            if method not in ("POST", "PUT", "DELETE") or len(value["json_body"]) > 4096:
+                raise ValueError("Invalid HTTP request body")
+            parsed = json.loads(value["json_body"])
+            if not isinstance(parsed, dict):
+                raise ValueError("HTTP request body must be a JSON object")
 
 
 def action(platform, value):
@@ -138,10 +225,14 @@ def action(platform, value):
         "http_parallel_assert": {"requests"},
         "health": {"service"}, "restart": {"service"}, "reset": set(), "authenticate": {"username", "password"},
     }[op]
-    if op == "http_parallel_assert":
+
+    def validate_requests(op):
         requests = value.get("requests")
-        if (set(value) != {"operation", "requests"} or not isinstance(requests, list)
-                or not 2 <= len(requests) <= 4):
+        if (
+            set(value) != {"operation", "requests"}
+            or not isinstance(requests, list)
+            or not 2 <= len(requests) <= 4
+        ):
             raise ValueError("Parallel HTTP requires two to four bounded assertions")
         normalized = []
         for request in requests:
@@ -149,32 +240,17 @@ def action(platform, value):
                 raise ValueError("Parallel HTTP requires HTTP assertions")
             normalized.append(action(platform, request))
         return {"operation": op, "requests": normalized}
+
+    if op == "http_parallel_assert":
+        return validate_requests(op)
     if op in ("http", "http_assert") and "basic_auth" in value:
         fields |= {"basic_auth"}
         validate_basic_auth(value["basic_auth"])
-    if op == "authenticate":
-        validate_basic_auth({key: value.get(key) for key in ("username", "password")})
-    if op == "http_assert" and "method" in value:
-        fields |= {"method"}
-    if op in ("http", "http_assert") and "json_body" in value:
-        fields |= {"json_body", "method"}
-    if op == "http_assert" and ("expected_body" in value or "operator" in value):
-        fields |= {"expected_body", "operator"}
+    fields = _select_fields(op, value, fields)
     if set(value) != fields | {"operation"}:
         raise ValueError("Unexpected native action fields")
-    for key in fields:
-        v = value[key]
-        if key == "basic_auth":
-            continue
-        if key == "expected_status":
-            if type(v) is not int or not 100 <= v <= 599:
-                raise ValueError("Invalid expected HTTP status")
-        elif not isinstance(v, str) or len(v) > 4096 or "\x00" in v:
-            raise ValueError("Invalid native action value")
-    if op=="wait" and value["seconds"] not in {str(n) for n in range(1,11)}:
-        raise ValueError("Wait requires one to ten seconds")
-    if "selector" in value and not value["selector"]:
-        raise ValueError("Selector required")
+    _check_fields(fields, value)
+    _validate_selector(op, value)
     if "app" in value:
         identifier(value["app"])
     if "service" in value:
@@ -185,35 +261,15 @@ def action(platform, value):
         decoded = unquote(parts.path)
         if parts.scheme or parts.netloc or decoded.startswith("//") or "\\" in decoded or ".." in decoded:
             raise ValueError("Only application-relative paths are permitted")
-    if "path" in value and (not value["path"].startswith("/") or value["path"].startswith("//")
-                            or "\\" in value["path"] or ".." in value["path"]):
-        raise ValueError("Only application-relative paths are permitted")
-    if op == "assert" and value["operator"] not in ("equal", "contains", "not_equal"):
-        raise ValueError("Unsupported assertion")
+    _validate_path(value, op)
     if op == "http_assert" and "operator" in value:
         if value["operator"] not in ("equal", "contains", "not_equal", "json_contains"):
             raise ValueError("Unsupported HTTP assertion")
         if value["operator"] == "json_contains":
             if not _json_projection(value["expected_body"], expected=True):
                 raise ValueError("Expected a bounded nonempty JSON object projection")
-    if op == "scroll" and value["direction"] not in ("up", "down", "left", "right"):
-        raise ValueError("Unsupported scroll direction")
-    if op == "key" and value["key"] not in {
-            "tab", "enter", "escape", "backspace", "up", "down", "left", "right", "home", "end",
-            "ctrl+a", "ctrl+z", "ctrl+y", "shift+tab"}:
-        raise ValueError("Guest key is unavailable")
-    if op == "drag" and (not value["selector"] or not value["destination"]):
-        raise ValueError("Drag requires visible source and destination selectors")
-    if op in ("http", "http_assert") and "method" in value:
-        method = value["method"]
-        if method not in ("GET", "POST", "PUT", "DELETE") or (method in ("POST", "PUT") and "json_body" not in value):
-            raise ValueError("Unsupported bounded HTTP request")
-        if "json_body" in value:
-            if method not in ("POST", "PUT", "DELETE") or len(value["json_body"]) > 4096:
-                raise ValueError("Invalid HTTP request body")
-            parsed = json.loads(value["json_body"])
-            if not isinstance(parsed, dict):
-                raise ValueError("HTTP request body must be a JSON object")
+    _validate_input(op, value)
+    _validate_http(op, value)
     return dict(value)
 
 
@@ -309,9 +365,17 @@ def parallel_assertion_result(item, result):
     return None if any(value is None for value in verdicts) else all(verdicts)
 
 
+def _invalid_results(results, actions):
+    return not isinstance(results, list) or not results or len(results) > len(actions)
+
+
+def _assertion_mismatch(result, expected, measured):
+    return result.get("assertion") != expected or measured is None or result.get("passed") is not measured
+
+
 def observed_results(actions, results, failed=False):
     """Verify action order and recompute native assertions from observed state."""
-    if not isinstance(results, list) or not results or len(results) > len(actions):
+    if _invalid_results(results, actions):
         return False
     if not failed and len(results) != len(actions):
         return False
@@ -333,7 +397,7 @@ def observed_results(actions, results, failed=False):
         elif item["operation"] == "http_assert":
             expected = {k: v for k, v in item.items() if k != "operation"}
             measured = http_assertion_result(item, result)
-            if result.get("assertion") != expected or measured is None or result.get("passed") is not measured:
+            if _assertion_mismatch(result, expected, measured):
                 return False
             passed = measured
         elif item["operation"] == "http_parallel_assert":

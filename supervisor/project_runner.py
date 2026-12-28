@@ -57,6 +57,18 @@ def verified_read_roots(config, *, include_suite=True, verifier=None):
     return [verify(item[key], item["manifest"], item["sha256"]) for item, key in specs]
 
 
+def _resolve_aliases(alias, roots, system):
+    return {
+        candidate.resolve(strict=True)
+        for candidate in [
+            *(p / alias for p in roots),
+            *[tool for tool in system if tool.name.casefold() == alias.name.casefold()],
+        ]
+        if candidate.is_file()
+        and (candidate in system or any(candidate.resolve(strict=True).is_relative_to(p) for p in roots))
+    }
+
+
 def executable(root, name, additional=(), system=()):
     path = Path(name)
     for tool in system:
@@ -70,11 +82,7 @@ def executable(root, name, additional=(), system=()):
         alias = path.with_suffix(".exe")
         if alias.name.casefold() in {"cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe", "sh.exe"}:
             raise ValueError("Command shells are not executable aliases: " + name)
-        resolved_aliases = {candidate.resolve(strict=True) for candidate in
-                            [*(p / alias for p in roots), *[tool for tool in system
-                              if tool.name.casefold() == alias.name.casefold()]]
-                            if candidate.is_file() and (candidate in system or
-                                any(candidate.resolve(strict=True).is_relative_to(p) for p in roots))}
+        resolved_aliases = _resolve_aliases(alias, roots, system)
         if len(resolved_aliases) > 1:
             raise ValueError("Ambiguous pinned executable alias: " + name)
         if resolved_aliases:
@@ -140,21 +148,18 @@ def check_configuration(config, *, reconciliation_runner_hashes=None):
     return base
 
 
-def validate(config):
-    from project_commands import working_directories
-    working_directories(config)
-    v2 = config.get("profile_version") == 2
-    if not v2:
-        approved_plan.verify_profile(config)
-    else:
-        from supervisor.project_contract import read_json, contract_sha256, validate_message
-        contract = config["contract"]
-        approval = config["approval"]
-        if sha(Path(contract["path"])) != contract["sha256"] or sha(Path(approval["path"])) != approval["sha256"]:
-            raise ValueError("Approved v2 inputs changed")
-        receipt = validate_message("approval_receipt", read_json(approval["path"]))
-        if receipt["contract_sha256"] != contract_sha256(read_json(contract["path"])) or receipt["contract_sha256"] != contract["sha256"]:
-            raise ValueError("Approved v2 contract binding changed")
+def _verify_contract(contract, approval, validate_message, read_json, contract_sha256):
+    if sha(Path(contract["path"])) != contract["sha256"] or sha(Path(approval["path"])) != approval["sha256"]:
+        raise ValueError("Approved v2 inputs changed")
+    receipt = validate_message("approval_receipt", read_json(approval["path"]))
+    if (
+        receipt["contract_sha256"] != contract_sha256(read_json(contract["path"]))
+        or receipt["contract_sha256"] != contract["sha256"]
+    ):
+        raise ValueError("Approved v2 contract binding changed")
+
+
+def _validate_tasks(config, v2):
     if config.get("protected_codex_permissions") is not True:
         raise ValueError("Project mode requires protected Codex permissions")
     if config.get("guest_leases"):
@@ -165,6 +170,101 @@ def validate(config):
             raise ValueError("Keep task contracts outside the editable project")
         if not str(config.get("objective", "")).strip() or not config.get("test_commands"):
             raise ValueError("Project mode requires an objective and independent test commands")
+    return tasks
+
+
+def _check_path(name, root, tools, config):
+    if not name.is_absolute() and (len(name.parts) != 1 or name.name in (".", "..")):
+        raise ValueError("Unsafe project executable name: " + str(name))
+    if name.is_absolute() and not any(
+        name.is_relative_to(p)
+        for p in [
+            root,
+            *tools,
+            *[Path(t["path"]) for t in (config.get("project_qa") or {}).get("system_tools", [])],
+        ]
+    ):
+        raise ValueError("Project executable outside pinned resources: " + str(name))
+
+
+def _check_overlap(path, trusted_roots, i):
+    if any(path.is_relative_to(other) or other.is_relative_to(path) for other in trusted_roots[:i]):
+        raise ValueError("Pinned worker read roots must be distinct and non-overlapping")
+
+
+def _verify_protected_paths(protected, boundaries):
+    for path in protected:
+        if any(path.is_relative_to(boundary) or boundary.is_relative_to(path) for boundary in boundaries):
+            raise ValueError("Trusted inputs must be separate from editable source and state: " + str(path))
+
+
+def _suite_checks(suite, config, v2):
+    checks = (suite or {}).get("checks", [])
+    binding = config.get("approved_plan") or {}
+    deferred = bool(
+        binding
+        and json.loads(Path(binding["path"]).read_text(encoding="utf-8-sig"))
+        .get("adoption", {})
+        .get("version")
+        == 3
+    )
+    if (
+        not checks
+        and not (config.get("native_qa") or {}).get("checks")
+        and not deferred
+        and (suite or not v2)
+    ):
+        raise ValueError("Protected suite requires at least one check")
+    return checks
+
+
+def _validate_suite_command(argv, check):
+    if not any("{suite}" in arg for arg in argv[1:]):
+        raise ValueError("Protected checks must reference the pinned suite")
+    if type(check.get("minimum")) is not int or check["minimum"] < 1:
+        raise ValueError("Protected checks require a positive minimum test count")
+
+
+def _expected_requirements(check):
+    ids = check.get("requirement_ids")
+    if ids is not None and (not gov.string_list(ids) or not ids or len(ids) != len(set(ids))):
+        raise ValueError("Protected check requirement_ids must be unique IDs")
+    runner = check.get("runner", "blackbox-unittest")
+    if runner != "blackbox-unittest":
+        raise ValueError(
+            "Project protected checks require blackbox-unittest; migrate direct candidate imports to supervisor_blackbox.check"
+        )
+    expected = check.get("expected_tests")
+    if not expected:
+        raise ValueError(
+            "Protected checks require explicit expected_tests; use tools/prepare.py migrate-profile"
+        )
+    if (
+        not gov.string_list(expected)
+        or len(expected) < check["minimum"]
+        or len(set(expected)) != len(expected)
+    ):
+        raise ValueError("Protected identities must be unique and meet the minimum")
+    return expected
+
+
+def _validate_pattern(check):
+    if check.get("pattern") and re.compile(check["pattern"], re.MULTILINE).groups != 1:
+        raise ValueError("Test count pattern must have one capture group")
+
+
+def validate(config):
+    from project_commands import working_directories
+    working_directories(config)
+    v2 = config.get("profile_version") == 2
+    if not v2:
+        approved_plan.verify_profile(config)
+    else:
+        from supervisor.project_contract import read_json, contract_sha256, validate_message
+        contract = config["contract"]
+        approval = config["approval"]
+        _verify_contract(contract, approval, validate_message, read_json, contract_sha256)
+    tasks = _validate_tasks(config, v2)
     if v2 and not config.get("execution_worker"):
         return
     root = Path(config["execution_worker"]["root"]).resolve()
@@ -175,11 +275,7 @@ def validate(config):
     for group in ("validation_commands", "test_commands"):
         for argv in config.get(group, []):
             name = Path(argv[0])
-            if not name.is_absolute() and (len(name.parts) != 1 or name.name in (".", "..")):
-                raise ValueError("Unsafe project executable name: " + str(name))
-            if name.is_absolute() and not any(name.is_relative_to(p) for p in
-                    [root, *tools, *[Path(t["path"]) for t in (config.get("project_qa") or {}).get("system_tools", [])]]):
-                raise ValueError("Project executable outside pinned resources: " + str(name))
+            _check_path(name, root, tools, config)
     suite = config.get("protected_suite")
     if not suite and not v2:
         raise ValueError("Project mode requires an operator-pinned protected_suite; provision with tools/prepare.py project --protected-suite DIR --protected-checks FILE")
@@ -212,46 +308,34 @@ def validate(config):
     for item in config.get("locked_dependencies", []):
         protected.extend([Path(item["cache"]).resolve(), Path(item["cache_manifest"]).resolve()])
     for i, path in enumerate(trusted_roots):
-        if any(path.is_relative_to(other) or other.is_relative_to(path) for other in trusted_roots[:i]):
-            raise ValueError("Pinned worker read roots must be distinct and non-overlapping")
-    for path in protected:
-        if any(path.is_relative_to(boundary) or boundary.is_relative_to(path) for boundary in boundaries):
-            raise ValueError("Trusted inputs must be separate from editable source and state: " + str(path))
+        _check_overlap(path, trusted_roots, i)
+    _verify_protected_paths(protected, boundaries)
     if suite:
         verify_inventory(suite_root, suite["manifest"], suite["sha256"])
     check_artifacts.declarations(config)
-    checks = (suite or {}).get("checks", [])
-    binding = config.get("approved_plan") or {}
-    deferred = bool(binding and json.loads(Path(binding["path"]).read_text(
-        encoding="utf-8-sig")).get("adoption", {}).get("version") == 3)
-    if not checks and not (config.get("native_qa") or {}).get("checks") and not deferred and (suite or not v2):
-        raise ValueError("Protected suite requires at least one check")
+    checks = _suite_checks(suite, config, v2)
     system = system_tools(config) if checks else []
-    for check in checks:
-        argv = check["argv"]
-        executable(root, argv[0], tools, system)
-        if not any("{suite}" in arg for arg in argv[1:]):
-            raise ValueError("Protected checks must reference the pinned suite")
-        if type(check.get("minimum")) is not int or check["minimum"] < 1:
-            raise ValueError("Protected checks require a positive minimum test count")
-        ids = check.get("requirement_ids")
-        if ids is not None and (not gov.string_list(ids) or not ids or len(ids) != len(set(ids))):
-            raise ValueError("Protected check requirement_ids must be unique IDs")
-        runner = check.get("runner", "blackbox-unittest")
-        if runner != "blackbox-unittest":
-            raise ValueError("Project protected checks require blackbox-unittest; migrate direct candidate imports to supervisor_blackbox.check")
-        expected = check.get("expected_tests")
-        if not expected:
-            raise ValueError("Protected checks require explicit expected_tests; use tools/prepare.py migrate-profile")
-        if (not gov.string_list(expected) or len(expected) < check["minimum"] or len(set(expected)) != len(expected)):
-            raise ValueError("Protected identities must be unique and meet the minimum")
+
+    def check_identities(expected, suite_root):
+        nonlocal path
         for identity in expected:
             filename, classname, method = identity.split("::")
             path = relative_file(suite_root, filename)
-            if not path.is_file() or path.suffix != ".py" or not classname.isidentifier() or not method.startswith("test"):
+            if (
+                not path.is_file()
+                or path.suffix != ".py"
+                or not classname.isidentifier()
+                or not method.startswith("test")
+            ):
                 raise ValueError("Invalid protected unittest identity")
-        if check.get("pattern") and re.compile(check["pattern"], re.MULTILINE).groups != 1:
-            raise ValueError("Test count pattern must have one capture group")
+
+    for check in checks:
+        argv = check["argv"]
+        executable(root, argv[0], tools, system)
+        _validate_suite_command(argv, check)
+        expected = _expected_requirements(check)
+        check_identities(expected, suite_root)
+        _validate_pattern(check)
 
 
 def selected_checks(config, requirement_ids=None):
@@ -464,63 +548,56 @@ def classify_unittest_command(output, code):
     return code, False
 
 
-def _run(config, stem, timeout, *, observation=False):
-    state = Path(config["state_dir"]).resolve(strict=True)
-    stage = Path(os.environ["AGENCY_STAGE"]).resolve(strict=True)
-    cycle = stage.parent
+def _validate_stage(stage, cycle, state):
     if stage.name != "stage" or cycle.parent != state / "runs":
         raise ValueError("QA requires a recorded supervisor stage")
-    evidence = cycle / "evidence"
-    plan_path = evidence / ((stem + "-plan.json") if observation else "project-qa-plan.json")
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    target = plan["candidate"]
-    if (target["source_id"] != os.environ["AGENCY_SOURCE_ID"] or
-            target["tree_id"] != os.environ["AGENCY_TREE_ID"] or
-            plan["task_id"] != os.environ["AGENCY_TASK_ID"]):
+
+
+def _verify_target(target, plan, config):
+    if (
+        target["source_id"] != os.environ["AGENCY_SOURCE_ID"]
+        or target["tree_id"] != os.environ["AGENCY_TREE_ID"]
+        or plan["task_id"] != os.environ["AGENCY_TASK_ID"]
+    ):
         raise ValueError("QA plan belongs to a different candidate or task")
     if plan.get("configuration_sha256") != check_configuration(config):
         raise ValueError("Worker configuration differs from the frozen QA plan")
-    argv = plan["commands"][stem]
-    root = runtime(config)
-    tools = [Path(item["root"]).resolve(strict=True) for item in config["execution_worker"].get("toolchains", [])]
+
+
+def _resolve_program(config, root, argv, stage):
+    tools = [
+        Path(item["root"]).resolve(strict=True) for item in config["execution_worker"].get("toolchains", [])
+    ]
     system = system_tools(config)
     program = executable(root, argv[0], tools, system)
     if _batch_inventories is None:
         verify_plain_tree(stage)
-    scratch = project_scratch.allocate(config, evidence, stem)
-    boundary = dict(boundary_dir=evidence / "worker-boundaries", directory_metadata=[scratch.parent])
-    work = scratch / "project"
-    rule = plan.get("count_rules", {}).get(stem)
-    selection = plan.get("protected_test_selections", {}).get(stem)
-    if selection is not None:
-        pairs = protected_commands(config, plan.get("protected_requirement_ids"))
-        i = int(stem.removeprefix("protected_commands-"))
-        original_argv, original_rule = pairs[i]
-        if (not selection or len(set(selection)) != len(selection) or
-                not set(selection) <= set(original_rule["expected_tests"]) or argv != original_argv):
-            raise ValueError("Invalid protected reproduction selection")
-        expected_rule = dict(original_rule, expected_tests=selection, minimum=len(selection))
-        if rule != expected_rule:
-            raise ValueError("Protected reproduction rule changed")
-    diagnostic = None
-    if plan.get("diagnostic_probes") and stem.startswith("protected_commands-"):
-        import change_qa
-        pairs = protected_commands(config, plan.get("protected_requirement_ids"))
-        index = int(stem.removeprefix("protected_commands-")) - len(pairs)
-        if index >= 0:
-            compiled = change_qa.probe_rules(config, plan["diagnostic_probes"],
-                set(plan.get("diagnostic_allowed_ids", plan["protected_requirement_ids"])))
-            diagnostic = compiled[index]
-            expected_rule = {"runner": "blackbox-unittest", "minimum": 1,
-                             "expected_tests": [diagnostic["identity"]], "pattern": None}
-            if not pairs or argv != pairs[0][0] or rule != expected_rule:
-                raise ValueError("Diagnostic worker plan changed")
+    return tools, program
+
+
+def _check_selection(selection, original_rule, argv, original_argv):
+    if (
+        not selection
+        or len(set(selection)) != len(selection)
+        or not set(selection) <= set(original_rule["expected_tests"])
+        or argv != original_argv
+    ):
+        raise ValueError("Invalid protected reproduction selection")
+
+
+def _verify_command(pairs, argv, rule, expected_rule):
+    if not pairs or argv != pairs[0][0] or rule != expected_rule:
+        raise ValueError("Diagnostic worker plan changed")
+
+
+def _blackbox_mode(rule, stage, work, plan):
     blackbox = bool(rule and rule.get("runner") == "blackbox-unittest")
     if not blackbox:
         prepare_work(stage, work, plan["files"])
-    readonly = [root, *tools]
-    paths = [work / "src", work]
-    npm = config.get("npm_dependencies")
+    return blackbox
+
+
+def _prepare_npm(npm, blackbox, work):
     if npm and not blackbox:
         overlay = verify_inventory(npm["path"], npm["manifest"], npm["sha256"])
         project = (work / npm["directory"]).resolve(strict=True)
@@ -531,6 +608,162 @@ def _run(config, stem, timeout, *, observation=False):
         if (project / "node_modules").exists():
             raise ValueError("Candidate already contains node_modules")
         shutil.copytree(overlay / "node_modules", project / "node_modules")
+
+
+def _collect_paths(tools):
+    return [p for tool in tools for p in (tool, tool / "bin") if p.is_dir()]
+
+
+def _validate_rule(rule):
+    if rule and not rule.get("expected_tests"):
+        raise ValueError("Migrate protected check to explicit expected_tests identities before execution")
+
+
+def _run_blackbox(suite, rule, execute, config, diagnostic):
+    return protected_blackbox.run_suite(
+        suite["root"],
+        rule["expected_tests"],
+        execute,
+        restricted=config.get("profile_version") == 2
+        or bool(config.get("approved_plan"))
+        or bool(diagnostic),
+        sources={diagnostic["identity"]: diagnostic["source"]} if diagnostic else None,
+    )
+
+
+def _verify_dependencies(cwd, work, config, relative_cwd):
+    if not cwd.is_dir() or not cwd.is_relative_to(work.resolve()):
+        raise ValueError("Project command working directory is not in the candidate")
+    dependency = [item for item in config.get("locked_dependencies", []) if item["directory"] == relative_cwd]
+    if len(dependency) > 1:
+        raise ValueError("Multiple locked dependency contracts for one command")
+    return dependency
+
+
+def _check_input(path, cwd, expected, name):
+    if not path.is_relative_to(cwd) or sha(path) != expected:
+        raise ValueError("Candidate dependency lock changed: " + name)
+
+
+def _dotnet_runner(kind, program, actual):
+    return (
+        kind == "dotnet"
+        and program.name.lower() in ("dotnet", "dotnet.exe")
+        and len(actual) > 1
+        and actual[1] in ("test", "build")
+    )
+
+
+def _pytest_target(actual):
+    return [actual[2]] if len(actual) > 2 and not actual[2].startswith("-") else []
+
+
+def _invalid_pytest_options(pytest_options):
+    return pytest_options is not None and not any(
+        arg.split("=", 1)[0] in ("--junitxml", "--junit-xml") for arg in pytest_options
+    )
+
+
+def _add_reporting(pytest_options, actual):
+    if not any(arg.startswith("-r") for arg in pytest_options):
+        actual.extend(["-r", "fEX"])
+
+
+def _configure_pytest(pytest_options, observation, env, actual, cwd):
+    if pytest_options is not None:
+        if observation:
+            # Observation selection is explicit even if candidate defaults
+            # would collect or deselect cases.
+            env.pop("PYTEST_ADDOPTS", None)
+            env.pop("PYTEST_PLUGINS", None)
+            actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true"])
+        actual.extend(["-p", "no:cacheprovider"])
+
+
+def _check_generated_files(npm, dependency, work, plan):
+    generated = {"node_modules"} if npm else set()
+    if dependency:
+        generated.update(
+            {"dotnet": {"obj", "bin"}, "gradle": {".gradle", "build"}, "cargo": {"target"}}[
+                dependency[0]["kind"]
+            ]
+        )
+    if generated:
+        remove_dependency_outputs(work, plan["files"], generated)
+
+
+def _selected_cases(reported_ids):
+    return [identity for identity in reported_ids if identity]
+
+
+def _reported_cases(reported_ids, pytest_cases):
+    return [
+        identity
+        for identity, row in zip(reported_ids, pytest_cases)
+        if identity and row["outcome"] in ("failure", "error")
+    ]
+
+
+def _check_reproduction_selection(selection, config, plan, stem, argv, rule):
+    if selection is not None:
+        pairs = protected_commands(config, plan.get("protected_requirement_ids"))
+        i = int(stem.removeprefix("protected_commands-"))
+        original_argv, original_rule = pairs[i]
+        _check_selection(selection, original_rule, argv, original_argv)
+        expected_rule = dict(original_rule, expected_tests=selection, minimum=len(selection))
+        if rule != expected_rule:
+            raise ValueError("Protected reproduction rule changed")
+
+
+def _resolve_diagnostic(plan, stem, config, argv, rule):
+    diagnostic = None
+    if plan.get("diagnostic_probes") and stem.startswith("protected_commands-"):
+        import change_qa
+
+        pairs = protected_commands(config, plan.get("protected_requirement_ids"))
+        index = int(stem.removeprefix("protected_commands-")) - len(pairs)
+        if index >= 0:
+            compiled = change_qa.probe_rules(
+                config,
+                plan["diagnostic_probes"],
+                set(plan.get("diagnostic_allowed_ids", plan["protected_requirement_ids"])),
+            )
+            diagnostic = compiled[index]
+            expected_rule = {
+                "runner": "blackbox-unittest",
+                "minimum": 1,
+                "expected_tests": [diagnostic["identity"]],
+                "pattern": None,
+            }
+            _verify_command(pairs, argv, rule, expected_rule)
+    return diagnostic
+
+
+def _run(config, stem, timeout, *, observation=False):
+    state = Path(config["state_dir"]).resolve(strict=True)
+    stage = Path(os.environ["AGENCY_STAGE"]).resolve(strict=True)
+    cycle = stage.parent
+    _validate_stage(stage, cycle, state)
+    evidence = cycle / "evidence"
+    plan_path = evidence / ((stem + "-plan.json") if observation else "project-qa-plan.json")
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    target = plan["candidate"]
+    _verify_target(target, plan, config)
+    argv = plan["commands"][stem]
+    root = runtime(config)
+    tools, program = _resolve_program(config, root, argv, stage)
+    scratch = project_scratch.allocate(config, evidence, stem)
+    boundary = dict(boundary_dir=evidence / "worker-boundaries", directory_metadata=[scratch.parent])
+    work = scratch / "project"
+    rule = plan.get("count_rules", {}).get(stem)
+    selection = plan.get("protected_test_selections", {}).get(stem)
+    _check_reproduction_selection(selection, config, plan, stem, argv, rule)
+    diagnostic = _resolve_diagnostic(plan, stem, config, argv, rule)
+    blackbox = _blackbox_mode(rule, stage, work, plan)
+    readonly = [root, *tools]
+    paths = [work / "src", work]
+    npm = config.get("npm_dependencies")
+    _prepare_npm(npm, blackbox, work)
     suite = config.get("protected_suite")
     extra_roots = verified_read_roots(config)
     readonly.extend(extra_roots)
@@ -540,11 +773,21 @@ def _run(config, stem, timeout, *, observation=False):
         raise ValueError("Artifact declarations differ from the frozen plan")
     inputs, outputs, transfers = check_artifacts.prepare_inputs(
         evidence, scratch, stem, plan, sha(plan_path), rows)
-    tool_paths = [p for tool in tools for p in (tool, tool / "bin") if p.is_dir()]
+    tool_paths = _collect_paths(tools)
     tool_paths.extend(p.parent for p in system_tools(config))
-    env = dict(os.environ, AGENCY_ARTIFACT_INPUT=str(inputs), AGENCY_ARTIFACT_OUTPUT=str(outputs), PATH=os.pathsep.join(map(str, (program.parent, root, *tool_paths))),
-               PYTHONPATH=os.pathsep.join(str(p) for p in paths if p.is_dir()),
-               PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
+
+    def build_environment():
+        return dict(
+            os.environ,
+            AGENCY_ARTIFACT_INPUT=str(inputs),
+            AGENCY_ARTIFACT_OUTPUT=str(outputs),
+            PATH=os.pathsep.join(map(str, (program.parent, root, *tool_paths))),
+            PYTHONPATH=os.pathsep.join(str(p) for p in paths if p.is_dir()),
+            PYTHONDONTWRITEBYTECODE="1",
+            PYTHONNOUSERSITE="1",
+        )
+
+    env = build_environment()
     log = evidence / (stem + ".worker.log")
     relative_cwd = None  # Protected host assertions have no candidate command directory.
     actual = [str(program), *argv[1:]]
@@ -557,8 +800,32 @@ def _run(config, stem, timeout, *, observation=False):
     failed_identities = None
     assertion_observations = None
     protected_infrastructure_error = False
-    if rule and not rule.get("expected_tests"):
-        raise ValueError("Migrate protected check to explicit expected_tests identities before execution")
+    _validate_rule(rule)
+
+    def validate_request():
+        if request["cwd"] != "." or not request.get("fresh_execution"):
+            raise ValueError("Failure reproduction must execute freshly at the candidate root")
+
+    def record_released_timeout():
+        if observation or rule or isolated_worker.pending(cycle):
+            raise
+        for path in (evidence / "worker-boundaries").glob("*.json"):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if record.get("scratch") == str(scratch) and timeout_boundary_released(record):
+                gov.atomic(
+                    evidence / (stem + ".timeout.json"),
+                    {
+                        "stem": stem,
+                        "candidate": target,
+                        "task_id": plan["task_id"],
+                        "plan_sha256": sha(plan_path),
+                        "boundary": str(path),
+                        "boundary_sha256": sha(path),
+                    },
+                )
+                return CHECK_TIMEOUT_EXIT
+        raise
+
     if rule and rule["runner"] == "blackbox-unittest":
         deadline = time.monotonic() + timeout
         def execute(command, test_identity):
@@ -605,9 +872,7 @@ def _run(config, stem, timeout, *, observation=False):
             call_record.update(exit_code=call_code, status="completed")
             return SimpleNamespace(exit_code=call_code, output=call_log.read_text(encoding="utf-8", errors="replace"))
         actual = ["trusted-host-unittest", suite["root"], *rule["expected_tests"]]
-        result = protected_blackbox.run_suite(suite["root"], rule["expected_tests"], execute,
-                                               restricted=config.get("profile_version") == 2 or bool(config.get("approved_plan")) or bool(diagnostic),
-                                               sources={diagnostic["identity"]: diagnostic["source"]} if diagnostic else None)
+        result = _run_blackbox(suite, rule, execute, config, diagnostic)
         code = 0 if result.passed else 1
         identities = result.identities
         calls_by_test = result.calls_by_test
@@ -632,18 +897,12 @@ def _run(config, stem, timeout, *, observation=False):
         else:
             relative_cwd = working_directories(config)[group][int(index)]
         cwd = (work / relative_cwd).resolve(strict=True)
-        if not cwd.is_dir() or not cwd.is_relative_to(work.resolve()):
-            raise ValueError("Project command working directory is not in the candidate")
-        dependency = [item for item in config.get("locked_dependencies", [])
-                      if item["directory"] == relative_cwd]
-        if len(dependency) > 1:
-            raise ValueError("Multiple locked dependency contracts for one command")
+        dependency = _verify_dependencies(cwd, work, config, relative_cwd)
         if dependency:
             item = dependency[0]
             for name, expected in item["inputs"].items():
                 path = (cwd / name).resolve(strict=True)
-                if not path.is_relative_to(cwd) or sha(path) != expected:
-                    raise ValueError("Candidate dependency lock changed: " + name)
+                _check_input(path, cwd, expected, name)
             cache = verify_inventory(item["cache"], item["cache_manifest"], item["cache_sha256"])
             local_cache = scratch / "dependency-cache"
             shutil.copytree(cache, local_cache)
@@ -658,10 +917,10 @@ def _run(config, stem, timeout, *, observation=False):
             elif kind == "gradle" and "org.gradle.wrapper.GradleWrapperMain" in actual:
                 env["GRADLE_USER_HOME"] = str(local_cache)
                 options("--offline", "--dependency-verification", "strict")
-            elif kind == "dotnet" and program.name.lower() in ("dotnet", "dotnet.exe") and len(actual) > 1 and actual[1] in ("test", "build"):
+            elif _dotnet_runner(kind, program, actual):
                 env["NUGET_PACKAGES"] = str(scratch / "nuget-packages")
                 env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
-                target = [actual[2]] if len(actual) > 2 and not actual[2].startswith("-") else []
+                target = _pytest_target(actual)
                 restore = [actual[0], "restore", *target, "--locked-mode", "--source", str(local_cache),
                            "--packages", env["NUGET_PACKAGES"], "-p:NuGetAudit=false"]
                 started = time.monotonic()
@@ -678,12 +937,10 @@ def _run(config, stem, timeout, *, observation=False):
         report = None
         case_report = None
         pytest_options = pytest_args(argv)
-        if pytest_options is not None and not any(
-                arg.split("=", 1)[0] in ("--junitxml", "--junit-xml") for arg in pytest_options):
+        if _invalid_pytest_options(pytest_options):
             report = scratch / "supervisor-pytest.xml"
             actual.extend(["--junitxml=" + str(report), "-o", "junit_family=xunit1"])
-            if not any(arg.startswith("-r") for arg in pytest_options):
-                actual.extend(["-r", "fEX"])
+            _add_reporting(pytest_options, actual)
             # The trusted plugin records phase outcomes even when pytest suppresses
             # its terminal summary. JUnit alone represents XPASS as a pass.
             import uuid
@@ -698,19 +955,11 @@ def _run(config, stem, timeout, *, observation=False):
             case_report = scratch / "supervisor-pytest-cases.json"
             env["SUPERVISOR_PYTEST_CASES"] = str(case_report)
             actual.extend(["-p", module])
-        if pytest_options is not None:
-            if observation:
-                # Observation selection is explicit even if candidate defaults
-                # would collect or deselect cases.
-                env.pop("PYTEST_ADDOPTS", None)
-                env.pop("PYTEST_PLUGINS", None)
-                actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true"])
-            actual.extend(["-p", "no:cacheprovider"])
+        _configure_pytest(pytest_options, observation, env, actual, cwd)
         failure_report = None
         if observation and request.get("failure_reproduction"):
             import failure_probe
-            if request["cwd"] != "." or not request.get("fresh_execution"):
-                raise ValueError("Failure reproduction must execute freshly at the candidate root")
+            validate_request()
             program_text = failure_probe.validate_program(argv, plan["files"])
             probe_root = evidence / (stem + ".failure-probe")
             probe_root.mkdir(exist_ok=False)
@@ -726,25 +975,27 @@ def _run(config, stem, timeout, *, observation=False):
         except TimeoutError:
             # Only direct local commands with an actual stopped/drained worker
             # may produce a retry receipt. The candidate cannot write here.
-            if observation or rule or isolated_worker.pending(cycle):
-                raise
-            for path in (evidence / "worker-boundaries").glob("*.json"):
-                record = json.loads(path.read_text(encoding="utf-8"))
-                if record.get("scratch") == str(scratch) and timeout_boundary_released(record):
-                    gov.atomic(evidence / (stem + ".timeout.json"), {
-                        "stem": stem, "candidate": target, "task_id": plan["task_id"],
-                        "plan_sha256": sha(plan_path), "boundary": str(path),
-                        "boundary_sha256": sha(path)})
-                    return CHECK_TIMEOUT_EXIT
-            raise
-        generated = {"node_modules"} if npm else set()
-        if dependency:
-            generated.update({"dotnet": {"obj", "bin"}, "gradle": {".gradle", "build"},
-                              "cargo": {"target"}}[dependency[0]["kind"]])
-        if generated:
-            remove_dependency_outputs(work, plan["files"], generated)
+            return record_released_timeout()
+        _check_generated_files(npm, dependency, work, plan)
     collection_error = protected_infrastructure_error
     pytest_evidence = {}
+
+    def collection_failed(pytest_cases):
+        return (
+            code not in (0, 1)
+            or any(row["outcome"] == "error" for row in pytest_cases)
+            or (code == 0 and any(row["outcome"] == "failure" for row in pytest_cases))
+        )
+
+    def check_case_report():
+        if not case_report or not case_report.is_file() or sha(probe) != probe_hash:
+            raise ValueError("Pytest phase evidence unavailable")
+
+    def apply_collection_error(collection_error):
+        nonlocal code
+        if collection_error:
+            code = code or 1
+
     if not rule and report is not None:
         try:
             pytest_cases = pytest_report(report)
@@ -752,15 +1003,12 @@ def _run(config, stem, timeout, *, observation=False):
             shutil.copyfile(report, saved_report)
             pytest_evidence = {"pytest_cases": pytest_cases, "pytest_report": str(saved_report),
                                "pytest_report_sha256": sha(saved_report)}
-            collection_error = (code not in (0, 1) or any(row["outcome"] == "error" for row in pytest_cases)
-                                or (code == 0 and any(row["outcome"] == "failure" for row in pytest_cases)))
+            collection_error = (collection_failed(pytest_cases))
             reported_ids = [pytest_node_id(row) for row in pytest_cases]
-            identities = [identity for identity in reported_ids if identity]
-            failed_identities = [identity for identity, row in zip(reported_ids, pytest_cases)
-                                 if identity and row["outcome"] in ("failure", "error")]
+            identities = _selected_cases(reported_ids)
+            failed_identities = _reported_cases(reported_ids, pytest_cases)
             from local_observation import pytest_outcomes
-            if not case_report or not case_report.is_file() or sha(probe) != probe_hash:
-                raise ValueError("Pytest phase evidence unavailable")
+            check_case_report()
             saved_cases = evidence / (stem + ".pytest-cases.json")
             shutil.copyfile(case_report, saved_cases)
             outcomes = pytest_outcomes(json.loads(saved_cases.read_text(encoding="utf-8")), pytest_cases)
@@ -768,8 +1016,7 @@ def _run(config, stem, timeout, *, observation=False):
             pytest_evidence["pytest_test_outcomes"] = outcomes
         except (OSError, ValueError, __import__("xml.etree.ElementTree", fromlist=["ParseError"]).ParseError):
             collection_error = True
-        if collection_error:
-            code = code or 1
+        apply_collection_error(collection_error)
     unittest_summary = None
     if not rule:
         import unittest_observation
@@ -779,46 +1026,102 @@ def _run(config, stem, timeout, *, observation=False):
             code, collection_error = classify_unittest_command(output, code)
     integrity_error = None
     generated_records = []
-    if not blackbox:
-        try:
-            generated_records = collect_generated(config, stem, work, plan["files"], evidence)
-            check_files(stage, work, plan["files"], check_source=_batch_inventories is None)
-        except (OSError, ValueError) as exc:
-            integrity_error = str(exc)
-    if observation and request.get("failure_reproduction"):
-        import failure_probe
+
+    def verify_generated_files():
+        nonlocal integrity_error, generated_records
+        if not blackbox:
+            try:
+                generated_records = collect_generated(config, stem, work, plan["files"], evidence)
+                check_files(stage, work, plan["files"], check_source=_batch_inventories is None)
+            except (OSError, ValueError) as exc:
+                integrity_error = str(exc)
+
+    verify_generated_files()
+
+    def seal_probe():
         if sha(probe) != probe_hash:
             raise ValueError("Trusted failure probe changed")
         sealed = failure_probe.seal_report(scratch, work, plan["files"], target, sha(plan_path), argv)
         if (sealed["status"] == "completed") != (code == 0):
             raise ValueError("Trusted failure probe exit differs")
-        report_path = evidence / (stem + ".failure-probe.json")
-        gov.atomic(report_path, sealed)
-        failure_report = {"path": str(report_path), "sha256": sha(report_path)}
+        return sealed
+
+
+    def write_failure_probe():
+        nonlocal failure_report
+        if observation and request.get("failure_reproduction"):
+            import failure_probe
+
+            sealed = seal_probe()
+            report_path = evidence / (stem + ".failure-probe.json")
+            gov.atomic(report_path, sealed)
+            failure_report = {"path": str(report_path), "sha256": sha(report_path)}
+
+    write_failure_probe()
     command_exit_code = code
-    if integrity_error:
-        collection_error = True
-        code = code or 1
-    if isolated_worker.pending(cycle):
-        raise ValueError("QA worker has an unreleased boundary")
-    artifacts = check_artifacts.finish(inputs, outputs, transfers, rows, stem) if code == 0 else {}
-    gov.atomic(evidence / (stem + ".worker.json"), {
-        "version": 2, "task_id": plan["task_id"], "candidate": target,
-        "command": argv, "command_working_directory": relative_cwd, "executed_command": actual, "exit_code": code, "log": str(log),
-        "log_sha256": sha(log), "worker_released": True, "test_count": count, "expected_tests": rule.get("expected_tests") if rule else None,
-        "executed_test_identities": identities, "failed_test_identities": failed_identities,
-        **({"failure_probe_report": failure_report} if failure_report else {}),
-        "candidate_calls": calls, "calls_by_test": calls_by_test,
-        "assertion_observations": assertion_observations,
-        "attempt": {"purpose": "diagnostic" if diagnostic else "corroboration" if selection is not None else "verification",
+
+    def apply_integrity_result(integrity_error, collection_error):
+        nonlocal code
+        if integrity_error:
+            collection_error = True
+            code = code or 1
+        return collection_error
+
+    collection_error = apply_integrity_result(integrity_error, collection_error)
+
+    def collect_artifacts(cycle, inputs, outputs, transfers, rows):
+        if isolated_worker.pending(cycle):
+            raise ValueError("QA worker has an unreleased boundary")
+        return check_artifacts.finish(inputs, outputs, transfers, rows, stem) if code == 0 else {}
+
+    artifacts = collect_artifacts(cycle, inputs, outputs, transfers, rows)
+
+    def write_worker_record():
+        gov.atomic(
+            evidence / (stem + ".worker.json"),
+            {
+                "version": 2,
+                "task_id": plan["task_id"],
+                "candidate": target,
+                "command": argv,
+                "command_working_directory": relative_cwd,
+                "executed_command": actual,
+                "exit_code": code,
+                "log": str(log),
+                "log_sha256": sha(log),
+                "worker_released": True,
+                "test_count": count,
+                "expected_tests": rule.get("expected_tests") if rule else None,
+                "executed_test_identities": identities,
+                "failed_test_identities": failed_identities,
+                **({"failure_probe_report": failure_report} if failure_report else {}),
+                "candidate_calls": calls,
+                "calls_by_test": calls_by_test,
+                "assertion_observations": assertion_observations,
+                "attempt": {
+                    "purpose": "diagnostic"
+                    if diagnostic
+                    else "corroboration"
+                    if selection is not None
+                    else "verification",
                     "outcome": "inconclusive" if collection_error else "passed" if code == 0 else "failed",
-                    "candidate": target, "tests": rule.get("expected_tests") if rule else None},
-        "collection_error": collection_error, "unittest_summary": unittest_summary, "worker_metrics": worker_metrics,
-        "plan_sha256": sha(plan_path),
-        "artifacts": artifacts, "artifact_inputs": transfers, **pytest_evidence,
-        "command_exit_code": command_exit_code, "integrity_error": integrity_error,
-        "generated_outputs": generated_records,
-    })
+                    "candidate": target,
+                    "tests": rule.get("expected_tests") if rule else None,
+                },
+                "collection_error": collection_error,
+                "unittest_summary": unittest_summary,
+                "worker_metrics": worker_metrics,
+                "plan_sha256": sha(plan_path),
+                "artifacts": artifacts,
+                "artifact_inputs": transfers,
+                **pytest_evidence,
+                "command_exit_code": command_exit_code,
+                "integrity_error": integrity_error,
+                "generated_outputs": generated_records,
+            },
+        )
+
+    write_worker_record()
     return 0
 
 

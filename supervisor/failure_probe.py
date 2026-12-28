@@ -14,6 +14,36 @@ EXPECTED_EXCEPTIONS = {"ValueError", "TypeError", "KeyError", "IndexError", "Run
                        "AssertionError", "PermissionError", "FileNotFoundError", "FileExistsError"}
 
 
+def _validate_statement(statement):
+    if len(statement.body) != 1 or len(statement.handlers) != 1 or statement.orelse or statement.finalbody:
+        raise ValueError("Failure probe requires one expected exception")
+    handler = statement.handlers[0]
+    if (
+        not isinstance(handler.type, ast.Name)
+        or handler.type.id not in EXPECTED_EXCEPTIONS
+        or handler.name
+        or len(handler.body) != 1
+        or not isinstance(handler.body[0], ast.Pass)
+    ):
+        raise ValueError("Failure probe exception is not supported")
+    return statement.body[0]
+
+
+def _validate_call(expr):
+    if (
+        not isinstance(expr, ast.Call)
+        or not isinstance(expr.func, ast.Name)
+        or expr.func.id != "print"
+        or len(expr.args) != 1
+        or expr.keywords
+        or not isinstance(expr.args[0], ast.Constant)
+        or not isinstance(expr.args[0].value, str)
+        or len(expr.args[0].value) > 256
+        or not expr.args[0].value.isalnum()
+    ):
+        raise ValueError("Failure probe output must be a simple success marker")
+
+
 def validate_program(argv, files):
     """Accept one inventoried imported callable with literal inputs and optional output."""
     if len(argv) not in (3, 4) or argv[1:-2] not in ([], ["-B"]) or argv[-2] != "-c":
@@ -32,13 +62,7 @@ def validate_program(argv, files):
         raise ValueError("Failure probe cannot shadow a builtin")
     statement = body[1]
     if isinstance(statement, ast.Try):
-        if (len(statement.body) != 1 or len(statement.handlers) != 1 or statement.orelse or statement.finalbody):
-            raise ValueError("Failure probe requires one expected exception")
-        handler = statement.handlers[0]
-        if (not isinstance(handler.type, ast.Name) or handler.type.id not in EXPECTED_EXCEPTIONS
-                or handler.name or len(handler.body) != 1 or not isinstance(handler.body[0], ast.Pass)):
-            raise ValueError("Failure probe exception is not supported")
-        statement = statement.body[0]
+        statement = _validate_statement(statement)
     call = statement.value if isinstance(statement, ast.Expr) else None
     if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or call.func.id != name
             or any(kw.arg is None for kw in call.keywords)):
@@ -55,11 +79,7 @@ def validate_program(argv, files):
         literal(arg)
     if len(body) == 3:
         expr = body[2].value if isinstance(body[2], ast.Expr) else None
-        if (not isinstance(expr, ast.Call) or not isinstance(expr.func, ast.Name) or expr.func.id != "print"
-                or len(expr.args) != 1 or expr.keywords or not isinstance(expr.args[0], ast.Constant)
-                or not isinstance(expr.args[0].value, str) or len(expr.args[0].value) > 256
-                or not expr.args[0].value.isalnum()):
-            raise ValueError("Failure probe output must be a simple success marker")
+        _validate_call(expr)
     return argv[-1]
 
 
