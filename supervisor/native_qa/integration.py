@@ -149,12 +149,15 @@ def verify_guest_acceptance(cfg, root, candidate, rows, definitions):
             return False
         if not approved_guest_job(p, rid, platform):
             intent = visual_intent(definitions[rid], allow_reordered=True)
-            if not intent or not job.get("visual_actions"):
+            if not intent:
+                return False
+            visual_actions = job.get("visual_actions")
+            if not visual_actions:
                 return False
             detail = m.describe(row["evidence"])
             receipt = json.loads(Path(detail["artifact"]).read_text(encoding="utf-8"))["results"][0]["receipt"]
             visual = receipt.get("visual_results", [])
-            if len(visual) != len(job["visual_actions"]) or intent[0] in str(visual[0].get("actual", "")):
+            if len(visual) != len(visual_actions) or intent[0] in str(visual[0].get("actual", "")):
                 return False
             try:
                 validate_guest_selection(request, {"candidate": candidate, "environment_ready": True,

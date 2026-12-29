@@ -785,7 +785,7 @@ def commands_for(evidence, runtime=None):
         return data if data.get("build_prerequisites") else {}
     _check_directories(directories, data)
 
-    def select_command(selected):
+    def pin_toolchain(selected, runtime, candidate, argv, argument_prefix):
         if selected is None and candidate.is_relative_to(home):
             selected = candidate.parent.parent if candidate.parent.name.lower() == "bin" else candidate.parent
         if (
@@ -797,7 +797,6 @@ def commands_for(evidence, runtime=None):
             if selected not in roots:
                 roots.append(selected)
             argv[:] = [str(candidate), *argument_prefix, *argv[1:]]
-        return selected
 
     if runtime:
         # Prefer already installed, user-managed toolchain trees. Each one is
@@ -815,7 +814,7 @@ def commands_for(evidence, runtime=None):
                     continue
                 candidate = Path(candidate).resolve()
                 selected = next((p for p in allowed if candidate.is_relative_to(p)), None)
-                selected = select_command(selected)
+                pin_toolchain(selected, runtime, candidate, argv, argument_prefix)
         if roots:
             data["toolchain_roots"] = [str(p) for p in roots]
     return data

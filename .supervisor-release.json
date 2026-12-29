@@ -1,5 +1,5 @@
 {
-  "version": "6c3431c3cc05ff7b3c80a60ed3e521e9a3a2264bdf89dd64fc5808e48b4254ed",
+  "version": "7b87734e781057d2555acc39dde29d339a962b186368c33223d697635b88860f",
   "files": {
     "AGENTS.md": "d13bb90040926969e05315858bbc9860da734366a80023990b4243cbf057ef75",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -137,7 +137,7 @@
     "supervisor/native_qa/host_ocr.ps1": "1405abc41ffd944a3072e3d8a63def227359d5644242b85c69864485154357c8",
     "supervisor/native_qa/host_visual.py": "d0d253f8fa0517784555a796da50d67a039e53cec7de6a8c3210da99f13c3653",
     "supervisor/native_qa/image_activation.py": "08fad2279a9184a69f11a4a49a327cac05a11052ec47d865d54788443f3c69ac",
-    "supervisor/native_qa/integration.py": "f5ed4ff00d508ae0035b0fff30c4883233e341d617ad33ce271a6d9e516c2c04",
+    "supervisor/native_qa/integration.py": "02904e88c13187133104000aad3fe7c685737682fc4f81c82bdb50bd16919cf4",
     "supervisor/native_qa/key_media.py": "05c7382534a45af098b0a6f6965d9087a074460fa18b133d0d1c9763e5287cd6",
     "supervisor/native_qa/lease_budget.py": "0f9237addc16032e9536f725e85e8cacc89d077a2f6ca979bb838c5789091bee",
     "supervisor/native_qa/legacy_manifest.json": "d65ac3cb9f47dbdc71437aa19b1921f04f674897274e0bbe5226cb847e957934",
@@ -255,7 +255,7 @@
     "supervisor/unittest_observation.py": "7ab958c62adab298263e4ccc35e9d3ca6ffdd692e4396223adce063ce7881c0c",
     "supervisor/verification.py": "2a9cb4cff6103a3c77e711727f0dedde2c81dbfab1cadbace545a824e3dc09fb",
     "supervisor/workspaces.py": "57b34cb53f6838863a90a89b4a410c0dc68ca6f09a77a9c1afe3d5d2fcda3e56",
-    "tools/adoption.py": "dec5a61065abfb957f0230f0fb121375ac441355dbb729422819edae15eefccd",
+    "tools/adoption.py": "8c77d7438cb4b8a6ec4559d1984ed9ffd5bda4c4b009a79978d7c13274fdc59d",
     "tools/bind_execution.py": "5e1dd9d7652720895748da8e04bdf55478bb3bb7bfdc9bcdfab5daba011ac360",
     "tools/build_linux_seed.py": "74952f219049aa0bde5edec1b219f9551b0fbedcc2476de78e711ad2dec164ac",
     "tools/deploy_demo.py": "6101561279ceee056381c0de8add947df2c4b3f53bfed9a514bae2cf63d00ec3",
