@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from supervisor import governance, project_intake as intake
-from supervisor.tests.test_continuation_core import contract
+from supervisor.tests.test_onboarding_review import intake_draft
 
 
 class DynamicDecisions(unittest.TestCase):
@@ -16,8 +16,8 @@ class DynamicDecisions(unittest.TestCase):
         self.root = Path(folder.name) / "control"
         self.data = dict(location=str(self.root.parent / "work"), project_name="Quartet",
                          objective="Write a chamber music exercise.")
-        self.draft = contract()
-        self.draft["roadmap"] = self.draft["roadmap"][:1]
+        self.draft = intake_draft()
+        self.draft["requirements"] = self.draft["requirements"][:1]
         self.draft["unknowns"] = [
             dict(description="Which meter?\nUse a dance rhythm.", consequential=True),
             dict(description="Select a tempo later.", consequential=False),
@@ -84,6 +84,7 @@ class DynamicDecisions(unittest.TestCase):
 
     def test_answer_reuses_investigation_then_rechecks_after_source_change(self):
         from supervisor.tests.test_onboarding_review import agent_review
+        self.data["independent_qa"] = True
         source = Path(self.data["location"])
         source.mkdir()
         score = source / "notes.txt"

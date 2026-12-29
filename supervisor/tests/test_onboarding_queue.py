@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from supervisor import local_service as ls, onboarding_queue as lane, project_intake as pi, service_web as web
-from supervisor.tests.test_continuation_core import contract
+from supervisor.tests.test_onboarding_review import intake_draft
 
 
 class QueueTests(unittest.TestCase):
@@ -24,12 +24,12 @@ class QueueTests(unittest.TestCase):
             anchor.mkdir()
             self.roots.append(ls.control(anchor))
 
-    def add(self, index, auto=False):
+    def add(self, index, auto=False, independent_qa=False):
         root = self.roots[index]
         key = str(index+1)*32
         label = ["Flute exercises", "Rail schedules"][index]
         upload = lane.upload(root, key, "brief.txt", label.encode())
-        result = web.mutate(None, root, "queue-submit", dict(session_id=key, auto=auto, project_name=label,
+        result = web.mutate(None, root, "queue-submit", dict(session_id=key, auto=auto, independent_qa=independent_qa, project_name=label,
                             objective=label, attachments=[dict(attachment_id=upload)]))
         return result, upload
 
@@ -90,8 +90,8 @@ class QueueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             lane.active(a, second["intake_id"])
         def model(prompt, context, *args, **kw):
-            draft = contract()
-            draft["roadmap"] = draft["roadmap"][:1]
+            draft = intake_draft()
+            draft["requirements"] = draft["requirements"][:1]
             self.assertIsNone(context["prior_contract"])
             self.assertEqual(len(context["conversation"]), 1)
             return draft
@@ -121,8 +121,8 @@ class QueueTests(unittest.TestCase):
     def questions(self, safe):
         first,_ = self.add(0, auto=True)
         self.add(1)
-        draft = contract()
-        draft["roadmap"] = draft["roadmap"][:1]
+        draft = intake_draft()
+        draft["requirements"] = draft["requirements"][:1]
         draft["unknowns"] = [dict(description="Choose a rhythm", consequential=True)]
         options = dict(Q1=dict(question="Which rhythm?", recommended="Waltz", reason="Dance",
                                alternatives=["Tango"], planning_only=safe))
@@ -145,8 +145,8 @@ class QueueTests(unittest.TestCase):
         def model(prompt, context, *args, **kw):
             self.assertEqual(context["draft_preferences"][0]["preference"],"Waltz")
             self.assertEqual(len(context["conversation"]),1)
-            draft = contract()
-            draft["roadmap"] = draft["roadmap"][:1]
+            draft = intake_draft()
+            draft["requirements"] = draft["requirements"][:1]
             draft["authority"]["editable_paths"] = ["forbidden"]
             return draft
         with patch.object(pi.adoption,"codex_request",side_effect=model):
@@ -176,8 +176,8 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.spawn.call_count,2)
         def plan(prompt, context, *args, **kwargs):
             self.assertIn("No permission granted", context["draft_preferences"][0]["preference"])
-            draft = contract()
-            draft["roadmap"] = draft["roadmap"][:1]
+            draft = intake_draft()
+            draft["requirements"] = draft["requirements"][:1]
             draft["authority"]["external_actions"] = [{"operation":"publish","target":"outside"}]
             return draft
         with patch.object(pi.adoption,"codex_request",side_effect=plan):
@@ -199,8 +199,8 @@ class QueueTests(unittest.TestCase):
                 return {"Q1":dict(question="Who leads?",recommended="Viola",alternatives=["Piano"],
                                   reason="Warm tone",planning_only=True)}
             self.assertEqual(len(context["conversation"]),1)
-            d = contract()
-            d["roadmap"] = d["roadmap"][:1]
+            d = intake_draft()
+            d["requirements"] = d["requirements"][:1]
             if len(context["draft_preferences"]) == 1:
                 d["unknowns"] = [dict(description="Who leads?",consequential=True)]
             return d
@@ -223,8 +223,8 @@ class QueueTests(unittest.TestCase):
         a,b = self.roots
         lane.pump(a)
         job = lane.view(b)["jobs"][0]
-        d = contract()
-        d["roadmap"] = d["roadmap"][:1]
+        d = intake_draft()
+        d["requirements"] = d["requirements"][:1]
         d["unknowns"] = [dict(description="Choose a rhythm",consequential=True)]
         with patch.object(pi.adoption,"codex_request",side_effect=[d,ValueError("Unavailable")]):
             ls.worker(Path(first["source"]),job["id"])
@@ -238,14 +238,14 @@ class QueueTests(unittest.TestCase):
 
     def test_auto_same_pass_form_correction_preserves_intelligence(self):
         from supervisor.tests.test_onboarding_review import agent_review
-        first,_ = self.add(0,auto=True)
+        first,_ = self.add(0,auto=True,independent_qa=True)
         a,b = self.roots
         seen = []
         def model(prompt, context, schema, **kwargs):
             if "scope_digest" not in context:
-                d = contract()
+                d = intake_draft()
                 d["authority"] = dict(execution_intent="propose_local_work")
-                d["roadmap"][0]["outcomes"][0]["acceptance"][0].update(
+                d["requirements"][0]["acceptance"][0].update(
                     target={"platform":"windows","capability":"native"})
                 return d
             seen.append(context["scope_digest"])
@@ -263,14 +263,14 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(view["intake"]["approval_path"])
         scope = ls.read(pi._revision(Path(first["control"]),view["intake"]["current_review_sha256"])/"contract.json")
         pi.intake_assurance.verify(scope)
-        self.assertEqual(len(scope["roadmap"]),len(contract()["roadmap"]))
+        self.assertEqual(len(scope["requirements"]),len(intake_draft()["requirements"]))
 
     def test_plan_only_needs_explicit_new_review(self):
         first,_ = self.add(0)
         control = Path(first["control"])
         a,b = self.roots
-        d = contract()
-        d["roadmap"] = d["roadmap"][:1]
+        d = intake_draft()
+        d["requirements"] = d["requirements"][:1]
         d["authority"]["local_execution"] = False
         with patch.object(pi.adoption,"codex_request",return_value=d):
             ls.worker(Path(first["source"]),first["id"])

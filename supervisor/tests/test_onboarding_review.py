@@ -11,6 +11,13 @@ from supervisor import observation_evidence as evidence, project_contract as cc,
 from supervisor.tests.test_continuation_core import contract
 
 
+def intake_draft():
+    draft = contract()
+    draft["schema_version"] = 2
+    draft["requirements"] = [o for s in draft.pop("roadmap") for o in s["outcomes"]]
+    return draft
+
+
 def finding(row, status, reason, action, key=None):
     return dict(id=key or row["id"], criterion_id=row["id"], target_key=row["target_key"],
                 invariant=row["expected"], status=status, reason=reason, action=action)
@@ -45,13 +52,13 @@ class ReviewTests(unittest.TestCase):
         self.control.mkdir()
         ref = self.root / "ideas.txt"
         ref.write_text("Voice, background and private modes, offline plans and history.")
-        self.data = dict(location=str(self.root / "product"), references=[str(ref)],
+        self.data = dict(independent_qa=True, location=str(self.root / "product"), references=[str(ref)],
                          project_name="Assistant", objective="Build a fresh assistant from these ideas. Reliability first.")
 
     def simulate(self, stall=False):
-        draft = contract()
+        draft = intake_draft()
         draft["objective"] = "Reliability first, offline planning, speech, microphone controls, persistent history and provider settings"
-        a, b, c = [s["outcomes"][0]["acceptance"][0] for s in draft["roadmap"]]
+        a, b, c = [o["acceptance"][0] for o in draft["requirements"]]
         a.update(id="A7", expected="Deny revoked input")
         b.update(id="A8", expected="Continuously monitor private and background modes for unrelated input",
                  target={"platform": "windows", "capability": "native"})
@@ -63,7 +70,7 @@ class ReviewTests(unittest.TestCase):
                 if not stall:
                     target = a if defect["criterion_id"] == "A7" else b
                     target["expected"] += ". " + defect["action"]
-                changes = [o for sprint in data["reviewed_contract"]["roadmap"] for o in sprint["outcomes"]
+                changes = [o for o in data["reviewed_contract"]["requirements"]
                            if o["acceptance"][0]["id"] == defect["criterion_id"]]
                 if not stall:
                     changes = deepcopy(changes)
@@ -158,8 +165,8 @@ class ReviewTests(unittest.TestCase):
             ia.verify(scope)
 
     def test_simple_path_and_changed_review(self):
-        draft = contract()
-        draft["roadmap"] = draft["roadmap"][:1]
+        draft = intake_draft()
+        draft["requirements"] = draft["requirements"][:1]
         self.data.update(objective="Print a greeting", references=[])
         with patch.object(intake.adoption, "codex_request", side_effect=lambda *a, **kw: deepcopy(draft)) as model:
             first = intake.submit(self.control, self.data)
@@ -185,7 +192,7 @@ class ReviewTests(unittest.TestCase):
                 return {"Q1": dict(question="Where should the build go?", recommended="Prepare locally.",
                                    reason="The destination is unconfirmed.", alternatives=["Prepare a staging plan."])}
             if "scope_digest" not in data:
-                return contract()
+                return intake_draft()
             row = cc.required_criteria(data["contract"])[0]
             question = finding(row, "decision", "Destination authority absent", "May delivery publish to the named host?")
             del question["target_key"]
@@ -397,17 +404,18 @@ class ReviewTests(unittest.TestCase):
         with patch.object(intake.adoption, "codex_request") as model, self.assertRaisesRegex(ValueError, "duplicate"):
             intake.submit(self.control, dict(self.data, acceptance_matrix=str(matrix)))
         model.assert_not_called()
-        draft = contract()
-        draft["roadmap"] = draft["roadmap"][:1]
+        draft = intake_draft()
+        draft["requirements"] = draft["requirements"][:1]
         with patch.object(intake.adoption, "codex_request", side_effect=lambda *a, **kw: deepcopy(draft)), \
                 self.assertRaisesRegex(ValueError, "requested acceptance target"):
             intake.submit(self.control, dict(self.data, target_platform="windows"))
+        draft["project"]["qa_policy"] = "verification_required"
         self.assertFalse(ia.risk_factors(draft, "Install a CLI to capitalize text"))
         draft["authority"]["destructive_actions"] = [{"operation":"delete","target":"fixture"}]
         self.assertTrue(ia.risk_factors(draft, "Print a greeting"))
         draft["authority"].clear()
         draft["authority"]["local_execution"] = True
-        draft["roadmap"][0]["outcomes"][0]["acceptance"][0]["expected"] = "Persist consent"
+        draft["requirements"][0]["acceptance"][0]["expected"] = "Persist consent"
         self.assertTrue(ia.risk_factors(draft, "Print a greeting"))
 
     def test_mixed_capabilities_and_unverified_handoff(self):
