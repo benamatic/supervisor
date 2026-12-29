@@ -1,6 +1,6 @@
 # Adopt or start a project
 
-Supervisor v0.4.7 uses one conversational intake for a new product, an existing local directory or a GitHub repository. The session should supply the complete milestone, acceptance criteria, known progress, constraints and relevant project evidence. Use the real product path. Intake can investigate an existing source read-only and fingerprint accessible nonsecret context files.
+Supervisor v0.4.8 uses one conversational intake for a new product, an existing local directory or a GitHub repository. The session should supply the complete milestone, acceptance criteria, known progress, constraints and relevant project evidence. Use the real product path. Intake can investigate an existing source read-only and fingerprint accessible nonsecret context files.
 
 The control anchor identifies the Supervisor service and durable control records. Keep its managed control data, source inventory, runtime and credentials separate. Approval authorizes work only within the reviewed project scope.
 

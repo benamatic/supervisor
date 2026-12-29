@@ -85,7 +85,7 @@ def validate_coverage(record, contract, entries):
     return record
 
 
-SPEC = """Supervisor intake specification 0.4.7
+SPEC = """Supervisor intake specification 0.4.8
 Infer a coherent, substantial first product from the request, reference ideas and priorities.
 Preserve useful inferred functionality. Document ordinary assumptions without asking for a feature checklist.
 Never infer permission for external or destructive effects. Clarify only material intent or authority.

@@ -1,4 +1,11 @@
-# Supervisor v0.4.7
+# Supervisor v0.4.8
+
+- Run the standalone QA Testing Lab from the development checkout. Submit natural-language tasks and watch the disposable Windows QEMU guest. Standard-user UI Automation adds control discovery alongside screenshots.
+- The controlled fixture campaign passed 50 of 50 checks on one host before the version update. See the [evidence and limitations](documentation/implementation-status.md).
+- Review criteria and verification policy during intake. Engineering proposes a roadmap after approval and Supervisor checks coverage of the original criteria.
+- Track separate QA results and missing observations across grouped tests. Existing approvals retain their pinned runtime.
+
+## Supervisor v0.4.7
 
 - Windows QEMU setup now restores a clean Windows image from installation media with DISM. It verifies the guest clock and reuses compatible QCOW2 bases, including existing Packer builds. Prepared VHD and VHDX images can also be imported. Windows Sandbox remains the preferred option for eligible tests.
 - Windows verification shares a boot for compatible checks and isolates the deliberate failure test. A stalled TLS handshake no longer blocks the next guest connection.
