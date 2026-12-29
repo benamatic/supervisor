@@ -15,7 +15,7 @@ Supervisor is a local agentic software-engineering system that takes a project f
 ### Prerequisites
 
 - Python and Git.
-- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.5.
+- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.6.
 - A suitable local workspace and authorized runtime for the product you want to build. Windows is the currently exercised Supervisor coordinator environment. Windows and Linux are the focus of subsequent complex application testing, with existing approved VM resources when native verification is required.
 
 Supervisor's local operator dashboard runs on a Python loopback HTTP server and requires no Docker, frontend build or VM simply to open it.
@@ -33,7 +33,7 @@ Open the private **Operator dashboard** link printed in the terminal. It is sing
 
 ### Install from a sealed local distribution
 
-Download the [v0.4.4 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.4/supervisor-v0.4.4.zip), extract it, create the control anchor as above and install into a separate directory:
+Download the [v0.4.6 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.6/supervisor-v0.4.6.zip), extract it, create the control anchor as above and install into a separate directory:
 
 ```powershell
 python -B tools/supervisor.py install --prefix "C:/Tools/Supervisor"
@@ -87,9 +87,9 @@ Use the [command reference](documentation/reference/cli.md) for clarification, r
 
 Engineering operates on a scoped candidate. Supervisor owns admission, promotion and state. QA independently evaluates the candidate. A failed observation returns the original sprint for repair; genuine blockers retain the work and require verified recovery or a precise operator response. Completion requires applicable independent evidence and a usable delivery record.
 
-## v0.4.5 status and scope
+## v0.4.6 status and scope
 
-The source checkout includes a maintainability update for the coordinator, independent QA, provider setup, onboarding and reporting. See the [development guide](documentation/development.md#complexity-check) for the Python complexity limits and reproduction steps. The download above is the published v0.4.4 package.
+Set up [Windows Sandbox or QEMU](documentation/infrastructure-042.md#windows-testing) under Infrastructure. Sandbox is preferred for eligible Windows desktop checks. Owner checks can resolve eligible testing gaps on a verified local delivery. See the [development guide](documentation/development.md#complexity-check) for the Python complexity limits and reproduction steps.
 
 Start with a short objective and references. Supervisor infers a product and independently reviews its proposed contract. You approve the exact scope and permissions before work begins.
 

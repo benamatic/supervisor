@@ -792,7 +792,7 @@ def sprint_v2_metrics(projection):
     """Count the authoritative original sprint and criterion projection once."""
     criteria = projection.get("criterion_projection", [])
     sprints = projection.get("sprints", {})
-    delivered = sum(row["ledger"]["status"] == "passed" for row in criteria)
+    delivered = sum(row["ledger"]["status"] in ("passed", "owner_checked") for row in criteria)
     blocked = sum(row["ledger"]["status"] == "blocked" for row in criteria)
     failed = sum(row["ledger"]["status"] == "failed" for row in criteria)
     accepted = sum(row["disposition"] == "accepted" for row in sprints.values())

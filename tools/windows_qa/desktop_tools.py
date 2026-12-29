@@ -4,6 +4,7 @@ import ctypes as ct, os, subprocess, sys
 import win32api as api, win32gui as gui, win32con as c, win32process as proc
 from PIL import Image
 import struct
+import time
 from toolkit import wait, check_stop, TargetError
 
 
@@ -91,6 +92,11 @@ class Surface:
                 api.SetCursorPos(pt)
                 self.pump()
                 require(api.GetCursorPos() == pt)
+            # Give the remote desktop a full input cycle before releasing capture.
+            time.sleep(.09)
+            self.pump()
+            self.guard(end)
+            require(api.GetCursorPos() == end)
         finally:
             api.mouse_event(4, 0, 0)
         self.pump()

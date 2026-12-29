@@ -14,6 +14,10 @@ from . import guest_jobs
 from . import capacity
 
 
+def visual_observer(config):
+    return "host_sandbox" if config.get("vm", {}).get("backend") == "sandbox" else "host_qmp"
+
+
 class Manager:
     def __init__(self, root, providers, max_active=2, max_memory_mb=8192, readonly=False):
         self.root = Path(root).resolve()
@@ -429,7 +433,7 @@ class Manager:
             live = self.lease(lease_id)
             if stop() or live["cancelled"] or time.time() >= live["expires"]:
                 raise ValueError("Guest operation cancelled or expired")
-            verdict = guest_jobs.measured(actions, receipt, purpose)
+            verdict = guest_jobs.measured(actions, receipt, purpose, observer=visual_observer(json.loads(lease["config"])))
             if receipt.get("candidate") != json.loads(lease["candidate"]) or receipt.get("lease") != lease_id:
                 raise ValueError("Guest receipt binding differs")
             results.append({"operation": "guest_test", "receipt": receipt})
@@ -732,7 +736,7 @@ class Manager:
                 common
                 and data["status"] == ("failed" if failed else "passed")
                 and (
-                    self.guest_observed(actions, data, failed)
+                    self.guest_observed(actions, data, failed, config)
                     if isinstance(actions, dict)
                     else c.observed_results(actions, data["results"], failed=failed)
                 )
@@ -776,13 +780,14 @@ class Manager:
             return False
 
     @staticmethod
-    def guest_observed(job, data, failed):
+    def guest_observed(job, data, failed, config):
         rows = data["results"]
         if len(rows) != 1 or rows[0].get("operation") != "guest_test":
             return False
         receipt = rows[0]["receipt"]
         return (receipt.get("candidate") == data["candidate"] and receipt.get("lease") == data["lease"]
-                and guest_jobs.measured(job, receipt, purpose=data.get("purpose", "verification")) is (not failed))
+                and guest_jobs.measured(job, receipt, purpose=data.get("purpose", "verification"),
+                                        observer=visual_observer(config)) is (not failed))
 
     def cleanup(self, lease_id):
         lease = self.lease(lease_id)
@@ -810,6 +815,16 @@ class Manager:
         self.transition(lease_id, "cleanup", "destroying")
         try:
             provider = self.providers[lease["platform"]]
+            # An interrupted lease may predate a change in the preferred provider.
+            if lease["platform"]=="windows":
+                from .vm import VM, backend_for
+                if isinstance(provider, VM):
+                    vm = json.loads(lease["config"])["vm"]
+                    if vm.get("backend")=="sandbox":
+                        from .sandbox import Sandbox
+                        provider = Sandbox(self.root/"sandboxes","windows","sandbox")
+                    elif provider.backend=="sandbox":
+                        provider = VM(self.root/"vms","windows",backend_for(vm))
             def authorize_cleanup():
                 live = self.lease(lease_id)
                 if (lease_id not in self._locks or live["state"] != "destroying"

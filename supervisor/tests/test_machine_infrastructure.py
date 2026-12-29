@@ -220,6 +220,76 @@ class MachineTests(unittest.TestCase):
             self.assertEqual(args[args.index("--vm-disk")+1],str(disk))
             self.assertIn("--guest-linux-tools-sha256",args)
 
+    def test_parallel_quick_setup(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from native_qa import quick_setup
+        root = self.base/"shared"
+        rendezvous = threading.Barrier(2, timeout=5)
+        jobs = {"windows": "a"*32, "linux": "b"*32}
+        def queue(key, job):
+            payload = dict(platform=key, authorize=True, licenses=True, evaluation=True)
+            console.execute(root, "infra.quick", payload, job, console.snapshot(root)["revision"])
+        def prepare(path, payload, notify):
+            rendezvous.wait()
+            return payload
+        def publish(path, action, payload, job):
+            self.assertIsNone(quick_setup.try_lock(path/"console.lock"))
+            return {"state": "ready"}
+        with patch("subprocess.Popen"):
+            for key, job in jobs.items():
+                queue(key, job)
+            with self.assertRaisesRegex(ValueError, "already active"):
+                queue("linux", "c"*32)
+            with self.assertRaisesRegex(ValueError, "Desktop setup"):
+                queue("qemu", "d"*32)
+        with patch.object(quick_setup, "prepare", prepare), patch.object(readiness, "run", publish):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(lambda j: console._worker(root, j), jobs.values()))
+        rows = console.snapshot(root, owner="other")["jobs"]
+        self.assertEqual({r["target"]: r["state"] for r in rows}, dict.fromkeys(jobs, "completed"))
+        with console._db(root) as db:
+            db.execute("UPDATE operations SET state='preparing'")
+        with quick_setup.try_lock(root/"prepare-linux.lock"):
+            console.reconcile(root)
+        states = {r["target"]: r["state"] for r in console.snapshot(root)["jobs"]}
+        self.assertEqual(states, {"linux": "preparing", "windows": "interrupted"})
+
+    def test_quick_setup_tools_and_download(self):
+        import io, hashlib
+        from native_qa import quick_setup
+        folder = self.base/"qemu"
+        def install(payload):
+            folder.mkdir()
+            for name in locations.TOOLS["qemu"]:
+                (folder/(name+(".exe" if os.name == "nt" else ""))).touch()
+        with patch.object(locations, "defaults", return_value={"qemu":folder}), patch.object(
+                locations, "find", side_effect=lambda k: locations.resolve(k,folder)), patch.object(
+                readiness, "install_qemu", side_effect=install) as installer:
+            for _ in range(2):
+                self.assertEqual(quick_setup.ensure_qemu(self.base, Mock()), str(folder))
+            installer.assert_called_once()
+            with patch.object(locations.os, "replace", side_effect=PermissionError):
+                locations.remember("qemu", folder)
+            replace = os.replace
+            attempts = []
+            def transient(src, dst):
+                attempts.append(src)
+                if len(attempts) == 1:
+                    raise PermissionError
+                replace(src, dst)
+            with patch.object(locations.os, "replace", transient):
+                locations.remember("qemu", self.base)
+            self.assertEqual(locations.saved_folder("qemu"), self.base)
+            self.assertEqual(len(attempts), 2)
+        response = io.BytesIO(b"abc")
+        response.headers = {"Content-Length":"3"}
+        report = Mock()
+        with patch("urllib.request.urlopen", return_value=response):
+            setup.download("https://example.invalid", self.base/"media", "sha256",
+                           hashlib.sha256(b"abc").hexdigest(), report)
+        report.assert_called_once_with("media", 3, 3, 0)
+
     def test_tools_and_progress(self):
         folder = self.base/"tools"
         folder.mkdir()

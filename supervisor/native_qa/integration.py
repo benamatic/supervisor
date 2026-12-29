@@ -189,6 +189,10 @@ def manager(root, p, readonly=False):
                         platform == p["desktop_scope"]["target"]):
                     from .vm import backend_for
                     recipe = p["builds"].get(platform, {}).get("deployment", {}).get("config", {}).get("vm", {})
+                    if platform=="windows" and recipe.get("backend")=="sandbox":
+                        from .sandbox import Sandbox
+                        providers[platform] = Sandbox(location/"sandboxes",platform,"sandbox")
+                        continue
                     backend = backend_for(recipe)
                     providers[platform] = VM(location / "vms", platform, backend)
     return Manager(location, providers, p.get("max_active", 2), p.get("max_memory_mb", 8192), readonly)
@@ -197,7 +201,15 @@ def manager(root, p, readonly=False):
 def capabilities(p):
     try:
         from .setup import registered_capabilities
-        return registered_capabilities(Path(p["install_root"]))
+        from . import sandbox_setup
+        root = Path(p["install_root"])
+        regs = registered_capabilities(root)
+        if sandbox_setup.selected(p.get("builds",{}).get("windows",{})):
+            regs.pop("windows",None)
+            registration = sandbox_setup.registration(root)
+            if registration:
+                regs["windows"] = registration
+        return regs
     except (OSError, ValueError):
         return {}
 

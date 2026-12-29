@@ -167,7 +167,7 @@ def _repair_hold(state, pending, sid, reason, evidence):
 
 def _knowledge_fingerprint(cfg, contract, blocker):
     return {"signature": blocker["signature"], "capability": blocker["department"],
-            "supervisor_version": "0.4.5", "platform": platform.system().lower(),
+            "supervisor_version": "0.4.6", "platform": platform.system().lower(),
             "provider_fingerprint": governance.digest(cfg.get("native_qa", {})),
             "toolchain_fingerprint": governance.digest(cfg.get("recovery", {}).get("runtime_profile") or cfg.get("execution_worker", {})),
             "project_constraints_sha256": governance.digest({
@@ -803,7 +803,7 @@ def _settle_promotion(path, state, sid, identity, target):
     sprint["disposition"] = "accepted"
     sprint["defects"] = []
     for row in state["criteria"].values():
-        if row["status"] in ("passed", "blocked", "failed") and row["candidate_manifest_sha256"] != identity["manifest_sha256"]:
+        if row["status"] in ("passed", "owner_checked", "blocked", "failed") and row["candidate_manifest_sha256"] != identity["manifest_sha256"]:
             row["status"] = "pending"
             row["current_evidence"] = None
             row["disposition_reason"] = "candidate changed; revalidation required"
@@ -910,10 +910,12 @@ def reconcile(profile, *, acknowledge=False):
 
 
 
-def _final_evaluate(profile, contract, state, path):
+def _final_evaluate(profile, contract, state, path, *, accepting_owner=False):
     from supervisor import completion
     contract, approval, state, candidate, reader = completion.inspect_profile(profile, state)
     decision = completion.evaluate(contract, approval, state, candidate, reader)
+    if accepting_owner and decision["status"] not in ("complete", "delivered"):
+        raise ValueError(decision["reason"])
     if decision["status"] in ("complete", "delivered"):
         result = completion.record_payload(decision)
         destination = path.parent / "completion" / (governance.digest(result) + ".json")

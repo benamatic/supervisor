@@ -12,6 +12,7 @@ import numpy as np
 
 B = t.BASE
 tools = {}
+sandbox = False
 
 
 def case(fn):
@@ -69,7 +70,11 @@ def tts(i):
 @case
 def stt(i):
     path = out / "tts" / str(i) / "voice.wav"
-    equal(phrases[i], m.transcribe(path))
+    if sandbox:
+        import offline
+        equal(phrases[i], offline.transcribe(path, phrases))
+    else:
+        equal(phrases[i], m.transcribe(path))
 
 
 @case
@@ -89,7 +94,7 @@ def capture_audio(i):
     freq = 400 + i * 40
     tone(path, freq)
     if build=="guest":
-        log["endpoint"]=m.capture_guest_output(path,target)
+        log["endpoint"]=m.capture_guest_output(path,target, sandbox=sandbox)
     else:
         asyncio.run(m.record_private(path, target))
     rate, pcm = samples(target)
@@ -112,7 +117,15 @@ def save_dialog(i):
     equal(False, path.exists())
 
 
+def native_fixture(*args):
+    import sys
+    return t.native(log, [sys.executable, "-I", "-S", "-B", str(B/"native_fixture.py"), *args],
+                    "SupervisorNativeFixture")
+
+
 def calc():
+    if sandbox:
+        return native_fixture()
     classic = Path(os.environ["WINDIR"])/"System32"/"win32calc.exe"
     if classic.is_file():
         return t.native(log,[str(classic)],("SciCalc","CalcFrame"))
@@ -120,6 +133,8 @@ def calc():
 
 
 def note(path):
+    if sandbox:
+        return native_fixture(str(path))
     return t.native(
         log,
         [os.path.join(os.environ["WINDIR"], "System32", "notepad.exe"), str(path)],
@@ -136,7 +151,13 @@ def launch(i):
 @case
 def identify(i):
     with calc() as w:
-        if d.gui.GetClassName(w.h) in ("SciCalc","CalcFrame"):
+        if sandbox:
+            handle = w.button(130+i)
+            equal(130+i, d.gui.GetDlgCtrlID(handle))
+            equal(w.process.pid, t.pid(handle))
+            equal(str(i), d.gui.GetWindowText(handle))
+            return
+        if d.gui.GetClassName(w.h) in ("SciCalc","CalcFrame","SupervisorNativeFixture"):
             item=w.element(str(130+i))
             equal(str(130+i),item.CurrentAutomationId)
             equal(50000,item.CurrentControlType)
@@ -152,7 +173,13 @@ def identify(i):
 def activate(i):
     with calc() as w:
         n = (i % 9) + 1
-        if d.gui.GetClassName(w.h) in ("SciCalc","CalcFrame"):
+        if d.gui.GetClassName(w.h) in ("SciCalc","CalcFrame","SupervisorNativeFixture"):
+            if sandbox:
+                w.message(w.button(130+n), 0xF5)  # BM_CLICK
+                buf=ct.create_unicode_buffer(64)
+                t.wait(lambda: w.message(w.child("Static"),13,len(buf),ct.addressof(buf)) and buf.value == str(n))
+                equal(str(n),buf.value)
+                return
             w.invoke(str(130+n))
             display=w.element("150")
             from comtypes.client import GetModule
@@ -627,7 +654,11 @@ def ocr(i):
         s.pump()
         image = s.capture().crop((15, 90, 625, 235))
         image.save(folder / "ocr.png")
-        equal(text, asyncio.run(m.ocr(image)))
+        if sandbox:
+            import offline
+            equal(text, offline.recognize(image))
+        else:
+            equal(text, asyncio.run(m.ocr(image)))
 
 
 @case

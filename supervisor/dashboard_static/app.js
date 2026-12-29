@@ -29,7 +29,7 @@ async function act(action,data={}) {
     workspaceRead=null;
     if(action!=="queue-auto")dirty=false;
     lastPaint="";
-    byId("message").textContent=["local-plan","queue-auto","queue-submit","submit","clarify","approve","decision-options","department-prompt"].includes(action)?"":"Request recorded: "+JSON.stringify(v);
+    byId("message").textContent=["infrastructure","infrastructure-installation","local-plan","queue-auto","queue-submit","submit","clarify","approve","decision-options","department-prompt"].includes(action)?"":"Request recorded: "+JSON.stringify(v);
     await refresh(); return v;
   } catch(e){byId("message").textContent=e.message; throw e;}
 }
@@ -200,7 +200,7 @@ async function refresh(){
     lastStatusAt=Date.now()/1000;
 
     const progress=statusData.progress||{};
-    byId("freshness").textContent=selected==="Onboarding"?
+    if(selected!=="Infrastructure")byId("freshness").textContent=selected==="Onboarding"?
       "Onboarding may take several minutes. Some issues may need your approval below.":
       [globalPage?"This computer":statusData.source||"Local project",
       globalPage?null:progress.status||"Not running",
@@ -252,7 +252,7 @@ async function startOperatorSession(){
   const params=new URLSearchParams(location.hash.slice(1));
   const capability=params.get("operator");
   if(capability){
-    selected=params.get("view")==="Supervisor"?"Supervisor":"Onboarding";
+    selected=["Supervisor","Infrastructure","Independent QA"].includes(params.get("view"))?params.get("view"):"Onboarding";
     history.replaceState(null,"",location.pathname+"#"+encodeURIComponent(selected));
     try{
       const response=await fetch("/api/bootstrap",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -271,8 +271,8 @@ setInterval(poll,15000);
 setInterval(()=>{
   if(!document.hidden && selected==="Onboarding")updateIntakeTime();
   if(!document.hidden&&selected==="Infrastructure"&&byId("content").dataset.pollInfra){
-    const elapsed=byId("content").querySelector("[data-job-started]");
-    if(elapsed)elapsed.textContent="Elapsed "+duration(Math.max(0,Date.now()/1000-elapsed.dataset.jobStarted));
+    for(const elapsed of byId("content").querySelectorAll("[data-job-started]"))
+      elapsed.textContent="Elapsed "+duration(Math.max(0,Date.now()/1000-elapsed.dataset.jobStarted));
     poll();
   }
 },1000);
@@ -286,8 +286,8 @@ setInterval(async()=>{
 },4000);
 /* Operations views */
 function badge(value) {
-  const s=String(value||"unknown").replaceAll("_"," ");
-  return node("span",s,"status-pill "+(/fail|block|regress|stop/i.test(s)?"bad":/deliver|accept|pass|ready|verified/i.test(s)?"good":""));
+  const s=value==="owner_checked"?"OWNER CHECKED":String(value||"unknown").replaceAll("_"," ");
+  return node("span",s,"status-pill "+(/fail|block|regress|stop/i.test(s)?"bad":/owner checked|deliver|accept|pass|ready|verified/i.test(s)?"good":""));
 }
 function latestOnboardingJob(jobs=[]) {
   return jobs.find(j=>["submit","clarify","approve","retry-review","decision-options","auto-plan","local-plan"].includes(j.operation));
@@ -975,6 +975,42 @@ function recoverySetting(pref){
   };
 }
 
+function ownerChecklist(progress){
+  const record=progress.completion;
+  if(!record?.criteria||!progress.historical_completion)return;
+  const remaining=record.criteria.filter(r=>r.status==="unverified");
+  const checked=record.criteria.filter(r=>r.status==="owner_checked");
+  if(!remaining.length&&!checked.length)return;
+  const p=panel(remaining.length?"Owner testing · "+remaining.length+" remaining":"Owner testing complete");
+  if(remaining.length){
+    for(const d of record.delivery){
+      p.append(node("h4","Open "+d.location));
+      if(d.install)p.append(node("p",d.install));
+      if(d.entrypoint){
+        const cmd=node("pre",d.entrypoint);
+        p.append(node("p","Launch from this folder"),cmd);
+        button(p,"Copy launch command",()=>navigator.clipboard.writeText(d.entrypoint));
+      }
+      if(d.instructions&&d.instructions!==d.entrypoint)p.append(node("p",d.instructions));
+    }
+    p.append(node("small","Build "+record.candidate.manifest_sha256.slice(0,12)+" · Mark only checks you performed successfully."));
+  }
+  for(const row of [...remaining,...checked]){
+    const box=node("div",null,"owner-check");
+    const target=Object.values(row.target).join(" · ");
+    box.append(node("strong",row.criterion_id+" · "+target),node("p",row.expected));
+    const item=progress.criterion_projection?.find(c=>c.id===row.criterion_id&&c.target_key===row.target_key);
+    if(row.status==="owner_checked")box.append(badge(row.status));
+    else if(item?.owner_eligible){
+      button(box,"Mark OWNER CHECKED",async()=>{
+        if(!confirm("I tested "+row.criterion_id+" on "+target+" and observed the expected result. Record OWNER CHECKED?"))return;
+        await act("owner-check",{completion:progress.historical_completion.sha256,criterion_id:row.criterion_id,target_key:row.target_key});
+        byId("message").textContent=row.criterion_id+" · OWNER CHECKED";
+      });
+    }else box.append(node("small","Independent evidence required"));
+    p.append(box);
+  }
+}
 async function qaView(generation){
   const root=byId("content"), id=route().record;
   const [data,agency]=await Promise.all([api("/api/qa-runs"+(id?"?run="+encodeURIComponent(id):"")),api("/api/agency-leases")]);
@@ -989,7 +1025,7 @@ async function qaView(generation){
   const focus=prevWasFocused?null:document.activeElement?.dataset.run;
   const progress=statusData.progress||{};
   const retry=["qa_required","delivered"].includes(progress.completion_decision)&&!progress.active&&!progress.blocker;
-  if(!beginView(generation,[data,retry,snap.qa_matrix,agency,statusData.stages,location.hash]))return;
+  if(!beginView(generation,[data,retry,snap.qa_matrix,agency,statusData.stages,location.hash,progress.historical_completion,progress.status]))return;
   const labels={running:"Running",passed:"Passed",failed:"Failed",blocked:"Blocked",interrupted:"Interrupted",unavailable:"Report unavailable",pending:"Pending",processed:"Processed",untested:"Untested",unverified:"Unverified"};
   const pill=s=>node("span",labels[s]||"Unknown","status-pill qa-"+s);
   const date=t=>new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit"});
@@ -1002,6 +1038,7 @@ async function qaView(generation){
     runs.length?"Latest run "+number(runs[0])+" · "+labels[runs[0].status]:"Runs will appear when Supervisor sends work to QA."));
   if(id&&id!==runs[0]?.id)button(live,current?"View live run":"View latest run",()=>{location.hash="Independent QA";});
   if(retry)button(live,"Request outstanding QA",()=>act("qa-request"));
+  ownerChecklist(progress);
   recoverySetting(data.qa_recovery);
   if(r?.assisted?.length){
     table("Assisted QA attempts",r.assisted,[
@@ -1199,13 +1236,13 @@ async function settingsView(generation){
   }
 }
 
-let infraResource=null, infraTab="Summary", openedConsole=null;
+let infraResource=null, infraTab="Overview", openedConsole=null;
 function infraAction(action){
-  return ({"infra.check":"Check readiness","infra.setup":"Set up provider","infra.install_qemu":"Install QEMU",
+  return ({"infra.quick":"Provider setup","infra.check":"Check readiness","infra.setup":"Set up provider","infra.install_qemu":"Install QEMU",
     "infra.start":"Start VM","infra.stop":"Shut down VM","infra.restart":"Restart VM","infra.force_stop":"Force stop"})[action]
     ||action.replace("infra.","").replaceAll("_"," ");
 }
-const providers={windows:"Windows",linux:"Linux",static_web:"Local Chromium",web:"Docker web",android:"Android",ios:"iOS"};
+const providers={sandbox:"Windows Sandbox",windows:"Windows",linux:"Linux",static_web:"Local Chromium",web:"Docker web",android:"Android",ios:"iOS"};
 function infraInput(parent,title,value="",placeholder="",type="text"){
   const label=node("label",title), field=node("input");
   field.type=type; field.value=value;field.placeholder=placeholder;
@@ -1302,9 +1339,9 @@ function locationField(parent,title,value,kind="folder",hint=""){
 }
 function installationPanel(parent,v){
   const box=node("details",null,"location-panel"),summary=node("summary",v.configured?
-    (v.shared?"Shared infrastructure":"Workspace installation")+" · "+v.installation:"Connect infrastructure");
-  box.open=!v.configured||!v.shared||(!v.inventory?.[infraResource]?.registered&&infraTab==="Summary");box.append(summary);parent.append(box);
-  box.append(node("p","Connect once for all your projects on this computer. Each workspace keeps its own QA runs and VMs."));
+    (v.shared?"Shared infrastructure":"Workspace installation")+" · "+v.installation:"Storage and imports");
+  box.open=!v.configured;box.append(summary);parent.append(box);
+
   if(!v.switchable){box.append(node("p","This workspace has an existing project binding. Use a new workspace to change the shared installation."));return;}
   const error=node("p",null,"intake-error");error.setAttribute("role","alert");
   const connect=async(path,create=false,verify=null)=>{
@@ -1334,7 +1371,7 @@ function installationPanel(parent,v){
     else if(inst.images.length!==inst.platforms.length||inst.images.some(i=>!i.missing.length)){
       const target=inst.images.find(i=>i.platform===infraResource&&!i.missing.length);
       if(target){
-        card.append(node("small","Also recheck this image at startup when verification expires or changes."));
+
         button(card,"Connect and verify "+providers[target.platform],()=>connect(inst.path,false,target.platform));
       }else button(card,"Use existing installation",()=>connect(inst.path));
     }
@@ -1441,47 +1478,232 @@ function setupForm(p,v,run,hostInfo){
     }catch(e){go.disabled=false;show(e.message);}
   };
 }
+const infraGroups=[
+  ["Windows Sandbox",["sandbox"]],
+  ["QEMU desktops",["windows","linux"]],
+  ["Web testing",["static_web","web"]],
+  ["Devices",["android","ios"]]
+];
+const compactInfra="/api/infrastructure?compact=1";
+const activeJob=j=>["queued","preparing","running"].includes(j?.state);
+function providerJob(v,key){
+  const jobs=v.jobs.filter(j=>j.target===key);
+  return jobs.find(activeJob)||jobs[0];
+}
+function providerReady(v,key){
+  const job=providerJob(v,key);
+  if(activeJob(job)||job?.error)return false;
+  if(key==="qemu")return !!v.host.qemu;
+  if(key==="web"&&!v.host.docker)return false;
+  if(["windows","linux"].includes(key)&&!providerReady(v,"qemu"))return false;
+  return v.inventory?.[key]?.status==="ready";
+}
+function infrastructureStatus(v){
+  const header=byId("freshness");
+  header.replaceChildren();
+  for(const [label,keys] of infraGroups){
+    const ok=keys.every(key=>providerReady(v,key));
+    const chip=node("span",label,"infra-chip "+(ok?"is-ready":"needs-setup"));
+    chip.title=label+(ok?" ready":" needs attention");
+    chip.setAttribute("aria-label",chip.title);
+    header.append(chip);
+  }
+}
+let admissions=Promise.resolve();
+async function queueProvider(view,key){
+  let v=await api(compactInfra);
+  if(view.configured?v.selection_revision!==view.selection_revision:
+      v.configured?v.installation!==view.default_root:v.selection_revision!==view.selection_revision)
+    throw Error("The installation changed. Refresh before setup.");
+  if(!v.configured){
+    if(v.shared_root||!v.switchable)throw Error("Reconnect the saved installation in Advanced.");
+    await act("infrastructure-installation",{root:"@managed",revision:v.selection_revision});
+    v=await api(compactInfra);
+    if(!v.configured||v.installation!==view.default_root)throw Error("Check the installation in Advanced.");
+  }
+  if(activeJob(providerJob(v,key)))return;
+  const check=!!v.inventory?.[key]?.registered;
+  if(check!==!!view.inventory?.[key]?.registered)throw Error("Registration changed. Refresh before setup.");
+  const payload=check?{platform:key,check:true}:{platform:key,authorize:true,licenses:true,
+    evaluation:key==="windows",install_docker:key==="web"&&!view.host.docker};
+  await act("infrastructure",{action:"infra.quick",payload,revision:v.revision});
+  byId("message").textContent="";
+}
+function requestSetup(v,keys){
+  const pending=keys.filter(key=>!activeJob(providerJob(v,key)));
+  const fresh=pending.filter(key=>!v.inventory?.[key]?.registered);
+  const approvals=[];
+  if(fresh.includes("sandbox"))approvals.push("Enable Windows Sandbox if needed. Windows may request administrator approval. Supervisor will never restart your computer.");
+  if(fresh.includes("windows"))approvals.push("I registered with Microsoft for Windows Server 2022 Evaluation and accept its evaluation terms.");
+  if(fresh.includes("web")&&!v.host.docker)approvals.push("Install Docker Desktop and accept its license.");
+  if(!v.host.qemu&&fresh.some(k=>["qemu","windows","linux"].includes(k)))
+    approvals.push("Install QEMU with WinGet and accept the source and package agreements.");
+  if(approvals.length&&!confirm(approvals.join("\n\n")))return;
+  for(const key of pending){
+    admissions=admissions.then(()=>queueProvider(v,key)).catch(e=>byId("message").textContent=e.message);
+  }
+}
+function setupProgress(box,v,job){
+  byId("content").dataset.pollInfra="yes";
+  const steps=job.steps||[], step=steps.at(-1);
+  const bar=node("progress"), label=step?.label||"Queued";
+  bar.setAttribute("aria-label",label);
+  const milestone=steps.findLast(s=>s.percent!=null);
+  const elapsed=node("small","Elapsed "+duration(Math.max(0,Date.now()/1000-job.updated)));
+  elapsed.dataset.jobStarted=job.updated;
+  let estimate="";
+  if(step?.total>0){
+    bar.max=step.total;bar.value=step.received;
+    estimate=" · "+Math.floor(100*bar.value/bar.max)+"%";
+    if(step.remaining>0)estimate+=" · ~"+duration(Math.ceil(step.remaining))+" left to download";
+  }else{
+    if(milestone){bar.max=100;bar.value=milestone.percent;}
+    const prior=v.jobs.find(j=>j.target===job.target&&j.action===job.action&&j.state==="completed"&&
+      j.steps?.[0]?.label===steps[0]?.label&&j.steps?.length);
+    const left=prior&&prior.updated-prior.steps[0].at-(Date.now()/1000-job.updated);
+    if(left>0)estimate=" · ~"+duration(Math.ceil(left))+" left based on last run";
+  }
+  box.append(node("span",label+estimate),bar,elapsed);
+}
+function overviewButton(text,click,disabled=false){
+  const b=node("button",text,"secondary");b.disabled=disabled;b.onclick=click;return b;
+}
+function groupControl(v,label,keys){
+  const desktops=keys.includes("windows");
+  const targets=desktops?["qemu"]:keys.filter(k=>!providerReady(v,k));
+  const installed=desktops?providerReady(v,"qemu")&&v.host.qemu_verified:!targets.length;
+  if(installed)return node("strong","Installed ✓","is-ready");
+  const busy=[...keys,...targets].some(k=>activeJob(providerJob(v,k)));
+  const setup=overviewButton("Setup",()=>requestSetup(v,targets),keys.includes("ios")||busy);
+  setup.setAttribute("aria-label","Setup "+label);
+  return setup;
+}
+function windowsChoice(v,key){
+  const preferred=v.inventory?.sandbox?.preferred||"sandbox";
+  const backend=key==="sandbox"?"sandbox":"qemu";
+  if(preferred===backend)return node("span","QA default","qa-default");
+  return overviewButton("Make default",async()=>{
+    try{
+      await act("infrastructure",{action:"infra.quick",payload:{platform:"sandbox",prefer:backend},revision:v.revision});
+      dirty=false;await refresh();
+    }catch(e){byId("message").textContent=e.message;}
+  },!providerReady(v,key)||activeJob(providerJob(v,key))||activeJob(providerJob(v,"sandbox")));
+}
+function sandboxPanel(v,parent,manage){
+  const box=node("section",null,"panel infra-group sandbox-card"),line=node("div",null,"infra-line");
+  const job=providerJob(v,"sandbox"),info=v.inventory?.sandbox||{},ok=providerReady(v,"sandbox");
+  const busy=activeJob(job),restart=info.status==="Requires restart",unsupported=info.status==="unsupported";
+  const status=busy?"Checking…":restart?"Requires restart":unsupported?"Unsupported":ok?"Installed ✓":job?.error?"Failed":"Not set up";
+  line.append(node("h3","Windows Sandbox"),node("strong",status,ok?"is-ready":"needs-setup"),windowsChoice(v,"sandbox"));
+  const check=info.registered?"Check":"Setup";
+  const action=overviewButton(check,()=>requestSetup(v,["sandbox"]),busy||restart||unsupported);
+  action.setAttribute("aria-label",check+" Windows Sandbox");
+  if(!ok||!manage)line.append(action);
+  if(manage)line.append(overviewButton("Manage",()=>manage("sandbox")));
+  box.append(line);parent.append(box);
+  if(busy)setupProgress(box,v,job);
+  else if(job?.error)box.append(node("small",job.error,"intake-error"));
+  else if(unsupported)box.append(node("small","Requires a supported Windows 11 24H2 or newer host."));
+  else if(restart)box.append(node("small","Restart Windows when convenient, then run Setup again."));
+}
+function infrastructureOverview(v){
+  const overview=node("div",null,"infra-overview");
+  byId("content").append(overview);
+  const manage=key=>{infraResource=key;infraTab="Summary";dirty=false;refresh();};
+  for(const [label,keys] of infraGroups){
+    if(keys.includes("sandbox")){sandboxPanel(v,overview,manage);continue;}
+    const devices=keys.includes("ios"), desktops=keys.includes("windows");
+    const group=node("section",null,"panel infra-group"), head=node("div",null,"infra-line");
+    head.append(node("h3",label),groupControl(v,label,keys));
+    group.append(head);overview.append(group);
+    if(desktops){
+      const job=providerJob(v,"qemu");
+      if(activeJob(job))setupProgress(group,v,job);
+      else if(job?.error)group.append(node("small",job.error,"intake-error"));
+      else if(v.host.qemu&&!v.host.qemu_verified)head.append(node("small","QEMU detected"));
+    }
+    for(const key of keys){
+      const row=node("div",null,"infra-line"), name=providers[key], job=providerJob(v,key);
+      const info=v.inventory?.[key], ok=providerReady(v,key), busy=activeJob(job);
+      const status=busy?"In progress":ok?"Ready":job?.error||info?.status==="error"?"Failed":
+        info?.registered?"Needs attention":"Not set up";
+      row.append(node("strong",name),node("span",status,ok?"is-ready":"needs-setup"));
+      if(key==="windows")row.append(windowsChoice(v,key));
+      group.append(row);
+      if(!devices){
+        const action=info?.registered?"Check":"Setup";
+        const b=overviewButton(action,()=>requestSetup(v,[key]),busy);
+        b.setAttribute("aria-label",action+" "+name);
+        if(!ok)row.append(b);
+        row.append(overviewButton("Manage",()=>manage(key)));
+      }
+      if(busy)setupProgress(group,v,job);
+      else if(job?.error||info?.reason)group.append(node("small",job?.error||info.reason,"intake-error"));
+    }
+  }
+  const footer=node("div",null,"infra-line");
+  footer.append(overviewButton("Advanced",()=>manage(infraResource)));
+  const link=node("a","Microsoft evaluation registration");
+  link.href="https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2022";
+  link.target="_blank";link.rel="noopener";
+  footer.append(link,node("small","Setup authorizes downloads, disposable tests and applicable licenses."));overview.append(footer);
+}
 async function infrastructureView(generation){
-  const v=await api("/api/infrastructure");
+  const v=await api(infraTab==="Overview"&&!route().record?compactInfra:"/api/infrastructure");
   if(generation!==renderGeneration)return;
-  if(!infraResource)infraResource=["linux","windows"].find(k=>v.inventory?.[k]?.registered)||"windows";
+  if(!infraResource)infraResource=v.inventory?.sandbox?.preferred==="qemu"?"windows":"sandbox";
   const requested=route().record;
   if(requested&&openedConsole!==requested){
     openedConsole=requested;
     const match=v.instances.find(m=>m.id===requested);
     if(match){infraResource=match.platform;infraTab="Console";await openConsole(match);}
   }
+  infrastructureStatus(v);
   const hostInfo=v.host.cpu+" logical CPUs · "+v.host.ram+" GiB available · "+v.host.disk+" GiB free on control drive";
   const metrics=byId("provider-host");
   if(metrics&&metrics.textContent!==hostInfo)metrics.textContent=hostInfo;
   const {ram,disk,...stableHost}=v.host;
   if(!beginView(generation,[{...v,host:stableHost}]))return;
   delete byId("content").dataset.pollInfra;
+  if(infraTab==="Overview")return infrastructureOverview(v);
+  button(byId("content"),"← All providers",()=>{infraTab="Overview";dirty=false;return refresh();});
   const p=panel("Infrastructure"), tree=node("aside"), body=node("div",null,"infra-body"), layout=node("div",null,"infra-layout");
   p.querySelector("h3").remove();p.classList.add("infra");layout.append(tree,body);p.append(layout);
   tree.append(node("h4","Local computer"));
   const choose=(key,label,status)=>{
     const b=node("button",null,"resource"+(key===infraResource?" current":""));
-    b.append(node("span","●",["ready","Connected · check due"].includes(status)?"healthy":status==="error"?"unhealthy":status==="attention"?"attention":""),node("span",label));
+    b.append(node("span","●",providerReady(v,key)?"healthy":"unhealthy"),node("span",label));
     b.title=status;b.onclick=()=>{infraResource=key;infraTab=v.configured?"Summary":"Configure";dirty=false;refresh();};tree.append(b);
   };
   for(const [key,name] of Object.entries(providers)){
     if(["windows","static_web","android"].includes(key))tree.append(node("h5",key==="windows"?"QEMU desktops":key==="static_web"?"Web testing":"Devices"));
     const row=v.inventory?.[key];
-    choose(key,name,row?.check_due&&row.status==="attention"?"Connected · check due":row?.status||"not configured");
+    choose(key,name,row?.status||"not configured");
     for(const vm of v.instances.filter(m=>m.platform===key&&m.state!=="off")){
       const b=node("button","↳  "+vm.id.slice(0,8)+"  ·  "+vm.state,"resource guest-item");
       b.onclick=()=>openConsole(vm);tree.append(b);
     }
   }
   const key=infraResource, info=v.inventory?.[key]||{status:"not configured"}, desktop=["windows","linux"].includes(key);
-  const due=info.check_due&&info.status==="attention";
-  body.append(node("small","LOCAL COMPUTER   /   "+(desktop?"QEMU":"TEST PROVIDERS")),node("h2",providers[key]),badge(due?"Connected · check due":info.status));
-  if(due)body.append(node("p","The last verification passed more than an hour ago. This provider is still registered. Run a fresh check to renew readiness without reinstalling.","sprint-meta"));
-  body.append(node("p","QEMU · "+(v.host.qemu||"Not detected")+"   |   Docker CLI · "+(v.host.docker||"Not detected"),"tool-summary"));
+  const title=node("div",null,"infra-title");
+  title.append(node("h2",providers[key]),badge(info.status));
+  if(key==="windows")title.append(windowsChoice(v,key));
+  if(key!=="sandbox")body.append(title);
+  const settings=node("details",null,"infra-settings");
+  settings.id="infra-installation";
+  settings.append(node("summary","Installation & paths"));
+  settings.open=!v.configured;
+  settings.append(node("p","QEMU · "+(v.host.qemu||"Not detected")+"   |   Docker CLI · "+(v.host.docker||"Not detected"),"tool-summary"));
   const enrolled=v.discovered?.find(item=>item.path===v.installation)?.images.find(i=>i.platform===key);
-  if(enrolled?.disk)body.append(node("p","Enrolled image · "+enrolled.disk,"tool-summary"));
-  installationPanel(body,v);
+  if(enrolled?.disk)settings.append(node("p","Enrolled image · "+enrolled.disk,"tool-summary"));
+  installationPanel(settings,v);
+  body.append(settings);
+  if(key==="sandbox"){
+    sandboxPanel(v,body);
+    body.append(node("p","Fresh desktop per test. Keep the viewer open and restored while QA runs.","sprint-meta"));
+    if(info.checked)body.append(node("small","Verified "+new Date(info.checked*1000).toLocaleString()));
+    return;
+  }
   if(!v.configured)return;
   const run=async(action,payload)=>{
     const prior=infraTab;
@@ -1496,8 +1718,8 @@ async function infrastructureView(generation){
   for(const name of ["Summary","Monitor","Configure","Console","Events"]){
     const b=node("button",name,name===infraTab?"current":"");b.onclick=()=>{infraTab=name;dirty=false;refresh();};tabs.append(b);
   }
-  const currentJob=v.jobs.find(j=>j.target===key||(desktop&&j.target==="qemu"));
-  const busy=currentJob&&["queued","running"].includes(currentJob.state);
+  const currentJob=providerJob(v,key)||(desktop&&providerJob(v,"qemu"));
+  const busy=activeJob(currentJob);
   if(info.reverify&&!busy)body.append(node("p","This desktop was verified by an older version. Reverify the registered image here without reinstalling or selecting media."));
   if(currentJob&&(busy||infraTab==="Monitor"||info.status==="error"||!info.registered)){
     const panel=node("div",null,"job-progress"), j=currentJob;
@@ -1516,12 +1738,12 @@ async function infrastructureView(generation){
     }
     body.append(panel);
   }
-  if(desktop&&info.registered&&infraTab==="Summary")body.append(node("small","Readiness lasts one hour. At startup Supervisor can recheck a previously authorized image using fixed scripts on disposable VMs. No AI agent is involved."));
+
   if(!info.registered&&!busy)body.append(node("p","No "+providers[key]+" provider registered here. Connect a previously configured folder or choose Configure to set up a new provider."));
   if(info.reason&&info.reason!==currentJob?.error&&!busy&&info.registered&&!(info.reverify&&info.reason.startsWith("Registration could not be verified")))body.append(node("p",info.reason,"intake-error"));
   const machines=v.instances.filter(r=>r.platform===key);
   function machinesView(){
-    if(!desktop)return;
+    if(!desktop||(!machines.length&&(info.status!=="ready"||busy)))return;
     body.append(node("h3","Manual virtual machines"));
     if(info.status==="ready"&&!busy)button(body,"Start VM",()=>run("infra.start",{platform:key}));
     for(const m of machines){
@@ -1551,7 +1773,8 @@ async function infrastructureView(generation){
     for(const [label,value] of [["Host slots",caps.active+" / "+caps.max_active],["Reserved memory",caps.memory_mb+" MiB"],["Manual VMs",machines.length]]){
       const card=node("div");card.append(node("small",label),node("strong",value));grid.append(card);
     }
-    body.append(grid,node("h3","Verified capabilities"),node("p",info.roles?.join("   ·   ")||"Run readiness checks to verify capabilities."));
+    body.append(grid);
+    if(info.roles?.length)body.append(node("p",info.roles.join("   ·   "),"tool-summary"));
     machinesView();
   }
   if(infraTab==="Events"){
@@ -1564,7 +1787,7 @@ async function infrastructureView(generation){
       body.append(entry);
     }
   }
-  table("Recent tasks",v.jobs.slice(0,12),[["Operation",r=>infraAction(r.action)],["Target",r=>r.target],["Status",r=>badge(r.state)],["Updated",r=>new Date(r.updated*1000).toLocaleString()]],inspectRow);
+  if(infraTab==="Events")table("Recent tasks",v.jobs.slice(0,12),[["Operation",r=>infraAction(r.action)],["Target",r=>r.target],["Status",r=>badge(r.state)],["Updated",r=>new Date(r.updated*1000).toLocaleString()]],inspectRow);
 
   if(infraTab!=="Configure"||!desktop||!info.registered||busy)return;
   const recipe=panel("Image recipe"), source=node("select"), timeout=node("input");

@@ -228,3 +228,59 @@ legend { font-weight:650; padding:0 5px; }
 .prompt-editor textarea{display:block;width:100%;min-height:235px;margin-top:14px;font:14px/1.5 ui-monospace,monospace}
 .prompt-actions small{color:var(--muted)}
 .prompt-editor button:disabled{opacity:.55;cursor:default}
+
+#freshness .infra-chip { display:inline-flex; align-items:center; gap:6px; margin:3px 20px 3px 0; font-weight:600 }
+.infra-chip::before { content:""; border-radius:50%; width:8px; height:8px; background:currentColor }
+#freshness .is-ready,.infra-group .is-ready { color:#128052 }
+#freshness .needs-setup,.infra-group .needs-setup { color:#c0363c }
+.infra-overview { display:grid; gap:14px; grid-column:1/-1; width:100%; max-width:960px }
+.infra-overview .infra-group { margin:0; padding:14px 20px; min-width:0 }
+.infra-line { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; min-height:46px }
+.infra-line h3 { margin:0 }
+.infra-line strong { min-width:135px; font-size:14px }
+.infra-line span { margin-right:auto; font-size:13px }
+.infra-group .infra-line + .infra-line { border-top:1px solid #dfe6ed }
+.infra-overview button { padding:6px 13px; font-size:13px }
+.infra-overview button:disabled { opacity:.48; cursor:default }
+.infra-overview small,.infra-overview a { font-size:13px; overflow-wrap:anywhere }
+.infra-group progress { width:100%; display:block; height:10px; accent-color:#2868ba; margin:6px 0 }
+.infra-group > small { display:block; margin-bottom:8px }
+.owner-check { padding:14px 0; border-top:1px solid #dfe6ed; margin-top:12px; overflow-wrap:anywhere }
+
+/* Infrastructure desktop selection and compact management */
+.infra-group .qa-default,.infra-title .qa-default{display:inline-flex;align-items:center;background:#e6effe;color:#234e93;font-weight:600;font-size:12px;border-radius:12px;padding:3px 9px;white-space:nowrap}
+.infra-line .qa-default{margin-right:auto}
+.infra-line:has(.qa-default) span:not(.qa-default){margin-right:0}
+.sandbox-card .infra-line h3{margin-right:auto}
+.sandbox-card .infra-line strong{min-width:auto}
+.infra .sandbox-card{margin:10px 0;padding:8px 12px;box-shadow:none}
+.infra .sandbox-card button{padding:6px 10px;font-size:13px}
+.infra .infra-layout aside{padding:10px 7px}
+.infra .infra-layout aside h5{margin:14px 9px 4px}
+.infra .infra-layout aside h4{margin:5px 9px 10px}
+.infra .infra-layout .resource{padding:7px 9px}
+.infra .infra-body{padding:14px 18px;font-size:14px}
+.infra .infra-title{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.infra .infra-title h2{font-size:20px;margin:0}
+.infra .infra-body h3{font-size:16px;margin:12px 0 6px}
+.infra .infra-body p{margin:7px 0;line-height:1.45;overflow-wrap:anywhere}
+.infra .infra-tabs{margin:6px 0 10px;gap:4px;flex-wrap:wrap}
+.infra .infra-body button{font-size:13px;padding:6px 11px}
+.infra .infra-metrics{margin:12px 0 8px;gap:8px}
+.infra .infra-metrics div{padding:8px 12px;border-left-width:2px}
+.infra .infra-metrics strong{margin-top:2px;font-size:16px}
+.infra .infra-settings{margin:8px 0;padding:0;border:none}
+.infra-settings>summary{cursor:pointer;color:#315c88;font-size:13px;font-weight:600}
+.infra .location-panel,.infra .found-install,.infra .job-progress{padding:10px 12px;margin:8px 0}
+.infra .infra-body label{margin:7px 0;gap:4px}
+.infra .infra-body .infra-line h3{margin:0 auto 0 0}
+@media(min-width:821px){.infra .infra-layout{grid-template-columns:200px minmax(0,1fr)}}
+
+.content:has(.infra-chip) .project-header{padding-bottom:10px;margin-bottom:12px}
+.content:has(.infra-chip) .project-header .eyebrow{display:none}
+.content:has(.infra-chip) #freshness{margin:4px 0 0}
+.content:has(.infra-chip) .infra-overview{gap:10px}
+.content:has(.infra-chip) .infra-group{padding:10px 16px}
+.content:has(.infra-chip) .infra-line{min-height:41px}
+.infra-overview .sandbox-card .infra-line h3{margin-right:0}
+.content:has(.infra-chip) .infra.panel{padding:12px;margin-top:8px}

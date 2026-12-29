@@ -39,7 +39,7 @@ def _needs_windows_source(platforms, builds, regs, contract, artifacts):
         and "windows" in regs
         and regs["windows"].get("verified")
         and regs["windows"].get("managed_node")
-        and regs["windows"]["vm"].get("backend") == "qemu"
+        and regs["windows"]["vm"].get("backend") in ("qemu","sandbox")
         and contract["authority"].get("local_execution") is True
         and not artifacts
     )
@@ -85,7 +85,12 @@ def discover(cfg):
             if root.is_relative_to(other) or other.is_relative_to(root):
                 return
         from native_qa.setup import registered_capabilities
+        from native_qa import sandbox_setup
         regs = registered_capabilities(root)
+        if sandbox_setup.preference(root)=="sandbox":
+            sandbox = sandbox_setup.registration(root)
+            if sandbox:
+                regs["windows"] = sandbox
         cfg["_qa_platforms"] = sorted(regs)
         platforms = {r["target"]["platform"] for r in cc.required_criteria(contract)}
         builds = {}
@@ -244,7 +249,11 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
     """One verified environment and capability discovery for a compatible group."""
     from native_qa import readiness
     platform = row["target"]["platform"]
-    readiness.verify(Path(runtime.config["native_qa"]["install_root"]),platform)
+    from native_qa import sandbox_setup, integration
+    if sandbox_setup.selected(runtime.config["native_qa"]["builds"].get(platform,{})):
+        integration.check_capability(runtime.config["native_qa"],{"platform":platform})
+    else:
+        readiness.verify(Path(runtime.config["native_qa"]["install_root"]),platform)
     prepared = None
     packet = {"criterion":row,"behavior":plan,"delivery":assignment["delivery"]}
     build = runtime.config["native_qa"].get("builds", {}).get(platform, {})
@@ -258,7 +267,7 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
     if prepared:
         with DesktopTools(prepared,platform,runtime.should_stop,guest_tools=True) as tools:
             discovery=tools.discover()
-            if build.get("kit"):
+            if build.get("kit") and not sandbox_setup.selected(build):
                 inventory = tools.kit_inventory()
                 governance.atomic(runtime.cycle/"evidence"/"guest-kit.json", inventory)
                 discovery["tool_diagnostics"] = inventory["checks"]

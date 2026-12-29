@@ -10,7 +10,7 @@ The editor covers sprint Engineering, Independent QA, Assisted QA guest control 
 
 Supervisor and Engineering Teams start with the same project, cycle, sprint and assignment status. A blocked assignment shows the recorded reason and time. An approved plan can have zero accepted sprints. Engineering Teams lists current outcomes, expandable acceptance checks and the ordered sprint plan. An upcoming sprint does not represent an attempt. A blocked request can appear without an accepted reply.
 
-During sprint work, tabs share an in-flight snapshot read. Final acceptance, delivery and owner requests still retrieve live status. A cold read after a state change may take longer. For a maintenance restart only, setting SUPERVISOR_SKIP_STARTUP_CHECKS=1 in the dashboard process skips automatic desktop checks at startup. Manual verification remains available.
+During sprint work, tabs share an in-flight snapshot read. Final acceptance, delivery and owner requests still retrieve live status. A cold read after a state change may take longer. Startup reconnects from saved infrastructure settings. Desktop checks run on request.
 
 Supervisor shows the current or next sprint, its goal, the active department, repairs, accepted sprints, implemented outcomes and independently verified criteria. Final acceptance and delivery gaps remain visible separately. Open Supervisor Chat above Supervisor to filter exchanges by agent and sprint, newest first. Clear empties the screen for this tab only. New replies remain visible. Show full history restores cleared exchanges and loads older recorded cycles on demand. No clearing preference is saved. It shows excerpts from the intake and review, then recorded assignment instructions and receipt-matched reply summaries for up to 200 recent cycles. Draft and rejected messages are informational. Raw prompts and tool transcripts stay out of the feed.
 
@@ -55,8 +55,8 @@ The printed **Operator dashboard** link is private, expires after ten minutes, a
 | Onboarding | Conversational objective, optional local repository or GitHub source, nonsecret context and attachments, exact current review, correction and explicit approval. |
 | Supervisor | Current sprint and criteria, active operation, blockers, release-readiness reason, completion and delivery details, lifecycle controls. |
 | Engineering Teams | Scoped sprint progress and recorded assignment evidence. |
-| Independent QA | Live status, selectable run history, processed checks, activity log, retry and current candidate evidence. |
-| Infrastructure | Inspect operator-owned native registrations and leases and manage separately authorized resources. |
+| Independent QA | Live status, run history, retries and [owner testing](../infrastructure-042.md#owner-testing) for eligible gaps. |
+| Infrastructure | [Set up providers](../infrastructure-042.md#quick-setup), check readiness and manage VM consoles. |
 | KPIs | Recorded usage and metric observations where the relevant projection exists. |
 | Engine | Nonsecret default and departmental Codex engine selection, named connection and configuration. |
 

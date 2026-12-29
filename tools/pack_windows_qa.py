@@ -13,7 +13,7 @@ from native_qa.build import sha
 
 KIT = ROOT/"tools/windows_qa"
 SCRIPTS = ("individual.py","toolkit.py","desktop_tools.py","media_tools.py","system_clip.py",
-           "speech.ps1","probe.py","requirements-individual.txt")
+           "speech.ps1","probe.py","requirements-individual.txt","native_fixture.py","offline.py")
 
 
 def pack(path):

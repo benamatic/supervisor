@@ -53,7 +53,11 @@ def inspect_installation(path):
                    not Path(value).is_absolute() or str(value).startswith(("\\\\", "//")) or
                    not Path(value).is_file()]
         items.append(dict(platform=platform, disk=disk, missing=missing))
-    return dict(path=str(path), platforms=sorted(regs), images=items)
+    from native_qa import sandbox_setup
+    platforms = set(regs)
+    if sandbox_setup.registration(path):
+        platforms.add("sandbox")
+    return dict(path=str(path), platforms=sorted(platforms), images=items)
 
 
 def discover(source, root):
@@ -91,12 +95,12 @@ def discover(source, root):
     return results
 
 
-def describe(source, root):
+def describe(source, root, *, scan=True):
     shared = machine_selection(root)
     return dict(default_root=str(machine_dir(root) / "managed"),
                 shared_root=read(shared).get("root"), shared=selection_path(root) == shared,
                 switchable=can_switch(root), selection_revision=revision(root),
-                discovered=discover(source, root))
+                discovered=discover(source, root) if scan else [])
 
 
 def auto_check(root, key=None, *, expected_path=None):
@@ -123,7 +127,7 @@ def auto_check(root, key=None, *, expected_path=None):
             return
         regs = setup.registered_capabilities(path)
         view = console.snapshot(path)
-        if (any(j["state"] in ("queued", "running") for j in view["jobs"])
+        if (any(j["state"] in ("queued", "running", "preparing") for j in view["jobs"])
                 or any(m["state"] != "off" for m in view["instances"])):
             return
         for platform in ("linux", "windows"):
@@ -167,7 +171,7 @@ def _write_connections(current, shared, path, console):
         if previous and Path(previous).is_dir() and Path(previous) != path:
             view = console.snapshot(Path(previous))
             if any(m["state"] != "off" or m["retained"] for m in view["instances"]) or any(
-                job["state"] in ("queued", "running") for job in view["jobs"]
+                job["state"] in ("queued", "running", "preparing") for job in view["jobs"]
             ):
                 raise ValueError("Finish active tasks and release manual VMs before switching locations.")
 

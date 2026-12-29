@@ -1849,6 +1849,7 @@
               "passed",
               "failed",
               "blocked",
+              "owner_checked",
               "deferred"
             ]
           },

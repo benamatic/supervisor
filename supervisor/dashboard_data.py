@@ -882,7 +882,7 @@ class SnapshotReader:
         self.history_pages = []
         self.kpi_inputs = None
         criteria = projection.get("criterion_projection", [])
-        status_labels = {"passed": "delivered", "failed": "regressed",
+        status_labels = {"passed": "delivered", "owner_checked": "delivered", "failed": "regressed",
                          "blocked": "blocked", "pending": "awaiting_verification",
                          "deferred": "awaiting_verification"}
         requirements = [

@@ -119,10 +119,10 @@ def session_job(platform, job):
     return job
 
 
-def _invalid_receipt(receipt, job):
+def _invalid_receipt(receipt, job, observer):
     return (
         not isinstance(receipt, dict)
-        or receipt.get("observer_isolation") != "host_qmp"
+        or receipt.get("observer_isolation") != observer
         or receipt.get("job_sha256") != c.digest(job)
         or receipt.get("completed") is not True
         or receipt.get("exit_code") != 0
@@ -198,11 +198,11 @@ def _command_mismatch(candidate, job):
     )
 
 
-def measured(job, receipt, purpose="verification"):
+def measured(job, receipt, purpose="verification", *, observer="host_qmp"):
     """Recompute the verdict from authenticated runner observations."""
     validate(job)
     if job.get("visual_actions"):
-        if (_invalid_receipt(receipt, job)):
+        if (_invalid_receipt(receipt, job, observer)):
             return None
         rows = receipt.get("visual_results")
         actions = job["visual_actions"]

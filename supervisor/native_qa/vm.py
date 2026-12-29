@@ -168,10 +168,24 @@ class VM:
             return host_visual.execute(state, action)
         return Node(state["endpoint"], self.platform).execute(lease, action)
 
+    def _attach_launcher(self, state, cfg, node, lease):
+        if (self.backend == "sandbox" or self.platform != "windows"
+                or cfg.get("node_app", {}).get("executable") != "SupervisorSource.exe"):
+            return
+        from supervisor.desktop_tools import LauncherClient
+        client = LauncherClient(node, lease, state)
+        if client.discover()["status"] == "available":
+            state["guest_tool_call"] = client.call
+            state["guest_lifecycle_call"] = client.diagnostic
+
     def execute_job(self, lease, job, bundle=None, purpose="verification", already_launched=False, interrupted=lambda: False):
         state = json.loads((self.directory(lease) / "vm.json").read_text(encoding="utf-8"))
 
+        sandbox = self.backend=="sandbox" and self.platform=="windows" and "sandbox" in state
+
         def check_desktop_job(state):
+            if sandbox and os.name=="nt":
+                return
             if (
                 os.name != "nt"
                 or self.platform not in ("windows", "linux")
@@ -209,13 +223,15 @@ class VM:
             ):
                 raise ValueError("Initial application screen not observed")
 
+        if sandbox and not job.get("visual_actions"):
+            raise ValueError("Sandbox requires host visual checks")
         if job.get("visual_actions"):
             from . import guest_jobs, host_visual
             guest_jobs.validate(job)
             check_desktop_job(state)
             cfg = json.loads(lease["config"])
             state["visual_evidence_root"] = str(self.root.parent / "visual-evidence")
-            node = Node(state["endpoint"], self.platform)
+            node = self if sandbox else Node(state["endpoint"], self.platform)
             deadline = time.monotonic() + job["timeout"]
             if not already_launched:
                 launched = node.execute(lease, {"operation": "launch", "app": cfg["app"]})
@@ -228,12 +244,7 @@ class VM:
                 if interrupted() or time.monotonic() >= deadline:
                     raise TimeoutError("Guest input interrupted")
             state["input_guard"] = guard
-            if (self.platform == "windows" and cfg.get("node_app", {}).get("executable") == "SupervisorSource.exe"):
-                from supervisor.desktop_tools import LauncherClient
-                client = LauncherClient(node, lease, state)
-                if client.discover()["status"] == "available":
-                    state["guest_tool_call"] = client.call
-                    state["guest_lifecycle_call"] = client.diagnostic
+            self._attach_launcher(state, cfg, node, lease)
             (folder/"visual-running").touch()
             try:
                 results = []
@@ -281,7 +292,7 @@ class VM:
                 raise TimeoutError("Host visual observation deadline exceeded")
             return {"completed": True, "exit_code": 0, "stdout": results[-1]["actual"], "stderr": "",
                     "screenshot_sha256": results[-1]["screenshot_sha256"],
-                    "visual_results": results, "observer_isolation": "host_qmp",
+                    "visual_results": results, "observer_isolation": "host_sandbox" if sandbox else "host_qmp",
                     "launch_reused": already_launched,
                     "job_sha256": c.digest(job), "candidate": json.loads(lease["candidate"]),
                     "lease": lease["id"], "files_sha256": c.digest(bundle["files"]) if bundle else None}

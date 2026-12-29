@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import uuid
+import time
 
 TOOLS = {"qemu": ("qemu-system-x86_64","qemu-img"), "docker": ("docker",)}
 
@@ -31,15 +32,21 @@ def resolve(key, directory):
     return next((p for p in folders if all((p/(name+suffix)).is_file() for name in TOOLS[key])), None)
 
 
-def find(key):
+def saved_folder(key):
     saved = config(key)
     try:
-        custom = json.loads(saved.read_text(encoding="utf8"))["directory"]
+        return Path(json.loads(saved.read_text(encoding="utf8"))["directory"])
     except (ValueError, KeyError, TypeError, OSError):
-        custom = None
+        return None
+
+
+def find(key):
+    custom = saved_folder(key)
+    preferred = resolve(key, os.environ.get("SUPERVISOR_"+key.upper()+"_ROOT")) or resolve(key, custom)
+    if preferred:
+        return str(preferred)
     exe = shutil.which(TOOLS[key][0])
-    for value in (os.environ.get("SUPERVISOR_"+key.upper()+"_ROOT"), custom,
-                  Path(exe).parent if exe else None, defaults()[key], Path("/usr/local/bin"), Path("/opt/homebrew/bin")):
+    for value in (Path(exe).parent if exe else None, defaults()[key], Path("/usr/local/bin"), Path("/opt/homebrew/bin")):
         found = resolve(key, value)
         if found:
             return str(found)
@@ -47,11 +54,25 @@ def find(key):
 
 
 def remember(key, folder):
+    if saved_folder(key) == Path(folder):
+        return
     path = config(key)
     path.parent.mkdir(exist_ok=True, parents=True)
     temp = path.with_suffix("."+uuid.uuid4().hex)
     temp.write_text(json.dumps({"directory":str(folder)}), encoding="utf8")
-    os.replace(temp, path)
+    try:
+        for delay in (0.02, 0.05, 0.1, 0.2, None):
+            try:
+                os.replace(temp, path)
+                return
+            except PermissionError:
+                if saved_folder(key) == Path(folder):
+                    return
+                if delay is None:
+                    raise
+                time.sleep(delay)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def docker():

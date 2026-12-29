@@ -1,4 +1,13 @@
-# Supervisor v0.4.5
+# Supervisor v0.4.6
+
+- Windows Sandbox is the default for eligible Windows desktop QA after setup. Choose QEMU independently under Infrastructure. Explicit project policies stay pinned.
+- Verify Sandbox with a disposable desktop and host-side screen capture. Setup suppresses automatic reboots and shows **Requires restart** when Windows requests one.
+- Prepare providers independently, keep successful registrations ready across sessions and use **Manage** for optional rechecks. Advanced now collapses storage paths and groups task history under Events.
+- Give owners launch instructions and record eligible manual checks as **OWNER CHECKED** against the delivered candidate.
+- Run the separate Sandbox tool lab from the source checkout. All 38 single-screen tools passed five attempts on the tested host. Calculator and Notepad controls used a native fixture. A separate Tk application passed host-observed project QA.
+- Includes the coordinator and QA refactoring from 0.4.5. The release ZIP excludes regression tests and lab assets. Existing approvals retain their pinned runtime.
+
+## Supervisor v0.4.5
 
 - Separate coordinator recovery decisions, per-scenario QA execution, protected evidence checks and provider setup into named helpers. The CLI and v2 approval contract remain unchanged.
 - Check Python complexity against the installer inventory in CI. The mean must stay at or below 8 and each function at or below 30. See the [development guide](documentation/development.md#complexity-check).

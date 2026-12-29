@@ -153,7 +153,7 @@ async def private_transfer(text):
     package.set_text(text)
     return await package.get_view().get_text_async()
 
-def capture_guest_output(source, destination):
+def capture_guest_output(source, destination, *, sandbox=False):
     """Record only the private test VM's virtual speaker endpoint."""
     import pyaudiowpatch as pa
     import wave
@@ -163,7 +163,8 @@ def capture_guest_output(source, destination):
         return None, pa.paContinue
     with pa.PyAudio() as api:
         endpoint=api.get_default_wasapi_loopback()
-        if not endpoint["isLoopbackDevice"] or "High Definition Audio Device" not in endpoint["name"]:
+        expected = "Remote Audio" if sandbox else "High Definition Audio Device"
+        if not endpoint["isLoopbackDevice"] or expected not in endpoint["name"]:
             raise RuntimeError("Expected the lab speaker loopback")
         channels=endpoint["maxInputChannels"]
         rate=int(endpoint["defaultSampleRate"])

@@ -1,5 +1,17 @@
 # Implementation status
 
+## 0.4.6 infrastructure and owner testing
+
+[Windows Sandbox](infrastructure-042.md#windows-testing) is the preferred automatically discovered Windows desktop. Infrastructure setup completed on an enabled host in about 30 seconds. A pinned Tk application was launched in a new guest, previewed, clicked and read back using host capture. Native QA revalidated the receipt after cleanup. Tests cover provider preference, fallback, observer mismatch and simulated restart handling. First-time feature activation on a second host and MSI deployment remain unverified.
+
+Recovered a Windows QEMU installation from its existing, checksum-verified QCOW2 without rerunning Packer. The local desktop passed interaction, deliberate negative control, restricted guest and build checks. A disposable project fixture selected the same registered VM through final QA discovery. Duplicate checks superseded earlier evidence during recovery. Subsequent setup uses validated receipts from the same job. A focused regression covers this optimization. A new timed installation has not been performed.
+
+The [Sandbox lab](qa-toolset-status.md#windows-sandbox-lab) completed a live QA scout and Supervisor qualification on Windows 11. The scout found a drag timing code error. After correction, the same guest kit passed all 190 first attempts across 38 single-screen tools with zero retries. Dual display remained blocked and outside scope. Edge ran in the guest. Native controls supplied the missing Calculator and Notepad targets, so this evidence does not cover those applications. The lab is separate from project acceptance.
+
+The Infrastructure overview supports parallel desktop preparation and passive startup. Group setup controls now reflect active jobs and verified installations. Focused checks covered unchanged QEMU settings and transient Windows file contention. A disposable Local Chromium setup verified browser and HTTP roles in 33 seconds. Focused tests covered simultaneous preparation with simulated providers, duplicate admission, interrupted workers, tool reuse, download reporting and readiness indicators. End-to-end installation timing for Windows, Linux and Docker remains unverified.
+
+Independent QA supports [owner checks](infrastructure-042.md#owner-testing) for disclosed gaps on verified local deliveries. A disposable final-delivery fixture exercised the control action, completion and rejection of stale or altered evidence. This does not establish a live project acceptance run.
+
 ## 0.4.5 refactoring
 
 The [distribution check](development.md#complexity-check) measures the same 162 Python files on both sides of the refactor.
@@ -34,7 +46,7 @@ Use a self-contained package with a Python module entry point or a script with a
 
 Windows Independent QA compiles a candidate-scoped helper for foreground click, double/right click, move, scroll, drag, a constrained key set, bounded text replacement and normal application close. The original restricted UI Automation runner rejected the helper selector. Subsequent external-process inspection showed a Pane without ValuePattern, and an explicit UIA provider produced a .NET startup dialog. The current source adds a dedicated unprivileged serial transport restricted to owned Windows source QA leases. At that checkpoint the nonce challenge and actual inputs were unverified. The December 28 synthetic journey subsequently exercised the challenge, click and text replacement. Host QMP visual replay remains available when the challenge fails before any input. Focused host checks passed native pixel conversion, anchored row selectors and bounded wait/close job construction. Optional pinned FlaUI wheel staging, guest speech diagnostics, protected loopback fixture and paused-overlay file/SQLite inspection are incomplete qualification work. See the [Windows QA guide](qa-execution-plan.md).
 
-An unchanged provider whose last successful check is at least one hour old shows **Connected · check due**. Choose **Check readiness** to renew it. Expired checks grant no fresh roles, and actual failures remain visible.
+Successful setup stays ready while the registration matches and its required local files are present. The dashboard does not launch hourly tests. Changed registrations, missing dependencies and failed checks need attention. Use **Manage** for an optional recheck. QA still validates the environment and collects fresh evidence during execution.
 
 Version 0.4.4 adds automatic rechecks for explicitly connected QEMU templates. Discovery is passive. Only fresh verified evidence can renew registration. See [Infrastructure](infrastructure-042.md).
 

@@ -1,5 +1,7 @@
 # Command reference
 
+The optional [Windows Sandbox lab](../qa-toolset-status.md#windows-sandbox-lab) uses `sandbox-qa prepare`, `sandbox-qa scout` and `sandbox-qa qualify`.
+
 ## 0.4.4
 
 The existing `qa-request` can retry disclosed gaps on an unchanged delivery. A local `delivered` result can return success from the coordinator while `release-check` remains false. See [Infrastructure and final testing](../infrastructure-042.md).

@@ -45,7 +45,7 @@ def _invalid_delivery(state):
         or state["pending_operation"]
         or state["reconciliation_required"]
         or not any(row["status"] == "blocked" for row in state["criteria"].values())
-        or any(row["status"] not in ("passed", "blocked") for row in state["criteria"].values())
+        or any(row["status"] not in ("passed", "owner_checked", "blocked") for row in state["criteria"].values())
     )
 
 
@@ -64,13 +64,13 @@ def validate(state):
         if row["sprint_id"] not in state["sprints"] or key != governance.canonical(
             [row["criterion_id"], row["target_key"]]).decode():
             raise ValueError("criterion ledger key or ancestry mismatch")
-        if row["status"] == "passed" and (not row["current_evidence"] or not row["candidate_manifest_sha256"]):
-            raise ValueError("passed criterion lacks current independent evidence")
+        if row["status"] in ("passed", "owner_checked") and (not row["current_evidence"] or not row["candidate_manifest_sha256"]):
+            raise ValueError("accepted criterion lacks current evidence")
     if _invalid_delivery(state):
         raise ValueError("invalid delivery with testing gaps")
     if state["status"] == "completed" and (
         not state["completion"] or state["active"] or state["blocker"] or state["pending_operation"] or state["reconciliation_required"] or
-        any(row["status"] != "passed" for row in state["criteria"].values())
+        any(row["status"] not in ("passed", "owner_checked") for row in state["criteria"].values())
     ):
         raise ValueError("completion invariant violated")
     return state

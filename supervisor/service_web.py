@@ -334,7 +334,10 @@ def get(source, root, path):
         return agency_leases(root)
 
     def include_discovered(locations, view):
-        for item in locations["discovered"]:
+        items = locations["discovered"]
+        if route.query == "compact=1":
+            items = [infrastructure.inspect_installation(installation)]
+        for item in filter(None, items):
             if item["path"] == str(installation):
                 for image in item["images"]:
                     if image["missing"]:
@@ -360,7 +363,7 @@ def get(source, root, path):
         from native_qa import console, readiness
         from supervisor import infrastructure
         host = readiness.host(root)
-        locations = infrastructure.describe(source, root)
+        locations = infrastructure.describe(source, root, scan=route.query != "compact=1")
         try:
             installation = native_root(root)
         except (ValueError, FileNotFoundError):
@@ -409,7 +412,7 @@ def _require_profile(root, action, data):
 def mutate(source, root, action, data):
     from local_service import dispatch, require_current_profile
     if action in ("submit", "clarify", "decision-options", "approve", "local-plan", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
-                  "agency-lease-cancel", "qa-recovery", "settings", "provider-connections",
+                  "agency-lease-cancel", "qa-recovery", "owner-check", "settings", "provider-connections",
                   "connection-test", "catalog-refresh"):
         require_current_profile(root)
     if action == "queue-set-aside" and set(data) == {"intake_id"}:
@@ -426,6 +429,10 @@ def mutate(source, root, action, data):
         from supervisor import department_prompts
         from local_service import read
         return department_prompts.save(read(profile_for(root), {}), data)
+    if action == "owner-check":
+        from supervisor import owner_checks
+        from local_service import read
+        return owner_checks.record(read(profile_for(root), {}), data)
     if action == "qa-recovery":
         from supervisor import qa_activity
         from local_service import read

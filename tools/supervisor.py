@@ -9,10 +9,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("serve", "operator-link", "status", "submit", "job", "clarify", "approve",
                                             "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
-                                            "onboard", "prepare", "agency", "install", "migrate-v03", "_worker"))
+                                            "onboard", "prepare", "agency", "install", "migrate-v03", "sandbox-qa", "_worker"))
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    if args.command == "sandbox-qa":
+        sys.path.insert(0, str(root))
+        from supervisor.sandbox_qa import main as sandbox_main
+        raise SystemExit(sandbox_main(args.arguments))
     if args.command == "migrate-v03":
         import subprocess
         raise SystemExit(subprocess.call([sys.executable, "-B", str(root / "tools/migrate_v03.py"), *args.arguments]))

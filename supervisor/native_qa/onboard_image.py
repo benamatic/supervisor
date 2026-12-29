@@ -28,7 +28,10 @@ def pinned(folder, name, url, digest, notify, algorithm="sha256"):
     if not path.exists():
         notify("Downloading and verifying " + name)
         try:
-            setup.download(url, path, algorithm, digest)
+            if transfer := getattr(notify, "transfer", None):
+                setup.download(url, path, algorithm, digest, transfer)
+            else:
+                setup.download(url, path, algorithm, digest)
         except (OSError, ValueError) as exc:
             raise ValueError(f"Cannot verify {name}. Check network access or use trusted local media. {exc}") from exc
     else:

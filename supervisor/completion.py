@@ -3,7 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import shlex
 
-from supervisor import governance, project_contract, sprint_state
+from supervisor import governance, project_contract, sprint_state, owner_checks
 from supervisor.observation_evidence import compatibility, verify_receipt
 from supervisor.sprint_runtime import config, profile_inputs, snapshot_for, verified_ref
 
@@ -125,7 +125,7 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
             outstanding.append(_key(row))
         else:
             accepted.append({**_key(row), "sprint_id": row["sprint_id"], "outcome_id": row["outcome_id"],
-                             "target": row["target"], "expected": row["expected"], "status": "passed",
+                             "target": row["target"], "expected": row["expected"], "status": ledger["status"],
                              "evidence_ref": deepcopy(ref), "candidate_manifest_sha256": live_candidate["manifest_sha256"]})
     if outstanding:
         return _decision("qa_required", "Independent observations are missing or no longer applicable",
@@ -157,7 +157,14 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
     project_contract.validate_message("completion", record)
     if gaps:
         return _decision("delivered", f"Delivered locally. {len(gaps)} criteria could not be independently tested.", record=record)
-    return _decision("complete", "All approved obligations have current independent evidence", record=record)
+    return _decision("complete", _acceptance_reason(accepted), record=record)
+
+
+def _acceptance_reason(accepted):
+    count = sum(row["status"] == "owner_checked" for row in accepted)
+    if count:
+        return f"All approved obligations accepted, including {count} OWNER CHECKED."
+    return "All approved obligations have current independent evidence"
 
 
 def _current_gap(state, ledger, row, candidate, reader):
@@ -180,6 +187,9 @@ def _current_gap(state, ledger, row, candidate, reader):
 
 
 def _applicable(state, ledger, row, candidate, reader):
+    if ledger["status"] == "owner_checked":
+        return bool(candidate and reader.contract["project"].get("qa_policy")
+                    and owner_checks.valid(state, ledger, row, candidate, reader))
     if not candidate or ledger["status"] != "passed" or not ledger["current_evidence"]:
         return False
     from supervisor.sprint_runtime import approved_guest_job_ids
@@ -267,6 +277,11 @@ def render_delivery(record):
             lines.extend(["Run:", "", delivery["entrypoint"], ""])
         if delivery.get("install"):
             lines.extend(["Installation:", "", delivery["install"], ""])
+    owners = [r for r in record["criteria"] if r["status"] == "owner_checked"]
+    if owners:
+        lines.extend(["## OWNER CHECKED", ""])
+        lines.extend(f"- {r['criterion_id']} ({r['target']['platform']}) — {r['expected']}" for r in owners)
+        lines.append("")
     lines.extend(["## Independently accepted criteria", ""])
     for criterion in record["criteria"]:
         if criterion["status"] != "passed":
@@ -549,10 +564,13 @@ def project_status(profile, state=None):
     for row in project_contract.required_criteria(contract):
         key = project_contract.criterion_key(row)
         ledger = deepcopy(state["criteria"].get(key, {"status": "pending"}))
-        if ledger["status"] == "passed" and not _applicable(state, ledger, row, candidate, reader):
+        if ledger["status"] in ("passed", "owner_checked") and not _applicable(state, ledger, row, candidate, reader):
             ledger["status"] = "pending"
             ledger["disposition_reason"] = "Independent evidence is not currently applicable"
-        rows.append({**row, "ledger": ledger})
+        if ledger["status"] == "owner_checked":
+            ledger["disposition_reason"] = "OWNER CHECKED"
+        rows.append({**row, "ledger": ledger, "owner_eligible": bool(
+            current_completion and ledger["status"] == "blocked" and owner_checks.eligible(reader, row))})
     return {
         "available": True, "status": status, "release_ready": current_completion is not None and status == "completed",
         "reason": reason, "completion_decision": decision["status"],

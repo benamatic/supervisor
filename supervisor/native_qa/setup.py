@@ -139,16 +139,36 @@ def diagnostics(root, qemu_root=None, components=None):
     return report
 
 
-def download(url, destination, algorithm, expected):
+def _transfer_report(response, target, report):
+    import time
+    started = time.monotonic()
+    total = int(getattr(response, "headers", {}).get("Content-Length") or 0)
+    last = started
+
+    def update(count):
+        nonlocal last
+        now = time.monotonic()
+        if now - last >= 1 or count == total:
+            last = now
+            remaining = (total - count) * (now - started) / count if total >= count else None
+            report(target.name, count, total, remaining)
+
+    return update
+
+
+def download(url, destination, algorithm, expected, report=None):
     if not url.startswith("https://") or len(expected) != hashlib.new(algorithm).digest_size * 2:
         raise ValueError("Invalid pinned download")
     tmp = destination.with_suffix(destination.suffix + ".tmp")
     h = hashlib.new(algorithm)
     try:
         with urllib.request.urlopen(url, timeout=60) as response, tmp.open("wb") as out:
+            update = _transfer_report(response, destination, report) if report else None
             while chunk := response.read(1024 * 1024):
                 h.update(chunk)
                 out.write(chunk)
+                if update:
+                    update(out.tell())
         if h.hexdigest() != expected:
             raise ValueError("Downloaded artifact checksum differs from manifest")
         tmp.replace(destination)
@@ -898,6 +918,17 @@ def setup_input_data(component, args):
     return inputs
 
 
+def enrollment_variants(observed):
+    # The only companion change was retrying the coordinator's directory rename.
+    name = "tools/native_companion.py"
+    updated = "894b606c62dd05f1127585bb1675a44ae14746fb7df8923c5b874378c302a6b7"
+    previous = "8bfd45814743eaf520a3b23717315497b11f2d2afa3f4d1191f81111503e7733"
+    if dict(observed["files"]).get(name) != updated:
+        return [observed]
+    files = [(k, previous if k == name else v) for k, v in observed["files"]]
+    return [observed, dict(observed, files=files)]
+
+
 def legacy_input_data(component, inputs, *, legacy_linux=False, legacy_coordinator=False, legacy_prepared_visual=False, legacy_observer=False, legacy_assertion=False, legacy_ab=False):
     """Derive only explicitly reviewed historical fingerprints from one observation."""
     files = inputs["files"]
@@ -1129,7 +1160,7 @@ def compatible_registration(root, component, registration, args, *, observed=Non
     if browser and observed["browser"] and Path(observed["browser"]).resolve() != Path(browser).resolve():
         return False
     if expected != digest(observed):
-        variants = [observed]
+        variants = enrollment_variants(observed)
         if browser:
             # Older registrations fingerprinted the raw request, including
             # None for auto-detection. Both spellings are compatible only
@@ -1752,11 +1783,11 @@ def _main(parser, args, root):
     state_path = root / "setup-state.json"
     state = {"version": MANIFEST["version"], "components": {}, "errors": {}, "failures": {}, "requests": {}}
     capabilities_path = root / "capabilities.json"
-    def report_stage(label):
+    def report_stage(label, **detail):
         job = os.environ.get("SUPERVISOR_SETUP_JOB", "")
         if len(job) == 32 and all(c in "0123456789abcdef" for c in job):
             from .readiness import progress
-            progress(root, job, label)
+            progress(root, job, label, **detail)
 
     previous, prior_state = _load_previous_state(capabilities_path, state_path)
     if prior_state.get("version") == MANIFEST["version"]:
@@ -1914,6 +1945,9 @@ def _main(parser, args, root):
         operation = "verify positive, negative and restricted roles"
         report_stage("Running desktop interaction, negative and restricted guest checks")
         state["components"][component] = smoke_platform(root, component, probes[component])
+        if component in ("windows", "linux"):
+            from .readiness import control_digest
+            report_stage("Desktop checks completed", controls=control_digest(state["components"][component]))
         if component == "android" and probes[component].get("managed_node"):
             from .enrollment import android_startup
 

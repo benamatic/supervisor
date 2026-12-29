@@ -14,6 +14,7 @@ import agency
 import engine_settings
 from supervisor import final_qa, functional_qa as qa, governance as g, project_contract as cc, qa_activity
 from supervisor import sprint_runtime as sr
+from supervisor.qa_qualification import qualified
 from supervisor.tests.test_continuation_core import contract
 from native_qa import integration
 
@@ -157,33 +158,6 @@ def verify_provider(audio=False):
     save(root/'capabilities.json',dict(manifest_version=setup.MANIFEST['version'],registered=dict(windows=fresh)))
     readiness.verify(root,'windows')
     save(LAB/('audio-provider.json' if audio else 'provider.json'),dict(root=str(root)))
-
-
-TOOL_NAMES = frozenset("""
-activate cancel capture_audio cleanup click clipboard double drag error_detection fill hover
-identify image_match key_combo launch move multiline navigate ocr open_dialog
-playback position private_clipboard read_text reopen resize right save save_dialog screenshot
-scroll select_option shortcut stt submit timeout tts waits
-""".split())
-
-
-def qualified(report, count):
-    results=report["results"]
-    if count not in (1,5) or set(results)!=TOOL_NAMES:
-        raise ValueError("Unexpected qualification inventory")
-    def matches(a,b):
-        if type(a) in (int,float) and type(b) in (int,float):
-            return a==b
-        if isinstance(a,list) and isinstance(b,list):
-            return len(a)==len(b) and all(matches(x,y) for x,y in zip(a,b))
-        return g.canonical(a)==g.canonical(b)
-    def clean(row, attempt):
-        if (row["attempt"]!=attempt or row["result"]!="pass" or "error" in row
-                or row["retries"]!=0 or not 0<=row["seconds"]<850 or not row["checks"]):
-            return False
-        return all(matches(a,b) for a,b in row["checks"])
-    return all(len(rows)==count and all(clean(row,i) for i,row in enumerate(rows,1))
-               for rows in results.values())
 
 
 def trial(case,seed,record, *, loop=None):
@@ -434,7 +408,7 @@ def trial(case,seed,record, *, loop=None):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('case',choices=['verify-audio','qualify','batch','batch-broken','verify','archive','noop','ambiguous','settings','broken','transport'])
+    parser.add_argument('case',choices=['sandbox','verify-audio','qualify','batch','batch-broken','verify','archive','noop','ambiguous','settings','broken','transport'])
     parser.add_argument('--route',choices=['ordinary','direct','enabled','forced','obstacle'],default='ordinary')
     parser.add_argument('--provider-probe',action='store_true')
     parser.add_argument('--storage-scope')
@@ -444,6 +418,11 @@ if __name__=='__main__':
     parser.add_argument('--seed',type=int,default=0)
     parser.add_argument('--count',type=int,choices=range(1,11),default=1)
     args=parser.parse_args()
+    if args.case == "sandbox":
+        if args.seed not in (1, 5) or args.count != 1 or args.route != "ordinary":
+            parser.error("Sandbox qualification requires --seed 1 or 5 and one ordinary batch")
+        from supervisor.sandbox_qa import main as sandbox_main
+        sys.exit(sandbox_main(["scout" if args.seed == 1 else "qualify"]))
     if args.case in ('batch','batch-broken','transport') and args.route!='ordinary':
         parser.error('Assisted trials are restricted to synthetic fixtures in this lab')
     if any((args.storage_scope,args.storage_file,args.storage_table,args.storage_columns)):

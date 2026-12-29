@@ -741,7 +741,7 @@ def mutate_once(source, root, action, data, request_id):
     if action == "qa-request" and data:
         raise ValueError("Unexpected arguments")
     if action in ("submit", "clarify", "decision-options", "approve", "local-plan", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
-                  "agency-lease-cancel", "qa-recovery", "settings", "provider-connections",
+                  "agency-lease-cancel", "qa-recovery", "owner-check", "settings", "provider-connections",
                   "connection-test", "catalog-refresh"):
         require_current_profile(root)
     if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
@@ -1047,14 +1047,7 @@ def _serve(source, print_operator_link=True):
             self.end_headers()
             self.wfile.write(body)
 
-    # Only a previously authorized, unchanged shared template can start here.
-    from supervisor import infrastructure
-    import sqlite3
-    try:
-        if os.environ.get("SUPERVISOR_SKIP_STARTUP_CHECKS") != "1":
-            infrastructure.auto_check(root)
-    except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as exc:
-        print("Automatic desktop check unavailable:", exc, file=sys.stderr)
+    # refresh_observation reconnects from the saved selection without booting guests.
     stop_monitor = threading.Event()
     refresh_observation(root)
     monitor_thread = threading.Thread(target=monitor, args=(root, stop_monitor), daemon=True)

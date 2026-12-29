@@ -66,6 +66,8 @@ def reconcile(root):
                           WHERE state='running' OR (state='queued' AND updated < ?)""",
                        (time.time(), json.dumps({"error": "Worker exited. Inspect owned VM state before retrying"}),
                         time.time() - 120))
+            from .quick_setup import recover
+            recover(root, db)
             rows = [dict(row) for row in db.execute(
                 "SELECT * FROM instances WHERE state IN ('booting','stopping')")]
         # The console lock excludes a live lifecycle worker. Reconcile only
@@ -104,6 +106,10 @@ def reconcile(root):
 def _revision(root):
     path = _root(root) / "capabilities.json"
     h = hashlib.sha256(path.read_bytes() if path.is_file() else b"")
+    for file in ("sandbox-health.json","windows-provider.json"):
+        stamp = _root(root)/file
+        if stamp.is_file():
+            h.update(stamp.read_bytes())
     sources = _root(root) / "console-sources.json"
     h.update(sources.read_bytes() if sources.is_file() else b"")
     db = _root(root) / "console.sqlite"
@@ -168,7 +174,7 @@ def snapshot(root, owner=None):
                 instances.append(item)
             jobs = [dict(r) for r in db.execute("SELECT * FROM operations ORDER BY updated DESC LIMIT 100")]
             if owner:
-                jobs = [j for j in jobs if j["action"] in ("infra.install_qemu","infra.setup","infra.check")
+                jobs = [j for j in jobs if j["action"] in ("infra.install_qemu","infra.setup","infra.check","infra.quick")
                         or owners.get(j["id"]) == owner]
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='recipes'").fetchone():
                 recipes = {r["platform"]: json.loads(r["config"]) for r in db.execute("SELECT * FROM recipes")}
@@ -588,7 +594,7 @@ def execute(root, action, payload, job_id, expected_revision=None, owner=None):
         if not isinstance(expected_revision, str) or expected_revision != _revision(root):
             raise ValueError("Infrastructure revision changed; refresh before retrying")
         return _run(root, action, payload, job_id, expected_revision)
-    if action not in ("infra.install_qemu", "infra.setup", "infra.check", "infra.start", "infra.stop", "infra.force_stop", "infra.restart",
+    if action not in ("infra.quick", "infra.install_qemu", "infra.setup", "infra.check", "infra.start", "infra.stop", "infra.force_stop", "infra.restart",
                       "infra.image_select", "infra.image_repair", "infra.image_recipe",
                       "infra.image_import", "infra.cancel_lease"):
         raise ValueError("Unknown infrastructure operation")
@@ -605,6 +611,8 @@ def execute(root, action, payload, job_id, expected_revision=None, owner=None):
             return {"job": job_id, "state": old["state"]}
         if not isinstance(expected_revision, str) or expected_revision != _revision(root):
             raise ValueError("Infrastructure revision changed; refresh before retrying")
+        from .quick_setup import admit
+        admit(db, action, payload)
         if owner:
             db.execute("INSERT INTO workspace_owners VALUES (?,?)", (job_id, owner))
         db.execute("INSERT INTO operations VALUES (?,?,?,?,?,?)",
@@ -636,11 +644,14 @@ def _worker(root, job_id):
         return
     try:
         request = json.loads(row["payload"])
+        if row["action"] == "infra.quick":
+            from .quick_setup import run
+            return run(root, request["payload"], job_id)
         _run(root, row["action"], request["payload"], job_id, request["revision"])
     except Exception as exc:
         with _db(root) as db:
             db.execute("""UPDATE operations SET state='failed',updated=?,result=?
-                          WHERE id=? AND state IN ('queued','running')""",
+                          WHERE id=? AND state IN ('queued','running','preparing')""",
                        (time.time(), json.dumps({"error": str(exc)[:500]}), job_id))
 
 

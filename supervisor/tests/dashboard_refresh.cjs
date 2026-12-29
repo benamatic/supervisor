@@ -83,7 +83,7 @@ async function liveQaScroll(){
     statusData:{},snap:{},panel:()=>node(),recoverySetting(){},
     api:async path=>path.includes("qa-runs")?{runs:[detail],current:detail.id,detail}:{}};
   vm.runInNewContext(js.slice(js.indexOf("let lastPaint="),js.indexOf("async function refresh("))+
-    js.slice(js.indexOf("async function qaView("),js.indexOf("async function settingsView(")),env);
+    js.slice(js.indexOf("function ownerChecklist("),js.indexOf("async function settingsView(")),env);
   await env.qaView(3);
   page.scrollY=940;
   nodes[".qa-log"].scrollTop=125;
@@ -101,3 +101,41 @@ async function liveQaScroll(){
   console.log("Live QA page, history and log scroll passed");
 }
 liveQaScroll().catch(e=>{console.error(e);process.exitCode=1;});
+
+{
+  const env={};
+  vm.runInNewContext(js.slice(js.indexOf("const infraGroups="),js.indexOf("async function infrastructureView(")),env);
+  const v={host:{qemu:"tools"},jobs:[],inventory:{windows:{status:"ready"},linux:{status:"attention"}}};
+  const all=()=>["windows","linux"].every(k=>env.providerReady(v,k));
+  assert.equal(all(),false);
+  v.inventory.linux.status="ready";
+  assert.equal(all(),true);
+  v.jobs.push({target:"linux",state:"preparing"});
+  assert.equal(all(),false);
+  v.jobs[0]={target:"linux",state:"failed",error:"failed"};
+  assert.equal(all(),false);
+  v.jobs.length=0;v.host.qemu="";
+  assert.equal(all(),false);
+  env.node=(tag,text,cls)=>({tag,text,cls,setAttribute(){}});
+  const control=keys=>env.groupControl(v,"Group",keys);
+  const desktops=["windows","linux"], web=["static_web","web"], devices=["android","ios"];
+  for(const keys of [desktops,web,devices]){
+    for(const target of keys){
+      for(const state of ["queued","preparing","running"]){
+        v.jobs=[{target,state}];
+        assert.equal(control(keys).disabled,true);
+      }
+    }
+    v.jobs=[];
+    assert.equal(control(keys).disabled,keys===devices);
+    keys.forEach(k=>v.inventory[k]={status:"ready"});
+    Object.assign(v.host,{qemu:"tools",qemu_verified:true,docker:"tools"});
+    assert.equal(control(keys).text,"Installed ✓");
+    assert.equal(control(keys).cls,"is-ready");
+  }
+  v.jobs=[{target:"windows",state:"preparing"}];
+  assert.equal(control(desktops).tag,"strong");
+  v.inventory.web.status="attention";
+  assert.equal(control(web).disabled,false);
+  console.log("Infrastructure readiness, group controls and active job status passed");
+}

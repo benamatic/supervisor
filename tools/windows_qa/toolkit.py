@@ -143,6 +143,15 @@ class Window:
         method = GetModule("UIAutomationCore.dll").IUIAutomationInvokePattern
         item.GetCurrentPattern(10000).QueryInterface(method).Invoke()
 
+    def button(self, control_id):
+        self.guard()
+        return unique(self.log, str(control_id), [
+            c for c in windows(self.h)
+            if pid(c) == self.process.pid and gui.GetClassName(c) == "Button"
+            and gui.GetDlgCtrlID(c) == control_id and gui.IsWindowVisible(c)
+            and gui.IsWindowEnabled(c)
+        ])
+
     def child(self, cls):
         self.guard()
         return unique(

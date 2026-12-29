@@ -121,7 +121,7 @@ def position(view, state):
             assignments=len(item.get("assignments", [])),
             outcomes=len(roadmap.get(sid, {}).get("outcomes", [])),
             implemented=sum(value == "implemented" for value in outcome_map.values()),
-            passed=sum(c["ledger"]["status"] == "passed" for c in checks),
+            passed=sum(c["ledger"]["status"] in ("passed", "owner_checked") for c in checks),
             checks=len(checks),
             blocked=message(obj(view.get("blocker")).get("reason")),
             final=len(accepted) == len(order) or pending.get("purpose") == "final",

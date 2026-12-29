@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKER = ".supervisor-install.json"
@@ -113,6 +114,18 @@ def _verify_release(release, present, files, version):
         raise ValueError("Existing release failed integrity verification")
 
 
+def publish(source, destination):
+    """Bound retries when Windows briefly holds a staged file or directory open."""
+    for delay in (0.05, 0.1, 0.25, 0.5, 1, 2, 3, None):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError as exc:
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+
+
 def install(source, prefix):
     source, prefix = source.resolve(strict=True), prefix.resolve()
     if prefix.is_relative_to(source) or source.is_relative_to(prefix):
@@ -154,7 +167,7 @@ def install(source, prefix):
                         raise ValueError("Release copy changed: " + name)
                 (stage / MANIFEST).write_text(json.dumps({"version": version, "files": files}, indent=2),
                                                encoding="utf-8")
-                os.replace(stage, release)
+                publish(stage, release)
         launcher = prefix / "supervisor.py"
         if not launcher.exists():
             launcher.write_text(LAUNCHER, encoding="utf-8")
@@ -162,7 +175,7 @@ def install(source, prefix):
             raise ValueError("Installed launcher was modified")
         pointer = prefix / ".supervisor-install.tmp"
         pointer.write_text(json.dumps({"current": version}) + "\n", encoding="utf-8")
-        os.replace(pointer, prefix / MARKER)
+        publish(pointer, prefix / MARKER)
     finally:
         lock.rmdir()
     return version

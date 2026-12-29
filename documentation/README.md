@@ -2,7 +2,7 @@
 
 See the [Windows QA execution plan and evidence](qa-execution-plan.md) for grouping, readiness, deployment and model-call limits.
 
-## v0.4.5 maintenance
+## v0.4.6 maintenance
 
 The [complexity check](development.md#complexity-check) covers the distributed Python source. See [implementation status](implementation-status.md) for measurements and the scope of the evidence.
 

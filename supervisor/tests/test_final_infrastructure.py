@@ -96,7 +96,20 @@ class InfrastructureTests(unittest.TestCase):
                 ws.stage(ws.recipe("main.py", {}), self.root, {"main.py":"0"*64}, self.root/"artifact", lambda:False)
             run.assert_not_called()
 
-    def test_setup_and_expiry(self):
+    def test_persistent_readiness_detects_missing_runtime(self):
+        runtime = self.root/"browser"
+        runtime.touch()
+        reg = dict(verified=True, runtime=dict(browser=str(runtime),python=str(runtime)))
+        governance.atomic(self.root/"health-static_web.json",
+                          dict(ok=True, registration=readiness.contracts.digest(reg), checked=1, roles=["browser"]))
+        with patch.object(readiness.setup,"registered_capabilities",return_value={"static_web":reg}):
+            self.assertEqual(readiness.inventory(self.root)["static_web"]["roles"], ["browser"])
+            runtime.unlink()
+            info = readiness.inventory(self.root)["static_web"]
+            self.assertEqual(info["status"], "error")
+            self.assertEqual(info["roles"], [])
+
+    def test_setup_and_persistent_readiness(self):
         view = service_web.get(None,self.root,"/api/infrastructure")
         service_web.mutate(None,self.root,"infrastructure-installation",
                            dict(root="@managed",revision=view["revision"]))
@@ -114,11 +127,10 @@ class InfrastructureTests(unittest.TestCase):
              patch.object(readiness,"verify",return_value=reg), patch.object(readiness,"exercise",return_value={}):
             readiness.run(root,"infra.check",args,"check")
             self.assertEqual(readiness.inventory(root)["windows"]["status"],"ready")
-            with patch.object(readiness.time, "time", return_value=readiness.time.time()+3700):
-                expired = readiness.inventory(root)["windows"]
-                self.assertTrue(expired["check_due"])
-                self.assertFalse(expired["roles"])
-                self.assertNotEqual(expired["status"], "ready")
+            before = readiness.inventory(root)["windows"]
+            with patch.object(readiness.time, "time", return_value=readiness.time.time()+365*86400):
+                self.assertEqual(readiness.inventory(root)["windows"], before)
+                self.assertFalse(before["check_due"])
             reg["template"]="another"
             self.assertFalse(readiness.inventory(root)["windows"]["check_due"])
             self.assertEqual(readiness.inventory(root)["windows"]["status"],"attention")
@@ -431,11 +443,42 @@ class InfrastructureTests(unittest.TestCase):
         self.assertEqual(decision["status"],"delivered",decision)
         record=completion.record_payload(decision)
         self.assertIn("Independent testing incomplete",completion.render_delivery(record))
-        state.update(status="delivered",completion=save("completion",record))
+        state.update(status="delivered",completion=save("completion/original.json",record))
         sprint_state.validate(state)
         with patch.object(completion,"inspect_profile",return_value=(scope,approval,state,candidate,reader)):
             projection=completion.project_status({})
             self.assertFalse(projection["release_ready"])
             self.assertEqual(projection["status"],"delivered")
+        from supervisor import owner_checks
+        profile = dict(state_dir=str(self.root), source_root=str(self.root), approval=state["approval_ref"],
+                       ownership_lock_root=str(self.root/"locks"), profile_version=2)
+        reader.profile, reader.contract = profile, scope
+        save("state.json", state)
+        control = self.root/"control"
+        save("control/agency/profile/project.json", profile)
+        def inspect(profile, current=None):
+            return scope, approval, current or sprint_state.load(self.root/"state.json"), candidate, reader
+        request = dict(keys[0], completion=state["completion"]["sha256"])
+        with patch.object(completion, "inspect_profile", side_effect=inspect), patch.object(
+                sprint_loop, "profile_inputs", return_value=(scope, approval)), patch.object(
+                completion, "ProfileEvidenceReader", return_value=reader):
+            with self.assertRaisesRegex(ValueError, "Delivery changed"):
+                owner_checks.record(profile, dict(request, completion="0"*64))
+            with self.assertRaisesRegex(ValueError, "unverified"):
+                owner_checks.record(profile, dict(request, target_key="other"))
+            result = service_web.mutate(None, control, "owner-check", request)
+            self.assertEqual(result["status"], "OWNER CHECKED")
+            projection = completion.project_status(profile)
+            self.assertTrue(projection["release_ready"], projection["reason"])
+            record = projection["completion"]
+            self.assertEqual(record["criteria"][0]["status"], "owner_checked")
+            self.assertIn("OWNER CHECKED", completion.render_delivery(record))
+            with self.assertRaises(ValueError):
+                owner_checks.record(profile, request)
+            checked = sprint_state.load(self.root/"state.json")
+            changed = dict(candidate, manifest_sha256="0"*64)
+            self.assertEqual(completion.evaluate(scope, approval, checked, changed, reader)["status"], "blocked")
+            Path(record["criteria"][0]["evidence_ref"]["path"]).write_text("{}")
+            self.assertFalse(completion.project_status(profile)["release_ready"])
         state["processed_results"].clear()
         self.assertEqual(completion.evaluate(scope,approval,state,candidate,reader)["status"],"blocked")

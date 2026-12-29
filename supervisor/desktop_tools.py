@@ -187,12 +187,12 @@ class DesktopTools:
     def __init__(self, desktop, platform, stop, *, guest_tools=False):
         self.manager, self.lease, self.state = desktop
         self.platform = platform
-        self.guest_tools = guest_tools
+        self.guest_tools = guest_tools and "sandbox" not in self.state
         self.discovery = None
         self.stop = stop
         self.owner = self.manager.lease(self.lease)
         self.folder = self.manager.providers[platform].directory(self.owner)
-        if platform == "windows" and guest_tools:
+        if platform == "windows" and self.guest_tools:
             from native_qa.remote import Node
             self.node=Node(self.state["endpoint"],platform)
             self.launcher=LauncherClient(self.node,self.owner,self.state)

@@ -8,11 +8,26 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "supervisor"))
 from native_qa.enrollment import certificates, fingerprint, private_directory, save
 from native_qa.setup import HERE, host, run
+
+
+def publish_bundle(stage, out):
+    """Retry transient Windows sharing violations without replacing an enrollment."""
+    for delay in (0.05, 0.1, 0.25, 0.5, 1, 2, 3, None):
+        if os.path.lexists(out):
+            raise FileExistsError("Enrollment appeared during preparation")
+        try:
+            stage.rename(out)
+            return
+        except PermissionError as exc:
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
 
 
 def bundle(args):
@@ -38,7 +53,7 @@ def bundle(args):
                 shutil.copyfile(keys / name, stage / "keys" / name)
             save(stage / "enrollment.json", {"platform": args.platform, "bind": args.bind, "port": args.port,
                  "client_sha256": [fingerprint(keys / "client.crt")]})
-            stage.replace(out)
+            publish_bundle(stage, out)
     endpoint = {"host": args.host, "port": args.port, "server_name": args.name,
                 "ca": str(keys / "ca.crt"), "cert": str(keys / "client.crt"), "key": str(keys / "client.key")}
     if (folder / "endpoint.json").exists() and json.loads((folder / "endpoint.json").read_text()) != endpoint:

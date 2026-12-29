@@ -146,12 +146,23 @@ def read_regions(bitmap, folder, report, recognize):
         report["text"] += "\n" + " ".join(extra)
 
 
+def _display(state, query, arguments):
+    if "sandbox" not in state:
+        return qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
+                        query=query, arguments=arguments)
+    from . import sandbox
+    if query=="screendump":
+        sandbox.flush(state)
+        sandbox.capture(state["sandbox"], arguments["filename"])
+    else:
+        state.setdefault("sandbox_input", []).extend(sandbox.event_codes(query, arguments))
+
+
 def observe(state, timeout=30, expected=None, *, selector=None, detail=False):
     """Read only the owned QEMU framebuffer with the host's Windows OCR engine."""
     with tempfile.TemporaryDirectory(prefix="supervisor-display-") as temp:
         ppm, bmp = Path(temp) / "screen.ppm", Path(temp) / "screen.bmp"
-        qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
-                 query="screendump", arguments={"filename": str(ppm)})
+        _display(state, query="screendump", arguments={"filename": str(ppm)})
         digest = ppm_bitmap(ppm, bmp)
         # The OCR bitmap is enlarged for recognition. Guest input is in native
         # framebuffer pixels, while QMP uses normalized coordinates.
@@ -310,11 +321,7 @@ def _wait_for_screen(guard, deadline, state, keys):
     guard()
     if deadline is not None and time.monotonic() >= deadline:
         raise TimeoutError("Host visual typing deadline exceeded")
-    qemu.qmp(
-        state["qmp_port"],
-        state["name"],
-        Path(state["disk"]),
-        query="send-key",
+    _display(state, query="send-key",
         arguments={"keys": [{"type": "qcode", "data": key} for key in keys], "hold-time": 30},
     )
     time.sleep(0.10)
@@ -353,6 +360,19 @@ def _validate_drag(starts, ends, source, target):
 
 
 def execute(state, action, deadline=None):
+    try:
+        result = _execute(state, action, deadline)
+        if "sandbox" in state:
+            from . import sandbox
+            sandbox.flush(state)
+            if result.get("input_backend")=="host_qmp":
+                result["input_backend"]="sandbox"
+        return result
+    finally:
+        state.pop("sandbox_input", None)
+
+
+def _execute(state, action, deadline=None):
     guard = state.get("input_guard", lambda: None)
     def capture(expected=None,selector=None):
         guard()
@@ -412,8 +432,7 @@ def execute(state, action, deadline=None):
             _wait_for_screen(guard, deadline, state, keys)
         # Moving after the last key clears the text pointer in the guest.
         guard()
-        qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
-                 query="input-send-event", arguments={"events":[
+        _display(state, query="input-send-event", arguments={"events":[
                      {"type":"abs","data":{"axis":"x","value":31000}},
                      {"type":"abs","data":{"axis":"y","value":900}}]})
         time.sleep(.3)
@@ -476,11 +495,7 @@ def execute(state, action, deadline=None):
             if not keys:
                 raise ValueError("Replay key is unavailable")
             guard()
-            qemu.qmp(
-                state["qmp_port"],
-                state["name"],
-                Path(state["disk"]),
-                query="send-key",
+            _display(state, query="send-key",
                 arguments={"keys": [{"type": "qcode", "data": key} for key in keys], "hold-time": 30},
             )
 
@@ -504,8 +519,7 @@ def execute(state, action, deadline=None):
         if guest_call:
             return locate_point(guest_point, word, operation, guest_result)
         def send(events):
-            qemu.qmp(state["qmp_port"], state["name"], Path(state["disk"]),
-                     query="input-send-event", arguments={"events": events})
+            _display(state, query="input-send-event", arguments={"events": events})
         guard()
         send([{"type": "abs", "data": {"axis": "x", "value": x}},
               {"type": "abs", "data": {"axis": "y", "value": y}}])
@@ -543,8 +557,7 @@ def execute(state, action, deadline=None):
                     {"type":"abs","data":{"axis":"y","value":y}}]
             if down is not None:
                 events.append({"type":"btn","data":{"button":"left","down":down}})
-            qemu.qmp(state["qmp_port"],state["name"],Path(state["disk"]),
-                     query="input-send-event",arguments={"events":events})
+            _display(state, query="input-send-event",arguments={"events":events})
         guard()
         send(*start)
         time.sleep(.25)

@@ -1,4 +1,4 @@
-"""Operator-authorized provisioning and expiring checks of registered capabilities."""
+"""Operator-authorized provisioning and persistent checks of registered capabilities."""
 import json
 import os
 from pathlib import Path
@@ -53,9 +53,11 @@ def install_qemu(payload):
 
 
 def host(root):
+    qemu_folder = locations.find("qemu")
     return {**resources(), "cpu":os.cpu_count(), "disk":shutil.disk_usage(root).free//2**30,
             "defaults":{k:str(v) for k,v in locations.defaults().items()},
-            "qemu":locations.find("qemu"), "docker":locations.find("docker"),
+            "qemu":qemu_folder, "docker":locations.find("docker"),
+            "qemu_verified":bool(qemu_folder and locations.saved_folder("qemu") == Path(qemu_folder)),
             "accel":"whpx" if os.name == "nt" else "kvm"}
 
 
@@ -69,18 +71,44 @@ def steps(root, job):
         return []
 
 
-def progress(root, job, label):
+def progress(root, job, label, percent=None, **detail):
     try:
         path = root/"console-logs"/(job+".steps.json")
         path.parent.mkdir(exist_ok=True)
         temp = path.with_suffix(".tmp")
-        temp.write_text(json.dumps(steps(root,job)+[dict(at=time.time(),label=label)]), encoding="utf8")
+        history = steps(root, job)
+        if "received" in detail and history and history[-1]["label"] == label:
+            history.pop()
+        step = dict(at=time.time(), label=label, **detail)
+        if percent is not None:
+            step["percent"] = percent
+        temp.write_text(json.dumps(history + [step]), encoding="utf8")
         temp.replace(path)
     except OSError:
         pass
 
 
+def missing_dependency(key, reg):
+    """Check local paths without booting guests, hashing disks or running Docker."""
+    vm = reg.get("vm") or {}
+    runtime = reg.get("runtime") or {}
+    if key == "static_web":
+        paths = [runtime.get("browser"), runtime.get("python")]
+    elif key in ("windows", "linux") and vm.get("qemu"):
+        paths = [vm.get("disk"), *(item.get("path") for item in vm.get("backing_chain", []))]
+        directory = vm["qemu"].get("root")
+        if directory and Path(directory).is_absolute() and not locations.resolve("qemu", directory):
+            return "Registered QEMU tools are missing."
+    else:
+        return None
+    for name in paths:
+        if not name or not Path(name).is_absolute() or not Path(name).is_file():
+            return "A registered file is missing. Open Manage to review the installation."
+    return None
+
+
 def inventory(root):
+    from . import sandbox_setup
     regs = setup.registered_capabilities(root)
     result = {}
     for key in PROVIDERS:
@@ -90,14 +118,15 @@ def inventory(root):
         desktop = key in ("windows", "linux") and bool(reg and reg.get("vm", {}).get("qemu"))
         stale = desktop and not image_current(key, reg)
         matches = bool(reg and not stale and record.get("registration") == contracts.digest(reg))
-        age = time.time() - record.get("checked", 0)
-        current = matches and 0 <= age < 3600
-        due = bool(matches and record.get("ok") and age >= 3600)
-        status = "ready" if current and record.get("ok") else "attention" if reg else "not configured"
-        if record.get("error") and not record.get("ok"):
+        checked = record.get("checked")
+        verified = matches and record.get("ok") is True and type(checked) in (float, int) and checked > 0
+        reason = record.get("error") or (missing_dependency(key, reg) if verified else None)
+        status = "ready" if verified else "attention" if reg else "not configured"
+        if reason:
             status = "error"
-        result[key] = {"status":status, "registered":bool(reg), "check_due":due, "reverify":stale, "checked":record.get("checked"), "reason":record.get("error"),
+        result[key] = {"status":status, "registered":bool(reg), "check_due":False, "reverify":stale, "checked":checked, "reason":reason,
                        "roles":record.get("roles", []) if status == "ready" else []}
+    result["sandbox"] = sandbox_setup.inventory(root)
     return result
 
 
@@ -208,28 +237,37 @@ def reverify(root, key, job, expected):
         if old.get("project_defaults"):
             fresh["project_defaults"] = old["project_defaults"]
         progress(root, job, "Validating new evidence before updating the registration")
-        if (fresh.get("template") != old["template"] or fresh.get("vm") != vm
-                or not setup.compatible_registration(root, key, fresh, args)
-                or json.loads(path.read_bytes()) != registry):
-            raise ValueError("The image or evidence changed during verification. Previous registration retained.")
-        setup.retain_registration(root, key, old, contracts.digest(old))
-        registry["registered"][key] = fresh
-        for section in ("requests", "failures", "errors", "unavailable"):
-            registry.setdefault(section, {}).pop(key, None)
+        return publish_verified(root, key, registry, fresh, args)
 
-        def validate():
-            if setup.select_registration(root, key) != fresh:
-                raise ValueError("The selected desktop changed during registration.")
-        image_activation.activate(root, registry, validate)
-        # The registry is authoritative. Reconcile its setup-state projection too.
-        state_path = root/"setup-state.json"
-        if state_path.is_file():
-            state = json.loads(state_path.read_bytes())
-            state.setdefault("components", {})[key] = fresh
-            for section in ("requests", "failures", "errors"):
-                state.setdefault(section, {}).pop(key, None)
-            image_activation.replace(state_path, image_activation.encoded(state))
-        return fresh
+
+def publish_verified(root, key, registry, fresh, args):
+    """Commit under the caller's installation lock after replaying the exact evidence."""
+    from . import image_activation
+    path = root/"capabilities.json"
+    old = registry["registered"][key]
+    vm = old["vm"]
+    if (fresh.get("template") != old["template"] or fresh.get("vm") != vm
+            or not setup.compatible_registration(root, key, fresh, args)
+            or json.loads(path.read_bytes()) != registry):
+        raise ValueError("The image or evidence changed during verification. Previous registration retained.")
+    setup.retain_registration(root, key, old, contracts.digest(old))
+    registry["registered"][key] = fresh
+    for section in ("requests", "failures", "errors", "unavailable"):
+        registry.setdefault(section, {}).pop(key, None)
+
+    def validate():
+        if setup.select_registration(root, key) != fresh:
+            raise ValueError("The selected desktop changed during registration.")
+    image_activation.activate(root, registry, validate)
+    # The registry is authoritative. Reconcile its setup-state projection too.
+    state_path = root/"setup-state.json"
+    if state_path.is_file():
+        state = json.loads(state_path.read_bytes())
+        state.setdefault("components", {})[key] = fresh
+        for section in ("requests", "failures", "errors"):
+            state.setdefault(section, {}).pop(key, None)
+        image_activation.replace(state_path, image_activation.encoded(state))
+    return fresh
 
 
 def verify(root, key):
@@ -245,6 +283,26 @@ def verify(root, key):
     if key in ("windows", "linux"):
         setup.select_registration(root, key)
     return reg
+
+
+def control_digest(reg):
+    return contracts.digest([reg[k] for k in ("template", "smoke", "negative_control", "guest_job", "build_role")])
+
+
+def same_job_controls(root, reg, job, action):
+    if action != "infra.setup" or not reg.get("managed_node"):
+        return False
+    expected = control_digest(reg)
+    return any(step.get("controls") == expected for step in steps(root, job))
+
+
+def desktop_controls(root, key, reg, job, action):
+    if reg.get("managed_node"):
+        if not same_job_controls(root, reg, job, action):
+            reg = reverify(root, key, job, reg)
+        return reg, {k: reg[k] for k in ("smoke", "negative_control", "guest_job")}
+    progress(root, job, "Running disposable guest, positive and negative controls")
+    return reg, exercise(root, key, reg)
 
 
 def exercise(root, platform, reg):
@@ -300,14 +358,10 @@ def run(root, action, payload, job):
     record = {"ok":False}
 
     def record_setup(desktop, old, key, record):
-        if desktop and action == "infra.check" and old.get("managed_node"):
-            reg = reverify(root, key, job, old)
-            record["controls"] = {k: reg[k] for k in ("smoke", "negative_control", "guest_job")}
-        else:
-            reg = verify(root, key)
-        if key in ("windows", "linux") and "controls" not in record:
-            progress(root, job, "Running disposable guest, positive and negative controls")
-            record["controls"] = exercise(root, key, reg)
+        refresh = desktop and action == "infra.check" and old.get("managed_node")
+        reg = old if refresh else verify(root, key)
+        if key in ("windows", "linux"):
+            reg, record["controls"] = desktop_controls(root, key, reg, job, action)
         roles = (
             ["Build", "Guest execution", "Desktop interaction"]
             if key in ("windows", "linux")
@@ -327,14 +381,14 @@ def run(root, action, payload, job):
             if payload.get("guided") is True:
                 from .onboard_image import prepare
                 payload = prepare(root, payload, lambda label: progress(root,job,label))
-            progress(root,job,"Checking tools and hashing selected media" if key in ("windows","linux") else "Checking prerequisites")
+            progress(root,job,"Checking tools and hashing selected media" if key in ("windows","linux") else "Checking prerequisites", 65 if key in ("windows","linux") else 15)
             args = command(root, payload)
             env = os.environ.copy()
             if key in ("windows","linux"):
                 env["SUPERVISOR_SETUP_JOB"] = job
             if key == "web":
                 folder = _resolve_folder(payload, env)
-            progress(root,job,"Preparing the provider and running setup checks")
+            progress(root,job,"Preparing the provider and running setup checks", 72 if key in ("windows","linux") else 25)
             logs = root/"console-logs"
             logs.mkdir(exist_ok=True)
             with (logs/(job+".log")).open("wb") as out:
@@ -351,9 +405,9 @@ def run(root, action, payload, job):
                 locations.remember("docker",folder)
             if key in ("windows","linux") and payload.get("qemu"):
                 locations.remember("qemu",payload["qemu"])
-        progress(root,job,"Verifying registration and dependencies")
+        progress(root,job,"Verifying registration and dependencies", 90)
         record_setup(desktop, old, key, record)
-        progress(root,job,"Verification passed")
+        progress(root,job,"Verification passed", 100)
         return {"platform":key, "state":"ready"}
     except Exception as exc:
         record["error"] = setup.safe_detail(exc)[:400]
