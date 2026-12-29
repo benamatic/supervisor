@@ -523,6 +523,15 @@ def restricted_job_probe(manager, platform, config, stop=lambda: False):
     return record
 
 
+def verify_provider(root, platform, spec):
+    """Only the fixed managed Windows fixture can share a verification lease."""
+    if platform == "windows" and spec.get("managed_node") and spec.get("project") == "setup":
+        from . import windows_checks
+        if windows_checks.eligible(spec):
+            return windows_checks.run(root, spec)
+    return smoke_platform(root, platform, spec)
+
+
 def smoke_platform(root, platform, spec):
     """Run an operator-provided known-good application in the actual provider."""
     from . import contracts as c
@@ -819,7 +828,7 @@ def provider_names(component):
               "enrollment.py", "remote.py", "node_server.py"}
     desktop = {"desktop_prepare.py", "browser_console.py", "qemu.py", "vm.py", "recovery.py", "hibernate_broker.py",
                "lease_budget.py", "key_media.py"}
-    windows = {"windows_base.py", "windows_session.py", "windows_session_worker.py",
+    windows = {"windows_base.py", "windows_wim.py", "windows_session.py", "windows_session_worker.py",
                "windows_setup.ps1", "guest_agent_bootstrap.ps1"}
     specific = {
         "windows": desktop | windows | {"uia.ps1"},
@@ -1161,6 +1170,9 @@ def compatible_registration(root, component, registration, args, *, observed=Non
         return False
     if expected != digest(observed):
         variants = enrollment_variants(observed)
+        if component == "windows":
+            from .windows_base import previous_setup_inputs
+            variants.append(previous_setup_inputs(observed))
         if browser:
             # Older registrations fingerprinted the raw request, including
             # None for auto-detection. Both spellings are compatible only
@@ -1263,6 +1275,9 @@ def verification_identity(component):
     functions = [smoke_platform, negative_control]
     if component in ("windows", "linux"):
         functions += [enrolled_probe, desktop_actions, restricted_job, restricted_job_probe, build_role_probe, reusable]
+        if component == "windows":
+            from . import windows_checks
+            functions += [verify_provider, windows_checks]
     elif component == "static_web":
         functions += [static_browser, web_receipts_reusable, reusable]
     elif component == "web":
@@ -1363,7 +1378,7 @@ def setup_parser():
     parser.add_argument("--vm-sha256")
     parser.add_argument("--managed-image", type=Path, help="Import an authorized exported Windows image and matching enrollment")
     parser.add_argument("--refresh-managed-role", action="store_true", help="Prepare current role configuration on an imported image")
-    parser.add_argument("--packer-cache", type=Path, help="Dedicated reusable Packer tool cache")
+    parser.add_argument("--packer-cache", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--windows-virtio-iso", type=Path, help="Supplied pinned virtio Windows ISO")
     parser.add_argument("--windows-install-iso", type=Path, help="Authorized Windows installation ISO for a new clean base")
     parser.add_argument("--windows-image-index", type=int, default=1, help="Windows installation image index")
@@ -1914,8 +1929,8 @@ def _main(parser, args, root):
                         PIN["virtio_sha256"],
                         args.windows_virtio_iso,
                     )
-                report_stage("Checking the cached Windows base and running Packer if needed")
-                base = install_base(root, args, virtio)
+                report_stage("Checking the cached Windows base before WIM restore")
+                base = install_base(root, args, virtio, report_stage)
                 args = copy(args)
                 args.vm_disk, args.vm_sha256 = Path(base["disk"]), base["sha256"]
 
@@ -1944,7 +1959,7 @@ def _main(parser, args, root):
             )
         operation = "verify positive, negative and restricted roles"
         report_stage("Running desktop interaction, negative and restricted guest checks")
-        state["components"][component] = smoke_platform(root, component, probes[component])
+        state["components"][component] = verify_provider(root, component, probes[component])
         if component in ("windows", "linux"):
             from .readiness import control_digest
             report_stage("Desktop checks completed", controls=control_digest(state["components"][component]))

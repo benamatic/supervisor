@@ -59,10 +59,10 @@ def windows_base(root, payload, notify):
     from .onboard_image import WINDOWS_HASH
     args = SimpleNamespace(windows_install_iso=Path(payload["media"]), windows_install_sha256=WINDOWS_HASH,
                            qemu_root=Path(payload["qemu"]), windows_image_index=payload["index"],
-                           packer_cache=None, image_install_timeout=1800)
-    notify("Preparing Windows with Packer", 45)
-    # The normal installer validates and reuses this exact cached base.
-    windows.install_base(root, args, virtio)
+                           image_install_timeout=1800)
+    notify("Checking Windows installation media", 42)
+    base = windows.install_base(root, args, virtio, notify)
+    payload.update(media=base["disk"], expected_base=base["sha256"])
 
 
 def prepare(root, payload, notify):
@@ -76,7 +76,7 @@ def prepare(root, payload, notify):
         if key == "linux" and not readiness.resources()["accelerated"]:
             payload["accel"] = "tcg"
         payload = onboard_image.prepare(root, payload, notify)
-        if key == "windows":
+        if key == "windows" and Path(payload["media"]).suffix.lower() == ".iso":
             windows_base(root, payload, notify)
     return payload
 

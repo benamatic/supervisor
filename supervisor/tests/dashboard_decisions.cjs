@@ -64,3 +64,44 @@ const submit=()=>form.onsubmit({preventDefault(){}});
   assert.ok(!data.answer.includes("Tutor for Horn"));
   console.log("Decision defaults, alternatives, custom answer, exact revision and single submission passed");
 })().catch(err=>{console.error(err);process.exitCode=1;});
+
+// Exercise the composer without contacting the local service.
+async function checkComposer(){
+  const host=node("article"),requests=[];
+  const formCtx={node,drafts:new Map(),panel:()=>host,crypto:require("node:crypto"),api:async()=>({csrf:"stub"}),
+    act:async(...args)=>requests.push(args)};
+  vm.runInNewContext(js.slice(js.indexOf("function referenceList"),js.indexOf("let workspaceRead=")),formCtx);
+  vm.runInNewContext(js.slice(js.indexOf("function autoMode("),js.indexOf("async function render(")),formCtx);
+  formCtx.projectComposer();
+  const form=host.children[0],[name,objective,tools,options]=form.children;
+  const [plus,label,send]=tools.children,auto=label.children[0];
+  const [source,target,refs,files]=options.children.map(field=>field.children[0]);
+  assert.ok(name.required&&objective.required&&options.hidden);
+  assert.equal(auto.checked,false);
+  plus.onclick();
+  assert.equal(options.hidden,false);
+  name.value="Trip";objective.value="Plot a route\nShow stops";
+  target.value="windows";source.value="C:/demo";refs.value='"C:/one,two", https://example.org';
+  files.files=[];auto.checked=true;
+  form.onkeydown({key:"Escape",preventDefault(){}});
+  assert.equal(options.hidden,true);
+  let submitted;
+  form.requestSubmit=b=>{assert.equal(b,send);submitted=form.onsubmit({preventDefault(){}});};
+  objective.onkeydown({key:"Enter",shiftKey:true});
+  objective.onkeydown({key:"Enter",isComposing:true});
+  assert.equal(submitted,undefined);
+  objective.onkeydown({key:"Enter",preventDefault(){}});
+  await form.onsubmit({preventDefault(){}});
+  await submitted;
+  assert.equal(requests.length,1);
+  const [action,data]=requests[0];
+  assert.equal(action,"queue-submit");
+  assert.equal(data.project_name,"Trip");
+  assert.equal(data.objective,objective.value);
+  assert.ok(data.auto);
+  assert.equal(data.target_platform,"windows");
+  assert.equal(data.location,"C:/demo");
+  assert.deepEqual([...data.references],["C:/one,two","https://example.org"]);
+  console.log("Composer keyboard, options, Auto mode and single submission passed");
+}
+checkComposer().catch(err=>{console.error(err);process.exitCode=1;});

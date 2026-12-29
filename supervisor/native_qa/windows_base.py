@@ -1,12 +1,8 @@
-﻿"""Build immutable Windows bases with the pinned official Packer QEMU builder."""
+﻿"""Build immutable Windows bases with the offline WinPE restore."""
 import json
-import os
 from pathlib import Path
-import secrets
-import subprocess
 import time
 import uuid
-import zipfile
 
 from .build import sha
 from .contracts import digest
@@ -34,148 +30,98 @@ def resources(root, virtio=None):
             resource(root, "python.zip", PIN["python_url"], PIN["python_sha256"]))
 
 
-def packer_tool(root, cache=None):
-    folder = cache.resolve() if cache else root / "packer"
-    if not folder.exists():
-        private_directory(folder)
-    version = PIN["packer"]
-    archive = folder / ("packer_" + version + "_windows_amd64.zip")
-    if not archive.exists() or sha(archive) != PIN["packer_windows_amd64_sha256"]:
-        download("https://releases.hashicorp.com/packer/" + version + "/" + archive.name,
-                 archive, "sha256", PIN["packer_windows_amd64_sha256"])
-    exe = folder / "packer.exe"
-    with zipfile.ZipFile(archive) as z:
-        binary = z.read("packer.exe")
-    if not exe.exists() or exe.read_bytes() != binary:
-        exe.write_bytes(binary)
-    env = dict(os.environ, PACKER_PLUGIN_PATH=str(folder / "plugins"), CHECKPOINT_DISABLE="1",
-               SDL_STDIO_REDIRECT="0", PACKER_NO_COLOR="1")
-    # Debug logs can include communicator details and temporary credentials.
-    env.pop("PACKER_LOG_PATH", None)
-    env.pop("PACKER_LOG", None)
-    actual = run([exe, "version"], env=env, timeout=30)
-    if not actual.startswith("Packer v" + version):
-        raise ValueError("Packer executable version differs")
-    # Pin the official release archive. Some plugin versions are absent from
-    # the GitHub release endpoint used by Packer's automatic installer.
-    plugin_version = PIN["qemu_plugin"]
-    plugin_archive = folder / ("packer-plugin-qemu_" + plugin_version + "_windows_amd64.zip")
-    checksum = PIN["qemu_plugin_windows_amd64_sha256"]
-    if not plugin_archive.exists() or sha(plugin_archive) != checksum:
-        download("https://releases.hashicorp.com/packer-plugin-qemu/" + plugin_version + "/" +
-                 plugin_archive.name, plugin_archive, "sha256", checksum)
-    with zipfile.ZipFile(plugin_archive) as z:
-        name = next(n for n in z.namelist() if n.startswith("packer-plugin-qemu_") and n.endswith(".exe"))
-        binary = z.read(name)
-    local = folder / name
-    if not local.exists() or local.read_bytes() != binary:
-        local.write_bytes(binary)
-    plugin_root = folder / "plugins"
-    if not any(p.is_file() and p.read_bytes() == binary
-               for p in plugin_root.rglob("packer-plugin-qemu*.exe")):
-        run([exe, "plugins", "install", "--path", local, "github.com/hashicorp/qemu"], env=env, timeout=120)
-    return exe, env
+def _identity(files, pins, iso_sha, spec, index):
+    return digest({"files": files, "bootstrap": sha(HERE / "guest_agent_bootstrap.ps1"),
+                   "pins": pins, "iso": iso_sha, "qemu": spec, "image_index": index})
+
+
+def _base_pins():
+    return {k: v for k, v in PIN.items() if not k.startswith("python_")}
 
 
 def recipe_identity(iso_sha, spec, index=1):
-    files = {p.name: sha(p) for p in sorted(RECIPE.iterdir()) if p.is_file()}
-    base_pins = {k: v for k, v in PIN.items() if k not in ("python_url", "python_sha256", "python_exe_sha256")}
-    return digest({"files": files, "bootstrap": sha(HERE / "guest_agent_bootstrap.ps1"),
-                   "pins": base_pins, "iso": iso_sha, "qemu": spec, "image_index": index})
+    from .windows_wim import writer_pin
+    files = {p.name: sha(p) for p in RECIPE.iterdir() if p.is_file() and p.name != "legacy.json"}
+    files["windows_wim.py"] = sha(HERE / "windows_wim.py")
+    return _identity(files, dict(_base_pins(), writer=writer_pin()), iso_sha, spec, index)
 
 
-def install_base(root, args, virtio):
-    """Never build into or replace an existing published image."""
-    iso = args.windows_install_iso.resolve(strict=True)
+def legacy_identities(iso_sha, spec, index):
+    # Preserve exact recipe matching for both generations of published Packer disks.
+    prior = json.loads((RECIPE / "legacy.json").read_bytes())
+    for pins in (_base_pins(), PIN):
+        yield _identity(prior["files"], {**pins, **prior["pins"]}, iso_sha, spec, index)
+
+
+def cached(root, iso_sha, spec, index):
+    identities = (recipe_identity(iso_sha, spec, index), *legacy_identities(iso_sha, spec, index))
+    for identity in identities:
+        folder = root / "windows-base" / identity
+        receipt = folder / "base.json"
+        if not receipt.is_file():
+            continue
+        data = json.loads(receipt.read_bytes())
+        disk = Path(data["disk"]).resolve(strict=True)
+        if (data["identity"] != identity or data["qemu"] != spec or not disk.is_file()
+                or not disk.is_relative_to(folder.resolve()) or disk.suffix.lower() != ".qcow2"):
+            raise ValueError("Windows base receipt does not match the selected installation.")
+        return data
+    return None
+
+
+def install_base(root, args, virtio, notify=lambda label: None):
+    """Return an integrity-checked existing base or atomically publish a new WIM restore."""
+    from .locking import try_lock
     spec = qemu.toolchain(args.qemu_root)
-    identity = recipe_identity(args.windows_install_sha256, spec, args.windows_image_index)
+    selection = args.windows_install_sha256, spec, args.windows_image_index
+    identity = recipe_identity(*selection)
     folder = root / "windows-base" / identity
-    receipt = folder / "base.json"
-    if not receipt.exists():
-        # Earlier receipts included the guest Python pin in the base identity.
-        # Reuse only an exact match for the same effective recipe.
-        files = {p.name: sha(p) for p in sorted(RECIPE.iterdir()) if p.is_file()}
-        legacy = digest({"files": files, "bootstrap": sha(HERE / "guest_agent_bootstrap.ps1"),
-                         "pins": PIN, "iso": args.windows_install_sha256, "qemu": spec,
-                         "image_index": args.windows_image_index})
-        prior = root / "windows-base" / legacy / "base.json"
-        if prior.is_file():
-            receipt = prior
-    if receipt.exists():
-        old = json.loads(receipt.read_text(encoding="utf-8"))
-        disk = Path(old["disk"])
-        stat = disk.stat()
-        if (stat.st_size, stat.st_mtime_ns, stat.st_ino) == tuple(old["stamp"]):
+    private_directory(folder)
+    lock = try_lock(folder / "build.lock")
+    if not lock:
+        raise ValueError("This Windows image is already being prepared.")
+    with lock:
+        old = cached(root, *selection)
+        if old:
+            if sha(Path(old["disk"])) != old["sha256"]:
+                raise ValueError("Published Windows base changed. Inspect the cached image.")
             return old
-        if sha(disk) != old["sha256"]:
-            raise ValueError("Published Windows base changed; preserve it and inspect the receipt")
-        return old
-    if sha(iso) != args.windows_install_sha256:
+        if spec["accel"] != "whpx":
+            raise ValueError("Windows image setup requires WHPX")
+        return _publish(root, args, virtio, spec, folder, notify)
+
+
+def _publish(root, args, virtio, spec, folder, notify):
+    from .windows_wim import restore
+    started = time.monotonic()
+    if sha(args.windows_install_iso) != args.windows_install_sha256:
         raise ValueError("Windows installation media checksum differs")
     if sha(virtio) != PIN["virtio_sha256"]:
         raise ValueError("Virtio media checksum differs")
-    private_directory(folder)
     stage = folder / ("attempt-" + uuid.uuid4().hex)
     private_directory(stage)
-    assets = stage / "sqa-assets"
-    assets.mkdir()
-    extracted = stage / "extracted"
-    extracted.mkdir()
-    # Windows tar uses libarchive and reads ISO9660 without mounting host media.
-    run(["tar.exe", "-xf", virtio, "-C", extracted, "guest-agent/qemu-ga-x86_64.msi",
-         "vioserial/2k25/amd64/vioser.inf", "vioserial/2k25/amd64/vioser.cat",
-         "vioserial/2k25/amd64/vioser.sys"], timeout=120)
-    (assets / "driver").mkdir()
-    import shutil
-    for name in ("vioser.inf", "vioser.cat", "vioser.sys"):
-        shutil.copyfile(extracted / "vioserial/2k25/amd64" / name, assets / "driver" / name)
-    shutil.copyfile(extracted / "guest-agent/qemu-ga-x86_64.msi", assets / "qemu-ga.msi")
-    if sha(assets / "qemu-ga.msi") != PIN["guest_agent_sha256"]:
-        raise ValueError("Guest agent checksum differs")
-    (assets / "guest-agent.sha256").write_text(PIN["guest_agent_sha256"], encoding="ascii")
-    shutil.copyfile(HERE / "guest_agent_bootstrap.ps1", assets / "guest_agent_bootstrap.ps1")
-    exe, env = packer_tool(root, args.packer_cache)
-    system, _ = qemu.tools(spec)
-    env["PATH"] = str(system.parent) + os.pathsep + env.get("PATH", "")
-    env.update(PKR_VAR_iso=iso.as_uri(), PKR_VAR_iso_sha256=args.windows_install_sha256,
-               PKR_VAR_qemu_binary=str(system), PKR_VAR_output=str(stage / "output"),
-               PKR_VAR_assets=str(assets), PKR_VAR_image_index=str(args.windows_image_index))
-    password = secrets.token_hex(24) + "aA1!"
-    env["PKR_VAR_password"] = password
-    env["TEMP"] = env["TMP"] = str(stage)
-    started = time.monotonic()
-    timings = {}
-    try:
-        for command, timeout in (("init", 600), ("validate", 300), ("build", args.image_install_timeout)):
-            tick = time.monotonic()
-            try:
-                p = subprocess.run([str(exe), command, str(RECIPE)], env=env, capture_output=True,
-                                   text=True, errors="replace", timeout=timeout)
-            except subprocess.TimeoutExpired as exc:
-                partial = (exc.stdout or b"") + b"\n" + (exc.stderr or b"")
-                (stage / (command + ".log")).write_text(
-                    partial.decode(errors="replace").replace(password, "[redacted]"), encoding="utf-8")
-                raise RuntimeError("Packer " + command + " exceeded its deadline; inspect " + str(stage))
-            log = (p.stdout + "\n" + p.stderr).replace(password, "[redacted]")
-            (stage / (command + ".log")).write_text(log, encoding="utf-8")
-            timings[command] = round(time.monotonic() - tick, 3)
-            if p.returncode:
-                raise RuntimeError("Packer " + command + " failed; inspect " + str(stage / (command + ".log")))
-        disk = stage / "output/windows.qcow2"
-        _, img = qemu.tools(spec)
-        info = json.loads(run([img, "info", "--output=json", disk], timeout=60))
-        if info.get("format") != "qcow2" or info.get("backing-filename"):
-            raise ValueError("Packer output is not a standalone qcow2")
-        run([img, "check", disk], timeout=300)
-        checksum = sha(disk)
-        stat = disk.stat()
-        result = {"identity": identity, "disk": str(disk), "sha256": checksum,
-                  "stamp": [stat.st_size, stat.st_mtime_ns, stat.st_ino],
-                  "seconds": round(time.monotonic() - started, 3), "timings": timings,
-                  "packer": PIN["packer"], "qemu_plugin": PIN["qemu_plugin"], "qemu": spec}
-        save(receipt, result)
-        return result
-    finally:
-        env.pop("PKR_VAR_password", None)
+    disk, checksum, timings = restore(root, stage, args, spec, virtio, notify)
+    stat = disk.stat()
+    result = {"identity": folder.name, "disk": str(disk), "sha256": checksum,
+              "stamp": [stat.st_size, stat.st_mtime_ns, stat.st_ino],
+              "seconds": round(time.monotonic() - started, 3), "timings": timings,
+              "builder": "wim", "qemu": spec}
+    save(folder / "base.json", result)
+    return result
 
 
+def previous_setup_inputs(observed):
+    """Match the pre-WIM builder only, preserving every guest, hardware and enrollment pin."""
+    old = json.loads((RECIPE / "legacy.json").read_bytes())
+    files = []
+    for name, checksum in observed["files"]:
+        if name == "windows_wim.py":
+            continue
+        if name.startswith("windows_image/"):
+            continue
+        if name == "tools/native_companion.py":
+            files.extend(("windows_image/" + k, v) for k, v in sorted(old["files"].items()))
+        files.append((name, old["base_module"] if name == "windows_base.py" else checksum))
+    manifest = observed["manifest"]
+    pins = {**manifest["windows_image"], **old["pins"]}
+    return dict(observed, files=files, manifest=dict(manifest, windows_image=pins))

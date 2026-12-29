@@ -1,5 +1,29 @@
 # Implementation status
 
+## Local WIM setup and Engine layout in 0.4.7
+
+[Windows image setup](infrastructure-042.md#building-a-windows-base) now restores a clean Microsoft WIM with QEMU and DISM. On one WHPX host, a clock-corrected prototype reached Ready in 549.3 seconds. A separate integrated **Setup** run took 555.2 seconds from request through Ready. The base was available after 277 seconds including setup preparation, with 0.008 seconds of measured guest clock skew. Both runs used already-local Server 2022 Evaluation media, QEMU and drivers. They passed build, interactive user and desktop checks and caught the deliberate negative assertion. Network download time, other Windows editions and broad reliability across machines are unmeasured. A missing revision in the first console test request was rejected before a build started.
+
+A third run reused the new QCOW2 without an ISO and reached Ready in 279.75 seconds, including enrollment, guest checks and detection of the deliberate failure.
+
+The previous Packer base build took 636 seconds on this host, excluding enrollment. The new code recognizes the existing Packer cache and registration. A WIM base uses a separate recipe identity. Corrupt disks, clock mismatches and failed publication have focused regression checks.
+
+The [Engine role controls](reference/dashboard.md) reflowed without horizontal scrolling in Edge at nine widths from 320 to 1440 pixels. Synthetic checks covered inheritance, overrides, variant controls and the save request. Save feedback and background connection recovery have separate checks. No live role settings or model calls were needed.
+
+## Local onboarding composer in 0.4.7
+
+The [dashboard](reference/dashboard.md) now shows a compact project composer above progress until an intake becomes active. A headless Edge check with simulated API responses covered narrow and desktop layouts, keyboard submission, the options panel, file and reference handling, Auto mode, single submission and restoring a draft after an active queue clears. It started no project or model call.
+
+## Windows QEMU verification in 0.4.7
+
+[Managed Windows verification](infrastructure-042.md#windows-qemu-verification) reached Ready in 160.1 seconds on an existing Windows Server 2022 Evaluation template with WHPX. The host counted two boots. Restricted build, interactive access and the positive desktop test passed. A separate VM rejected the deliberate negative assertion. Setup from a cached clean QCOW2 with local tools and runtime took 268.8 seconds including enrollment. Neither measurement includes ISO download or Packer.
+
+A loopback test held a TLS connection open while a valid client completed an authenticated health request. A wrong server name was rejected. This reproduces a handshake blocking condition, but the earlier timeout alone does not identify its cause conclusively. These are single-run timings on one host.
+
+## Local Windows disk import trial in 0.4.7
+
+[Prepared Windows disks](infrastructure-042.md#prepared-windows-disks) can skip Packer. One local 64 GiB Windows Server 2022 Evaluation VHDX derived from a clean QEMU base took 64 seconds to import and verify, including 11.7 seconds to convert. The earlier ISO base build took 636 seconds. Neither figure includes guest enrollment or desktop controls. QEMU and the guest Python archive were already local. The first setup timed out on the restricted guest boot after 507 seconds overall. A retry from the converted QCOW2 passed registration and all controls in 358 seconds, excluding the original import. This earlier trial predates the grouped verification checks. A synthetic VHD check covered cache reuse and a synthetic GPT disk was rejected. Windows 11 QEMU remains unsupported by this BIOS profile.
+
 ## 0.4.6 infrastructure and owner testing
 
 [Windows Sandbox](infrastructure-042.md#windows-testing) is the preferred automatically discovered Windows desktop. Infrastructure setup completed on an enabled host in about 30 seconds. A pinned Tk application was launched in a new guest, previewed, clicked and read back using host capture. Native QA revalidated the receipt after cleanup. Tests cover provider preference, fallback, observer mismatch and simulated restart handling. First-time feature activation on a second host and MSI deployment remain unverified.

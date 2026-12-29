@@ -10,13 +10,37 @@ Set up **Windows** under **QEMU desktops** independently. **Make default** chang
 
 Sandbox uses read-only deployment of a pinned Python desktop application or a single MSI supporting silent installation into the requested directory with a matching executable name. It uses guest input and host-side capture and OCR for visible assertions. It disables networking, microphone, printer and clipboard sharing. Keep QEMU for configured guest tools, background tests, custom images, network-dependent workflows and recovery. The [tool lab](qa-toolset-status.md#windows-sandbox-lab) is separate from project verification.
 
+## Windows QEMU verification
+
+For an enrolled Supervisor fixture, **Check** validates the registered template, backing files, tools and fixture. It then starts two disposable VMs. The first authenticates the guest, verifies a restricted build, checks interactive access as the restricted user, and launches the fixture for the positive desktop test. The second repeats the desktop interaction against a deliberately wrong expectation. Only an observed assertion failure satisfies the negative control. A timeout or a missing observation fails verification.
+
+The build receipt, interactive job, positive result and negative result are checked separately before registration. Evidence from a shared lease is verified only after cleanup. The optimization is limited to the fixed Windows QEMU setup fixture. Custom applications, project QA and other providers retain their own isolation rules. First setup also boots for enrollment and authenticated fixture retrieval.
+
+Newly enrolled companions handle TLS handshakes on worker threads with a 12-second deadline. The client allows Windows networking to start and bounds each health request by the remaining boot budget. Certificate trust, client pinning and the overall 180-second guest readiness limit remain in place. Existing templates receive guest-side changes when their companion is refreshed.
+
+## Building a Windows base
+
+**Setup** first searches for a matching local QCOW2. The selected ISO digest, edition index, pinned tools and recipe must match. Compatible bases built by earlier Packer versions remain usable. Supervisor checks the selected disk digest before enrollment. A changed or missing disk is an error. The cache does not extend the evaluation period.
+
+For a new base, Supervisor uses the official Windows installation ISO, pinned VirtIO drivers, PyCdlib and QEMU with WHPX. Missing resources may require a download. Windows PE runs inside QEMU, applies the selected Windows image with DISM and creates boot files on a new 64 GiB virtual disk. The two build boots use no network adapter. The installer ISO is read-only and the temporary answer disc is removed before first boot. No physical drive or host profile is captured.
+
+On first boot the guest installs QEMU Guest Agent, disables automatic sign-in and the temporary setup account, then sets and verifies UTC. Supervisor checks the standalone QCOW2 and records its SHA-256 before publishing the cache receipt. Enrollment and desktop verification still have to pass before the dashboard shows **Ready**. Setup time includes those stages. Packer and its WinRM communicator are no longer required.
+
+## Prepared Windows disks
+
+In **QEMU desktops → Windows**, choose **Manage → Configure** for an existing installation or **Setup** for a new one. Expand the advanced media options and choose **Use my Windows ISO or prepared disk**. Select a trusted, powered-off, standalone VHD or VHDX with a BIOS bootable Windows installation, compatible storage drivers and QEMU Guest Agent. Keep space for a QCOW2 copy and disposable overlays. The original file must stay unchanged during import.
+
+Supervisor hashes the source, converts it with qemu-img, checks the result and compares its contents with the original before enrollment. Identical imports reuse the verified copy. Guest and desktop checks still run.
+
+This BIOS profile rejects GPT media. Windows 11 needs [UEFI and virtual TPM support](https://learn.microsoft.com/en-us/windows/whats-new/windows-11-requirements). Changing the disk format cannot supply those features.
+
 ## Quick setup
 
 Open **Infrastructure**. Each group turns green only when all its providers are ready. QEMU requires a verified image and tools. In progress, overdue, missing and failed providers keep the group red. Group setup is disabled while a member is being set up. A green **Installed ✓** replaces the QEMU button when the saved folder contains both tools, even while the desktop images are being prepared. Web testing and Devices show **Installed ✓** when both providers are ready. Devices setup otherwise stays disabled. Individual desktop buttons remain independent.
 
 Select **Setup** beside **QEMU desktops** to verify both executables and remember the folder. Supervisor checks the standard directory and existing installations before offering WinGet. You can also go straight to **Windows** or **Linux**. Windows needs WHPX and confirmed Microsoft evaluation registration for the automatic download. Linux uses Debian with XFCE. Choose **Manage** for licensed media or an existing disk, and **Advanced** for storage and imports.
 
-Windows and Linux can prepare their media and base images together. Installation of shared tools and final registration are serialized. The progress bar shows setup milestones or measured transfer progress. Transfer estimates use observed throughput. Other estimates use a previous completed run when available. First-time downloads, Packer, guest checks and host resources can extend setup beyond five minutes.
+Windows and Linux can prepare their media and base images together. Installation of shared tools and final registration are serialized. The progress bar shows setup milestones or measured transfer progress. Transfer estimates use observed throughput. Other estimates use a previous completed run when available. First-time downloads, Windows image restoration, guest checks and host resources can extend setup beyond five minutes.
 
 **Web testing** queues the outstanding providers. Individual buttons set up Local Chromium or Docker web separately. Confirm Docker installation if prompted. Setup creates shared storage on first use. Returning to the overview reads the saved selection and status. Select **Check** to refresh expired evidence.
 
@@ -46,7 +70,7 @@ Open **Infrastructure** and expand the installation details. Choose an existing 
 
 1. Choose Windows or Linux in the inventory and open **Configure**. Check host memory, free space and acceleration. Use the detected QEMU folder or specify a portable installation containing both system and image executables. Windows hosts with WinGet offer an explicit install action. The [QEMU download page](https://www.qemu.org/download/) lists alternatives.
 2. For an unregistered desktop, choose a guided source or browse for local media.
-    - On Windows with WHPX, [register with Microsoft](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2022) before using the English x64 Server 2022 evaluation. The evaluation expires in 180 days. Confirm eligibility in Supervisor. The existing Packer recipe uses Desktop Experience at index 2 and 6 GiB of guest memory. For another licensed ISO, specify the correct edition index. A prepared QCOW2 needs QEMU Guest Agent.
+    - On Windows with WHPX, [register with Microsoft](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2022) before using the English x64 Server 2022 evaluation. The evaluation expires in 180 days. Confirm eligibility in Supervisor. WIM setup uses Desktop Experience at index 2 and 6 GiB of guest memory. For another licensed ISO, specify the correct edition index. A prepared QCOW2 needs QEMU Guest Agent.
     - Linux downloads a pinned Debian 12 cloud disk, PyCdlib and appimagetool. A temporary VM with outbound package access installs XFCE and QEMU Guest Agent before enrollment. The local alternative requires a graphical QCOW2 with the guest agent and a tools ZIP containing appimagetool.
     - Keep the managed folder's `setup-media` cache with its overlays. A mismatched download stops setup. If a vendor changes its release, use trusted local media or updated pins. An already registered desktop offers reverification first.
 3. Review permissions and licenses. The setup button hashes inputs and submits the existing native installer to a background worker. Keep the media and toolchain available. Setup logs live under the selected installation's `console-logs`. Correct the reported prerequisite on failure.

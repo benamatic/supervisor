@@ -52,7 +52,9 @@ class WindowsSelection(unittest.TestCase):
                     setup.select_registration(root, "windows", parse(common + other))
                 self.assertIn("simulated", json.loads((root / "setup-state.json").read_text())["errors"]["windows"])
                 self.assertTrue((root / "registration-history/windows" / (old_inputs + ".json")).exists())
-                with patch.object(setup, "smoke_platform", return_value={"verified": True, "template": "new"}):
+                replacement = dict(verified=True, template="new", smoke="positive", negative_control="negative",
+                                   guest_job={"status": "passed"}, build_role={"status": "passed"})
+                with patch.object(setup, "smoke_platform", return_value=replacement):
                     self.assertEqual(setup.main(common + new + ["--retry-failed"]), 0)
                 self.assertEqual(setup.select_registration(root, "windows")["template"], "new")
                 self.assertNotIn("windows", setup.pending_request(root, "windows"))
@@ -93,7 +95,7 @@ class WindowsSelection(unittest.TestCase):
             base = windows_base.recipe_identity("a" * 64, spec)
             with patch.object(build, "sha", side_effect=changed("windows_setup.ps1")):
                 self.assertEqual(windows_base.recipe_identity("a" * 64, spec), base)
-            with patch.object(windows_base, "sha", side_effect=changed("windows.pkr.hcl")):
+            with patch.object(windows_base, "sha", side_effect=changed("restore.txt")):
                 self.assertNotEqual(windows_base.recipe_identity("a" * 64, spec), base)
             self.assertEqual(original("windows", args), baseline["windows"])
 

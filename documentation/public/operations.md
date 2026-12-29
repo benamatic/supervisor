@@ -44,6 +44,6 @@ If a promotion or owned resource was interrupted, inspect the actual result and 
 
 Use the exact supported target and operator-owned resource. Review changes to the runtime binding, authority or product requirements before execution. Preserve independent QA evidence and its original identities. A prior pass can become inapplicable after a candidate or configuration changes.
 
-Existing legacy v0.3.x profiles use their compatible pinned release. The v0.4.6 `migrate-v03` workflow explicitly inspects a quiescent legacy profile, reviews a conversion hash and transfers ownership only after approval. See [Commands and state](commands.md).
+Existing legacy v0.3.x profiles use their compatible pinned release. The v0.4.7 `migrate-v03` workflow explicitly inspects a quiescent legacy profile, reviews a conversion hash and transfers ownership only after approval. See [Commands and state](commands.md).
 
 The repository's detailed operations guide is `documentation/operations.md`.

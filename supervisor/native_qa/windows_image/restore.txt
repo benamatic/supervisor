@@ -1,0 +1,26 @@
+@echo off
+if /i not "%SYSTEMDRIVE%"=="X:" exit /b 1
+reg query HKLM\SYSTEM\CurrentControlSet\Control\MiniNT || exit /b 1
+reg query HKLM\HARDWARE\DESCRIPTION\System\BIOS /f OFFLINEQA /d || exit /b 1
+if not exist "%~dp0answer.xml" exit /b 1
+set "src="
+for %%i in (C D E F G H I J) do if exist %%i:\sources\install.wim set "src=%%i:\sources\install.wim"
+if not defined src for %%i in (C D E F G H I J) do if exist %%i:\sources\install.esd set "src=%%i:\sources\install.esd"
+if not defined src goto failed
+diskpart /s "%~dp0parts.txt" || goto failed
+if not exist W:\ goto failed
+dism /Apply-Image /ImageFile:"%src%" /Index:IMAGE_INDEX /ApplyDir:W:\ || goto failed
+bcdboot W:\Windows /s S: /f BIOS || goto failed
+md W:\Windows\Panther
+copy "%~dp0answer.xml" W:\Windows\Panther\unattend.xml || goto failed
+set dst=W:\Windows\Temp\sqa-assets
+md %dst%\driver
+copy "%~dp0vioser.*" %dst%\driver\ || goto failed
+copy "%~dp0qemu-ga.msi" %dst%\ || goto failed
+copy "%~dp0*.ps1" %dst%\ || goto failed
+echo Boot files ready
+X:\Windows\System32\wpeutil.exe shutdown
+exit /b
+:failed
+echo Restore failed
+X:\Windows\System32\wpeutil.exe shutdown

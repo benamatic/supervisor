@@ -12,7 +12,7 @@ def select(kind):
     try:
         if kind == "folder":
             return filedialog.askdirectory(parent=root, title="Choose a folder for Supervisor")
-        patterns = {"media":"*.iso *.qcow2", "tools":"*.zip", "browser":"*.exe"}
+        patterns = {"media":"*.iso *.qcow2 *.vhd *.vhdx", "tools":"*.zip", "browser":"*.exe"}
         return filedialog.askopenfilename(parent=root, title="Choose a file for Supervisor",
                                           filetypes=[("Supported files",patterns[kind]),("All files","*")])
     finally:

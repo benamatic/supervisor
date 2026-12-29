@@ -189,8 +189,8 @@ class MachineTests(unittest.TestCase):
                 media.pinned(self.base,cached.name,"https://example.org",digest,Mock())
             download.assert_not_called()
 
-    @unittest.skipUnless(os.name=="nt","Windows Packer setup")
-    def test_guided_windows_packer_arguments(self):
+    @unittest.skipUnless(os.name=="nt","Windows WIM setup")
+    def test_guided_windows_wim_arguments(self):
         from native_qa import onboard_image as media
         iso = self.base/"evaluation.iso"
         iso.write_bytes(b"synthetic")
@@ -203,6 +203,37 @@ class MachineTests(unittest.TestCase):
             self.assertEqual(args[args.index("--windows-install-iso")+1],str(iso))
             self.assertEqual(args[args.index("--windows-image-index")+1],"2")
             self.assertNotIn("--vm-disk",args)
+
+    def test_cached_windows_base(self):
+        from native_qa import onboard_image, windows_base
+        spec = dict(root=str(self.base),accel="whpx")
+        folder = self.base/"windows-base"/windows_base.recipe_identity(onboard_image.WINDOWS_HASH,spec,2)
+        folder.mkdir(parents=True)
+        disk = folder/"base.qcow2"
+        disk.write_bytes(b"fixture")
+        service.write(folder/"base.json",dict(identity=folder.name, disk=str(disk),qemu=spec,sha256=windows_base.sha(disk)))
+        cached, checksum = onboard_image.cached_windows_base(self.base,spec)
+        self.assertEqual(cached,disk)
+        self.assertIsNone(onboard_image.cached_windows_base(self.base,dict(spec,root="different")))
+        disk.write_bytes(b"changed")
+        with patch.object(readiness.qemu,"toolchain",return_value=spec), self.assertRaisesRegex(ValueError,"changed"):
+            readiness.command(self.base,dict(platform="windows",media=str(disk),authorize=True,licenses=True,
+                                             expected_base=checksum))
+
+    def test_prepared_windows_disk(self):
+        from native_qa import windows_disk
+        payload=dict(platform="windows",authorize=True,licenses=True)
+        with patch.object(readiness.qemu,"toolchain",return_value=dict(root="fixture",accel="whpx")), patch.object(
+                windows_disk,"import_disk",return_value=(self.base/"base.qcow2","a"*64)) as convert:
+            for ext in ("vhdx","vhd"):
+                disk=self.base/("base."+ext)
+                disk.touch()
+                args=readiness.command(self.base,dict(payload,media=str(disk)))
+                self.assertEqual(args[args.index("--vm-disk")+1],str(self.base/"base.qcow2"))
+                self.assertNotIn("--windows-install-iso",args)
+                with self.assertRaises(ValueError):
+                    readiness.command(self.base,dict(payload,media=str(disk),platform="linux"))
+            self.assertEqual(convert.call_count,2)
 
     def test_guided_debian_arguments(self):
         from native_qa import onboard_image as media

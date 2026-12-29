@@ -130,7 +130,7 @@ def inventory(root):
     return result
 
 
-def command(root, payload):
+def command(root, payload, notify=None):
     key = payload["platform"]
     if key not in PROVIDERS or payload.get("authorize") is not True or payload.get("licenses") is not True:
         raise ValueError("Installation and license authorization required")
@@ -142,19 +142,26 @@ def command(root, payload):
         spec = qemu.toolchain(payload.get("qemu"), payload.get("accel"))
         args += ["--qemu-root", spec["root"], "--qemu-accel", spec["accel"]]
         if not payload.get("media") or not Path(payload["media"]).is_file():
-            raise ValueError("Browse to an existing Windows ISO or clean QCOW2 disk." if key == "windows"
+            raise ValueError("Choose a Windows ISO, QCOW2, VHD or VHDX file." if key == "windows"
                              else "Browse to an existing graphical Linux QCOW2 disk.")
         media = Path(payload["media"]).resolve(strict=True)
-        if not media.is_file() or media.suffix.lower() not in ((".iso", ".qcow2") if key == "windows" else (".qcow2",)):
-            raise ValueError("Select a clean QCOW2 image or Windows installation ISO")
-        if media.suffix.lower() == ".iso":
+        if not media.is_file() or media.suffix.lower() not in ((".iso", ".qcow2", ".vhd", ".vhdx") if key == "windows" else (".qcow2",)):
+            raise ValueError("Select a Windows ISO, QCOW2, VHD or VHDX" if key == "windows" else "Select a Linux QCOW2 image")
+        if media.suffix.lower() in (".vhd", ".vhdx"):
+            from .windows_disk import import_disk
+            disk, checksum = import_disk(root, media, spec, notify or (lambda *args: None))
+            args += ["--vm-disk", str(disk), "--vm-sha256", checksum]
+        elif media.suffix.lower() == ".iso":
             index = int(payload.get("index", 1))
             if not 1 <= index <= 256:
                 raise ValueError("Select a Windows image index from 1 to 256")
             args += ["--windows-install-iso", str(media), "--windows-install-sha256", qemu.sha(media),
                      "--windows-image-index", str(index)]
         else:
-            args += ["--vm-disk", str(media), "--vm-sha256", qemu.sha(media)]
+            checksum = qemu.sha(media)
+            if key == "windows" and payload.get("expected_base", checksum) != checksum:
+                raise ValueError("The published Windows base changed. Inspect the cached disk before setup.")
+            args += ["--vm-disk", str(media), "--vm-sha256", checksum]
         if key == "linux" and payload.get("tools"):
             tools = Path(payload["tools"]).resolve(strict=True)
             if not tools.is_file() or tools.suffix.lower() != ".zip":
@@ -231,7 +238,7 @@ def reverify(root, key, job, expected):
         progress(root, job, "Running fresh desktop, negative, restricted guest and build checks on disposable VMs")
         spec = dict(config=config, project="setup", managed_node=True, endpoint=vm["guest"],
                     actions=setup.desktop_actions(key))
-        fresh = setup.smoke_platform(root, key, spec)
+        fresh = setup.verify_provider(root, key, spec)
         fresh.update(setup_inputs=inputs, setup_request=old.get("setup_request", {}),
                      verification_inputs=setup.verification_identity(key))
         if old.get("project_defaults"):
@@ -381,8 +388,12 @@ def run(root, action, payload, job):
             if payload.get("guided") is True:
                 from .onboard_image import prepare
                 payload = prepare(root, payload, lambda label: progress(root,job,label))
-            progress(root,job,"Checking tools and hashing selected media" if key in ("windows","linux") else "Checking prerequisites", 65 if key in ("windows","linux") else 15)
-            args = command(root, payload)
+            if key in ("windows","linux"):
+                converting = str(payload.get("media","")).lower().endswith((".vhd",".vhdx"))
+                progress(root,job,"Checking tools and hashing selected media",10 if converting else 65)
+            else:
+                progress(root,job,"Checking prerequisites",15)
+            args = command(root, payload, lambda label, percent: progress(root, job, label, percent))
             env = os.environ.copy()
             if key in ("windows","linux"):
                 env["SUPERVISOR_SETUP_JOB"] = job

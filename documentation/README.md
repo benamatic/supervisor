@@ -2,7 +2,9 @@
 
 See the [Windows QA execution plan and evidence](qa-execution-plan.md) for grouping, readiness, deployment and model-call limits.
 
-## v0.4.6 maintenance
+## v0.4.7
+
+See the [release notes](../RELEASE-NOTES.md) for the Windows setup changes, [image preparation](infrastructure-042.md#building-a-windows-base) for prerequisites and [dashboard guide](reference/dashboard.md) for onboarding and Engine controls.
 
 The [complexity check](development.md#complexity-check) covers the distributed Python source. See [implementation status](implementation-status.md) for measurements and the scope of the evidence.
 

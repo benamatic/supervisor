@@ -15,7 +15,7 @@ Supervisor is a local agentic software-engineering system that takes a project f
 ### Prerequisites
 
 - Python and Git.
-- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.6.
+- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.7.
 - A suitable local workspace and authorized runtime for the product you want to build. Windows is the currently exercised Supervisor coordinator environment. Windows and Linux are the focus of subsequent complex application testing, with existing approved VM resources when native verification is required.
 
 Supervisor's local operator dashboard runs on a Python loopback HTTP server and requires no Docker, frontend build or VM simply to open it.
@@ -33,7 +33,7 @@ Open the private **Operator dashboard** link printed in the terminal. It is sing
 
 ### Install from a sealed local distribution
 
-Download the [v0.4.6 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.6/supervisor-v0.4.6.zip), extract it, create the control anchor as above and install into a separate directory:
+Download the [v0.4.7 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.7/supervisor-v0.4.7.zip), extract it, create the control anchor as above and install into a separate directory:
 
 ```powershell
 python -B tools/supervisor.py install --prefix "C:/Tools/Supervisor"
@@ -44,7 +44,9 @@ The installer verifies the exact release inventory and retains content-addressed
 
 ## Use Supervisor
 
-Use **Onboarding** to start or queue a new project. Choose an existing project in **Workspace**. Enter a project name and an objective. A name is a display label, so two projects can share a name without sharing data. To find an older workspace, choose **Open control folder** and select its original control anchor. Switching never submits or approves an intake.
+In **Onboarding**, enter a project name and describe what you want to build. Choose **+** to add a source, target, references or files. Press **Enter** in the description or select **↑** to submit for review. Use **Shift+Enter** for a new line. Onboarding shows progress in place of the form until the queue is clear.
+
+Choose an existing project in **Workspace**. A name is a display label, so two projects can share a name without sharing data. To find an older workspace, choose **Open control folder** and select its original control anchor. Switching never submits or approves an intake.
 
 Select **Auto mode** for hands-off planning up to final review. Supervisor uses reversible defaults and keeps restricted operations gated. A planning-only draft offers **Request local execution plan** for a fresh review. Starting work always requires your approval of the exact contract.
 
@@ -87,7 +89,9 @@ Use the [command reference](documentation/reference/cli.md) for clarification, r
 
 Engineering operates on a scoped candidate. Supervisor owns admission, promotion and state. QA independently evaluates the candidate. A failed observation returns the original sprint for repair; genuine blockers retain the work and require verified recovery or a precise operator response. Completion requires applicable independent evidence and a usable delivery record.
 
-## v0.4.6 status and scope
+## v0.4.7 status and scope
+
+Windows QEMU setup reuses compatible QCOW2 bases or restores a fresh Windows image from installation media without Packer. See the [release notes](RELEASE-NOTES.md) for setup timings and the new onboarding and Engine controls.
 
 Set up [Windows Sandbox or QEMU](documentation/infrastructure-042.md#windows-testing) under Infrastructure. Sandbox is preferred for eligible Windows desktop checks. Owner checks can resolve eligible testing gaps on a verified local delivery. See the [development guide](documentation/development.md#complexity-check) for the Python complexity limits and reproduction steps.
 

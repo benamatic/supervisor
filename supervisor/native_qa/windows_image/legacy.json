@@ -1,0 +1,15 @@
+{
+  "files": {
+    "autounattend.xml.pkrtpl": "f501e1a202928a25222c1ffc4bfa2b752753fe9eafa80627d564d38e347876eb",
+    "boot.ps1": "b25c7e0da9fda7da9490e84f521753a40dee0d6ec1a531d4eb27bd3e4f3ae197",
+    "provision.ps1": "88a23ead69699479b37d70a142c49a309154901da3f053a47b0ced585637b4a6",
+    "windows.pkr.hcl": "984aab6356b2dc934bbd2608b33178f9a977e95501ed35726520be02e2dac643"
+  },
+  "pins": {
+    "packer": "1.13.1",
+    "packer_windows_amd64_sha256": "9b0d732a89ea6aa50ac8df7342c11cec0e9535083db7f238cba086570a6be124",
+    "qemu_plugin": "1.1.8",
+    "qemu_plugin_windows_amd64_sha256": "6a0614e391afba872c3cb728a66b49d7dae8f2c86ff3ff1ef02423cb6bd20f2f"
+  },
+  "base_module": "a1b018d737384ef057929d240238f694bf17adcabd306fdc154259367dbc00d8"
+}

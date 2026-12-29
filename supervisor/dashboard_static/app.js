@@ -12,8 +12,29 @@ const drafts=new Map();
 function recordLink(id){location.hash=encodeURIComponent(selected)+"?record="+encodeURIComponent(id);}
 const byId = id => document.getElementById(id);
 const node = (tag, text, cls) => {const n=document.createElement(tag); if(text!=null)n.textContent=String(text); if(cls)n.className=cls; return n;};
+let noticeTimer;
+function notice(text){
+  clearTimeout(noticeTimer);
+  const box=byId("message");
+  box.textContent=text;
+  if(text)noticeTimer=setTimeout(()=>{if(box.textContent===text)box.textContent="";},10000);
+}
+const readErrors=new Map();
+function readStatus(source,generation,error){
+  if(generation!==renderGeneration)return;
+  if(error)readErrors.set(source,error.message);
+  else readErrors.delete(source);
+  byId("readError").textContent=readErrors.get("view")||readErrors.get("projects")||"";
+}
 async function api(path, options) {
-  const r=await fetch(path,options); const v=await r.json();
+  let r,v;
+  try{r=await fetch(path,options);v=await r.json();}
+  catch(e){
+    if(!(e instanceof TypeError))throw e;
+    throw new TypeError(options?.method==="POST"?
+      "Could not confirm the request. Reconnect and check before trying again.":
+      "Cannot reach Supervisor. If it restarted, open a new operator link.");
+  }
   if(!r.ok)throw Error(v.error || r.statusText); return v;
 }
 async function act(action,data={}) {
@@ -29,7 +50,9 @@ async function act(action,data={}) {
     workspaceRead=null;
     if(action!=="queue-auto")dirty=false;
     lastPaint="";
-    byId("message").textContent=["infrastructure","infrastructure-installation","local-plan","queue-auto","queue-submit","submit","clarify","approve","decision-options","department-prompt"].includes(action)?"":"Request recorded: "+JSON.stringify(v);
+    if(["settings","provider-connections"].includes(action))notice("Saved");
+    else if(["infrastructure","infrastructure-installation","local-plan","queue-auto","queue-submit","submit","clarify","approve","decision-options","department-prompt"].includes(action))notice("");
+    else notice(action==="connection-test"?"Check recorded. See connection check history.":"Request recorded");
     await refresh(); return v;
   } catch(e){byId("message").textContent=e.message; throw e;}
 }
@@ -196,7 +219,7 @@ async function refresh(){
       await workspaceView();
     if(generation!==renderGeneration)return;
     [statusData,snap]=data;
-    projects().catch(e=>byId("message").textContent=e.message);
+    projects().then(()=>readStatus("projects",generation),e=>readStatus("projects",generation,e));
     lastStatusAt=Date.now()/1000;
 
     const progress=statusData.progress||{};
@@ -206,6 +229,15 @@ async function refresh(){
       globalPage?null:progress.status||"Not running",
       progress.cycle!=null?"Cycle "+progress.cycle:null,"Updated "+new Date().toLocaleTimeString(),
       snap.stale?"Records stale":null].filter(Boolean).join(" · ");
+    // A different tab may have started onboarding while this form was being edited.
+    if(selected==="Onboarding"&&statusData.queue?.length){
+      const draft=drafts.get(selected);
+      const composer=(draft||byId("content")).querySelector(".project-composer");
+      if(composer){
+        if((draft||dirty)&&!composer.querySelector(".project-send").disabled)drafts.set("new-project",composer);
+        composer.remove();drafts.delete(selected);dirty=false;
+      }
+    }
     if(!dirty){
       if(drafts.has(selected)){
         const fragment=drafts.get(selected);drafts.delete(selected);
@@ -218,6 +250,7 @@ async function refresh(){
       const card=byId("onboarding-progress");
       if(card)onboardingProgress(statusData.intake||{},statusData.jobs,card);
     }
+    readStatus("view",generation);
     const record=route().record;
     if(record && selected==="Engineering Teams"){
       const evidence=await api("/api/evidence/"+encodeURIComponent(record));
@@ -227,13 +260,14 @@ async function refresh(){
       old?.remove();
       const p=panel("Evidence "+record);p.signature=paintSignature(evidence);p.dataset.evidencePanel="true";details(p,"Candidate evidence",evidence);
     }
-  }catch(e){byId("message").textContent=e.message;}
+  }catch(e){readStatus("view",generation,e);}
 }
 for(const event of ["input","change"])byId("content").addEventListener(event,e=>{
   if(e.target.dataset.prompt||e.target.dataset.autoTask||e.target.dataset.chat||e.target.type==="search")return;
   dirty=true;
 });
 window.addEventListener("hashchange",()=>{
+  notice("");
   if(dirty){
     const fragment=document.createDocumentFragment();
     while(byId("content").firstChild)fragment.append(byId("content").firstChild);
@@ -252,18 +286,18 @@ async function startOperatorSession(){
   const params=new URLSearchParams(location.hash.slice(1));
   const capability=params.get("operator");
   if(capability){
-    selected=["Supervisor","Infrastructure","Independent QA"].includes(params.get("view"))?params.get("view"):"Onboarding";
+    selected=["Supervisor","Infrastructure","Independent QA","Engine"].includes(params.get("view"))?params.get("view"):"Onboarding";
     history.replaceState(null,"",location.pathname+"#"+encodeURIComponent(selected));
     try{
       const response=await fetch("/api/bootstrap",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({capability})});
       if(!response.ok)throw Error("Operator link expired or already used. Request a new operator link.");
-    }catch(error){byId("message").textContent=error.message;return;}
+    }catch(error){byId("message").textContent=error instanceof TypeError?"Cannot reach Supervisor. Open a new operator link.":error.message;return;}
   }
   try{await api("/api/session");}
   catch(error){byId("message").textContent="Open a new operator link using supervisor.py operator-link.";return;}
   operatorReady=true;
-  byId("refresh").onclick=refresh;
+  byId("refresh").onclick=()=>{notice("");return refresh();};
   await refresh();
 }
 startOperatorSession();
@@ -545,6 +579,88 @@ function autoMode(parent,item){
   }
   return box;
 }
+function projectComposer(){
+  const p=panel("Start a new project");
+  if(drafts.has("new-project")){
+    p.append(drafts.get("new-project"));drafts.delete("new-project");dirty=true;
+    return;
+  }
+  const form=node("form",null,"project-composer"),sessionId=crypto.randomUUID().replaceAll("-","");
+  form.setAttribute("aria-label","Start a new project");
+  const projectName=node("input",null,"project-name"),objective=node("textarea",null,"project-objective");
+  projectName.placeholder="Project name";projectName.maxLength=80;
+  objective.placeholder="What would you like to build?";objective.rows=3;
+  for(const field of [projectName,objective]){
+    field.required=true;field.setAttribute("aria-label",field.placeholder);
+    const prompt=field===projectName?"Enter a project name.":"Describe what you want to build.";
+    field.oninput=()=>field.setCustomValidity(field.value&&!field.value.trim()?prompt:"");
+  }
+  projectName.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.isComposing){e.preventDefault();objective.focus();}
+  };
+  const tools=node("div",null,"project-tools"),plus=node("button","+","project-plus");
+  const options=node("div",null,"project-options form-grid");
+  options.id="project-options";
+  plus.type="button";plus.title="Project options";
+  plus.setAttribute("aria-label",plus.title);plus.setAttribute("aria-controls",options.id);
+  function expand(open){
+    options.hidden=!open;plus.setAttribute("aria-expanded",String(open));
+  }
+  expand(false);
+  plus.onclick=()=>expand(options.hidden);
+  form.onkeydown=e=>{
+    if(e.key==="Escape"&&!options.hidden){e.preventDefault();expand(false);plus.focus();}
+  };
+  const locationField=node("input"),references=node("textarea"),attachments=node("input"),target=node("select");
+  for(const [value,label] of [["","No additional target"],["windows","Windows"],["linux","Linux"],["any","Any platform"]]){
+    const option=node("option",label);option.value=value;target.append(option);
+  }
+  references.placeholder="Separate paths or URLs with commas or new lines. Quote a path that contains a comma.";
+  references.rows=2;
+  references.oninput=()=>{
+    try{referenceList(references.value);references.setCustomValidity("");}
+    catch(e){references.setCustomValidity(e.message);}
+  };
+  references.oninvalid=()=>expand(true);
+  attachments.type="file";attachments.multiple=true;
+  for(const [title,input] of [["Local root or GitHub repository URL",locationField],["Requested application target",target],
+                             ["Reference paths or URLs",references],["Supporting files",attachments]]){
+    const label=node("label",title);label.append(input);options.append(label);
+  }
+  const count=node("span",null,"project-option-count");
+  options.oninput=()=>{
+    const used=[locationField.value.trim(),target.value,references.value.trim(),attachments.files.length].filter(Boolean).length;
+    count.textContent=used?String(used):"";
+    plus.title=used?"Project options ("+used+" selected)":"Project options";
+  };
+  plus.append(count);tools.append(plus);
+  const auto=autoMode(tools);
+  auto.title="Use recommended planning choices. Only you can approve and start work.";
+  const submit=node("button","↑","project-send");
+  submit.type="submit";submit.title="Submit project (Enter)";submit.setAttribute("aria-label","Submit project");
+  tools.append(submit);form.append(projectName,objective,tools,options);p.append(form);
+  objective.title="Enter to send, Shift+Enter for a new line";
+  objective.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
+      e.preventDefault();if(!e.repeat&&!submit.disabled)form.requestSubmit(submit);
+    }
+  };
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(submit.disabled)return;
+    submit.focus();submit.disabled=true;
+    try{
+      const refs=referenceList(references.value);
+      const session=await api("/api/session"),uploads=[];
+      for(const file of attachments.files){
+        uploads.push(await api("/api/intake-attachment",{method:"POST",headers:{"X-Supervisor-CSRF":session.csrf,"X-Onboarding-Session":sessionId,"X-Attachment-Name":encodeURIComponent(file.name)},body:file}));
+      }
+      await act("queue-submit",{session_id:sessionId,auto:auto.checked,project_name:projectName.value.trim(),objective:objective.value,
+        ...(locationField.value?{location:locationField.value}:{}),...(target.value?{target_platform:target.value}:{}),
+        references:refs,attachments:uploads});
+    }catch(e){byId("message").textContent=e.message;submit.disabled=false;}
+  };
+}
 async function render(generation){
   if(!sections.includes(selected))selected="Onboarding";
   if(byId("navigation").dataset.page!==selected){
@@ -574,15 +690,14 @@ async function render(generation){
   }
   if(selected==="Onboarding"){
     const intake=statusData.intake||{};
-    onboardingProgress(intake,statusData.jobs);
     const deciding=intake.phase==="clarification"&&!!intake.current_review_sha256;
     const busy=["starting","running"].includes(latestOnboardingJob(statusData.jobs)?.state);
     const queue=statusData.queue||[],active=queue[0];
     const resolving=deciding&&!busy&&active?.auto;
-    const p=panel(active?"Onboarding queue":"Start a new project");
-    p.append(node("p","Auto mode works through planning and review. Restricted actions stay disabled. Only you can approve and start the project."));
-    let mount=p;
+    if(!active&&!busy)projectComposer();
+    onboardingProgress(intake,statusData.jobs);
     if(active){
+      const p=panel("Onboarding queue");
       const list=node("ol",null,"onboarding-queue");
       queue.forEach((item,index)=>{
         const row=node("li");
@@ -590,48 +705,14 @@ async function render(generation){
         if(index||!["review","approved","error"].includes(intake.phase))autoMode(row,item);
         list.append(row);
       });
-      p.append(list,node("p","One project at a time. The next starts after approval. Each project has its own workspace and review."));
+      p.append(list);
+      if(queue.length>1)p.append(node("p","The next project starts after approval. Each project has its own workspace and review."));
       if(!busy&&deciding&&active.notice)p.append(node("p",active.notice));
       if(!busy&&(intake.phase==="error"||(!intake.intake_id&&["failed","interrupted"].includes(latestOnboardingJob(statusData.jobs)?.state)))){
         button(p,"Set failed task aside",()=>confirm("Keep the failed records and continue to the next project?")&&
           act("queue-set-aside",{intake_id:active.intake_id}));
       }
-      mount=node("details");mount.append(node("summary","＋ Add a project to the queue"));p.append(mount);
     }
-    const form=node("form",null,"form-grid"),sessionId=crypto.randomUUID().replaceAll("-","");
-    const projectName=node("input");projectName.required=true;projectName.maxLength=80;projectName.placeholder="Project name";
-    const objective=node("textarea"); objective.required=true;
-    const locationField=node("input"), references=node("textarea"), attachments=node("input"), target=node("select");
-    for(const [value,label] of [["","No additional target"],["windows","Windows"],["linux","Linux"],["any","Any platform"]]){
-      const option=node("option",label);option.value=value;target.append(option);
-    }
-    references.placeholder='Separate paths or URLs with commas or new lines. Quote a path that contains a comma.';
-    references.rows=2;
-    references.addEventListener("input",()=>{
-      try{referenceList(references.value);references.setCustomValidity("");}
-      catch(e){references.setCustomValidity(e.message);}
-    });
-    attachments.type="file";attachments.multiple=true;
-    for(const [title,input] of [["Project name",projectName],["What would you like to build?",objective],["Local root or GitHub repository URL (optional)",locationField],["Requested application target (optional)",target],["Reference paths or URLs (optional)",references],["Supporting files (optional)",attachments]]){
-      const l=node("label",title);l.append(input);form.append(l);
-    }
-    const auto=autoMode(form);
-    const submit=node("button",active?"Add to queue":"Submit intake","primary");submit.type="submit";form.append(submit);mount.append(form);
-    form.onsubmit=async e=>{
-      e.preventDefault();
-      if(!projectName.value.trim()){projectName.value="";projectName.reportValidity();return;}
-      submit.disabled=true;
-      try{
-        const refs=referenceList(references.value);
-        const session=await api("/api/session"), uploads=[];
-        for(const file of attachments.files){
-          uploads.push(await api("/api/intake-attachment",{method:"POST",headers:{"X-Supervisor-CSRF":session.csrf,"X-Onboarding-Session":sessionId,"X-Attachment-Name":encodeURIComponent(file.name)},body:file}));
-        }
-        await act("queue-submit",{session_id:sessionId,auto:auto.checked,project_name:projectName.value.trim(),objective:objective.value,...(locationField.value?{location:locationField.value}:{}),
-          ...(target.value?{target_platform:target.value}:{}),
-          references:refs,attachments:uploads});
-      }catch(e){byId("message").textContent=e.message;submit.disabled=false;}
-    };
     if(intake.current_review_sha256){
       const count=intake.questions?.length||1;
       const plan=panel(deciding&&!busy&&!resolving?count+(count===1?" decision":" decisions")+" to review · "+intake.project_name:"Project review");
@@ -665,7 +746,7 @@ async function render(generation){
       button(c,"Send corrections for review",()=>act("clarify",{intake_id:intake.intake_id,answer:answer.value,
         ...(intake.current_review_sha256?{reviewed_sha256:intake.current_review_sha256}:{})}));
     }
-    table("Persistent jobs",statusData.jobs,[colId,["Operation",r=>r.operation],["Status",r=>badge(r.state)]],inspectRow);
+    if(statusData.jobs?.length)table("Persistent jobs",statusData.jobs,[colId,["Operation",r=>r.operation],["Status",r=>badge(r.state)]],inspectRow);
   } else if(selected==="Supervisor Chat"){
     agentHistory();
   } else if(selected==="Supervisor"){
@@ -1121,11 +1202,13 @@ async function settingsView(generation){
   if(!beginView(generation,[s,checks]))return;
   const draft=structuredClone(s.settings);
   const p=panel("Native role settings");
-  p.append(node("small","All projects on this computer · Saved for your Windows account. Unchecked roles follow the default. Changes apply on the next call."));
-  const scroll=node("div",null,"engine-scroll"), matrix=node("div",null,"engine-matrix");
-  scroll.append(matrix);p.append(scroll);
+  p.append(node("small","Check a role to override the default. Saved changes apply to the next call across all projects on this computer."));
+  const matrix=node("div",null,"engine-matrix");
+  p.append(matrix);
   const head=node("div",null,"engine-row engine-head");
-  for(const title of ["Role","Override","Engine","Provider","Native model ID","Reasoning","Connection","Variant"])head.append(node("span",title));
+  const captions={engine:"Engine",provider:"Provider",model:"Native model ID",reasoning_effort:"Reasoning",connection:"Connection",variant:"Variant"};
+  for(const caption of ["Role",...Object.values(captions)])head.append(node("span",caption));
+  head.setAttribute("aria-hidden","true");
   matrix.append(head);
   const followers=[];
   for(const conflict of s.migration_conflicts||[]){
@@ -1134,17 +1217,21 @@ async function settingsView(generation){
   function editor(title,initial,optional,commit){
     const group=node("div",null,"engine-row");
     group.setAttribute("role","group");group.setAttribute("aria-label",title);
-    group.append(node("strong",title.replaceAll("_"," ")));matrix.append(group);
+    const name=node(optional?"label":"div",null,"engine-role");
     const enabled=node("input");enabled.type="checkbox";enabled.checked=!!initial;
     enabled.setAttribute("aria-label","Override default for "+title);
-    group.append(optional?enabled:node("span","—"));
+    if(optional)name.append(enabled);
+    name.append(node("strong",title.replaceAll("_"," ")));
+    group.append(name);matrix.append(group);
     const base=initial||draft.default;
     const fields={};
     function field(key,label,choices,value){
       const input=node(choices?"select":"input");
       input.setAttribute("aria-label",title+" · "+label);
-      if(choices)for(const item of choices){const o=node("option",item||"Provider default");o.value=item;input.append(o);}
-      input.value=value||"";fields[key]=input;group.append(input);return input;
+      if(choices)for(const item of choices){const o=node("option",item||"Default");o.value=item;input.append(o);}
+      input.value=value||"";fields[key]=input;
+      const wrapper=node("label",null,"engine-field");
+      wrapper.append(node("span",captions[key]),input);group.append(wrapper);
     }
     field("engine","Engine",s.engines,base.engine);
     const providers=()=>s.providers.filter(x=>x.engines.includes(fields.engine.value)).map(x=>x.id);
@@ -1153,7 +1240,7 @@ async function settingsView(generation){
     field("reasoning_effort","Reasoning effort",["",...(s.efforts_by_engine?.[base.engine]||s.efforts||[])],base.reasoning_effort);
     field("connection","Named connection",null,base.connection);
     field("variant","OpenCode variant",null,base.options?.variant);
-    function options(el,values){const old=el.value;el.replaceChildren();for(const v of values){const o=node("option",v||"Provider default");o.value=v;el.append(o);}if(values.includes(old))el.value=old;}
+    function options(el,values){const old=el.value;el.replaceChildren();for(const v of values){const o=node("option",v||"Default");o.value=v;el.append(o);}if(values.includes(old))el.value=old;}
     fields.engine.onchange=()=>{options(fields.provider,providers());options(fields.reasoning_effort,["",...(s.efforts_by_engine?.[fields.engine.value]||s.efforts||[])]);};
     function update(){
       const value={engine:fields.engine.value,provider:fields.provider.value,model:fields.model.value,reasoning_effort:fields.reasoning_effort.value||null};
@@ -1171,7 +1258,7 @@ async function settingsView(generation){
       }
       for(const [key,f] of Object.entries(fields)){
         f.disabled=(optional&&!enabled.checked)||(key==="variant"&&fields.engine.value!=="opencode");
-        f.title=f.value||f.getAttribute("aria-label");
+        f.title=f.value||(key==="reasoning_effort"?"Provider default":f.getAttribute("aria-label"));
       }
     }
     group.onchange=update;if(optional)followers.push(sync);sync();
@@ -1189,7 +1276,7 @@ async function settingsView(generation){
   if(s.connection_registry){
     const reg=structuredClone(s.connection_registry), cp=panel("Named provider connections");
     cp.append(node("p","Native profiles refer to operator-owned configuration. Credentials stay in the native provider."));
-    const list=node("div",null,"engine-scroll");cp.append(list);
+    const list=node("div",null,"engine-connections");cp.append(list);
     function connection(name,item){
       const group=node("div",null,"engine-connection"), grid=group;list.append(group);
       const controls={};
@@ -1396,7 +1483,7 @@ function setupForm(p,v,run,hostInfo){
       node("p","Use the enrolled image for testing. Reverification does not rebuild it."));
     button(p,"Reverify existing image",()=>confirm("Run the disposable desktop, negative, guest and build checks?")?run("infra.check",{platform:key}):null);
     const more=node("details");
-    more.append(node("summary",key==="windows"?"Advanced · Use a different ISO with Packer or a prepared disk":"Advanced · Use a different Linux disk"),
+    more.append(node("summary",key==="windows"?"Advanced · Use another Windows ISO or a prepared disk":"Advanced · Use a different Linux disk"),
       node("p","Automatic downloads are offered in installations without a registered "+providers[key]+" image. Use a separate installation for a new build to keep this registration."),form);
     p.append(more);
   }else p.append(form);
@@ -1427,10 +1514,10 @@ function setupForm(p,v,run,hostInfo){
     const method=node("label","Image source");mode=node("select");method.append(mode);form.append(method);
     const guide=node("div"),local=node("div");
     if(!info.registered){
-      const option=node("option",key==="windows"?"Download Windows Server 2022 Evaluation and build with Packer":"Download Debian 12 and prepare an XFCE desktop");
+      const option=node("option",key==="windows"?"Prepare Windows Server 2022 Evaluation":"Download Debian 12 and prepare an XFCE desktop");
       option.value="guided";mode.append(option);
       if(key==="windows"){
-        guide.append(node("p","English x64 · 180-day evaluation · Desktop Experience, index 2. Packer needs Windows Hypervisor Platform and 6 GiB guest RAM. Supervisor verifies the ISO, downloads pinned tools and drivers, and caches the base."));
+        guide.append(node("p","English x64 · 180-day evaluation · Desktop Experience, index 2. Windows setup needs Windows Hypervisor Platform and 6 GiB guest RAM. Supervisor verifies the ISO, downloads pinned tools and drivers, and caches the base."));
         const link=node("a","Register at Microsoft Evaluation Center");
         link.href="https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2022";
         link.target="_blank";link.rel="noopener noreferrer";guide.append(link);
@@ -1438,9 +1525,9 @@ function setupForm(p,v,run,hostInfo){
       }else guide.append(node("p","Supervisor verifies the Debian cloud image and tools, then starts a temporary networked VM to install XFCE and the QEMU guest agent. The prepared base is cached locally."));
     }
     const custom=node("option",key==="windows"?"Use my Windows ISO or prepared disk":"Use my prepared Linux disk");custom.value="local";mode.append(custom);
-    local.append(node("p",key==="windows"?"Packer automates installation from your ISO. A QCOW2 input must already run QEMU Guest Agent.":"Choose a graphical disk running QEMU Guest Agent and a ZIP containing appimagetool."));
+    local.append(node("p",key==="windows"?"Fast setup uses a trusted, powered-off BIOS disk with QEMU Guest Agent and the VirtIO serial driver. VHD and VHDX are converted once. Windows 11 requires UEFI and a virtual TPM, which this profile lacks.":"Choose a graphical disk running QEMU Guest Agent and a ZIP containing appimagetool."));
     form.append(guide,local);
-    media=locationField(local,key==="windows"?"Windows ISO or clean QCOW2 disk":"Graphical Linux QCOW2 disk","","media");
+    media=locationField(local,key==="windows"?"Windows ISO, QCOW2, VHD or VHDX":"Graphical Linux QCOW2 disk","","media");
     if(key==="windows"){
       index=infraInput(local,"Windows edition index","1","","number");index.min=1;index.max=256;
       const update=()=>index.parentElement.hidden=!/\.iso$/i.test(media.value.trim());
@@ -1458,7 +1545,7 @@ function setupForm(p,v,run,hostInfo){
   const go=node("button","Set up and verify","primary");form.append(note,go);
   const hint=()=>{
     note.className="setup-note";
-    go.textContent=guided()?(key==="windows"?"Download, build with Packer and verify":"Download, prepare and verify"):"Set up and verify";
+    go.textContent=guided()?(key==="windows"?"Prepare Windows and verify":"Download, prepare and verify"):"Set up and verify";
     note.textContent=desktop&&!guided()&&!media.value.trim()?"Choose installation media above or connect an existing installation.":!consent.checked?"Review the permissions above before starting.":"Ready to submit setup.";
   };
   form.addEventListener("input",hint);hint();
@@ -1466,8 +1553,8 @@ function setupForm(p,v,run,hostInfo){
     if(desktop&&!qemu.value.trim())return show("Choose the folder containing both QEMU tools.",qemu);
     if(guided()&&evaluation&&!evaluation.checked)return show("Register with Microsoft and confirm eligibility, or choose your own ISO.",evaluation);
     if(key==="windows"&&(guided()||/\.iso$/i.test(media.value.trim()))&&(!h.accelerated||h.accel!=="whpx"||accel.value!=="whpx"))return show("Windows ISO builds require Windows Hypervisor Platform and WHPX.",accel);
-    if(desktop&&!guided()&&!media.value.trim())return show("Choose "+(key==="windows"?"a Windows ISO or clean QCOW2 disk.":"a graphical Linux QCOW2 disk."),media);
-    if(desktop&&!guided()&&!(key==="windows"?/\.(iso|qcow2)$/i:/\.qcow2$/i).test(media.value.trim()))return show("This file type is not supported for "+providers[key]+".",media);
+    if(desktop&&!guided()&&!media.value.trim())return show("Choose "+(key==="windows"?"a Windows ISO, QCOW2, VHD or VHDX.":"a graphical Linux QCOW2 disk."),media);
+    if(desktop&&!guided()&&!(key==="windows"?/\.(iso|qcow2|vhd|vhdx)$/i:/\.qcow2$/i).test(media.value.trim()))return show("This file type is not supported for "+providers[key]+".",media);
     if(key==="linux"&&!guided()&&!tools.value.trim()&&!info.registered)return show("Choose a guest tools ZIP or use the guided Debian download.",tools);
     if(!guided()&&index&&!index.parentElement.hidden&&(!index.value||!index.checkValidity()))return show("Choose a Windows edition index between 1 and 256.",index);
     if(!consent.checked)return show("Check the authorization box before starting setup.",consent);
@@ -1594,12 +1681,16 @@ function sandboxPanel(v,parent,manage){
   const job=providerJob(v,"sandbox"),info=v.inventory?.sandbox||{},ok=providerReady(v,"sandbox");
   const busy=activeJob(job),restart=info.status==="Requires restart",unsupported=info.status==="unsupported";
   const status=busy?"Checking…":restart?"Requires restart":unsupported?"Unsupported":ok?"Installed ✓":job?.error?"Failed":"Not set up";
-  line.append(node("h3","Windows Sandbox"),node("strong",status,ok?"is-ready":"needs-setup"),windowsChoice(v,"sandbox"));
+  const actions=node("div",null,"sandbox-actions"),choice=windowsChoice(v,"sandbox");
+  line.append(node("h3","Windows Sandbox"),node("strong",status,ok?"is-ready":"needs-setup"));
+  if(choice.tagName==="BUTTON")actions.append(choice);
+  else line.append(choice);
+  line.append(actions);
   const check=info.registered?"Check":"Setup";
   const action=overviewButton(check,()=>requestSetup(v,["sandbox"]),busy||restart||unsupported);
   action.setAttribute("aria-label",check+" Windows Sandbox");
-  if(!ok||!manage)line.append(action);
-  if(manage)line.append(overviewButton("Manage",()=>manage("sandbox")));
+  if(!ok||!manage)actions.append(action);
+  if(manage)actions.append(overviewButton("Manage",()=>manage("sandbox")));
   box.append(line);parent.append(box);
   if(busy)setupProgress(box,v,job);
   else if(job?.error)box.append(node("small",job.error,"intake-error"));

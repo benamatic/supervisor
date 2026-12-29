@@ -1,0 +1,9 @@
+select disk 0
+create partition primary size=350
+format quick fs=ntfs label=System
+active
+assign letter=S
+create partition primary
+format quick fs=ntfs label=Windows
+assign letter=W
+exit

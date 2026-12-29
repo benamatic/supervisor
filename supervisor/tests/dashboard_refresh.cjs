@@ -67,6 +67,45 @@ assert.equal(ctx.chatRows(chat,new Set()).length,2);
 assert.equal(ctx.chatRows(chat,new Set())[0].id,1);
 console.log("Screen clear, late replies and newest-first chat passed");
 
+async function nativeRoleSettings(){
+  const groups=[],buttons={};
+  const node=(tag,text,cls)=>{
+    const el={tag,text,children:[],classList:{add(){}},
+      append(...items){this.children.push(...items);},replaceChildren(){this.children=[];},
+      setAttribute(k,v){this[k]=v;},getAttribute(k){return this[k];}};
+    if(cls==="engine-row")groups.push(el);
+    return el;
+  };
+  const settings={default:{engine:"codex",provider:"openai",model:"initial"},areas:{}};
+  const fixture={settings,roles:["test"],engines:["codex","opencode"],revision:"original",
+    providers:[{id:"openai",engines:["codex","opencode"]}]};
+  const env={node,panel:()=>node(),structuredClone,beginView:()=>true,button:(p,k,f)=>buttons[k]=f,
+    api:async path=>path==="/api/settings"?fixture:[],table(){},colStatus:{},inspectRow(){},act:(a,data)=>data};
+  vm.runInNewContext(js.slice(js.indexOf("async function settingsView("),js.indexOf("let infraResource=")),env);
+  await env.settingsView(1);
+  const [base,role]=groups;
+  const [name,...fields]=role.children;
+  assert.equal(name.tag,"label");
+  assert.deepEqual(fields.map(f=>f.children[0].text),["Engine","Provider","Native model ID","Reasoning","Connection","Variant"]);
+  const [engine,,model,,,variant]=fields.map(f=>f.children[1]);
+  assert.ok(model.disabled);
+  base.children[3].children[1].value="new default";base.onchange();
+  assert.equal(model.value,"new default");
+  name.children[0].checked=true;role.onchange();
+  assert.ok(!model.disabled&&variant.disabled);
+  engine.value="opencode";engine.onchange();role.onchange();
+  assert.ok(!variant.disabled);
+  const saved=buttons["Save role settings"]();
+  assert.equal(saved.revision,"original");
+  assert.equal(saved.settings.areas.test.engine,"opencode");
+  name.children[0].checked=false;role.onchange();
+  assert.ok(model.disabled);
+  assert.equal(engine.value,"codex");
+  assert.equal(buttons["Save role settings"]().settings.areas.test,undefined);
+  console.log("Native role labels, inheritance, overrides and save passed");
+}
+nativeRoleSettings().catch(e=>{console.error(e);process.exitCode=1;});
+
 async function liveQaScroll(){
   const nodes={}, page={scrollY:0,scrollTo({top}){this.scrollY=top;}};
   const node=(tag,text,cls)=> {
@@ -138,4 +177,28 @@ liveQaScroll().catch(e=>{console.error(e);process.exitCode=1;});
   v.inventory.web.status="attention";
   assert.equal(control(web).disabled,false);
   console.log("Infrastructure readiness, group controls and active job status passed");
+}
+
+{
+  const message={},readError={},timers=new Map();
+  const context={byId:id=>id==="message"?message:readError,renderGeneration:2,
+    setTimeout(fn,ms){assert.equal(ms,10000);timers.set(fn,fn);return fn;},
+    clearTimeout(fn){timers.delete(fn);}};
+  vm.runInNewContext(js.slice(js.indexOf("let noticeTimer"),js.indexOf("async function api(")),context);
+  context.notice("Saved");context.notice("Saved");
+  assert.equal(timers.size,1);
+  context.readStatus("view",2,Error("offline"));
+  context.readStatus("projects",2);
+  assert.equal(readError.textContent,"offline");
+  context.readStatus("view",2);
+  context.readStatus("view",1,Error("stale"));
+  assert.equal(readError.textContent,"");
+  assert.equal(message.textContent,"Saved");
+  [...timers.keys()][0]();
+  assert.equal(message.textContent,"");
+  context.notice("Saved");message.textContent="Rejected";
+  [...timers.keys()][0]();
+  assert.equal(message.textContent,"Rejected");
+  context.notice("");
+  assert.equal(timers.size,0);
 }

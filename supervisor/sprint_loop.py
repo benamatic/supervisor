@@ -167,7 +167,7 @@ def _repair_hold(state, pending, sid, reason, evidence):
 
 def _knowledge_fingerprint(cfg, contract, blocker):
     return {"signature": blocker["signature"], "capability": blocker["department"],
-            "supervisor_version": "0.4.6", "platform": platform.system().lower(),
+            "supervisor_version": "0.4.7", "platform": platform.system().lower(),
             "provider_fingerprint": governance.digest(cfg.get("native_qa", {})),
             "toolchain_fingerprint": governance.digest(cfg.get("recovery", {}).get("runtime_profile") or cfg.get("execution_worker", {})),
             "project_constraints_sha256": governance.digest({

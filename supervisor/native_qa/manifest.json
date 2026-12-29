@@ -78,15 +78,11 @@
     "linux": "QEMU/KVM, qcow2, user networking with restricted forwarding"
   },
   "windows_image": {
-    "packer": "1.13.1",
-    "packer_windows_amd64_sha256": "9b0d732a89ea6aa50ac8df7342c11cec0e9535083db7f238cba086570a6be124",
-    "qemu_plugin": "1.1.8",
     "virtio_url": "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.271-1/virtio-win-0.1.271.iso",
     "virtio_sha256": "bbe6166ad86a490caefad438fef8aa494926cb0a1b37fa1212925cfd81656429",
     "guest_agent_sha256": "22230284dda8ba4c96a834fe1087228a1db5d0b86247a9d7fcb164d279634817",
     "python_url": "https://www.python.org/ftp/python/3.13.5/python-3.13.5-embed-amd64.zip",
     "python_sha256": "7d2650fd9d1b9d002d4a315d5f354247fd6a44f30517c7ef577b08f57a0fb6d9",
-    "qemu_plugin_windows_amd64_sha256": "6a0614e391afba872c3cb728a66b49d7dae8f2c86ff3ff1ef02423cb6bd20f2f",
     "python_exe_sha256": "5341746f92483a93e44c313de830f2fba2956f0759094404a16b2fed06c9a2ed"
   },
   "windows_csharp": {

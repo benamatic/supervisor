@@ -2,7 +2,7 @@
 
 ## Install or run the local service
 
-Install Git, Python and an authenticated Codex CLI on the Windows coordinator. Use a reviewed Supervisor v0.4.6 source checkout or extract the verified v0.4.6 release archive. Product execution may require an operator-owned pinned runtime and resources. The dashboard itself needs no Docker or VM.
+Install Git, Python and an authenticated Codex CLI on the Windows coordinator. Use a reviewed Supervisor v0.4.7 source checkout or extract the verified v0.4.7 release archive. Product execution may require an operator-owned pinned runtime and resources. The dashboard itself needs no Docker or VM.
 
 From the Supervisor checkout, choose an existing folder as a stable control anchor.
 
@@ -22,7 +22,9 @@ The dashboard lets you describe an objective, enter an optional product location
 
 ## Start a reviewed project
 
-Use **Onboarding** to start or queue a new project. Choose an existing project in **Workspace**. Enter a project name and an objective. A name is a display label, so two projects can share a name without sharing data. To find an older workspace, choose **Open control folder** and select its original control anchor. Switching never submits or approves an intake.
+In **Onboarding**, enter a project name and describe what you want to build. Choose **+** to add a source, target, references or files. Press **Enter** in the description or select **↑** to submit for review. Use **Shift+Enter** for a new line. Onboarding shows progress in place of the form until the queue is clear.
+
+Choose an existing project in **Workspace**. A name is a display label, so two projects can share a name without sharing data. To find an older workspace, choose **Open control folder** and select its original control anchor. Switching never submits or approves an intake.
 
 Separate multiple reference paths or URLs with commas or new lines. Wrap any reference containing a comma in double quotes. On the command line, repeat `--reference` for each item.
 

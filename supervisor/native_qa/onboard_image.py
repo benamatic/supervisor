@@ -45,6 +45,13 @@ def pinned(folder, name, url, digest, notify, algorithm="sha256"):
     return path
 
 
+def cached_windows_base(root, spec):
+    """Skip ISO and driver acquisition only for this exact managed base recipe."""
+    from .windows_base import cached
+    data = cached(root, WINDOWS_HASH, spec, 2)
+    return (Path(data["disk"]), data["sha256"]) if data else None
+
+
 def prepare(root, payload, notify):
     key = payload.get("platform")
     if key not in ("windows", "linux") or payload.get("authorize") is not True or payload.get("licenses") is not True:
@@ -55,11 +62,16 @@ def prepare(root, payload, notify):
         raise ValueError("Confirm Microsoft evaluation registration on a Windows host or supply licensed media.")
     spec = qemu.toolchain(payload.get("qemu"), payload.get("accel"))
     if key == "windows" and spec["accel"] != "whpx":
-        raise ValueError("The Windows Packer recipe requires WHPX. Enable Windows Hypervisor Platform first.")
+        raise ValueError("The Windows image setup requires WHPX. Enable Windows Hypervisor Platform first.")
     folder = root/"setup-media"/key
     if not folder.exists():
         private_directory(folder)
     if key == "windows":
+        cached = cached_windows_base(root, spec)
+        if cached:
+            disk, expected = cached
+            notify("Found compatible Windows base. Skipping media and image creation")
+            return dict(payload, media=str(disk), expected_base=expected)
         iso = pinned(folder, "SERVER_EVAL_x64FRE_en-us.iso", WINDOWS_URL, WINDOWS_HASH, notify)
         return dict(payload, media=str(iso), index=2)
     pin = json.loads((setup.HERE/"linux-base.json").read_bytes())

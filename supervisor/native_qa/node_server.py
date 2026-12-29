@@ -439,12 +439,21 @@ def serve(config, stop_file=None):
         daemon_threads = True
         def get_request(self):
             sock, address = super().get_request()
-            sock.settimeout(650)
             try:
-                return tls.wrap_socket(sock, server_side=True), address
+                return tls.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), address
             except BaseException:
                 sock.close()
                 raise
+
+        def finish_request(self, request, client_address):
+            # Never let an abandoned boot probe block the accept loop.
+            request.settimeout(12)
+            try:
+                request.do_handshake()
+            except OSError:
+                return
+            request.settimeout(650)
+            super().finish_request(request, client_address)
 
     with Server((config["bind"], config["port"]), Handler) as server:
         server.timeout = 5

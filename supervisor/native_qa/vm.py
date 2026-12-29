@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import time
 
@@ -134,6 +135,12 @@ class VM:
         else:
             raise ValueError("Unsupported VM backend")
         deadline = min(lease["expires"], time.time() + 180)
+        windows_qemu = self.platform == "windows" and self.backend == "qemu"
+        if windows_qemu:
+            # The forwarding port opens before the guest network stack.
+            time.sleep(max(0, min(10, deadline - time.time())))
+        attempts = 0
+        guest_error = None
         last_error = "Guest readiness was not established"
         while time.time() < deadline:
             if self.backend == "qemu" and vm.get("qemu") and process.poll() is not None:
@@ -149,13 +156,22 @@ class VM:
                     state["endpoint"] = dict(vm["guest"], host=ip, port=9443)
                     state_path.write_text(json.dumps(state), encoding="utf-8")
                 node = Node(state["endpoint"], self.platform)
-                node.request("health", {}, timeout=5)
+                attempts += 1
+                remaining = max(0.1, deadline - time.time())
+                report = node.request("health", {}, timeout=min(20 if windows_qemu else 5, remaining))
+                if report.get("platform") != self.platform:
+                    raise RuntimeError("Guest platform mismatch")
                 break
+            except ssl.SSLCertVerificationError:
+                raise
             except (OSError, RuntimeError, ValueError) as exc:
                 last_error = type(exc).__name__ + ": " + str(exc)[:300]
-                time.sleep(2)
+                if isinstance(exc, RuntimeError):
+                    guest_error = last_error
+                time.sleep(max(0, min(2, deadline - time.time())))
         else:
-            raise RuntimeError("Guest boot or authenticated readiness timed out: " + last_error)
+            raise RuntimeError(f"Guest boot or authenticated readiness timed out after {attempts} probes: "
+                               + (guest_error or last_error))
         return node
 
     def execute(self, lease, action):

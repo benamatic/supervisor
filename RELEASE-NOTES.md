@@ -1,4 +1,13 @@
-# Supervisor v0.4.6
+# Supervisor v0.4.7
+
+- Windows QEMU setup now restores a clean Windows image from installation media with DISM. It verifies the guest clock and reuses compatible QCOW2 bases, including existing Packer builds. Prepared VHD and VHDX images can also be imported. Windows Sandbox remains the preferred option for eligible tests.
+- Windows verification shares a boot for compatible checks and isolates the deliberate failure test. A stalled TLS handshake no longer blocks the next guest connection.
+- On one WHPX host with local Server 2022 Evaluation media, setup reached Ready in 9m 15s from installation media and 4m 40s from a cached QCOW2. These measurements include enrollment and desktop checks and exclude downloads.
+- Start a project from a compact composer. Use **+** for options and select **Auto** below the text area. Progress stays visible while the active project is onboarding.
+- Engine settings fit narrow screens. Successful role and connection saves display **Saved** for ten seconds or until refresh. Connection warnings clear when the affected read succeeds.
+- The release ZIP excludes test suites and lab assets. Existing approvals retain their pinned runtime.
+
+## Supervisor v0.4.6
 
 - Windows Sandbox is the default for eligible Windows desktop QA after setup. Choose QEMU independently under Infrastructure. Explicit project policies stay pinned.
 - Verify Sandbox with a disposable desktop and host-side screen capture. Setup suppresses automatic reboots and shows **Requires restart** when Windows requests one.
