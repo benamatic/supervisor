@@ -1,5 +1,15 @@
 # Agents and prompts
 
+## Engineering workflow
+
+Open **Engineering Teams** and chat with Supervisor to design a workflow. The default Engineer plans once and builds each assigned unit. Each step uses a fresh context and the model selected for Engineering on **Engine**. Additional roles use extra calls within the department time budget.
+
+The [workflow](../../supervisor/schemas/engineering_team.json) runs serially. Optional researchers advise one planner. Optional advisers help one builder before each implementation assignment. Only the builder can edit the stage. Reviewers can inspect a ready candidate before handoff. Independent QA and eligible explicit owner checks remain the sources of acceptance evidence.
+
+Read-only roles can answer a yes/no question from their assignment and observations. Supervisor takes the configured branch to the next step, a later role in that phase or the phase exit. A reviewer can also return work to the build cycle. After the configured one to five automatic revisions, a further change request pauses before promotion. The operator can authorize one more revision or hand the candidate to Supervisor under the existing approval. The decision is bound to the specific request and candidate. Resume alone cannot clear it. Earlier linear configurations retain their single follow-up behavior.
+
+Shared settings store `engineering-team.json` separately from model presets. A workflow draft cannot grant permissions or change a contract. Supervisor snapshots the saved workflow at plan adoption. New plans pick up later changes. Existing projects retain their method and can revise order or dependencies within their adopted work.
+
 ## 0.4.4
 
 Only Supervisor steers repairs, splits and redesign. The independent Recovery role is eligible only for QA operations. It can supply constrained replacement interaction code to a final QA assignment. It cannot change product behavior, assertions, acceptance or delivery. See [Infrastructure and final testing](../infrastructure-042.md).
@@ -10,9 +20,9 @@ Supervisor owns deterministic project and evidence decisions; bounded department
 
 | Department | Current invocation contract and responsibility |
 | --- | --- |
-| Onboarding | [project_intake._propose](../../supervisor/project_intake.py) uses the canonical [project contract](../../supervisor/schemas/project_contract.json) and measured context. It creates or revises the review, asks consequential questions and can request focused risk-directed expectation review. Exact approval is the operator's decision. |
+| Onboarding | [project_intake._propose](../../supervisor/project_intake.py) uses the canonical [project contract](../../supervisor/schemas/project_contract_v2.json) and measured context. It creates or revises the review, asks consequential questions and can request focused risk-directed expectation review. Exact approval is the operator's decision. |
 | Investigation | [project_intake.investigate](../../supervisor/project_intake.py) receives a source/focus and returns [intake_investigation](../../supervisor/schemas/intake_investigation.json) for read-only source investigation. Compatible observed source/attachment identity can reuse knowledge. |
-| Engineering | [engineering.txt](../../supervisor/templates/engineering.txt), [engineering_assignment](../../supervisor/schemas/engineering_assignment.json) and [engineering_result](../../supervisor/schemas/engineering_result.json). Implement the original sprint, choose internal technical approach, verify locally and report actual progress/candidate. The host measures stage identity. |
+| Engineering | [engineering.txt](../../supervisor/templates/engineering.txt), [engineering_assignment](../../supervisor/schemas/engineering_assignment.json) and [engineering_result](../../supervisor/schemas/engineering_result.json). Plan after approval, implement the assigned criteria, choose internal technical approach, verify locally and report actual progress/candidate. The host measures stage identity. |
 | Independent QA | [functional_qa.txt](../../supervisor/templates/functional_qa.txt), [functional_qa_assignment](../../supervisor/schemas/functional_qa_assignment.json), [qa_observation_request](../../supervisor/schemas/qa_observation_request.json) and [functional_qa_result](../../supervisor/schemas/functional_qa_result.json). Select sufficient scoped independent observation; the host executes and admits verified receipts. |
 | Temporary Recovery | [blocker_recovery.txt](../../supervisor/templates/blocker_recovery.txt), [blocker_recovery_assignment](../../supervisor/schemas/blocker_recovery_assignment.json) and [blocker_recovery_result](../../supervisor/schemas/blocker_recovery_result.json). Investigate a specific actual block, perform permitted diagnostic/corrective actions, report readiness or an actionable operator request. |
 

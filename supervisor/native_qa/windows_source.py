@@ -145,6 +145,7 @@ class SupervisorGuestTools : Form {
         if (modifier!=0) keybd_event(modifier,0,0,UIntPtr.Zero);
         keybd_event(code,0,0,UIntPtr.Zero); keybd_event(code,0,2,UIntPtr.Zero);
         if (modifier!=0) keybd_event(modifier,0,2,UIntPtr.Zero);
+        System.Threading.Thread.Sleep(35);
     }
     // This guarded collector reports only the launched candidate. No arbitrary
     // PID, script, clipboard content, path or process enumeration on the wire.
@@ -157,8 +158,69 @@ class SupervisorGuestTools : Form {
         if (!Owned(GetForegroundWindow(),app)) return "blocked:foreground_mismatch";
         return "ready:owned_foreground:"+Screen.AllScreens.Length;
     }
+#if SUPERVISOR_UIA
+    static System.Threading.Thread inspector;
+    static string Accessibility() {
+        Process app=target;
+        IntPtr hwnd=GetForegroundWindow();
+        if (!Owned(hwnd,app)) return "unavailable foreground";
+        if (inspector!=null && inspector.IsAlive) return "unavailable busy";
+        string answer="unavailable provider";
+        inspector=new System.Threading.Thread(new System.Threading.ThreadStart(delegate {
+            try { answer=Describe(hwnd,app); } catch(Exception e) { answer="unavailable "+e.GetType().Name; }
+        }));
+        inspector.IsBackground=true;
+        inspector.SetApartmentState(System.Threading.ApartmentState.MTA);
+        inspector.Start();
+        if (!inspector.Join(1500)) return "unavailable timeout";
+        if (hwnd!=GetForegroundWindow() || app!=target || !Owned(hwnd,app)) return "unavailable changed";
+        return answer;
+    }
+    static string Describe(IntPtr hwnd, Process app) {
+        var window=System.Windows.Automation.AutomationElement.FromHandle(hwnd);
+        var walker=System.Windows.Automation.TreeWalker.ControlViewWalker;
+        var buffer=new System.Text.StringBuilder();
+        int remaining=60;
+        DescribeNode(window,walker,app.Id,buffer,0,ref remaining);
+        return buffer.Length==0?"unavailable empty":buffer.ToString();
+    }
+    static void DescribeNode(System.Windows.Automation.AutomationElement element,
+        System.Windows.Automation.TreeWalker walker,int pid,System.Text.StringBuilder buffer,int depth,ref int remaining) {
+        if (--remaining<0 || depth>8 || buffer.Length>7500) return;
+        var info=element.Current;
+        if (info.ProcessId!=pid || info.IsOffscreen || info.IsPassword) return;
+        var bounds=info.BoundingRectangle;
+        if (!bounds.IsEmpty && bounds.Width>0 && bounds.Height>0) {
+            string name=info.Name??"";
+            if (name.Length>70) name=name.Substring(0,70);
+            string role=info.ControlType.ProgrammaticName.Replace("ControlType.","");
+            buffer.AppendFormat("{0},{1},{2},{3},{4},{5},{6},{7};",
+                (int)bounds.X,(int)bounds.Y,(int)bounds.Width,(int)bounds.Height,
+                info.IsEnabled?1:0,info.HasKeyboardFocus?1:0,role,
+                Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(name)));
+        }
+        if (depth>=8) return;
+        for(var child=walker.GetFirstChild(element);child!=null && remaining>0 && buffer.Length<=7500;
+                child=walker.GetNextSibling(child))
+            DescribeNode(child,walker,pid,buffer,depth+1,ref remaining);
+    }
+#endif
     static string Run(string command) {
+#if SUPERVISOR_UIA
+        if (command=="accessibility") return Accessibility();
+#endif
         if (command=="collect") return Collect();
+        // Read-only bounded test telemetry. Never advertised as an agent tool or product evidence.
+        if (command=="lab_events" && target!=null && !target.HasExited) {
+            using(var map=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(
+                "SupervisorLab"+target.Id, System.IO.MemoryMappedFiles.MemoryMappedFileRights.Read))
+            using(var view=map.CreateViewStream(0,16384,System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read))
+            using(var reader=new BinaryReader(view)) {
+                int size=reader.ReadInt32();
+                if(size<1 || size>16380) return "invalid";
+                return Convert.ToBase64String(reader.ReadBytes(size));
+            }
+        }
         if (command=="ping") return "pong";
         if (command.StartsWith("fixture_")) {
             var words=command.Split(' ');
@@ -178,6 +240,9 @@ class SupervisorGuestTools : Form {
         if (command=="capabilities") {
             var dir=Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             return "click double right move scroll drag type key health collect close audio_inventory audio_sample fixture_ready fixture_stop"+
+#if SUPERVISOR_UIA
+                " accessibility"+
+#endif
                 (Assembly.GetExecutingAssembly().GetManifestResourceInfo("kit.zip")!=null?" kit":"")+
                 (File.Exists(Path.Combine(dir,@"tools\flaui_probe.py"))?" inspect":"");
         }
@@ -265,16 +330,29 @@ class SupervisorGuestTools : Form {
         if (op=="key") {
             if (parts.Length!=4) return "invalid";
             int kx,ky; if (!Int32.TryParse(parts[1],out kx) || !Int32.TryParse(parts[2],out ky)) return "invalid";
-            Point kp=new Point(kx,ky); if (!Safe(kp,app) || !SetCursorPos(kp.X,kp.Y)) return "outside candidate";
-            System.Threading.Thread.Sleep(60); if (!Safe(kp,app)) return "focus changed";
+            if (kx!=0 || ky!=0) {
+                Point kp=new Point(kx,ky); if (!Safe(kp,app) || !SetCursorPos(kp.X,kp.Y)) return "outside candidate";
+                System.Threading.Thread.Sleep(60); if (!Safe(kp,app)) return "focus changed";
+            }
             string name=parts[3].ToLowerInvariant(); byte code=0, mod=0;
             switch(name) {
                 case "tab": code=0x09; break; case "enter": code=0x0d; break; case "escape": code=0x1b; break;
                 case "backspace": code=0x08; break; case "up": code=0x26; break; case "down": code=0x28; break;
                 case "left": code=0x25; break; case "right": code=0x27; break; case "home": code=0x24; break;
                 case "end": code=0x23; break; case "ctrl+a": code=0x41; mod=0x11; break;
+                case "ctrl+c": code=0x43; mod=0x11; break; case "ctrl+v": code=0x56; mod=0x11; break;
                 case "ctrl+z": code=0x5a; mod=0x11; break; case "ctrl+y": code=0x59; mod=0x11; break;
-                case "shift+tab": code=0x09; mod=0x10; break; default: return "unavailable key";
+                case "shift+tab": code=0x09; mod=0x10; break;
+                case "space": code=0x20; break;
+                case "+": code=0xbb; mod=0x10; break;
+                case "-": code=0xbd; break;
+                case "*": code=0x38; mod=0x10; break;
+                case "/": code=0xbf; break;
+                case "=": code=0xbb; break;
+                case ".": code=0xbe; break;
+                default:
+                    if (name.Length!=1 || name[0]<'0' || name[0]>'9') return "unavailable key";
+                    code=(byte)name[0]; break;
             }
             if (!Owned(GetForegroundWindow(),app)) return "focus changed";
             Key(code,mod); return "sent";
@@ -307,6 +385,8 @@ class SupervisorGuestTools : Form {
                     if (!Safe(next,app) || !SetCursorPos(next.X,next.Y)) return "drag interrupted";
                     System.Threading.Thread.Sleep(25);
                 }
+                System.Threading.Thread.Sleep(100);
+                if (!Safe(finish,app)) return "drag interrupted";
             } else if (op=="double") {
                 System.Threading.Thread.Sleep(55); mouse_event(up,0,0,0,UIntPtr.Zero);
                 System.Threading.Thread.Sleep(85);
@@ -315,6 +395,8 @@ class SupervisorGuestTools : Form {
             } else if (op=="type") {
                 mouse_event(up,0,0,0,UIntPtr.Zero);
                 if (!Owned(GetForegroundWindow(),app)) return "focus changed";
+                System.Threading.Thread.Sleep(100);
+                if (!Safe(start,app)) return "focus changed";
                 Key(0x41,0x11);
                 foreach (char ch in parts[3]) {
                     if (!Owned(GetForegroundWindow(),app)) return "typing interrupted";
@@ -457,6 +539,14 @@ def compiler():
     return Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 
 
+def accessibility_references():
+    if os.name != "nt" or not os.environ.get("SystemRoot"):
+        return []
+    folder = compiler().parent / "WPF"
+    files = [folder/name for name in ("WindowsBase.dll","UIAutomationClient.dll","UIAutomationTypes.dll")]
+    return files if all(p.is_file() for p in files) else []
+
+
 def speech_reference():
     if os.name != "nt" or not os.environ.get("SystemRoot"):
         return None
@@ -465,14 +555,18 @@ def speech_reference():
     return matches[0] if len(matches)==1 else None
 
 
-@lru_cache(maxsize=1)
-def runtime_files():
+@lru_cache(maxsize=2)
+def runtime_files(desktop=True):
     root = Path(sys.base_prefix).resolve(strict=True)
     if (os.name != "nt" or sys.implementation.name != "cpython" or sys.maxsize < 2**32
-            or not compiler().is_file() or not (root / "DLLs/_tkinter.pyd").is_file()):
+            or (desktop and (not compiler().is_file() or not (root / "DLLs/_tkinter.pyd").is_file()))):
         raise ValueError("Windows source QA requires a complete x64 CPython with Tk and .NET Framework")
     paths = ["pythonw.exe", "LICENSE.txt", "DLLs/_sqlite3.pyd", "DLLs/_tkinter.pyd"]
+    if not desktop:
+        paths = ["python.exe", "LICENSE.txt"]
     for folder in (root, root / "DLLs", root / "Lib", root / "tcl"):
+        if not desktop and folder.name == "tcl":
+            continue
         for path in (folder.iterdir() if folder == root else folder.rglob("*")):
             name = path.relative_to(root)
             if "__pycache__" in name.parts or "site-packages" in name.parts or not path.is_file():
@@ -537,6 +631,7 @@ def recipe(entry, vm):
     speech = speech_reference()
     return {"provider": "windows_python_source", "entry": entry,
             **({"tool_lab":True} if os.environ.get("SUPERVISOR_QA_LAB_DEVICES") and kit_digest() else {}),
+            "accessibility": [sha(p) for p in accessibility_references()],
             "speech_reference": sha(speech) if speech else None,
             "runtime_digest": contracts.digest(runtime_files()), "adapter": contracts.digest(ADAPTER),
             "flaui": flaui_stage.inventory(), "kit": kit_digest(),
@@ -590,9 +685,13 @@ def stage(recipe_data, source, files, destination, stop):
                     if hashlib.sha256(data).hexdigest() != expected:
                         raise ValueError("Windows source or runtime changed during staging")
                     bundle.writestr(prefix + name, data)
+        refs = accessibility_references() if recipe_data.get("accessibility") else []
+        if [sha(p) for p in refs] != recipe_data.get("accessibility", []):
+            raise ValueError("Accessibility assemblies changed")
         (tmp / "adapter.cs").write_text(ADAPTER, encoding="utf-8")
         result = subprocess.run([str(compiler()), "/nologo", "/noconfig", "/target:winexe", "/platform:x64",
-            "/reference:System.dll", "/reference:System.Drawing.dll", "/reference:System.Windows.Forms.dll", "/reference:System.IO.Compression.dll",
+            "/reference:System.dll", "/reference:System.Core.dll", "/reference:System.Drawing.dll", "/reference:System.Windows.Forms.dll", "/reference:System.IO.Compression.dll",
+            *(["/define:SUPERVISOR_UIA", *[f"/reference:{p}" for p in refs]] if refs else []),
             *([f"/reference:{speech_reference()}", "/define:SUPERVISOR_SPEECH"] if recipe_data["speech_reference"] else []),
             *(["/resource:kit.zip,kit.zip"] if recipe_data.get("kit") else []),
             *(["/define:SUPERVISOR_TOOL_LAB"] if recipe_data.get("tool_lab") else []),

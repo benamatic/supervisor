@@ -4,7 +4,7 @@ The optional [Windows Sandbox lab](../qa-toolset-status.md#windows-sandbox-lab) 
 
 ## 0.4.4
 
-The existing `qa-request` can retry disclosed gaps on an unchanged delivery. A local `delivered` result can return success from the coordinator while `release-check` remains false. See [Infrastructure and final testing](../infrastructure-042.md).
+Add `--independent-qa` to `submit` or the initial `onboard` request to require independent verification. Without it, local delivery records skipped checks and `release-check` remains false. Use `qa-request` to retry eligible final checks on an unchanged QA-enabled project. With Assisted QA enabled, a blocked check can proceed to bounded Recovery and a verified retry within the same command. It cannot start Engineering.
 
 ## v0.4.1 entry points
 

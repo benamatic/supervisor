@@ -6,7 +6,7 @@ identity. This adapter validates reports and never updates project acceptance.
 from copy import deepcopy
 import re
 
-from supervisor import department_prompts
+from supervisor import department_prompts, engineering_plan, engineering_flow
 from supervisor import governance, project_contract, project_scope
 
 
@@ -26,7 +26,8 @@ def make_assignment(contract, binding, binding_ref, context):
         raise ValueError("Engineering contract identity mismatch")
     if binding["authority_sha256"] != governance.digest(contract["authority"]):
         raise ValueError("Engineering authority identity mismatch")
-    sprint = next((item for item in contract["roadmap"] if item["id"] == binding["sprint_id"]), None)
+    units = contract.get("roadmap", context.get("roadmap", []))
+    sprint = next((item for item in units if item["id"] == binding["sprint_id"]), None)
     if sprint is None:
         raise ValueError("Unknown original sprint")
     completed = context.get("completed_dependencies", [])
@@ -363,5 +364,30 @@ def execute(assignment, runtime):
     """Run one department assignment and admit its immutable response."""
     project_contract.validate_message("engineering_assignment", assignment)
     prompt = department_prompts.for_call(runtime, "engineering_result")
+    team = assignment.get("environment", {}).get("engineering_team")
+    if team:
+        prompt += "\n" + _prepare_build(assignment, runtime, team)
     raw_report = runtime.invoke("engineering", "engineering_result", prompt, assignment)
-    return admit_report(assignment, raw_report, runtime)
+    outcome = admit_report(assignment, raw_report, runtime)
+    if team and raw_report["status"] == "candidate_ready":
+        findings = _review_build(assignment, runtime, team, raw_report)
+        if findings:
+            outcome.update(review=[n["note"] for n in findings], review_role=findings[-1]["role"])
+    return outcome
+
+
+def _prepare_build(assignment, runtime, team):
+    engineering_plan.validate_team(team)
+    notes, _ = engineering_flow.run_stage(runtime, team, "advise", assignment)
+    step = next(s for s in team["workflow"] if s["phase"] == "build")
+    return (engineering_plan.role_prompt(team, step) +
+            "\nAdvisory notes: " + governance.canonical(notes).decode() +
+            "\nYour unit covers only its listed criteria. Other units may share a requirement.")
+
+
+def _review_build(assignment, runtime, team, report):
+    if assignment["environment"].get("review_followup"):
+        return []
+    _, findings = engineering_flow.run_stage(runtime, team, "review",
+                                            dict(assignment, implementation=report["outcomes"]))
+    return findings

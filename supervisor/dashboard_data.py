@@ -883,10 +883,10 @@ class SnapshotReader:
         self.kpi_inputs = None
         criteria = projection.get("criterion_projection", [])
         status_labels = {"passed": "delivered", "owner_checked": "delivered", "failed": "regressed",
-                         "blocked": "blocked", "pending": "awaiting_verification",
+                         "blocked": "blocked", "skipped": "unverified", "pending": "awaiting_verification",
                          "deferred": "awaiting_verification"}
         requirements = [
-            {"id": row["id"], "text": row["expected"], "tasks": [row["sprint_id"]],
+            {"id": row["id"], "text": row["expected"], "tasks": [row["ledger"]["sprint_id"]] if row["ledger"].get("sprint_id") else [],
              "status": status_labels[row["ledger"]["status"]],
              "protected_tests": [], "outcome_id": row["outcome_id"]}
             for row in criteria
@@ -934,7 +934,7 @@ class SnapshotReader:
                 "sprints": sprints, "requirements": requirements, "qa_matrix": matrix,
                 "metrics": metrics, "tasks": [], "milestones": [], "roles": [],
                 "history": [], "evidence": {}, "native_qa": {}, "change_qa": {},
-                "independent_qa": {}, "kpis": {}, "engine_metrics": [],
+                "kpis": {}, "engine_metrics": [],
                 "observed_at": iso(time.time()), "stale": False, "has_records": bool(criteria),
                 "notice": projection.get("reason")}
 

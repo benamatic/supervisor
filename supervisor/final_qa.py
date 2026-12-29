@@ -1,4 +1,4 @@
-"""Final-only testing. A guest script has no access to host code or verdicts."""
+"""Independent final testing. A guest script has no access to host code or verdicts."""
 import time
 import subprocess
 from contextlib import nullcontext, ExitStack
@@ -75,7 +75,7 @@ def discover(cfg):
         if intake.parent.name != "intakes" or intake.parent.parent.name != "agency":
             return
         contract = cc.read_json(cfg["contract"]["path"])
-        if not contract["project"].get("qa_policy") or cfg.get("native_qa"):
+        if contract["project"].get("qa_policy") in (None, "disabled") or cfg.get("native_qa"):
             return
         selection = selection_path(intake.parents[2])
         if not selection.exists():
@@ -152,6 +152,9 @@ def source_preview(assignment, runtime, row, prepared=None):
             live = manager.lease(lease)
             if runtime.should_stop() or live["cancelled"] or live["expires"] <= time.time():
                 raise TimeoutError("Windows source inspection interrupted")
+        if screen.get("screenshot_path"):
+            from supervisor.desktop_readings import image_file
+            runtime.initial_frame = image_file(screen)
         preview = dict(candidate=assignment["candidate_manifest_sha256"],
                        screenshot_sha256=screen["screenshot_sha256"], visible_text=screen["text"][:5000])
         governance.atomic(runtime.cycle/"evidence"/"source-preview.json", preview)
@@ -219,10 +222,11 @@ def preserve_expectations(original, corrected):
         return [s["value"] for s in steps if s["verb"]=="expect"]
     expected = [v for v in assertions(original) if v.strip()]
     actual = assertions(corrected)
-    if original and original[-1]["verb"] != "expect":
-        # A truncated proposal can append its missing terminal observation.
-        actual = actual[:len(expected)]
-    if expected and expected != actual:
+    if expected and original[-1]["verb"] == "expect":
+        if not actual or actual.pop() != expected.pop():
+            raise ValueError("Interaction correction changed expected behavior")
+    remaining = iter(actual)
+    if any(value not in remaining for value in expected):
         raise ValueError("Interaction correction changed expected behavior")
     compile_steps(corrected)
 
@@ -271,6 +275,9 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                 inventory = tools.kit_inventory()
                 governance.atomic(runtime.cycle/"evidence"/"guest-kit.json", inventory)
                 discovery["tool_diagnostics"] = inventory["checks"]
+            if discovery.get("input_transport") == "serial_challenge_verified" and getattr(runtime, "initial_frame", None):
+                packet["tools"]["controls"]["click"] += " Or point:X:Y in native image pixels from top left."
+                packet["tools"]["controls"]["expect"] += " Use label readout for a single unambiguous display value."
             runtime._desktop_catalogue = packet["tools"]
             packet["tools"]["guest_ui"] = discovery
             if discovery.get("status")=="available" and "close" in discovery.get("diagnostics",[]):
@@ -302,12 +309,9 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
     folder = runtime.cycle/"evidence"/("interaction-"+governance.digest(row)[:16])
     original = scenario["steps"]
     error = reason
-    fallback = "assisted" if assisted else "manual"
-    phases = ("script",fallback) if original and program["requires_interaction"] else (fallback,)
-    if not interactive and not assisted:
-        if _needs_assistance(coverage, original, program):
-            return unavailable(row, reason)
-        phases = ("script",)
+    phases = ("script", "fallback") if original and program["requires_interaction"] else ("fallback",)
+    if not interactive and not assisted and _needs_assistance(coverage, original, program):
+        return unavailable(row, reason)
 
     def prepare_script():
         nonlocal prepared
@@ -317,14 +321,15 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
         qa.approved_oracle_selection(assignment, check, [row])
         governance.atomic(folder / (phase + ".json"), scenario)
         owned, prepared = prepared, None
-        (measured,) = qa._run_native(
-            assignment,
-            None,
-            runtime,
-            [row],
-            dynamic_scenario=scenario,
-            **({"prepared": owned} if owned else {}),
-        )
+        from native_qa.host_visual import readout_reader
+        from supervisor.desktop_readings import reader
+        token = readout_reader.set(reader(runtime))
+        try:
+            (measured,) = qa._run_native(
+                assignment, None, runtime, [row], dynamic_scenario=scenario,
+                **({"prepared": owned} if owned else {}))
+        finally:
+            readout_reader.reset(token)
         if measured["status"] == "blocked":
             raise ValueError(measured["observed"])
         if phase == "assisted":
@@ -342,6 +347,14 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
         return measured
 
     for phase in phases:
+        if phase == "fallback":
+            # The operator can change this during a long-running replay.
+            if qa_activity.enabled(runtime.config):
+                phase = "assisted"
+            elif interactive:
+                phase = "manual"
+            else:
+                break
         if runtime.should_stop():
             raise TimeoutError("QA time budget exhausted")
         try:
@@ -349,12 +362,12 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
             if phase == "assisted":
                 from supervisor import assisted_qa
                 qa_activity.note(runtime,"assisted_trigger",[row],detail=error)
-                if not prepared:
-                    prepared = stack.enter_context(fresh_desktop(assignment,runtime,row))
-                    time.sleep(3)
-                scenario["steps"] = assisted_qa.operate(assignment,runtime,row,original,error,prepared)
+                # Release any preview before troubleshooting. No guest handle goes to Recovery.
                 stack.close()
                 prepared = None
+                scenario["steps"] = assisted_qa.repair(assignment,runtime,row,plan,original,error)
+                if runtime.should_stop() or not qa_activity.enabled(runtime.config):
+                    raise ValueError("Assisted QA stopped before independent replay")
                 qa_activity.note(runtime,"assisted_replay",[row])
             if phase == "manual":
                 scenario["steps"] = manual(assignment,runtime,row,scenario,error,prepared)
@@ -390,8 +403,73 @@ def _desktop_target(platform, builds, row, plan, catalogue):
     )
 
 
+def _ordinary_groups(eligible, catalogue):
+    components = [r for r in eligible if r["target"].get("capability") == "component"]
+    groups = [eligible]
+    if components and len(components) < len(eligible) and not catalogue:
+        groups = [components, [r for r in eligible if r not in components]]
+    # Keep large independent selections within a manageable planning and review context.
+    if not catalogue:
+        groups = [part[i:i+12] for part in groups for i in range(0,len(part),12)]
+    return groups
+
+
+def _group_retests(assignment, runtime, eligible, catalogue):
+    """Keep new planning separate from repeatable browser scenarios on the same candidate."""
+    if (catalogue or assignment.get("purpose") != "final" or
+            qa._native_policy(runtime).get("provider") != "static_web"):
+        return _ordinary_groups(eligible, catalogue)
+    try:
+        ledger = cc.read_json(Path(runtime.config["state_dir"]) / "state.json")["criteria"]
+        fresh, repeat = [], []
+        for row in eligible:
+            last = ledger[cc.criterion_key(row)]
+            reuse = (last["status"] == "passed" and last.get("current_evidence")
+                     and last["candidate_manifest_sha256"] == assignment["candidate_manifest_sha256"]
+                     and row["target"]["platform"] == "web")
+            (repeat if reuse else fresh).append(row)
+    except (KeyError, OSError, TypeError, ValueError):
+        return _ordinary_groups(eligible, catalogue)
+    # This is only a grouping hint. Each group still validates the exact receipt and scope.
+    return _ordinary_groups(fresh, catalogue) + _ordinary_groups(repeat, catalogue)
+
+
+def _retry_static_gaps(assignment, runtime, eligible, results, catalogue):
+    """One bounded second pass after all initial attempts. Never reroll a product failure."""
+    if catalogue or qa._native_policy(runtime).get("provider") != "static_web":
+        return
+    from supervisor.sprint_runtime import ObserverUnavailable
+    retry = []
+    notes = {}
+    for row in eligible:
+        key = qa._target_key(row)
+        result = results.get(key, {})
+        if row["target"]["platform"] != "web" or result.get("status") != "blocked":
+            continue
+        reason = result["observed"].removeprefix("Testing unavailable: ")
+        if not reason.startswith(("Native check blocked: inconclusive",
+                                  "Independent QA could not establish ", "QA selection remains invalid")):
+            continue
+        retry.append(row)
+        notes[key] = reason[:700]
+    for group in _ordinary_groups(retry, {}):
+        if not group or runtime.should_stop():
+            return
+        packet = [dict(id=row["id"],reason=notes[qa._target_key(row)]) for row in group]
+        qa_activity.note(runtime,"correction",group,detail="Retesting inconclusive browser checks")
+        try:
+            retest = qa.execute(dict(assignment,criteria=group), runtime, retry_notes=packet)
+        except ObserverUnavailable:
+            continue
+        for result in retest["results"]:
+            key = qa._target_key(result)
+            if key not in notes:
+                raise ValueError("Unexpected browser retest target")
+            results[key] = result
+
+
 def execute(assignment, runtime):
-    """Only observer limitations are deliverable. Invalid evidence still fails admission."""
+    """Report unavailable checks as blockers. Invalid evidence still fails admission."""
     from native_qa import integration
     policy = integration.policy(runtime.config) or {}
     builds = policy.get("builds",{})
@@ -440,18 +518,8 @@ def execute(assignment, runtime):
             continue
         else:
             reason = missing_reason()
-        qa_activity.note(runtime, "missing" if results[key]["status"] == "blocked" else "done", [row])
-    if desktop_rows:
-        from supervisor import qa_batch
-        start_calls = getattr(runtime,'calls',0)
-        results.update(qa_batch.execute(assignment, runtime, desktop_rows))
-    if plans:
-        qa._judge(assignment,runtime,results,plans)
-    if desktop_rows:
-        qa_batch.report(assignment, runtime, desktop_rows, results, start_calls)
-
-    def record_ordinary_results(results):
-        nonlocal reason
+        qa_activity.note(runtime, "missing", [row], detail=reason.split(". Requires ", 1)[0])
+    def record_ordinary_results(ordinary):
         for result in ordinary["results"]:
             if result["status"] == "blocked" and result["observed"].startswith(
                 "Windows execution access denied"
@@ -471,14 +539,29 @@ def execute(assignment, runtime):
                     result = unavailable(result, reason)
             results[qa._target_key(result)] = result
 
-    if eligible:
-        subset = dict(assignment,criteria=eligible)
+    # Keep the low-cost checks independent of VM startup and GUI planning.
+    # A rejected launch/test command must not discard unrelated component checks.
+    groups = _group_retests(assignment, runtime, eligible, catalogue)
+    for group in groups:
+        if not group:
+            continue
+        subset = dict(assignment, criteria=group)
         from supervisor.sprint_runtime import ObserverUnavailable
         try:
-            ordinary = qa.execute(subset,runtime)
+            ordinary = qa.execute(subset, runtime)
         except ObserverUnavailable as exc:
-            ordinary = {"results":[unavailable(row,str(exc)) for row in eligible]}
-        record_ordinary_results(results)
+            ordinary = {"results": [unavailable(row, str(exc)) for row in group]}
+        record_ordinary_results(ordinary)
+    if desktop_rows:
+        from supervisor import qa_batch
+        start_calls = getattr(runtime, "calls", 0)
+        desktop_results = qa_batch.execute(assignment, runtime, desktop_rows)
+        if plans:
+            qa._judge(assignment, runtime, desktop_results, plans)
+        results.update(desktop_results)
+        qa_batch.report(assignment, runtime, desktop_rows, results, start_calls)
+
+    _retry_static_gaps(assignment, runtime, eligible, results, catalogue)
     if policy:
         location = Path(runtime.config["state_dir"])/"native-qa"/"native.sqlite"
         if location.exists():

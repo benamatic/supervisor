@@ -739,6 +739,13 @@
               "sha256"
             ],
             "additionalProperties": false
+          },
+          "review_followup": {
+            "type": "boolean"
+          },
+          "review_revisions": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -930,7 +937,8 @@
               "enum": [
                 "sprint",
                 "final",
-                "recovery"
+                "recovery",
+                "planning"
               ]
             },
             "requested_criteria": {
@@ -1248,7 +1256,8 @@
                   "enum": [
                     "sprint",
                     "final",
-                    "recovery"
+                    "recovery",
+                    "planning"
                   ]
                 },
                 "requested_criteria": {
@@ -1836,8 +1845,15 @@
             "minLength": 1
           },
           "sprint_id": {
-            "type": "string",
-            "minLength": 1
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expected_sha256": {
             "type": "string",
@@ -1850,6 +1866,7 @@
               "failed",
               "blocked",
               "owner_checked",
+              "skipped",
               "deferred"
             ]
           },
@@ -2370,6 +2387,52 @@
         "totals",
         "observability",
         "first_at"
+      ],
+      "additionalProperties": false
+    },
+    "engineering_plan": {
+      "type": "object"
+    },
+    "workflow_decision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sprint_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "candidate_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "assignment_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "finding": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revisions": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "sprint_id",
+        "candidate_sha256",
+        "assignment_id",
+        "role",
+        "finding",
+        "revisions"
       ],
       "additionalProperties": false
     }

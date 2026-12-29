@@ -562,6 +562,9 @@ def make_stage(cfg, base, stage, cycle_dir, should_stop):
         commands.append(["git", "-c", "user.name=Supervisor", "-c", "user.email=supervisor@localhost",
                          "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "--no-gpg-sign", "-m", "Disposable stage baseline"])
         for i, args in enumerate(commands):
+            if os.name == "nt":
+                # init creates refs before repository-local configuration exists.
+                args = ["git", "-c", "core.longpaths=true", *args[1:]]
             code = run_owned(args, cwd=stage, stdin_path=None, stdout_path=cycle_dir / f"stage-git-{i}.out",
                              stderr_path=cycle_dir / f"stage-git-{i}.err", env=env, should_stop=should_stop)
             if code:
@@ -2145,8 +2148,10 @@ def main(argv=None):
                 print(json.dumps({"status": result["status"], "cycle": result["cycle"]}))
                 return 0 if result["status"] in ("completed", "delivered", "paused", "stopped", "running") else 1
             if args.command == "qa-request":
+                # A blocked retest needs a separate Recovery assignment and verified replay.
+                # QA-only dispatch and the recovery attempt limits bound this operation.
                 result = sprint_loop.run(dict(profile, _config_path=str(args.config.resolve())),
-                                         cycles=1, resume=True, qa_only=True)
+                                         resume=True, qa_only=True)
                 print(json.dumps({"status": result["status"], "cycle": result["cycle"]}))
                 return 0 if result["status"] in ("running", "completed", "delivered") else 1
             if args.command == "release-check":

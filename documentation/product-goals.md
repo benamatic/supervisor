@@ -10,8 +10,8 @@ Codex is the current execution engine. Later integrations aim to support other c
 | --- | --- | --- |
 | Session agent and operator | Supply the full objective and evidence, resolve consequential questions and approve the exact reviewed contract. | [User guide](user-guide.md) |
 | Intake and investigation | Canonical contract, stable original outcome/criterion IDs, pinned context, risk-directed expectations, precise prerequisites and review. | [project_intake](../supervisor/project_intake.py), [intake_assurance](../supervisor/intake_assurance.py) |
-| Supervisor | One-original-sprint dispatch, state and ownership, evidence admission, promotion, steering, recovery and final decision. | [sprint_loop](../supervisor/sprint_loop.py), [sprint_state](../supervisor/sprint_state.py), [completion](../supervisor/completion.py) |
-| Engineering | Technical research, design, implementation and local verification within the assigned scope. Choose bounded internal tasks when needed. | [engineering](../supervisor/engineering.py), [engineering constitution](../supervisor/templates/engineering_constitution.md) |
+| Supervisor | Validation of Engineering plans, one active work unit, criterion tracking, state and ownership, evidence admission, promotion, steering, recovery and final decision. | [sprint_loop](../supervisor/sprint_loop.py), [sprint_state](../supervisor/sprint_state.py), [completion](../supervisor/completion.py) |
+| Engineering | Roadmap, methodology, team handoffs, technical research, design, implementation and local verification within the assigned scope. Choose bounded internal tasks when needed. | [engineering](../supervisor/engineering.py), [engineering constitution](../supervisor/templates/engineering_constitution.md) |
 | Independent QA | Actual approved criterion/target observations on the exact candidate through trusted execution and protected evidence. | [functional_qa](../supervisor/functional_qa.py), [observation_evidence](../supervisor/observation_evidence.py) |
 | Temporary Recovery | Diagnose a concrete blocked operation, perform permitted corrective actions, measure readiness and request user input when needed. | [blocker_recovery](../supervisor/blocker_recovery.py) |
 
@@ -21,7 +21,7 @@ Every approved outcome retains its identity and scope. Technical work stays with
 
 Engineering applies the [constitution](../supervisor/templates/engineering_constitution.md) to deliver maximum required functionality with minimum necessary architectural complexity. The principles are included in the actual assignment prompt with a version and content digest. Independent QA measures approved behavior and explicit quality obligations. Model claims, candidate-owned checks or simulated effects cannot substitute for real independent observations of those obligations.
 
-Keep the workflow simple, use the smallest sufficient implementation and observation method, and avoid standing reviews or unnecessary model calls. Provide more internal Engineering structure, continuation handoffs and independently measured checks when complexity calls for them. A validated technical ordering revision preserves original requirements, accepted history and one-active-sprint. A blocked operation retains its identity and pauses ordinary dispatch until a verified retry is possible.
+Keep the workflow simple, use the smallest sufficient implementation and observation method, and avoid standing reviews or unnecessary model calls. Provide more internal Engineering structure, continuation handoffs and independently measured checks when complexity calls for them. A validated technical ordering revision preserves original requirements, accepted history and one active work unit. A blocked operation retains its identity and pauses ordinary dispatch until a verified retry is possible.
 
 ## Current scope and later qualification
 

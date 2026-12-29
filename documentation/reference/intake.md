@@ -2,7 +2,7 @@
 
 ## 0.4.4
 
-The dashboard counts five milestones, including submission and owner approval. The normal agent work is drafting and, for higher-risk work, an independent assessment. Existing projects also need source investigation. A verified investigation can be reused while its inputs match. Only actual contract defects trigger scope corrections. New findings can be defects, decisions, deferred checks or advice. Only tracked findings have resolution or reopening choices. The response schema and admission checks use the same allowed transitions.
+The dashboard counts five stages, including submission and owner approval. The normal agent work is drafting and, for higher-risk work with Independent QA enabled, an independent assessment. Existing projects also need source investigation. A verified investigation can be reused while its inputs match. Only actual contract defects trigger scope corrections. New findings can be defects, decisions, deferred checks or advice. Only tracked findings have resolution or reopening choices. The response schema and admission checks use the same allowed transitions.
 
 Once all consequential questions are known, a single read-only onboarding request generates choices for the whole set. Supervisor validates one response per question and stores the suggestions against the exact review. Reloading the page reuses those suggestions. A missing or malformed response leaves the draft available for custom answers or a separate retry. The simple path makes no suggestion call.
 
@@ -20,7 +20,7 @@ An invalid independent response can be recommissioned by the local worker at the
 
 ## 0.4.4
 
-New contracts bind `project.qa_policy` to `final_with_disclosed_gaps` in owner review. Sprint checkpoint labels guide Engineering. Independent testing occurs on the integrated candidate. No existing approval is rewritten. See [Infrastructure and final testing](../infrastructure-042.md).
+New intake binds `project.qa_policy` to `disabled` by default or `verification_required` when the owner selects Independent QA. The review discloses this choice. Both modes define verifiable requirements and leave planning to Engineering after approval. Existing approvals keep their original bytes.
 
 ## Current v0.4.1 boundary
 
@@ -49,7 +49,7 @@ The intake retains raw reviews, drafts and repair history. Coverage and behavior
 
 - `submit(root, data)` creates an intake record under operator-managed control. `resolve_source` identifies a local project, a canonical GitHub HTTPS repository and revision, or a managed new source. Existing source is inspected read-only. `_source_evidence/investigate` use measured source identity and focused investigation; unchanged evidence with compatible identity can be reused.
 - `store_attachment/_pin/_verify_context` record and verify actual full accessible files by SHA-256. Preserve supplied request, milestone, acceptance definitions, references and session handoff. Excerpts are convenience; the pinned file defines the full input.
-- `_propose` requests the canonical v1 [project contract](../../supervisor/schemas/project_contract.json) and normalizes target capability labels. The host checks supplied scope and original acceptance IDs. Every sprint needs a sprint-time criterion. A final-only criterion needs a reason for deferral, and its optional `defer_until` names an existing eligible later/equal sprint.
+- `_propose` requests the canonical v2 [project contract](../../supervisor/schemas/project_contract_v2.json) and normalizes target capability labels. Supervisor preserves supplied scope, matrix wording and original IDs. Clarifications and focused corrections retain the contract generation of the saved review.
 - `intake_assurance.risk_factors/prepare/verify` measure relevant risks, including data persistence/migration, consequential quality, interacting components, integration/external effects, dependent increments and explicit platform acceptance. When warranted, independent intake review produces pinned coverage and optional [independent oracle](../../supervisor/functional_qa.py) with required observation effects; these are bound to the exact scope digest computed without the assurance fields. Ordinary simple intake need not invoke an extra review. The approved contract binds the expectation references. Subsequent QA cannot replace the expected behavior with weaker effects.
 - `_save_review/render/review` preserve normalized canonical bytes and render the human-readable approved inputs to HTML. `clarify` accepts a current intake ID and exact review hash plus an answer/correction, then proposes a new review. It rejects stale inputs. `approve` accepts only the exact current contract digest, checks source/context identity, review bytes and consequential unknowns, and writes an immutable approval receipt and current v2 profile before calling `sprint_loop.accept_project`.
 
@@ -63,7 +63,7 @@ Approved scope and runtime prerequisites remain distinct. A resource replacement
 
 ### Post-approval technical order
 
-Engineering may submit a `plan_revision` in its report for the original approved roadmap. `sprint_state.revise_execution` checks the exact overlay base revision, full sprint ID inventory, earlier/acyclic dependencies and locked active or accepted sprint positions. Approved outcomes/criteria and authority are unchanged. A new consequential product requirement or changed authority needs a new review. A QA-only verification operation is not a new Engineering sprint.
+Engineering may submit a `plan_revision` in its report for the adopted roadmap or an earlier v1 approved roadmap. `sprint_state.revise_execution` checks the exact overlay base revision, full sprint ID inventory, earlier/acyclic dependencies and locked active or accepted sprint positions. Approved outcomes/criteria and authority are unchanged. A new consequential product requirement or changed authority needs a new review. A QA-only verification operation is not a new Engineering sprint.
 
 ## Historical v0.3.x reference
 

@@ -50,13 +50,16 @@ EVENTS = {
     "launch": "Launching source in a disposable Windows VM",
     "screen": "Captured the initial Windows screen for test planning",
     "plan": "Choosing tests for the approved criteria",
+    "correction": "Correcting the proposed checks",
+    "rejected": "Plan rejected before execution",
     "test": "Running checks",
+    "browser_retry": "Retrying in a fresh offline browser after a file access error",
     "script": "Running the interaction script in the VM",
     "manual": "QA is trying the interaction manually",
     "assisted_trigger": "Assisted QA trigger",
-    "assisted": "Assisted QA started · gpt-6.3-astra",
-    "assisted_step": "Astra observed the guest after an action",
-    "assisted_replay": "Verifying Astra's actions on a clean guest",
+    "assisted": "Recovery is diagnosing the blocked check",
+    "assisted_step": "Historical guest action",
+    "assisted_replay": "Independent QA is running the corrected check",
     "assisted_stop": "Assisted QA stopped",
     "repair": "Recovery is retrying the interaction with a corrected script",
     "error": "Could not complete the VM interaction",
@@ -102,6 +105,26 @@ def _owner_gone(folder):
         return False
 
 
+def _event_message(item, checks):
+    from dashboard_data import text
+    code = item["event"]
+    label = EVENTS[code]
+    detail = text(item.get("detail"), 300)
+    concise = code in ("missing", "plan", "correction", "rejected", "assisted_trigger", "assisted_stop")
+    names = []
+    for key in item["keys"]:
+        row = checks.get(tuple(key))
+        if row:
+            names.append(row["name"] if concise else row.get("expected") or row["name"])
+            if code == "test":
+                row["attempted"] = True
+            if code in ("done", "missing", "rejected"):
+                row["status"] = "processed" if code == "done" else ("blocked" if row.get("attempted") else "untested")
+    if concise and detail:
+        label += " · " + detail
+    return " · ".join([label] + names[:8])
+
+
 def _events(folder, checks, log):
     try:
         with _activity_path(folder).open("rb") as stream:
@@ -109,18 +132,7 @@ def _events(folder, checks, log):
                 try:
                     item = json.loads(line)
                     at = datetime.fromisoformat(item["at"]).isoformat()
-                    code = item["event"]
-                    label = EVENTS[code]
-                    if code in ("assisted_trigger","assisted_stop") and isinstance(item.get("detail"),str):
-                        label += " · " + item["detail"][:300]
-                    names = []
-                    for key in item["keys"]:
-                        row = checks.get(tuple(key))
-                        if row:
-                            names.append(row.get("expected") or row["name"])
-                            if code in ("done", "missing"):
-                                row["status"] = "processed" if code == "done" else "untested"
-                    log.append(dict(at=at, message=" · ".join([label] + names[:3])))
+                    log.append(dict(at=at, message=_event_message(item, checks)))
                 except (ValueError, KeyError, TypeError):
                     continue
     except OSError:
@@ -199,16 +211,41 @@ def _invalid_attempt(attempt):
     return attempt.is_symlink() or attempt.resolve() != attempt or attempt.stat().st_size > 1024 * 1024
 
 
+def _block_reason(row):
+    # Project only known diagnostics from historical reports, never raw model output.
+    observed = str(row.get("observed", ""))
+    for marker, detail in (
+        ("Independent QA could not establish", "Observed behavior did not establish all required outcomes"),
+        ("Missing independent assessment", "Independent review was incomplete"),
+        ("Independent event capture unavailable", "Independent event capture unavailable"),
+        ("pending or incompatible", "The desktop registration needs verification"),
+        ("Guest key is unavailable", "The selected key is unavailable on this guest"),
+        ("Visible click text", "The control was missing or ambiguous"),
+        ("Desktop OCR", "Desktop text recognition did not finish"),
+        ("Interaction correction changed expected behavior", "Proposed repair changed a required expectation"),
+        ("Require a measured positive change", "Missing before and after readings of the same source"),
+        ("Require exact behavioral output", "Missing required exact output"),
+        ("QA selection remains invalid", "Plan rejected before execution"),
+    ):
+        if marker in observed:
+            return detail
+    return "See the check details"
+
+
 def _include_verdict(check, row, assisted, log, at):
     if check:
-        verdict = row["status"] if row["status"] in ("passed", "failed") else "untested"
+        verdict = row["status"] if row["status"] in ("passed", "failed") else (
+            "blocked" if check.get("attempted") else "untested")
         check["status"] = verdict
         for attempt in assisted:
             if attempt["criterion"] == row["id"]:
                 attempt["verdict"] = verdict
-        log.append(
-            dict(at=at, message=f"{check.get('expected') or check['name']} · {check['target']} · {verdict}")
-        )
+        if verdict in ("untested", "blocked"):
+            reason = _block_reason(row)
+            check["reason"] = reason
+            log.append(dict(at=at, message=f"{check['name']} · {check['target']} · {verdict.capitalize()} · {reason}"))
+        else:
+            log.append(dict(at=at, message=f"{check.get('expected') or check['name']} · {check['target']} · {verdict}"))
 
 
 def _detail(reader, folder, run, result, binding):

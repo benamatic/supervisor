@@ -2,7 +2,7 @@
 
 ## 0.4.4
 
-New approval binds final-only QA. A current unavailable-test report can yield local delivery with explicit gaps. It cannot satisfy a criterion or grant release readiness. The coordinator keeps the existing split and rearchitecture policy. All older checkpoint obligations remain in force. See [Infrastructure and final testing](../infrastructure-042.md).
+Independent QA is opt-in at submission. Enabled projects use the simplest compatible observer for each obligation, including direct component and command-line checks before desktop automation. Missing capabilities block delivery. Disabled projects skip independent dispatch and record unverified local delivery only after the other gates pass. See [Infrastructure and final testing](../infrastructure-042.md).
 
 ## Current v2 boundary
 

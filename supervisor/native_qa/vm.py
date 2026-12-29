@@ -211,7 +211,8 @@ class VM:
                 raise ValueError("Host visual observation requires an owned QEMU lease and Windows OCR host")
 
         def positive_assertion(positive, action):
-            return positive or (action["operation"] == "assert" and action["operator"] == "equal")
+            return positive or (action["operation"] == "assert" and action["operator"] == "equal"
+                                and action["selector"] == "screen")
 
         def matches_text(actual, expected, positive, typed):
             return actual == expected or (
@@ -272,7 +273,8 @@ class VM:
                     # Never reuse an observation across any input or state transition.
                     previous = results[-1] if results and "actual" in results[-1] else None
                     positive = action["operation"] == "assert" and action["operator"] == "contains"
-                    if positive and previous and action["expected"] in previous["actual"]:
+                    if (positive and previous and job["visual_actions"][len(results)-1].get("selector") == "screen"
+                            and action["expected"] in previous["actual"]):
                         result = dict(previous)
                     else:
                         result = host_visual.execute(state, action, deadline)

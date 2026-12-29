@@ -2,22 +2,24 @@
 
 ## One v2 project runtime
 
-Supervisor v0.4.0 turns an objective into a reviewed contract, executes one original sprint at a time, and verifies the delivered candidate. Python owns all admission, dispatch, promotion, recovery and completion decisions. Codex supplies bounded departmental reasoning.
+Supervisor turns an objective into a reviewed contract, adopts an Engineering plan, executes one unit at a time, and verifies the delivered candidate. Python owns all admission, dispatch, promotion, recovery and completion decisions. Codex supplies bounded departmental reasoning.
 
 ```mermaid
 flowchart TD
   I[Conversational intake] --> R[Canonical JSON and review]
   R -->|Exact approval| S[Single authoritative v2 state]
-  S --> E[One Engineering sprint]
-  E --> Q[Independent candidate QA]
-  Q -->|Measured defect| E
-  Q -->|Pass| P[Journaled promotion]
+  S -->|Unplanned| A[Read-only Engineering proposal]
+  A -->|Validate and adopt| S
+  S -->|Adopted| E[One Engineering work unit]
+  E --> P[Journaled promotion]
+  Q[Independent candidate QA] -->|Measured defect| E
+  Q -->|Evidence| F
   P --> S
   S -->|Actual block| B[Bounded recovery]
   B -->|Verified retry| S
   B -->|Unresolved| U[Operator prerequisite and response]
   U -->|Verified readiness and resume| S
-  S -->|All sprints accepted| F[Final evaluator]
+  S -->|All units integrated| F[Final evaluator]
   F -->|Outstanding criteria| Q
   F -->|Late defect| E
   F -->|All proved| D[Completion record and delivery]
@@ -43,11 +45,11 @@ The existing source inventory, runner, source lock, isolated worker and provider
 
 ### Contract, stage and evidence flow
 
-1. Intake captures a goal, exact original requirement/criterion IDs, ordered sprints, explicit targets, pinned context, constraints and authority in normalized canonical JSON. Risk-directed independent review can prepare an expectation oracle before approval. The operator approves the current contract hash; the receipt separately binds the rendered HTML, context and source identity.
-2. Runtime constructs an operation/assignment binding and resolves operator-owned profile and runtime resources. The stage derives from the owned checkpoint or retained candidate. Every Engineering invocation receives the versioned constitution. Engineering may research, design, debug, use scoped internal child work and propose a validated scope-neutral ordering overlay.
-3. The host measures actual stage bytes. A candidate-ready report moves the original sprint to independent QA. Valid observation requests bind the candidate and exact criterion-target definitions. The host executes allowed commands or registered actions and retains recomputable effect evidence. Verified worker/provider teardown is part of admission.
-4. Passed sprint criteria allow journaled promotion of the exact candidate. A measured defect returns to the original sprint. A blocked operation freezes ordinary dispatch and can invoke bounded recovery. Safe retry retains the original operation with a new assignment/attempt. Interrupted ownership must reconcile first.
-5. Completion checks approved sprint/outcome coverage, exact live delivery, compatible current criterion evidence and explicit protected or external gates. Missing proof requests QA; a defect requests repair. CLI and dashboard report the same decision.
+1. Intake captures a goal, exact original requirement/criterion IDs, explicit targets, pinned context, constraints and authority in normalized canonical JSON. Risk-directed independent review can prepare an expectation oracle before approval. The operator approves the current contract hash; the receipt separately binds the rendered HTML, context and source identity.
+2. Engineering proposes work units after approval. Supervisor validates exact criterion allocation before dispatch. Runtime constructs an operation/assignment binding and resolves operator-owned profile and runtime resources. The stage derives from the owned checkpoint or retained candidate. Every Engineering invocation receives the versioned constitution. Engineering may research, design, debug, use scoped internal child work and propose a validated scope-neutral ordering overlay.
+3. The host measures actual stage bytes. New projects integrate Engineering checkpoints before final independent QA. Valid observation requests bind the candidate and exact criterion-target definitions. The host executes allowed commands or registered actions and retains recomputable effect evidence. Verified worker/provider teardown is part of admission.
+4. The reviewed QA policy governs promotion of each measured candidate. A measured defect returns to the original sprint. A blocked operation freezes ordinary dispatch and can invoke bounded recovery. Safe retry retains the original operation with a new assignment/attempt. Interrupted ownership must reconcile first.
+5. Completion checks approved criterion coverage and implementation dispositions, exact live delivery, compatible current criterion evidence and explicit protected or external gates. Missing proof requests QA; a defect requests repair. CLI and dashboard report the same decision.
 
 ### Boundaries
 

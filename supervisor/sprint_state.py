@@ -2,39 +2,67 @@
 from copy import deepcopy
 from pathlib import Path
 
-from supervisor import governance
+from supervisor import governance, engineering_plan
 from supervisor.project_contract import (
     contract_sha256, criterion_key, read_json, required_criteria,
-    validate_result_binding, validate_message,
+    validate_result_binding, validate_message, validate_contract,
 )
 
 
 def initialize(contract, project_id, approval_ref, checkpoint, checkpoint_git_modes=None):
+    contract = validate_contract(contract)
+    criteria = required_criteria(contract)
     return {
         "version": 2, "project_id": project_id, "contract_sha256": contract_sha256(contract),
         "approval_ref": approval_ref, "generation": 0, "status": "idle",
         "checkpoint": checkpoint, "checkpoint_git_modes": checkpoint_git_modes or {},
         "active_sprint_id": None,
-        "sprints": {sprint["id"]: {
-            "disposition": "ready", "outcome_dispositions": {},
-            "retained_candidate": None, "assignments": [], "split_tasks": [],
-            "strategy": "normal", "strategy_history": [], "progress": {},
-            "deferred_criteria": [criterion_key(row) for row in required_criteria(contract)
-                if row["sprint_id"] == sprint["id"] and row["checkpoint"] == "final"],
-            "defects": [], "accepted_candidate": None,
-        } for sprint in contract["roadmap"]},
+        "sprints": _work_ledger(contract.get("roadmap", []), criteria),
         "active": None, "pending_operation": None, "blocker": None,
         "criteria": {criterion_key(row): {
             "criterion_id": row["id"], "target_key": row["target_key"],
             "sprint_id": row["sprint_id"], "expected_sha256": governance.digest(row),
-            "status": "deferred" if row["checkpoint"] == "final" else "pending",
+            "status": "deferred" if row["sprint_id"] and row["checkpoint"] == "final" else "pending",
             "records": [], "current_evidence": None,
             "candidate_manifest_sha256": None,
             "disposition_reason": row.get("defer_reason", "not observed"),
-        } for row in required_criteria(contract)},
+        } for row in criteria},
         "completion": None, "processed_results": {}, "last_transition": None,
         "reconciliation_required": False, "last_result": None, "cycle": 0,
     }
+
+
+def _work_ledger(units, criteria=()):
+    deferred = {}
+    for row in criteria:
+        if row["sprint_id"] and row["checkpoint"] == "final":
+            deferred.setdefault(row["sprint_id"], []).append(criterion_key(row))
+    return {unit["id"]: {
+        "disposition": "ready", "outcome_dispositions": {},
+        "retained_candidate": None, "assignments": [], "split_tasks": [],
+        "strategy": "normal", "strategy_history": [], "progress": {},
+        "deferred_criteria": deferred.get(unit["id"], []),
+        "defects": [], "accepted_candidate": None,
+    } for unit in units}
+
+
+def adopt(contract, state, result):
+    pending = state["pending_operation"]
+    if (state["sprints"] or state.get("engineering_plan") or state["active"] or not pending
+            or state["blocker"] or state["reconciliation_required"] or result["status"] != "planned"
+            or pending["purpose"] != "planning" or result["operation_id"] != pending["operation_id"]
+            or result["assignment_id"] != pending["attempts"][-1]):
+        raise ValueError("Planning result does not match pending work")
+    units = engineering_plan.materialize(contract, result["proposal"])
+    state = deepcopy(state)
+    state["engineering_plan"] = deepcopy(result)
+    state["sprints"] = _work_ledger(units)
+    owners = {cid: u["id"] for u in result["proposal"]["units"] for cid in u["criterion_ids"]}
+    for row in state["criteria"].values():
+        row["sprint_id"] = owners[row["criterion_id"]]
+    state["pending_operation"] = None
+    engineering_plan.roadmap(contract, state)
+    return validate(state)
 
 
 def _invalid_delivery(state):
@@ -44,9 +72,15 @@ def _invalid_delivery(state):
         or state["blocker"]
         or state["pending_operation"]
         or state["reconciliation_required"]
-        or not any(row["status"] == "blocked" for row in state["criteria"].values())
-        or any(row["status"] not in ("passed", "owner_checked", "blocked") for row in state["criteria"].values())
+        or not any(row["status"] in ("blocked", "skipped") for row in state["criteria"].values())
+        or any(row["status"] not in ("passed", "owner_checked", "blocked", "skipped") for row in state["criteria"].values())
     )
+
+
+def _valid_owner(state, row):
+    if row["sprint_id"] is None:
+        return not state["sprints"] and not state.get("engineering_plan") and row["status"] == "pending"
+    return row["sprint_id"] in state["sprints"]
 
 
 def validate(state):
@@ -61,7 +95,7 @@ def validate(state):
         ):
             raise ValueError("active claim has no matching operation")
     for key, row in state["criteria"].items():
-        if row["sprint_id"] not in state["sprints"] or key != governance.canonical(
+        if not _valid_owner(state, row) or key != governance.canonical(
             [row["criterion_id"], row["target_key"]]).decode():
             raise ValueError("criterion ledger key or ancestry mismatch")
         if row["status"] in ("passed", "owner_checked") and (not row["current_evidence"] or not row["candidate_manifest_sha256"]):
@@ -148,22 +182,32 @@ def apply_event(state, event):
 
 def execution_order(contract, state):
     overlay = state.get("execution_overlay")
-    order = [s["id"] for s in contract["roadmap"]]
-    deps = {s["id"]: set(s.get("depends_on", [])) for s in contract["roadmap"]}
+    units = engineering_plan.roadmap(contract, state)
+    order = [s["id"] for s in units]
+    deps = {s["id"]: set(s.get("depends_on", [])) for s in units}
     if overlay:
         if overlay["contract_sha256"] != contract_sha256(contract):
             raise ValueError("stale execution overlay")
         order = list(overlay["ordered_sprint_ids"])
+        if len(order) != len(units) or set(order) != set(deps):
+            raise ValueError("incomplete execution overlay")
         for edge in overlay["added_dependencies"]:
+            if edge["sprint_id"] not in deps or edge["requires_sprint_id"] not in deps:
+                raise ValueError("unknown execution dependency")
             deps[edge["sprint_id"]].add(edge["requires_sprint_id"])
+        _check_dependencies(order, deps)
     return order, deps
 
 
-def _validate_order(proposed, new_deps, contract, edge_set, deps):
+def _check_dependencies(proposed, new_deps):
     positions = {sid: n for n, sid in enumerate(proposed)}
     if any(positions[dep] >= positions[sid] for sid, ds in new_deps.items() for dep in ds):
         raise ValueError("cyclic or out-of-order technical dependency")
-    original = {s["id"]: set(s.get("depends_on", [])) for s in contract["roadmap"]}
+
+
+def _validate_order(proposed, new_deps, units, edge_set, deps):
+    _check_dependencies(proposed, new_deps)
+    original = {s["id"]: set(s.get("depends_on", [])) for s in units}
     if any((sid, dep) not in edge_set and dep not in original[sid] for sid, ds in deps.items() for dep in ds):
         raise ValueError("cannot remove committed technical dependency")
 
@@ -190,7 +234,7 @@ def revise_execution(contract, state, proposal, proposal_ref):
         if sid in locked and dep not in deps[sid]:
             raise ValueError("cannot change active or accepted dependencies")
         new_deps[sid].add(dep)
-    _validate_order(proposed, new_deps, contract, edge_set, deps)
+    _validate_order(proposed, new_deps, engineering_plan.roadmap(contract, state), edge_set, deps)
     state["execution_overlay"] = {"revision": revision + 1, "contract_sha256": state["contract_sha256"],
         "ordered_sprint_ids": list(proposed), "added_dependencies": deepcopy(edges), "proposal_ref": proposal_ref}
     return state

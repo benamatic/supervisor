@@ -38,7 +38,9 @@ def exchange(reader, folder, binding, state):
             or any(assignment.get(k) != binding.get(k) for k in
                    ("assignment_id", "project_id", "contract_sha256", "department", "sprint_id", "operation_id", "purpose"))):
         return
-    if role == "engineering":
+    if binding.get("purpose") == "planning":
+        body = "Plan the approved criteria. " + message(obj(assignment.get("contract")).get("objective"))
+    elif role == "engineering":
         body = message(obj(assignment.get("instruction")).get("message"))
         goal = message(obj(assignment.get("sprint")).get("goal"))
         if goal and goal not in body:
@@ -157,7 +159,8 @@ def intake_history(root):
             contract = reader.state_file(folder,"assurance-drafts",digest,"contract.json")
             if scope_digest(contract)!=digest:
                 continue
-            goals = [message(s.get("goal")) for s in rows(contract.get("roadmap"))[:8]]
+            goals = [message(s.get("outcome", s.get("goal")))
+                     for s in rows(contract.get("requirements", contract.get("roadmap")))[:8]]
             known[digest] = message(contract.get("objective"))
             output.append(dict(role="Onboarding", sprint="Intake", sent=None, received=iso(draft.stat().st_mtime),
                                request=message(intake.get("objective")),reply="\n".join(goals)[:1800],status="draft"))

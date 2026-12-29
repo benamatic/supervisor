@@ -1,5 +1,9 @@
 # Supervisor roadmap
 
+## Criteria-led planning
+
+Implemented in the development checkout for new contracts. Qualify plan quality, correction frequency and the cost of optional Engineering handoffs on real projects before drawing conclusions about weaker models. Preserve every approved criterion and target across technical revisions.
+
 ## Windows QA follow-up
 
 SUP-03 now includes [grouped desktop QA](qa-execution-plan.md). Verify the next multi-criterion production repair journey with protected per-target receipts. The controlled single-screen trial covered 38 tools. Multi-monitor transitions remain outside scope.

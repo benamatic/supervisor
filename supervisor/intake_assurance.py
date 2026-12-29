@@ -23,13 +23,14 @@ def risk_factors(contract, objective):
     if any(r["target"]["platform"] != "any" or r["target"].get("capability") not in
            (None, "cli", "local", "local_command", "component") for r in rows):
         risks.append("specific platform acceptance")
-    if len(contract["roadmap"]) > 1 or any(r["checkpoint"] == "final" for r in rows):
+    if len(contract.get("roadmap", contract.get("requirements", []))) > 1 or (
+            "roadmap" in contract and any(r["checkpoint"] == "final" for r in rows)):
         risks.append("dependent or delayed acceptance")
     if len(rows) >= 5 or contract.get("prerequisites"):
         risks.append("multiple obligations or prerequisites")
     text = " ".join(map(str, (objective, contract["objective"], contract.get("constraints", []),
                               [r["expected"] for r in rows],
-                              [o["outcome"] for s in contract["roadmap"] for o in s["outcomes"]])))
+                              [o["outcome"] for o in cc.requirements(contract)])))
     for label, pattern in (
         ("data evolution or persistence", r"migration|databases?|durable|persist\w*|restore"),
         ("authority or sensitive behavior", r"permissions?|authorization|authentication|consent|security|destructive|privacy"),
@@ -63,7 +64,7 @@ def source_entries(state, fixed):
 def validate_coverage(record, contract, entries):
     if record.get("schema_version") != 1 or record.get("scope_digest") != scope_digest(contract):
         raise ValueError("Intake coverage scope mismatch")
-    outcomes = {o["id"] for s in contract["roadmap"] for o in s["outcomes"]}
+    outcomes = {o["id"] for o in cc.requirements(contract)}
     criteria = {r["id"]: r["outcome_id"] for r in cc.required_criteria(contract)}
     expected = {r["source_ref_or_request_excerpt"] for r in entries}
     seen = set()
@@ -93,14 +94,25 @@ final approval. They grant nothing now. Do not ask for owner approval inside int
 absence of that approval as a defect. A planning-only request must stay planning-only. Missing
 future permissions are closed gates. Keep the functionality and specify refusal until consent.
 Do flag an actual scope violation, missing refusal or unauthorized action.
+For a criteria contract, applies_to accepts requirement IDs, individual criterion IDs, or
+[] for project-wide scope. A reference to a requirement covers its acceptance criteria.
+Check the current draft against source instructions, not the preferences of a previous review.
 Define now each journey, outcome, exact target, success control, failure and measurable invariant.
-A no-op must fail. Require the intended selected-target change separately from zero unrelated input.
+A no-op must fail. Distinguish externally observable results from explicit event-level obligations.
+For ordinary controls, keyboard entry or clicks followed by visible results, independent_trace is
+false. True means the request specifically requires an independent stream of events, e.g. proving
+no transient unrelated input or exact dispatch order, which before/after readings cannot establish.
+Do not introduce event instrumentation for ordinary interaction. Keep explicit event obligations.
+Use literals only for exact output strings quoted or specified verbatim in the ORIGINAL source
+request and also present in the criterion. Use [] for generated examples, inferred results,
+calculated arithmetic answers and model-chosen wording. These must still be tested against the
+criterion. Do not copy sample outputs from the draft into literals unless the user prescribed them.
 For overlapping revocation require both timely responses and ordered dispatch correlated with target,
 consent and zero transient unauthorized input. Observe actual responses and event streams in QA.
 Separate absent microphone and absent runtime failures with working typed controls. Specify complete
 restart persistence including cancellation now, compare actual stored values after restart later.
 These are examples only. Preserve prescribed literals exactly. Implementation wording, fixtures,
-instrumentation and runtime availability belong to owning sprint QA or an explicitly required later
+instrumentation and runtime availability belong to independent QA or an explicitly required later
 checkpoint. Missing proof stays unverified. Never request implementation evidence during intake.
 """
 
@@ -185,12 +197,17 @@ def assess(result, contract, history):
         raise InvalidReview("Stale revision history")
     previous = {f["id"]: f for f in history["findings"]} if history else {}
     def outcomes(scope):
-        return {o["id"]: o for s in scope["roadmap"] for o in s["outcomes"]}
+        return {o["id"]: o for o in cc.requirements(scope)}
     before = outcomes(history["previous_contract"]) if history else {}
     current = outcomes(contract)
-    def unchanged(cid):
+    def unchanged(cid, finding=None):
         oid = rows[cid]["outcome_id"]
-        return before.get(oid) == current[oid]
+        if finding and not re.search(r"prerequisite|applies_to", finding["action"] + " " + finding["reason"], re.I):
+            return before.get(oid) == current[oid]
+        def relevant(scope):
+            return [p for p in scope.get("prerequisites", [])
+                    if not p["applies_to"] or {cid,oid}.intersection(p["applies_to"])]
+        return before.get(oid) == current[oid] and relevant(history["previous_contract"]) == relevant(contract)
     seen, identities = set(), set()
     findings = result["findings"]
 
@@ -207,7 +224,7 @@ def assess(result, contract, history):
 
     def check_blocking_transition():
         if old["status"] in BLOCKING:
-            if status == "resolved" and (unchanged(cid) or f["reason"] == old["reason"]):
+            if status == "resolved" and (unchanged(cid, old) or f["reason"] == old["reason"]):
                 raise InvalidReview("Explain the changed obligation resolving " + key)
         elif status == "reopened":
             if f["reason"].strip().casefold() == old["reason"].strip().casefold():

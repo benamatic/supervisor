@@ -22,6 +22,6 @@ Explicit approval is required. `--runtime-profile PROFILE` supplies an operator-
 python -B tools/supervisor.py onboard --workspace CONTROL --intake-id ID --approve HASH
 ```
 
-The admitted v2 project owns the original sprint graph and independent acceptance. Inspect `onboard --workspace CONTROL --stage-status` or local service status. Use the normal service and uncapped resume or the printed direct profile for continuous execution. Keep the original milestone and checkpoint identity, and stop on user direction, verified completion or a genuine blocked operation.
+New reviews approve requirements and criteria. Engineering plans after approval and Supervisor validates coverage before dispatch. Earlier approvals retain their original sprint graph. Inspect `onboard --workspace CONTROL --stage-status` or local service status. Use the normal service and uncapped resume or the printed direct profile for continuous execution. Keep the original milestone and checkpoint identity, and stop on user direction, verified completion or a genuine blocked operation.
 
 Legacy mode-specific onboarding and task compilation belong to the compatible [pinned v0.3.13 guide](https://github.com/benamatic/supervisor/blob/v0.3.13/docs/project-onboarding.md). Continue a legacy project with that release or review an explicit `migrate-v03` conversion of its quiescent profile. Historical acceptance obligations remain authoritative.

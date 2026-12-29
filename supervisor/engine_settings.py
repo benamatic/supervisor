@@ -117,7 +117,7 @@ def initialize(control, previous):
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             stage = Path(tmp) / "engine"
             stage.mkdir()
-            for name in ("opencode-catalog.json", "provider-connections.json", "engine-settings.json"):
+            for name in ("opencode-catalog.json", "provider-connections.json", "engine-settings.json", "engineering-team.json"):
                 file = source.with_name(name)
                 if file.is_file():
                     governance.atomic(stage / name, json.loads(file.read_text(encoding="utf-8")))
@@ -290,6 +290,31 @@ def _legacy(root):
     def migrate(v):
         return {"engine":"codex","provider":"openai",**v}
     return {"default":migrate(old["default"]),"areas":{k:migrate(v) for k,v in old["areas"].items()}}
+
+def workflow_view(root):
+    from supervisor.engineering_plan import DEFAULT_TEAM, validate_team
+    from supervisor.project_contract import read_json
+    settings = read_settings(root)
+    path = _path(root).with_name("engineering-team.json")
+    team = validate_team(read_json(path)) if path.exists() else DEFAULT_TEAM
+    preset = settings["areas"].get("engineering", settings["default"])
+    return {"team": team, "revision": governance.digest(team), "model": preset["model"]}
+
+
+def update_workflow(root, team, expected_revision):
+    from native_qa.locking import try_lock
+    from supervisor.engineering_plan import validate_team
+    path = _path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = try_lock(path.with_suffix(".lock"))
+    if lock is None:
+        raise RevisionConflict("Settings are being updated. Retry when the save finishes.")
+    with lock:
+        if workflow_view(root)["revision"] != expected_revision:
+            raise RevisionConflict("The saved workflow changed. Compare with the latest version before saving.")
+        governance.atomic(path.with_name("engineering-team.json"), validate_team(team))
+        return {"state": "saved", "revision": governance.digest(team)}
+
 
 def update_settings(root,payload,expected_revision):
     from native_qa.locking import try_lock

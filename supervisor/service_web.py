@@ -81,6 +81,7 @@ def result_view(action, result):
         "approve": ("id", "operation", "state", "created"),
         "release-check": ("id", "operation", "state", "created"),
         "resume": ("started_pid", "state"),
+        "workflow-decision": ("state",),
         "qa-request": ("state",),
         "resolve-blocker": ("exit_code", "output"),
         "pause": ("exit_code",), "stop": ("exit_code",),
@@ -188,6 +189,10 @@ def agency_leases(root):
         leases = [dict(row) for row in db.execute(
             "SELECT id,platform,state,memory,expires,cancelled FROM leases WHERE project=? AND state!='closed' ORDER BY id",
             (project,))]
+    for row in leases:
+        directory = location.parent / "local-web" / row["id"]
+        if row["platform"] == "web" and (directory / "ready.json").is_file():
+            row["preview"] = "chromium"
     return {"leases": leases, "revision": governance.digest(leases)}
 
 
@@ -202,13 +207,25 @@ def console_request(root, request):
         return browser_console.interact(location,request)
     from local_service import read
     identity = browser_console.console._identity(request["instance"])
-    if not any(
-            row["id"] == identity and row["platform"] in ("windows","linux") and not row["cancelled"]
-            for row in agency_leases(root)["leases"]):
-        raise ValueError("QA consoles permit observation of active project VMs only")
+    lease = next((row for row in agency_leases(root)["leases"]
+                  if row["id"] == identity and not row["cancelled"]), None)
+    if not lease:
+        raise ValueError("QA consoles require an active lease in this project")
     path = profile_for(root)
-    folder = (path.parent / read(path)["state_dir"]).resolve() / "native-qa"/"vms"/identity
-    return browser_console.agency_transport(folder,identity,request)
+    location = (path.parent / read(path)["state_dir"]).resolve() / "native-qa"
+    if lease.get("preview") == "chromium" and request["op"] == "frame":
+        import base64
+        from native_qa.local_web import LocalWeb
+        folder = location / "local-web" / identity
+        if folder.resolve() != folder or (folder / "closed").exists():
+            raise ValueError("Browser lease unavailable")
+        result = LocalWeb(folder.parent).request(folder, "action", {"operation": "screenshot"})
+        if not result.get("passed") or not result.get("png_base64"):
+            raise ValueError("Browser frame unavailable")
+        return base64.b64decode(result["png_base64"], validate=True)
+    if lease["platform"] not in ("windows","linux"):
+        raise ValueError("This provider does not support interactive control")
+    return browser_console.agency_transport(location / "vms" / identity,identity,request)
 
 
 def cancel_agency_lease(root, data):
@@ -270,6 +287,10 @@ def get(source, root, path):
     if route.path == "/api/onboarding":
         from supervisor import onboarding_queue
         return onboarding_queue.view(root)
+    if route.path == "/api/approval-status":
+        from supervisor import onboarding_queue
+        q = parse_qs(route.query)
+        return onboarding_queue.approval_status(root, q["workspace"][0], q["intake"][0], q["job"][0])
     if route.path == "/api/workspaces":
         from supervisor.workspaces import catalog
         return catalog(root)
@@ -318,6 +339,9 @@ def get(source, root, path):
         cfg = read(profile, {})
         history = qa_activity.history(projection(profile), cfg, parse_qs(route.query).get("run", [None])[0])
         return dict(history, qa_recovery=qa_activity.preference(cfg, root)[1])
+    if route.path == "/api/engineering-workflow":
+        import engine_settings
+        return engine_settings.workflow_view(settings_root(root))
     if route.path == "/api/settings":
         from supervisor import qa_activity
         from local_service import read
@@ -412,6 +436,24 @@ def _require_profile(root, action, data):
             raise ValueError("External profile is already prepared; use its existing planning workflow")
 
 
+def _workflow_action(source, root, action, data):
+    from supervisor import engineering_flow, workflow_design
+    from local_service import dispatch, require_current_profile, read
+    import engine_settings
+    require_current_profile(root)
+    if action == "workflow-draft":
+        return workflow_design.propose(settings_root(root), data)
+    if action == "workflow-save":
+        if set(data) != {"team", "revision"}:
+            raise ValueError("Expected reviewed workflow and revision")
+        return engine_settings.update_workflow(settings_root(root), data["team"], data["revision"])
+    profile = read(profile_for(root), {})
+    if not profile:
+        raise ValueError("Open the project waiting for a review decision")
+    engineering_flow.decide(profile, data)
+    return dispatch(source, "resume", {})
+
+
 def mutate(source, root, action, data):
     from local_service import dispatch, require_current_profile
     if action in ("submit", "clarify", "decision-options", "approve", "local-plan", "pause", "resume", "stop", "release-check", "qa-request", "resolve-blocker",
@@ -432,6 +474,8 @@ def mutate(source, root, action, data):
         from supervisor import department_prompts
         from local_service import read
         return department_prompts.save(read(profile_for(root), {}), data)
+    if action in ("workflow-decision", "workflow-draft", "workflow-save"):
+        return _workflow_action(source, root, action, data)
     if action == "owner-check":
         from supervisor import owner_checks
         from local_service import read

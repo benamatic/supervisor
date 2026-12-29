@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-from supervisor import department_prompts
+from supervisor import department_prompts, engineering_plan, engineering_flow
 from supervisor import governance, sprint_state, qa_activity
 from supervisor.project_contract import (
     contract_sha256, criterion_key, required_criteria, validate_contract, validate_message, read_json, model_value, model_schema
@@ -34,6 +34,8 @@ def next_action(contract, state, facts, control_signal, now):
         return action("reconcile", "integrity or ownership requires reconciliation")
     if control_signal in ("pause", "stop"):
         return action(control_signal, "operator control")
+    if state.get("workflow_decision"):
+        return action("wait", "Operator decision required at the Engineering review limit")
     if state["active"]:
         return action("wait", "owned assignment in progress")
     if state["blocker"]:
@@ -43,6 +45,11 @@ def next_action(contract, state, facts, control_signal, now):
         if facts.get("recovery_eligible") and assists_qa(state["blocker"]):
             return action("recovery", "blocked operation")
         return action("blocked", "manual resolution required")
+    if "requirements" in contract and not engineering_plan.roadmap(contract, state):
+        pending = state["pending_operation"]
+        if pending and (pending["purpose"] != "planning" or pending["kind"] != "engineering"):
+            raise ValueError("Implementation requires an adopted Engineering roadmap")
+        return action("planning", "Engineering must allocate approved criteria")
     if state["pending_operation"]:
         operation = state["pending_operation"]
         return action(operation["kind"], "pending operation", operation_id=operation["operation_id"])
@@ -343,7 +350,7 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
         if "active_seconds" in budget and ((state["usage"]["totals"].get("active_seconds") or 0) +
                 time.monotonic() - started) >= budget["active_seconds"]:
             return True
-        if pending["kind"] != "engineering":
+        if pending["kind"] != "engineering" or pending["purpose"] == "planning":
             return False
         from supervisor.sprint_steering import DEFAULT_POLICY
         policy = {**DEFAULT_POLICY, **cfg.get("steering", {})}
@@ -382,7 +389,9 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
                 {"platform": c["platform"], "requirements": c.get("requirements", [])}
                 for c in native_config.get("checks", [])
             ],
-            "note": "Configuration only. Independent QA establishes availability and acceptance. Preserve all targets.",
+            "note": ("Independent QA is disabled. Keep Engineering checks. Do not provision QA infrastructure."
+                     if contract["project"].get("qa_policy") == "disabled" else
+                     "Configuration only. Independent QA establishes availability and acceptance. Preserve all targets."),
         }
         web = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
         deployment = web.get("deployment", {})
@@ -430,7 +439,16 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
             },
         )
 
-    if pending["kind"] == "engineering":
+    if pending["purpose"] == "planning":
+        context["config"] = cfg
+        adapter = engineering_plan
+    elif pending["kind"] == "engineering":
+        context["roadmap"] = engineering_plan.roadmap(contract, state)
+        if "engineering_plan" in state:
+            context["environment"]["engineering_team"] = state["engineering_plan"]["team"]
+            context["environment"]["review_followup"] = sprint.get("review_followup", False)
+            context["environment"]["work_order"] = sprint_state.execution_order(contract, state)[0]
+            context["environment"]["roadmap"] = state["engineering_plan"]["proposal"]["units"]
         adapter = resolve_adapter(context, sprint, engineering)
     elif pending["kind"] == "qa":
         qa_activity.note(runtime, "start")
@@ -547,6 +565,9 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
             return state, {"checkpoint_steered": True}, cycle
         check_workers(cycle, binding, exc, diagnostic)
         return _save(path, state), None, cycle
+    finally:
+        from supervisor import qa_python
+        qa_python.release(runtime)
 
 
 def _qa_keys(contract, state, sid):
@@ -557,11 +578,23 @@ def _qa_keys(contract, state, sid):
             )) or row.get("defer_until") == sid]
 
 
+def ready_operation(state, sid, candidate):
+    keys = engineering_plan.feedback_keys(state, sid)
+    return operation("qa" if keys else "promote", sid, candidate=candidate, criteria=keys)
+
+
 def _engineering_result(contract, state, pending, outcome, cycle, cfg=None):
     result = outcome["result"]
+    if pending.get("purpose") == "planning":
+        return sprint_state.adopt(contract, state, result)
     sprint = state["sprints"][pending["sprint_id"]]
     if result.get("plan_revision"):
-        sprint_state.revise_execution(contract, state, result["plan_revision"], state["last_result"])
+        try:
+            sprint_state.revise_execution(contract, state, result["plan_revision"], state["last_result"])
+        except ValueError as error:
+            # A rejected ordering suggestion cannot undo the admitted candidate or replace the last valid plan.
+            governance.atomic(Path(cycle) / "plan-revision-rejected.json",
+                              {"reason": str(error), "result_ref": state["last_result"]})
     if result.get("continuation"):
         handoff = Path(cycle) / "coordinator-handoff.json"
         governance.atomic(handoff, {"project_id": state["project_id"], "contract_sha256": state["contract_sha256"],
@@ -580,10 +613,15 @@ def _engineering_result(contract, state, pending, outcome, cycle, cfg=None):
         }
     if result.get("split"):
         sprint["split_tasks"] = result["split"]["tasks"]
+    if outcome.get("review"):
+        engineering_flow.request_revision(state, pending, outcome, operation)
+        return state
     if result["status"] == "candidate_ready":
+        sprint.pop("review_followup", None)
+        sprint.pop("review_revisions", None)
         sprint["disposition"] = "awaiting_qa"
         if contract["project"].get("qa_policy"):
-            state["pending_operation"] = operation("promote", pending["sprint_id"], candidate=outcome["candidate"])
+            state["pending_operation"] = ready_operation(state, pending["sprint_id"], outcome["candidate"])
         else:
             state["pending_operation"] = operation(
                 "qa", pending["sprint_id"], candidate=outcome["candidate"],
@@ -650,12 +688,11 @@ def _qa_result(contract, state, pending, outcome, cfg, cycle):
             failures.append(row)
     if result["status"] == "blocked" and not failures:
         if _failed_final_review(pending, contract, result):
-            for r in result["results"]:
-                if r["status"] == "blocked":
-                    state["criteria"][criterion_key(r)]["records"].append(state["last_result"])
-            state["pending_operation"] = None
-            state["active_sprint_id"] = None
-            return state
+            missing = [r for r in result["results"] if r["status"] == "blocked"]
+            for row in missing:
+                state["criteria"][criterion_key(row)]["records"].append(state["last_result"])
+            reason = f"Independent QA could not verify {len(missing)} criteria. " + missing[0]["observed"][:600]
+            return _blocked(state, pending, reason, state["last_result"])
         details = next(row["blocker"] for row in result["results"] if row["status"] == "blocked")
         _blocked(state, pending, details["reason"], state["last_result"])
         return state
@@ -713,7 +750,7 @@ def _qa_result(contract, state, pending, outcome, cfg, cycle):
     if failures:
         if sid is None:
             affected = {state["criteria"][criterion_key(row)]["sprint_id"] for row in failures}
-            sid = next(sprint["id"] for sprint in contract["roadmap"] if sprint["id"] in affected)
+            sid = next(sprint["id"] for sprint in engineering_plan.roadmap(contract, state) if sprint["id"] in affected)
             # Route only this sprint's failures to its original repair history.
             # The ledger retains every other finding until the integrated candidate is retested.
             failures = [r for r in failures if state["criteria"][criterion_key(r)]["sprint_id"] == sid]
@@ -759,6 +796,9 @@ def _promote_candidate(agency, cfg, root, path, state, contract, stop):
     if not agency.same_tree(agency.snapshot(agency.stage_config(cfg, stage, base)), target):
         raise ValueError("staged candidate changed after QA")
     keys = {(row["criterion_id"], row["target_key"]) for row in pending["requested_criteria"]}
+    feedback = {(row["criterion_id"], row["target_key"]) for row in engineering_plan.feedback_keys(state, sid)}
+    if feedback and keys != feedback:
+        raise ValueError("Independent feedback QA required before promotion")
     if not contract["project"].get("qa_policy") and not keys:
         raise ValueError("Sprint acceptance evidence required")
     from supervisor.observation_evidence import verify_receipt
@@ -802,7 +842,11 @@ def _settle_promotion(path, state, sid, identity, target):
     sprint["accepted_candidate"] = identity
     sprint["disposition"] = "accepted"
     sprint["defects"] = []
+    feedback = engineering_plan.feedback_keys(state, sid)
     for row in state["criteria"].values():
+        if feedback and row["sprint_id"] == sid and row["status"] == "passed":
+            row.update(status="pending", current_evidence=None,
+                       disposition_reason="Feedback QA passed. Integrated final QA still required.")
         if row["status"] in ("passed", "owner_checked", "blocked", "failed") and row["candidate_manifest_sha256"] != identity["manifest_sha256"]:
             row["status"] = "pending"
             row["current_evidence"] = None
@@ -914,10 +958,15 @@ def _final_evaluate(profile, contract, state, path, *, accepting_owner=False):
     from supervisor import completion
     contract, approval, state, candidate, reader = completion.inspect_profile(profile, state)
     decision = completion.evaluate(contract, approval, state, candidate, reader)
-    if accepting_owner and decision["status"] not in ("complete", "delivered"):
+    if accepting_owner and decision["status"] != "complete":
         raise ValueError(decision["reason"])
     if decision["status"] in ("complete", "delivered"):
         result = completion.record_payload(decision)
+        if decision["status"] == "delivered":
+            if contract["project"].get("qa_policy") != "disabled":
+                raise ValueError("Verification is required before delivery")
+            for row in state["criteria"].values():
+                row.update(status="skipped", disposition_reason="Independent QA disabled at approval")
         destination = path.parent / "completion" / (governance.digest(result) + ".json")
         governance.atomic(destination, result)
         destination.with_suffix(".md").write_text(completion.render_delivery(result), encoding="utf-8")
@@ -1363,9 +1412,42 @@ def _can_retry_blocker(resume, state):
     return resume and state["blocker"] and not state["active"] and not state["reconciliation_required"]
 
 
+def _exact_scope_readiness(state, root, contract):
+    from supervisor.sprint_runtime import exact_writes
+    blocker = state["blocker"]
+    if not blocker or blocker["department"] != "engineering" or blocker["retry_count"]:
+        return None
+    try:
+        approved = contract["authority"]["editable_paths"]
+        allowed = exact_writes(approved)
+        if allowed == approved or not allowed:
+            return None
+        cycle = verified_ref(blocker["evidence_refs"][0], [root]).parent.parent
+        if cycle.parent != root / "runs" or _engine_process_pending(cycle):
+            return None
+        invocation = cycle / "engineering-1.invocation.json"
+        record = read_json(invocation)
+        if record["assignment_id"] != blocker["assignment_id"] or record["exit_code"] != 1:
+            return None
+        if verified_ref(record["events"], [cycle]).stat().st_size:
+            return None
+        stderr = verified_ref(record["stderr"], [cycle])
+        if "filesystem glob path" not in stderr.read_text(encoding="utf-8"):
+            return None
+        proof = root / "manual-recovery" / (uuid.uuid4().hex + ".json")
+        governance.atomic(proof, dict(schema_version=1, blocked_assignment_id=blocker["assignment_id"],
+            operation_id=blocker["blocked_operation"]["operation_id"],prior_invocation=file_ref(invocation),
+            corrected_runtime=file_ref(Path(__file__).with_name("sprint_runtime.py")),
+            exact_writes=allowed,at=governance.utc()))
+        return file_ref(proof)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+
+
 def _delivery_readiness(cfg, state, root, contract):
     return (
-        _manual_delivery_binding_readiness(cfg, state, root, contract)
+        _exact_scope_readiness(state, root, contract)
+        or _manual_delivery_binding_readiness(cfg, state, root, contract)
         or _manual_static_selector_readiness(cfg, state, root)
         or _manual_qa_selection_readiness(cfg, state, root)
         or _manual_protected_readiness(cfg, state, root)
@@ -1386,8 +1468,15 @@ def _requires_manual_action(manual, manual_engineering, manual_selection, cfg, s
     )
 
 
+def _dispatch_kind(action, state):
+    if action["kind"] != "planning":
+        return action["kind"]
+    state["pending_operation"] = state["pending_operation"] or operation("engineering", None, purpose="planning")
+    return "engineering"
+
+
 def _check_qa_operation(qa_only, kind):
-    if qa_only and kind not in ("qa", "final_evaluate", "pause", "stop", "completed", "wait", "blocked"):
+    if qa_only and kind not in ("qa", "recovery", "final_evaluate", "pause", "stop", "completed", "wait", "blocked"):
         raise ValueError("Outstanding QA changed; use normal continuation")
 
 
@@ -1424,25 +1513,30 @@ def _record_recovery_attempt(blocker, outcome):
     )
 
 
-def _affected_outcomes(contract, blocker):
+def _affected_outcomes(contract, blocker, state):
     return [
         o["id"]
-        for s in contract["roadmap"]
+        for s in engineering_plan.roadmap(contract, state)
         for o in s["outcomes"]
         if s["id"] == blocker["original_sprint_id"]
         or any(c["id"] == key["criterion_id"] for c in o["acceptance"] for key in blocker["criterion_keys"])
     ]
 
 
-def _prepare_qa_retest(qa_only, profile, path, state):
+def _prepare_qa_retest(qa_only, profile, path, state, contract=None):
     if qa_only:
-        from supervisor.completion import project_status
+        if contract and contract["project"].get("qa_policy") == "disabled":
+            raise ValueError("Independent QA was disabled in the approved contract")
+        from supervisor.completion import project_status, retryable_final_qa
 
+        blocker = state["blocker"]
+        if retryable_final_qa(state):
+            retry = dict(blocker["blocked_operation"])
+            retry.update(recovery_history=blocker["attempts"], recovery_retries=blocker["retry_count"] + 1)
+            state.update(blocker=None, pending_operation=retry, status="running")
+            state = _save(path, state)
         _require_idle_state(state)
-        if state["status"] == "delivered" and project_status(profile, state)["completion_decision"] in (
-            "delivered",
-            "qa_required",
-        ):
+        if state["status"] == "delivered" and project_status(profile, state)["completion_decision"] == "qa_required":
             for row in state["criteria"].values():
                 if row["status"] == "blocked":
                     row["status"] = "pending"
@@ -1453,6 +1547,23 @@ def _prepare_qa_retest(qa_only, profile, path, state):
         pending = state["pending_operation"]
         _check_qa_eligibility(pending, project_status, profile, state)
     return state
+
+
+def _resume_complete_or_paused(profile, state, path, resume):
+    from supervisor.completion import project_status
+    if state.get("workflow_decision"):
+        return None
+    if not resume or state["status"] != "completed":
+        return state
+    if project_status(profile, state)["release_ready"]:
+        return None
+    state["status"] = "running"
+    state["pending_operation"] = operation("final_evaluate", None, candidate=state["checkpoint"], purpose="final")
+    return _save(path, state)
+
+
+def _stop_after_assignment(state, qa_only, kind):
+    return state["status"] == "paused" or (qa_only and kind == "qa" and not state["blocker"])
 
 
 def run(profile, *, cycles=None, resume=False, qa_only=False):
@@ -1499,6 +1610,10 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
 
     def resume_blocked_work(state):
         manual = None
+        if _can_retry_blocker(resume, state) and state["blocker"]["blocked_operation"]["purpose"] == "planning":
+            state["pending_operation"] = state["blocker"]["blocked_operation"]
+            state.update(blocker=None, status="running")
+            return None, _save(path, state)
         if _can_retry_blocker(resume, state):
             repaired = _recheck_committed_delivery(profile, agency, cfg, root, state, contract, approval)
             if repaired is not None:
@@ -1530,16 +1645,11 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
         verify_migration_ownership(profile)
         state = sprint_state.load(path)
         _validate_approval(state, profile)
-        state = _prepare_qa_retest(qa_only, profile, path, state)
-
-        if resume and state["status"] == "completed":
-            from supervisor.completion import project_status
-            current = project_status(profile, state)
-            if current["release_ready"]:
-                return state
-            state["status"] = "running"
-            state["pending_operation"] = operation("final_evaluate", None, candidate=state["checkpoint"], purpose="final")
-            state = _save(path, state)
+        state = _prepare_qa_retest(qa_only, profile, path, state, contract)
+        ready = _resume_complete_or_paused(profile, state, path, resume)
+        if ready is None:
+            return state
+        state = ready
         if _needs_reconciliation(resume, state):
             try:
                 state = _reconcile_owned(agency, cfg, root, path, state)
@@ -1556,8 +1666,8 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                                                enabled=qa_activity.enabled(cfg),
                                                manual=bool(manual))}
             action = next_action(contract, state, facts, agency.control(root), governance.utc())
-            kind = action["kind"]
-            _check_qa_operation(qa_only, kind)
+            _check_qa_operation(qa_only, action["kind"])
+            kind = _dispatch_kind(action, state)
             if kind in ("pause", "stop"):
                 state = _save(path, sprint_state.apply_event(state, _event("control", signal=kind)))
                 break
@@ -1626,7 +1736,7 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                     if outcome["result"]["status"] == "needs_user":
                         from supervisor.blocker_recovery import user_request
                         details = outcome["result"]["user_request"]
-                        affected = _affected_outcomes(contract, blocker)
+                        affected = _affected_outcomes(contract, blocker, state)
                         if not affected:
                             raise ValueError("Operator request lacks affected original outcomes")
                         blocker["user_request"] = user_request(blocker, state["contract_sha256"],
@@ -1636,7 +1746,7 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
             state = _save(path, state)
             check_qa_outcome()
             completed += 1
-            if state["status"] == "paused":
+            if _stop_after_assignment(state, qa_only, kind):
                 break
             if state["status"] == "blocked" and not eligible(state["blocker"],
                 boundary_released=not agency.pending_worker_records(root),

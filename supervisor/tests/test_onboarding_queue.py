@@ -33,6 +33,49 @@ class QueueTests(unittest.TestCase):
                             objective=label, attachments=[dict(attachment_id=upload)]))
         return result, upload
 
+    def test_direct_submit_advances_approved_head_without_dashboard(self):
+        first, second = self.roots
+        iid = "a"*32
+        ls.write(lane._path(first), [lane._item(self.base/"a", iid, "first")])
+        ls.write(first/"agency/intakes"/iid/"intake.json", {"phase":"approved"})
+        with patch.object(pi,"submit",return_value={"phase":"review"}) as submit:
+            result = lane.submit_direct(self.base/"b",dict(project_name="second",objective="second"))
+        self.assertEqual(result["phase"],"review")
+        self.assertEqual(submit.call_args.args[0],second)
+        self.spawn.assert_not_called()
+
+    def test_approval_follows_job_after_queue_advances(self):
+        from supervisor.tests.test_engineering_plan import definition, agent_review
+        first, _ = self.add(0)
+        second, _ = self.add(1)
+        browser = self.roots[0]
+        source = Path(first["source"])
+        iid = first["intake_id"]
+
+        def model(prompt, data, schema, **kwargs):
+            if "scope_digest" in data:
+                return agent_review(data["contract"], data["source_ids"], [])
+            return definition()
+
+        with patch.object(pi.adoption, "codex_request", side_effect=model):
+            ls.worker(source, first["id"])
+        view = web.get(None, browser, "/api/onboarding")
+        workspace = view["queue"][0]["workspace"]
+        self.assertEqual(workspace, Path(first["control"]).name)
+        job = ls.start_job(source, dict(intake_id=iid, sha256=view["intake"]["current_review_sha256"]),
+                           operation="approve")
+        url = f"/api/approval-status?workspace={workspace}&intake={iid}&job={job['id']}"
+        self.assertEqual(web.get(None, browser, url), {"state": "starting"})
+        with patch.object(ls, "lifecycle", return_value={"state": "started"}):
+            ls.worker(source, job["id"])
+        lane.pump(browser)
+        self.assertEqual(lane.view(browser)["queue"][0]["intake_id"], second["intake_id"])
+        self.assertEqual(web.get(None, browser, url), {"state": "completed"})
+        for wrong in [url.replace(iid, second["intake_id"]), url.replace(job["id"], first["id"]),
+                      url.replace(workspace, "..")]:
+            with self.assertRaises(ValueError):
+                web.get(None, browser, wrong)
+
     def test_fifo_isolated_drafts_and_revision_boundaries(self):
         first, upload = self.add(0)
         second, _ = self.add(1)

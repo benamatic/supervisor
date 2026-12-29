@@ -59,7 +59,8 @@
       "enum": [
         "sprint",
         "final",
-        "recovery"
+        "recovery",
+        "planning"
       ]
     },
     "baseline": {

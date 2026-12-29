@@ -44,6 +44,42 @@ class ReferenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 refs.decode({key: full})
 
+    def test_assisted_qa_uses_readonly_recovery_role(self):
+        from supervisor.sprint_runtime import Runtime
+        import engines, engine_settings, runner
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            agency = Mock()
+            agency.snapshot.return_value = {"files": {}}
+            agency.child_environment.return_value = {}
+            agency.register_observed.return_value = False
+            cfg = {"state_dir": tmp, "contract": {"path": str(folder / "contract.json")}}
+            binding = dict(project_id="a"*32, assignment_id="b"*32, operation_id="c"*32,
+                           department="qa", purpose="final", sprint_id=None, baseline={"identity_file": "baseline"})
+            scope = cc.validate_contract(contract())
+            runtime = Runtime(agency, cfg, folder, folder, {}, scope, binding, lambda: False)
+            from supervisor import assisted_qa
+            def run(argv, **kwargs):
+                response = dict(diagnosis="Restore the missing terminal assertion",
+                                steps=[dict(verb="expect", label="", value="Loaded")])
+                intake.governance.atomic(folder / "qa-1.response.json", response)
+                intake.governance.atomic(kwargs["process_record"], {"state": "released"})
+                kwargs["stdout_path"].write_bytes(b"")
+                return 0
+            with (patch.object(engines, "build_command", return_value=[]) as build,
+                  patch.object(engines, "parse_result", return_value={"terminal": True}),
+                  patch.object(engine_settings, "resolve", return_value={"engine":"codex","model":"chosen"}) as resolve,
+                  patch.object(engine_settings, "profile_environment", return_value={}),
+                  patch.object(runner, "run_owned", side_effect=run)):
+                steps = assisted_qa.repair(binding, runtime, dict(id="A1",target_key="windows"),
+                                           {}, [], "End with an observable expectation")
+            self.assertEqual(steps[0]["value"], "Loaded")
+            self.assertEqual(resolve.call_args.args[1], "recovery")
+            self.assertEqual(build.call_args.args[1], "recovery")
+            self.assertFalse(build.call_args.kwargs["writable"])
+            self.assertEqual(runtime.repair_model, "chosen")
+            self.assertEqual(runtime.binding["department"], "qa")
+
     def test_runtime_qa_restores_exact_receipt_for_replay(self):
         from supervisor.sprint_runtime import Runtime
         import engines, engine_settings, runner
@@ -130,6 +166,19 @@ class ReferenceTests(unittest.TestCase):
                 runtime.measure_engineering_check(dict(check, description="python.exe -m unrelated"), binding)
             full = dict(check, description="python.exe -B -m unittest discover -s app/tests -v exited 0")
             self.assertTrue(runtime.measure_engineering_check(full, binding))
+            api.snapshot.return_value = {"files": {"app.js": "d"*64}}
+            for suffix in ("node --input-type=commonjs; exit $LASTEXITCODE", "& node; exit $LASTEXITCODE",
+                           "& python.exe -E -s -S -B -; exit $LASTEXITCODE",
+                           "python -c noop; exit $LASTEXITCODE", "node; exit 0"):
+                event["item"]["command"] = "@'\nrequire('./app.js')\n'@ | " + suffix
+                events.write_text(json.dumps(event), encoding="utf-8")
+                intake.governance.atomic(folder / "engineering-1.invocation.json",
+                    dict(assignment_id="a", events=file_ref(events)))
+                if suffix.endswith("0") or "-c noop" in suffix:
+                    with self.assertRaises(ValueError):
+                        runtime.measure_engineering_check(check, binding)
+                else:
+                    self.assertTrue(runtime.measure_engineering_check(check, binding))
             api.snapshot.return_value = {"files": {"voice.ps1": "d"*64}}
             parser = dict(check, description="PowerShell parser verified voice.ps1")
             with self.assertRaises(ValueError):
@@ -191,15 +240,60 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             refs.decode(dict(path="unknown", sha256=None))
 
+    def test_wildcards_never_expand_writable_authority(self):
+        from supervisor.sprint_runtime import exact_writes
+        self.assertEqual(exact_writes(["index.html","*.js","src/?.css"]),["index.html"])
+        with self.assertRaises(ValueError):
+            exact_writes(["*.js"])
+        draft = contract()
+        draft["authority"]["editable_paths"] = ["index.html","*.js"]
+        with self.assertRaisesRegex(ValueError,"Wildcard"):
+            intake._check_targets(cc.validate_contract(draft),{})
+
+    def test_desktop_browser_requires_web_observer(self):
+        draft = contract()
+        draft.update(schema_version=2, requirements=cc.requirements(draft))
+        draft.pop("roadmap")
+        draft["project"]["qa_policy"] = "verification_required"
+        target = dict(platform="web", capability="native")
+        draft["requirements"][0]["acceptance"][0]["target"] = target
+        with self.assertRaisesRegex(ValueError, "Web targets require browser"):
+            intake._check_targets(cc.validate_contract(draft), {})
+        target["capability"] = "browser"
+        intake._check_targets(cc.validate_contract(draft), {})
+
+    def test_global_prerequisite_repair_preserves_scope(self):
+        draft = contract()
+        draft.update(schema_version=2, requirements=cc.requirements(draft))
+        draft.pop("roadmap")
+        draft["project"]["qa_policy"] = "verification_required"
+        draft = cc.validate_contract(draft)
+        history = dict(previous_contract=draft, findings=[dict(id="A",criterion_id="CA",
+            reason="Missing prerequisite",action="Record browser",status="defect")])
+        schema = cc.read_json(Path(intake.__file__).parent / "schemas/project_contract_v2.json")
+        outcome = dict(draft["requirements"][0])
+        outcome.pop("id")
+        gate = dict(reason="Local browser",owner="qa",applies_to=[])
+        with tempfile.TemporaryDirectory() as folder, patch.object(intake.adoption,"codex_request",
+             return_value=dict(outcomes=dict(O1=outcome), responses=dict(D1="Added browser"),
+                               additional_prerequisites=[gate])):
+            result = cc.validate_contract(intake._repair(folder, schema, dict(payload={}, read_scope={}), history))
+        self.assertEqual(result["prerequisites"],[gate])
+        self.assertEqual(draft["prerequisites"],[])
+        self.assertEqual(result["authority"],draft["authority"])
+        self.assertEqual(result["requirements"],draft["requirements"])
+
     def test_retry_exact_draft_through_transport(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "control"
             draft = contract()
             draft["roadmap"][0]["outcomes"][0]["acceptance"][0].update(
                 target={"platform": "windows", "capability": "native"})
+            draft.update(schema_version=2, requirements=cc.requirements(draft))
+            draft.pop("roadmap")
             with patch.object(intake.adoption, "codex_request", side_effect=[draft, {"scope_digest": "bad"}]):
                 with self.assertRaises(ValueError):
-                    intake.submit(root, dict(project_name="Demo", objective="Demo", location=str(Path(tmp)/"work")))
+                    intake.submit(root, dict(project_name="Demo", objective="Demo", independent_qa=True, location=str(Path(tmp)/"work")))
             folder = intake.intake_dir(root)
             rejection = (folder / "assurance-rejection-1.json").read_bytes()
             digest = json.loads(rejection)["contract_sha256"]

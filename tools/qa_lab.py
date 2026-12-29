@@ -112,10 +112,16 @@ def edit():
 home()
 root.mainloop()
 """,encoding='utf8')
+    return assignment_fixture(expected, "final_with_disclosed_gaps")
+
+
+def assignment_fixture(expected, policy):
     c=contract()
     c['roadmap']=c['roadmap'][:1]
-    c['project'].update(qa_policy='final_with_disclosed_gaps')
+    c['project'].update(qa_policy=policy)
     c['roadmap'][0]['outcomes'][0]['acceptance'][0].update(expected=expected,target=dict(platform='windows',capability='native'))
+    if policy=="verification_required":
+        c.update(schema_version=2,objective=expected,requirements=c.pop("roadmap")[0]["outcomes"])
     c=cc.validate_contract(c)
     row,=cc.required_criteria(c)
     plan=dict(owner='qa',sprint_id=row['sprint_id'],checkpoint=row['checkpoint'],criterion_id=row['id'],target_key=row['target_key'],expected_sha256=g.digest(row),requires_change=True,
@@ -160,14 +166,17 @@ def verify_provider(audio=False):
     save(LAB/('audio-provider.json' if audio else 'provider.json'),dict(root=str(root)))
 
 
-def trial(case,seed,record, *, loop=None):
+def trial(case,seed,record, *, loop=None, standalone=None):
     home=Path(record['directory'])
     intake=home/'agency/intakes/lab'
     state=intake/'profile/state'
     cycle=state/'runs'/uuid.uuid4().hex[:10]
     stage=cycle/'stage'
     stage.mkdir(parents=True)
-    c,oracle,delivery,_=fixture(stage,"settings" if case in ("batch","qualify") else case,seed)
+    if standalone:
+        c,oracle,delivery,_=standalone.fixture(stage)
+    else:
+        c,oracle,delivery,_=fixture(stage,"settings" if case in ("batch","qualify") else case,seed)
     if loop is not None:
         acceptance = c["roadmap"][0]["outcomes"][0]["acceptance"]
         acceptance.append(dict(acceptance[0],id="CB",expected="Click Settings. Verify the initial display name is Cedar. Click Cancel and verify Welcome returns."))
@@ -187,10 +196,12 @@ def trial(case,seed,record, *, loop=None):
     profile=dict(profile_version=2,project_id=loop["project"] if loop is not None else uuid.uuid4().hex,source_root=str(stage),state_dir=str(state),contract=cr,
                  approval=dict(path=str(intake/'unused.json')),engine_settings_root=str(home),protected_codex_permissions=True,
                  department_budgets=dict(qa=1200))
+    if standalone:
+        profile["engine_settings_root"]=str(LOCAL/"engine")
     cfg=sr.config(profile)
     snap=agency.snapshot(cfg)
     identity=sr.seal_snapshot(snap,cycle/'candidate.json')
-    record.update(candidate=identity['manifest_sha256'],model=engine_settings.resolve(home,'qa')['model'])
+    record.update(candidate=identity['manifest_sha256'],model=engine_settings.resolve(Path(profile['engine_settings_root']),'qa')['model'])
     save(state/'state.json',dict(checkpoint=identity,sprints=dict(lab=dict(retained_candidate=dict(identity=identity,delivery=delivery)))))
     save(intake/'profile/project.json',profile)
     cfg=sr.config(profile)
@@ -207,7 +218,9 @@ def trial(case,seed,record, *, loop=None):
     a=qa.make_assignment(c,b,br,ctx)
     save(cycle/'department-assignment.json',a)
     save(cycle/'evidence/progress.json',{})
-    rt=sr.Runtime(agency,cfg,cycle,stage,snap,c,b,lambda:(home/'STOP').exists())
+    rt=sr.Runtime(agency,cfg,cycle,stage,snap,c,b,lambda:(home/'STOP').exists() or bool(standalone and (home.parent/'STOP').exists()))
+    if standalone:
+        return standalone.run(a,rt,rows[0])
     route=record['route']
     if route in ('direct','forced','enabled','obstacle'):
         save(qa_activity.preference(cfg)[0],True)

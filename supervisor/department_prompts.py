@@ -12,7 +12,7 @@ CATALOG = {
     "qa_walk": ("Independent QA", "Walk through the desktop", "qa_walk"),
     "qa_behavior_review": ("Independent QA", "Review measured behavior", "qa_behavior_review"),
     "qa_gap_review": ("Independent QA", "Explain testing gaps", "qa_gap_review"),
-    "qa_assisted": ("Assisted QA", "Operate the assigned guest with Astra", "qa_assisted"),
+    "qa_troubleshoot": ("Recovery", "Diagnose and repair blocked QA scripts", "qa_assisted"),
     "recovery_action_request": ("Recovery", "Choose bounded diagnostics", "recovery_action_request"),
     "blocker_recovery_result": ("Recovery", "Assess retry readiness", "blocker_recovery"),
 }
@@ -46,7 +46,8 @@ def overrides(path):
     values = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(values, dict):
         raise ValueError("Invalid project prompt settings")
-    values.pop('qa_script_repair', None)  # Never apply old repair instructions to guest input.
+    values.pop('qa_script_repair', None)
+    values.pop('qa_assisted', None)  # Retire guest operator instructions.
     for key, value in values.items():
         validate(key, value)
     return values

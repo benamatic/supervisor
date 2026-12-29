@@ -1,5 +1,7 @@
 """Observe a QEMU display from the coordinator, without executing guest code."""
+from contextvars import ContextVar
 import hashlib
+import re
 import json
 import os
 from pathlib import Path
@@ -372,6 +374,49 @@ def execute(state, action, deadline=None):
         state.pop("sandbox_input", None)
 
 
+def _locate_control(capture, selector, deadline):
+    scans = 0
+    while True:
+        try:
+            report = capture(selector=selector_label(selector))
+        except TimeoutError as exc:
+            if str(exc) not in ("Desktop OCR did not finish within its budget",
+                                "Host visual observation deadline exceeded"):
+                raise
+            raise TimeoutError(f"Control {selector[:100]!r} not located before timeout. "
+                               f"Completed scans without a match: {scans}. {exc}") from exc
+        words = resolve_selector(report, selector)
+        if len(words) == 1:
+            return report, words[0]
+        if words:
+            raise ValueError(f"Ambiguous visible control {selector[:100]!r} ({len(words)} matches)")
+        scans += 1
+        if time.monotonic() >= deadline:
+            raise ValueError(f"Visible control {selector[:100]!r} absent in {scans} completed scans")
+        time.sleep(.19)
+
+
+readout_reader = ContextVar("readout_reader", default=None)
+
+
+def _read_display(state, capture, guard):
+    reader = readout_reader.get()
+    collect = state.get("guest_lifecycle_call")
+    if not reader or not collect:
+        raise ValueError("Foreground display reader unavailable")
+    def verify():
+        guard()
+        if not re.fullmatch(r"ready:owned_foreground:[1-9][0-9]*", collect("collect")):
+            raise ValueError("No owned foreground display")
+    verify()
+    report = capture()
+    verify()
+    text = reader(report)
+    guard()
+    return dict(actual=text, screenshot_sha256=report["screenshot_sha256"],
+                screenshot_path=report["screenshot_path"])
+
+
 def _execute(state, action, deadline=None):
     guard = state.get("input_guard", lambda: None)
     def capture(expected=None,selector=None):
@@ -438,6 +483,14 @@ def _execute(state, action, deadline=None):
         time.sleep(.3)
         return clicked
 
+    if operation == "assert" and action["selector"] == "screen:readout":
+        return _read_display(state, capture, guard)
+    if guest_call and operation == "key" and action["selector"] == "focus":
+        return guest_result("key 0 0 "+action["key"])
+    if guest_call and operation == "click" and re.fullmatch(r"point:[0-9]{1,4}:[0-9]{1,4}", action["selector"]):
+        _, x, y = action["selector"].split(":")
+        return guest_result(f"click {x} {y}")
+
     def capture_report(capture, operation):
         nonlocal report
         report = capture(action.get("expected") if operation == "assert" else None)
@@ -502,17 +555,7 @@ def _execute(state, action, deadline=None):
     if operation in ("click", "double_click", "right_click", "move", "scroll", "key"):
         click_deadline = time.monotonic() + 15
         deadline = min(deadline, click_deadline) if deadline is not None else click_deadline
-        while True:
-            selector = action["selector"]
-            report = capture(selector=selector_label(selector))
-            words = resolve_selector(report, selector)
-            if words or time.monotonic() >= deadline:
-                break
-            # Retry between caret phases, not at the same phase each time.
-            time.sleep(.19)
-        if len(words) != 1:
-            raise ValueError("Visible click text is missing or ambiguous")
-        word = words[0]
+        report, word = _locate_control(capture, action["selector"], deadline)
         x = round((word["x"] + word["width"] / 2) * 32767 / report["width"])
         y = round((word["y"] + word["height"] / 2) * 32767 / report["height"])
         check_coordinates(x, y)

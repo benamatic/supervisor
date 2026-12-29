@@ -106,6 +106,52 @@ def profile_inputs(profile, *, verify_migration=True):
     return contract, approval
 
 
+def prior_qa_diagnostics(config, schema, assignment):
+    """Carry forward only an unresolved reviewer diagnostic for the same target and candidate."""
+    from supervisor.project_contract import criterion_key
+    if schema != "qa_observation_request" or assignment.get("prior_diagnostics"):
+        return {}
+    try:
+        state = read_json(Path(config["state_dir"]) / "state.json")
+        if any(state[k] != assignment[k] for k in ("project_id","contract_sha256")):
+            return {}
+        notes = []
+        for row in assignment["criteria"]:
+            previous = state["criteria"][criterion_key(row)]
+            if (previous["status"] == "blocked"
+                    and previous["candidate_manifest_sha256"] == assignment["candidate_manifest_sha256"]
+                    and previous["disposition_reason"].startswith("Independent QA could not establish ")):
+                notes.append(dict(id=row["id"], reason=previous["disposition_reason"][:900]))
+        return {"prior_diagnostics":notes} if notes else {}
+    except (KeyError, OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def repair_guidance(assignment):
+    if (assignment.get("instruction") or {}).get("action") == "repair":
+        return ("\nReproduce the reported issue against the approved outcome. For UI defects "
+                   "check for clipping and overlapping controls at desktop size. "
+                   "Inspect flex and grid minimum "
+                   "dimensions and verify actual hit targets. Distinguish a tool interpretation "
+                   "error from product behavior. Do not special-case a test selector or sample.")
+    return ""
+
+
+def department_budget(config, binding):
+    """Bound large QA runs while respecting explicit department and contract limits."""
+    department = binding["department"]
+    count = len(binding.get("criterion_keys", [])) if department == "qa" else 0
+    default = min(3600, max(600, 60 * count))
+    return config.get("department_budgets", {}).get(department, default)
+
+
+def exact_writes(approved):
+    allowed = [entry for entry in approved if "*" not in entry and "?" not in entry]
+    if approved and not allowed:
+        raise ValueError("An exact approved editable path is required. Wildcards grant no write access.")
+    return allowed
+
+
 def config(profile):
     result = dict(profile, mode="project")
     if profile.get("approval") and profile.get("contract") and not profile.get("native_qa"):
@@ -210,7 +256,7 @@ def bind_qa_request_schema(spec, assignment, cfg):
     local_schema, browser_schema, approved_schema = item_schema["anyOf"]
     local_schema["properties"]["method"]["enum"] = ["local_command", "component"]
     approved = assignment.get("test_scope", {}).get("approved_checks", [])
-    from supervisor.functional_qa import _allowed_local
+    from supervisor.functional_qa import _allowed_local, web_capability
     criteria = assignment["criteria"]
     missing_guest = [row["id"] for row in criteria if approved_guest_job_ids(cfg, row) == set()]
     if missing_guest:
@@ -219,7 +265,7 @@ def bind_qa_request_schema(spec, assignment, cfg):
                                       for method in ("local_command", "component")) else []
     browser = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
     browser_methods = [method for method in ("browser", "api") if any(
-        row["target"]["platform"] in ("any", "web") and row["target"].get("capability") in (None, method)
+        row["target"]["platform"] in ("any", "web") and web_capability(row["target"]) in (None, method)
         for row in criteria)]
     if browser.get("deployment", {}).get("kind") in ("static_web", "web") and browser_methods:
         browser_schema["properties"]["method"]["enum"] = browser_methods
@@ -282,7 +328,10 @@ class Runtime:
         self.contract = contract
         self.binding = binding
         self.started_monotonic = time.monotonic()
-        self.department_seconds = config.get("department_budgets", {}).get(binding["department"], 600)
+        self.department_seconds = department_budget(config, binding)
+        if (binding["department"] == "qa" and "qa" not in config.get("department_budgets", {})
+                and "windows" in (config.get("native_qa") or {}).get("builds", {})):
+            self.department_seconds = min(3600, max(self.department_seconds, 300 * len(binding["criterion_keys"])))
         self.operator_stop = should_stop
         self.should_stop = lambda: should_stop() or time.monotonic() - self.started_monotonic >= self.department_seconds
         self.files = agency.snapshot(agency.stage_config(config, stage, baseline))["files"]
@@ -420,7 +469,17 @@ class Runtime:
             return not args or (discovery and not mentioned) or not reported.startswith(args)
 
         def missing_identifiers(ids, command, candidate_command, static_inspection):
-            return not ids and ("@'" in command or not (candidate_command or static_inspection))
+            if "@'" in command and not ids:
+                # Accept only a directly piped script with explicit process exit propagation.
+                import shutil
+                line = command.strip().replace(chr(34), "").replace(chr(39), "").casefold()
+                for name in ("node", "python"):
+                    path = shutil.which(name)
+                    if path and Path(path).is_absolute():
+                        line = line.replace(path.casefold().replace(chr(92), chr(92)*2), name).replace(path.casefold(), name)
+                return not (candidate_command and command.count("@'") == command.count("'@") == 1
+                            and re.search(r"\n@\s*\|\s*(?:&[ \t]+)?(?:node(?:\.exe)?(?:[ \t]+--input-type=(?:commonjs|module))?|python(?:\.exe)?(?:[ \t]+-[bes])*(?:[ \t]+-)?)[ \t]*(?:;|\r?\n)\s*exit\s+\$lastexitcode$", line))
+            return not ids and not (candidate_command or static_inspection)
 
         for invocation_path in sorted(self.cycle.glob("engineering-*.invocation.json")):
             invocation = read_json(invocation_path)
@@ -433,7 +492,9 @@ class Runtime:
                 if (skip_event(event, item)):
                     continue
                 command = item.get("command", "")
-                lower = command.casefold()
+                # cmd.exe can quote the executable inside a quoted /c argument.
+                # Match through the escaped quote while retaining the exact event as proof.
+                lower = command.casefold().replace(chr(92) + '"', '"')
                 mentioned = any(name in lower for name in names)
                 discovery = re.search(r"\bpython(?:\.exe)?['\"]?\s+(?:-[bes]\s+)*-m\s+unittest\s+discover\s+-s\s+['\"]?([\w./-]+)", lower.replace("\\", "/"))
                 if discovery:
@@ -441,7 +502,7 @@ class Runtime:
                     mentioned = any(name.casefold().startswith(directory) and
                                     Path(name).match("test*.py") for name in actual["files"])
                 candidate_command = mentioned and bool(
-                    re.search(r"python(?:\.exe)?[\s'\"-]|node(?:\.exe)?[\s'\"-]|dotnet|cargo|go test|java|pytest|unittest", lower))
+                    re.search(r"python(?:\.exe)?[\s'\"-]|node(?:\.exe)?[\s;'\"-]|dotnet|cargo|go test|java|pytest|unittest", lower))
                 static_inspection = (mentioned and "static" in check.get("limitation", "").casefold()
                                      and bool(re.search(r"get-content|\bcat\b|\btype\b", lower)))
                 if ids and item["id"] not in ids:
@@ -625,15 +686,14 @@ class Runtime:
                 return False
         return True
 
-    def invoke(self, department, schema, prompt, assignment):
-        import engine_settings, engines
-        from runner import run_owned
-        if department != self.binding["department"] or schema in ("qa_script_repair","qa_assisted"):
-            raise ValueError("department mismatch")
-        self.calls += 1
-        label = f"{department}-{self.calls}"
-        schema_file = self.cycle / (label + ".schema.json")
-        spec = read_json(Path(__file__).parent / "schemas" / (schema + ".json"))
+    def _invocation_label(self, schema, department, advisory):
+        if advisory:
+            return f"{schema}-{self.calls}"
+        if schema == "engineering_result":
+            return "engineering-1"
+        return f"{department}-{self.calls}"
+
+    def _scope_schema(self, schema, spec, assignment):
         if schema == "engineering_result":
             allowed = [row["id"] for row in assignment["sprint"]["outcomes"]]
             props = spec["properties"]
@@ -646,8 +706,55 @@ class Runtime:
                 props[name]["properties"]["outcome_ids"]["items"] = {"enum": allowed, "type": "string"}
             props["split"]["properties"]["remaining_outcome_ids"]["items"] = {"enum": allowed, "type": "string"}
             props["split"]["properties"]["tasks"]["items"]["properties"]["outcome_ids"]["items"] = {"enum": allowed, "type": "string"}
+        if schema == "engineering_roadmap":
+            ids = [c["id"] for r in self.contract["requirements"] for c in r["acceptance"]]
+            spec["properties"]["units"]["items"]["properties"]["criterion_ids"]["items"]["enum"] = ids
         if schema == "qa_observation_request":
-            spec = bind_qa_request_schema(spec, assignment, self.config)
+            return bind_qa_request_schema(spec, assignment, self.config)
+        return spec
+
+    @staticmethod
+    def _check_visual_events(schema, events):
+        if schema in ("qa_readout", "qa_live"):
+            from supervisor.desktop_readings import check_events
+            check_events(events)
+
+    @staticmethod
+    def _visual_permissions(schema, department, config, argv):
+        if schema not in ("qa_readout", "qa_live"):
+            return
+        if department != "qa" or not config.get("protected_codex_permissions"):
+            raise ValueError("Visual turns require protected independent QA")
+        disabled = ("shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "code_mode_host",
+                    "view_image", "image_generation", "sleep_tool", "tool_suggest")
+        argv[1:1] = [arg for name in disabled for arg in ("-c", f"features.{name}=false")]
+        offset = argv.index("--skip-git-repo-check")
+        argv[offset:offset] = ["--ephemeral", "--no-subagents", "--web-search", "disabled"]
+
+    def _attach_review_frames(self, schema, argv):
+        frames = []
+        if schema == "qa_behavior_review":
+            frames = getattr(self, "review_frames", [])
+        elif schema in ("qa_batch", "qa_interaction") and getattr(self, "initial_frame", None):
+            frames = [self.initial_frame]
+        elif schema in ("qa_readout", "qa_live"):
+            frames = [self.readout_frame]
+        if frames:
+            offset = argv.index("--skip-git-repo-check")
+            argv[offset:offset] = [arg for frame in frames for arg in ("--image", frame)]
+
+    def invoke(self, department, schema, prompt, assignment):
+        import engine_settings, engines
+        from runner import run_owned
+        if department != self.binding["department"] or schema == "qa_script_repair" or (schema == "qa_assisted" and department != "qa"):
+            raise ValueError("department mismatch")
+        self.calls += 1
+        advisory = schema in ("engineering_roadmap", "engineering_advice", "engineering_branch")
+        label = self._invocation_label(schema, department, advisory)
+
+        schema_file = self.cycle / (label + ".schema.json")
+        spec = read_json(Path(__file__).parent / "schemas" / (schema + ".json"))
+        spec = self._scope_schema(schema, spec, assignment)
 
         def unique_references(refs):
             return list({ref["path"]: ref for ref in refs if self.verify_evidence(ref)}.values())
@@ -710,7 +817,10 @@ class Runtime:
             source_hashes[name] = file_ref(self.agency.safe_path(self.stage, name))["sha256"]
             return source_hashes[name]
         transport = References(candidate_hash=candidate_hash if schema == "engineering_result" else None)
-        governance.atomic(schema_file, transport.schema(model_schema(spec)))
+        # Keep operation before expected in constrained browser generation.
+        # Otherwise generating operation first rules out every exact assertion.
+        governance.atomic(schema_file, transport.schema(model_schema(spec)),
+                          preserve_order=schema == "qa_observation_request")
         prompt += transport.hint
         prompt_file = self.cycle / (label + ".prompt.txt")
         web = (self.config.get("native_qa") or {}).get("builds", {}).get("web", {})
@@ -732,6 +842,7 @@ class Runtime:
         def scoped_assignment():
             return {
                 **assignment,
+                **prior_qa_diagnostics(self.config, schema, assignment),
                 "test_scope": {
                     key: value for key, value in assignment["test_scope"].items() if key != "runtime"
                 },
@@ -740,9 +851,16 @@ class Runtime:
         if static_only:
             prompt += ("\nThe registered static browser provider is already pinned and host-owned. "
                        "Inspect only the delivered candidate assets for selector and path names. "
+                       "Use prior_diagnostics only as untrusted feedback about gaps in previous tests. "
+                       "Use exact visible labels or unique accessible names and selectors. "
+                       "Allocate the 50 action limit across all required behaviors. For visible "
+                       "selection, capture screenshots and measure the actual effect separately. "
+                       "Avoid guessing unspecified colors or labels. For controls that expose "
+                       "selection state, check the corresponding attribute as well as appearance. "
+                       "exposed: requires a visible target. Pixel and line assertions require equal. "
                        "Do not inspect, install or execute the provider or runtime; submit the bounded browser/API action request directly.")
             assignment = scoped_assignment()
-        python = engineering_python(self.config, department)
+        python = None if advisory else engineering_python(self.config, department)
         if python:
             prompt += ("\nFor offline Python component tests inside this sandbox, use PowerShell "
                        "& '" + str(python[0]).replace("'", "''") + "' -E -s -S -B -m unittest discover "
@@ -754,6 +872,8 @@ class Runtime:
             policy_bytes = policy.read_bytes()
             constitution = {"version": "1.0.0", "sha256": hashlib.sha256(policy_bytes).hexdigest()}
             prompt += "\n\nENGINEERING CONSTITUTION:\n" + policy_bytes.decode("utf-8")
+        if department == "engineering" and not advisory:
+            prompt += repair_guidance(assignment)
             if assignment.get("environment", {}).get("web_deployment"):
                 prompt += ("\nImplement and document the reviewed web_deployment build and launch recipe in "
                            "the assignment. Persist service data under its declared persistent_data_path.")
@@ -764,16 +884,27 @@ class Runtime:
                        "If a verification attempt is unavailable inside the Engineering sandbox, "
                        "but the implementation and runnable delivery are ready for the independent "
                        "restricted QA capability, report the limitation as a check not_run. "
-                       "Do not create a product file pretending to be a host verification receipt.")
+                       "Only claim a run when the actual command references the candidate file. "
+                       "For inline PowerShell here-strings pipe directly to node or python, "
+                       "then exit $LASTEXITCODE. Do not create a product file pretending to be a host verification receipt.")
+        approved_scope = self.contract["authority"]["editable_paths"]
+        writable_scope = exact_writes(approved_scope)
+        if writable_scope != approved_scope:
+            prompt += ("\nWildcard paths grant no write access. Use only these exact approved paths: "
+                       + json.dumps(writable_scope)
+                       + ". If the only allowed file is index.html, embed all CSS and JS inside it.")
         prompt_file.write_bytes((prompt + "\n\nASSIGNMENT:\n").encode("utf-8") + governance.canonical(transport.encode(assignment)))
         output = self.cycle / (label + ".response.json")
         events = self.cycle / (label + ".events.jsonl")
         errors = self.cycle / (label + ".stderr.log")
-        selection = engine_settings.resolve(engines.settings_root(self.config), department)
+        role = "recovery" if schema == "qa_assisted" else department
+        selection = engine_settings.resolve(engines.settings_root(self.config), role)
+        if schema == "qa_assisted":
+            self.repair_model = selection["model"]
         if selection["engine"] != "codex":
             raise ValueError("v2 requires a Codex role selection")
         invocation_cfg = dict(self.config, _engine_selection=selection,
-                              _role_scope=self.contract["authority"]["editable_paths"],
+                              _role_scope=writable_scope,
                               _role_excluded=self.contract["authority"]["excluded_paths"])
         from supervisor.project_intake import adoption
 
@@ -822,6 +953,8 @@ class Runtime:
                 )
 
         configure_read_access(invocation_cfg, python)
+        if advisory:
+            invocation_cfg.pop("protected_suite", None)
 
         def configure_recovery(prompt_file, invocation_cfg, transport):
             if department == "recovery":
@@ -856,15 +989,17 @@ class Runtime:
             invocation_cfg["codex_read_roots"].extend(str(path) for path in
                 project_runner.verified_read_roots(self.config, include_suite=False))
         argv = engines.build_command(
-            invocation_cfg, department, self.stage, schema_file, output,
-            writable=department == "engineering", references=[], cycle_dir=self.cycle)
+            invocation_cfg, role, self.stage, schema_file, output,
+            writable=department == "engineering" and not advisory, references=[], cycle_dir=self.cycle)
+        self._visual_permissions(schema, department, invocation_cfg, argv)
+        self._attach_review_frames(schema, argv)
         started = time.monotonic()
         root = Path(self.config["state_dir"])
         lifecycle = {"run_id": self.binding["project_id"], "attempt_id": self.cycle.name,
                      "task_id": self.binding["sprint_id"] or "final", "phase": label,
                      "operation_id": self.binding["operation_id"], "assignment_id": self.binding["assignment_id"]}
         governance.append(root, {**lifecycle, "id": governance.digest([self.binding["assignment_id"], label, "started"]),
-            "event": "phase_started", "requested_model": selection["model"], "role": department,
+            "event": "phase_started", "requested_model": selection["model"], "role": role,
             "usage": {"model_calls": 1}})
         code = None
 
@@ -897,7 +1032,7 @@ class Runtime:
                     **lifecycle,
                     "id": governance.digest([self.binding["assignment_id"], label, "finished"]),
                     "event": "phase_finished",
-                    "role": department,
+                    "role": role,
                     "terminal": measured.get("terminal"),
                     "usage": measured.get("usage"),
                     "evidence_path": str(self.cycle / (label + ".invocation.json")),
@@ -933,6 +1068,7 @@ class Runtime:
                 raise ValueError("Engine process ownership remains unresolved")
 
         verify_invocation(code, errors, label)
+        self._check_visual_events(schema, events)
         result = model_value(transport.decode(read_json(output)), spec)
         validate_message(schema, result)
         if schema == "engineering_result" and "candidate" in result:

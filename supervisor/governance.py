@@ -44,13 +44,13 @@ def utc():
     return datetime.now(timezone.utc).isoformat()
 
 
-def atomic(path, value):
+def atomic(path, value, *, preserve_order=False):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
     try:
         with temp.open("xb") as f:
-            f.write(canonical(value) + b"\n")
+            f.write((json.dumps(value, allow_nan=False, separators=(",", ":")).encode() if preserve_order else canonical(value)) + b"\n")
             f.flush()
             os.fsync(f.fileno())
         os.replace(temp, path)

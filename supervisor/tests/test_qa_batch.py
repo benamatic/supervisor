@@ -53,6 +53,49 @@ class GroupChecks(TestCase):
         self.assertEqual(report["planner_and_review_invocations"],1)
         self.assertIn("missing control",report["cases"][1]["reason"])
 
+    def test_assistance_enabled_during_script(self):
+        from contextlib import ExitStack
+        from supervisor import qa_activity
+        program = self.cases[0]["program"]
+        row = self.rows[0]
+        def replay(*args, **kwargs):
+            if not qa_activity.enabled(self.runtime.config):
+                qa_activity.configure(self.runtime.config, self.root, dict(
+                    enabled=True, revision=qa_activity.preference(self.runtime.config)[1]["revision"]))
+                raise TimeoutError("Desktop OCR timed out")
+            return [qa._row(row, "passed", "measured", [])]
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(final_qa, "desktop_context", return_value=({}, {})))
+            launch = stack.enter_context(patch.object(final_qa, "fresh_desktop"))
+            self.runtime.invoke.return_value = dict(diagnosis="Wait for repaint before checking", steps=[
+                program["steps"][0], dict(verb="wait",label="",value="1"), program["steps"][1]])
+            measure = stack.enter_context(patch.object(qa, "_run_native", side_effect=replay))
+            with ExitStack() as case:
+                result = final_qa.run_program(self.assignment, self.runtime, row, {}, case, None, program)
+            launch.assert_not_called()
+            self.runtime.invoke.assert_called_once()
+            args = self.runtime.invoke.call_args.args
+            self.assertEqual(args[1], "qa_assisted")
+            self.assertEqual(args[-1]["diagnostic"], "Desktop OCR timed out")
+            self.assertEqual(measure.call_args.kwargs["dynamic_scenario"]["steps"][1]["verb"], "wait")
+            self.assertEqual(measure.call_count, 2)
+            self.assertEqual(result["status"], "passed")
+
+    def test_failed_then_missing_then_passed(self):
+        self.runtime.invoke.return_value = dict(cases=[self.cases[2], self.cases[0]])
+        attempted = []
+        def measure(assignment, check, runtime, rows, *, dynamic_scenario):
+            row, = rows
+            attempted.append(row["id"])
+            status = "failed" if row == self.rows[0] else "passed"
+            return [qa._row(row, status, "measured", [])]
+        with patch.object(readiness, "verify"), patch.object(integration, "check_capability"), \
+             patch.object(qa, "_run_native", side_effect=measure):
+            result = qa_batch.execute(self.assignment, self.runtime, [(r,{}) for r in self.rows])
+        self.assertEqual(attempted, ["Draft", "Cancel"])
+        self.assertEqual([result[qa._target_key(r)]["status"] for r in self.rows],
+                         ["failed", "blocked", "passed"])
+
     def test_duplicate_and_preflight(self):
         self.runtime.invoke.return_value=dict(cases=[self.cases[0]]*3)
         pairs=[(r,{}) for r in self.rows]

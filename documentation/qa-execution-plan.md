@@ -1,5 +1,7 @@
 # Windows QA execution and evidence plan
 
+See the [standalone QA Testing Lab](qa-testing-lab.md) for the separate live visual workflow and its [measured results](implementation-status.md).
+
 ## Decision
 
 Supervisor owns environment readiness, staging, isolation, evidence admission, call limits and repair routing. Independent QA chooses observable checks and explains measured discrepancies. The guest performs bounded actions and reports its own diagnostics. Supervisor compares the observations with the protected expectations. The candidate and the agent cannot issue a passing receipt.
@@ -23,7 +25,7 @@ Focus on reliable observations and fewer model invocations. A fast response with
 
 ## Model cost controls
 
-For N compatible dynamic cases on one platform, the default desktop planning budget is ceil(N/8) invocations. One consolidated review is requested only when the protected plan requires a review of measurable evidence. There is no ordinary per-click walk in final desktop QA. Explicit assisted recovery has a shared allowance of four decisions across the assignment. The separate approved-check path can omit selection altogether. Local, web and other department calls remain separate. Engine invocations are not a measurement of network requests inside a model session.
+For N compatible dynamic cases on one platform, the default desktop planning budget is ceil(N/8) invocations. One consolidated review is requested only when the protected plan requires a review of measurable evidence. There is no ordinary per-click walk in final desktop QA. Explicit assisted recovery has a shared allowance of four script repair requests across the assignment. The separate approved-check path can omit selection altogether. Local, web and other department calls remain separate. Engine invocations are not a measurement of network requests inside a model session.
 
 The host records desktop-batch.json in the cycle evidence directory with target IDs, reasons, receipt references and invocation counts. The coordinator uses the original protected result and admission policy. Preserve raw captures locally. Do not send full VM logs or credentials to a planner.
 
@@ -106,3 +108,17 @@ The two-criterion trial ran through the development final QA entry point, valida
 | Repaired | Maple before and after reopening | Passed | No further repair | 231.72 | 2 |
 
 Both runs recorded cleanup. Exactly one repair round was recorded. The original contract and project identity remained stable. The candidate hashes changed. The lab verified the single-line fixture correction. Each plan included one command to inspect the fixture. Each review used no commands. The engine reported four turns, 91,216 input tokens including 28,536 cached tokens, and 1,020 output tokens. Per-interaction execution and corroboration used no additional planner turns. Internal API request counts are unavailable. The high input total warrants measuring prompt size before expanding the number of cases. This was an isolated exercise with a deterministic patch. It did not run the Engineering department, promote a project, modify a user project or install a service.
+
+## Independent failures
+
+Run all eligible checks before routing results. Keep a unique, independently validated scenario when another proposal fails validation. An unusable dynamic batch can be retried per target within the assignment budget. Desktop scripts bind by case ID. Ambiguous or missing scripts need assistance or remain blocked. Operator interruption, lost ownership and invalid evidence still prevent admission. A blocked or unattempted obligation cannot count toward verified delivery.
+
+## Longer runs and retests
+
+Ordinary unpinned assignments group up to 12 criteria at a time and collect the results for a single Supervisor decision. The default QA budget allows 60 seconds per criterion target with a 600-second minimum and a 3,600-second maximum. Explicit department and project limits still apply.
+
+For final static retests, group previously passed checks separately from cases needing a plan. This preserves new planning capacity while still running all assigned checks. For an unchanged approved candidate with matching evidence, independent QA can repeat a previously successful static browser script. It validates the script, runs the browser again and requests a fresh judgment. Earlier verdicts do not establish the new result. Missing or incompatible scripts go through planning.
+
+For dynamic browser verdicts with protected behavioral plans, compare the repeated failed assertions and ask an independent reviewer whether they contradict an approved behavior. An incorrect expectation does not establish a product defect. Preserve it as a gap for replanning. After the first pass through all groups, allow one more pass for unpinned static browser gaps involving inconclusive execution, selection errors or incomplete independent evidence. Include the previous diagnostic as untrusted context. Confirmed failures, successful checks and ownership or cleanup errors are excluded from this second pass. All ordinary approval, measurement, evidence and deadline checks remain in force.
+
+Static planning for a later retest can see the previous independent reviewer's unresolved diagnostic for the same project, contract, target and candidate digest. This is untrusted context for selecting observations. It is excluded from the verdict and cannot replace any evidence. Newer in-assignment diagnostics take precedence.

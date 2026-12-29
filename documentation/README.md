@@ -1,5 +1,11 @@
 # Supervisor documentation
 
+## Development after v0.4.7
+
+Use the [standalone QA Testing Lab](qa-testing-lab.md) for natural-language tasks on hidden Windows guests.
+
+New intake reviews a [definition of success](reference/contracts.md). After approval, [Engineering proposes a roadmap](sprint-workflow.md) and Supervisor validates criterion coverage before implementation. See [team settings](reference/agents.md) and [verification scope](implementation-status.md).
+
 See the [Windows QA execution plan and evidence](qa-execution-plan.md) for grouping, readiness, deployment and model-call limits.
 
 ## v0.4.7

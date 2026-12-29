@@ -1,8 +1,20 @@
-# Supervisor v0.4.4 sprint workflow
+# Supervisor workflow
+
+## Criteria and Engineering plans
+
+A new project starts with a v2 contract defining success. Approval initializes one pending ledger entry per criterion and target. Supervisor dispatches a read-only Engineering planning assignment before any implementation. Engineering uses the [selected workflow](reference/agents.md) to group criteria into manageable units. One requirement may span several units. Simple requests can use one unit.
+
+Supervisor requires every criterion exactly once, unique work IDs and dependencies on earlier units. A coverage error gets one correction attempt. A failed plan blocks implementation and can be retried with Resume. Adoption persists the plan and assignment identities atomically with ledger ownership. The existing serial coordinator calls these units sprints internally. Accepted work and active work stay fixed during order revisions. Engineering checkpoints leave criterion verification pending. Independent QA checks the integrated candidate, and a failure returns to the unit owning that criterion.
+
+With Independent QA disabled (the new project default), Engineering omits independent feedback checkpoints and Supervisor skips final QA. Engineering checks and promotion still apply.
+
+With Independent QA enabled, Engineering marks a work unit with `user_feedback: true` when its method calls for user evaluation. New Agile, Iterative, Scrum, Spiral and XP plans always mark each increment. Other methods can mark individual units. Supervisor dispatches independent functional QA against the staged candidate and all allocated criterion targets before promotion, including after an operator handoff at the Engineering review limit. Failed checks return to Engineering. Unavailable checks block promotion for recovery. Passing evidence remains in the history and the integrated candidate still requires final QA. Feedback QA cannot supply a preference, change the contract or grant owner consent.
+
+The historical policy below applies to existing v1 contracts.
 
 ## 0.4.4 policy for new reviews
 
-[Final QA](infrastructure-042.md) follows integrated Engineering checkpoints. Supervisor owns the existing repair loop and its limits. Optional Assisted QA operates a disposable guest during final testing. Existing sprint acceptance contracts keep their checkpoint requirements. The earlier workflow below describes those contracts.
+[Final QA](infrastructure-042.md) follows integrated Engineering checkpoints. Supervisor owns the existing repair loop and its limits. Optional Assisted QA diagnoses blockers and proposes corrections for independent replay. Existing sprint acceptance contracts keep their checkpoint requirements. The earlier workflow below describes those contracts.
 
 ## Start a project
 

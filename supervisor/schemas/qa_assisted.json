@@ -1,51 +1,52 @@
 {
   "type": "object",
   "properties": {
-    "action": {
+    "diagnosis": {
       "type": "string",
-      "enum": [
-        "click",
-        "type",
-        "expect",
-        "keys",
-        "scroll",
-        "drag",
-        "wait",
-        "finish",
-        "stop"
-      ]
+      "minLength": 1,
+      "maxLength": 600
     },
-    "x": {
-      "type": "integer"
-    },
-    "y": {
-      "type": "integer"
-    },
-    "end_x": {
-      "type": "integer"
-    },
-    "end_y": {
-      "type": "integer"
-    },
-    "label": {
-      "type": "string"
-    },
-    "value": {
-      "type": "string"
-    },
-    "reason": {
-      "type": "string"
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "verb": {
+            "type": "string",
+            "enum": [
+              "click",
+              "double_click",
+              "right_click",
+              "move",
+              "scroll",
+              "key",
+              "drag",
+              "type",
+              "expect",
+              "wait",
+              "close"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb",
+          "label",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 24
     }
   },
   "required": [
-    "action",
-    "x",
-    "y",
-    "end_x",
-    "end_y",
-    "label",
-    "value",
-    "reason"
+    "diagnosis",
+    "steps"
   ],
   "additionalProperties": false
 }

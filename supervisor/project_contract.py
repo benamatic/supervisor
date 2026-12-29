@@ -124,7 +124,8 @@ def _validate_project(project):
 
 def validate_contract(value):
     value = copy.deepcopy(value)
-    validate_message("project_contract", value)
+    validate_message("project_contract_v2" if isinstance(value, dict) and value.get("schema_version") == 2
+                     else "project_contract", value)
     project = value["project"]
     if project["mode"] == "existing" and not project.get("root"):
         raise ValueError("existing source root required")
@@ -142,6 +143,38 @@ def validate_contract(value):
         authority["excluded_paths"] = canonical_scope(authority["excluded_paths"])
     for key in ("context", "constraints", "assumptions", "unknowns", "prerequisites"):
         value.setdefault(key, [])
+    known = _validate_requirements(value) if "requirements" in value else _validate_legacy(value)
+    for unknown in value["unknowns"]:
+        unknown.setdefault("applies_to", [])
+        unknown.setdefault("owner", "engineering")
+        unknown.setdefault("consequential", False)
+    for item in value["unknowns"] + value["prerequisites"]:
+        if not set(item["applies_to"]) <= known:
+            raise ValueError("unknown requirement reference in applies_to: " + ", ".join(sorted(set(item["applies_to"]) - known)) + ". Use exact IDs or [] for global scope.")
+    return value
+
+
+def requirements(contract):
+    if "requirements" in contract:
+        return contract["requirements"]
+    return [o for s in contract["roadmap"] for o in s["outcomes"]]
+
+
+def _validate_requirements(value):
+    if value["project"].get("qa_policy") not in ("disabled", "verification_required", "final_with_disclosed_gaps"):
+        raise ValueError("Criteria contracts require the reviewed final QA policy")
+    known = set()
+    for requirement in value["requirements"]:
+        for item in (requirement, *requirement["acceptance"]):
+            if item["id"] in known:
+                raise ValueError("Duplicate requirement or criterion ID: " + item["id"])
+            known.add(item["id"])
+        for criterion in requirement["acceptance"]:
+            criterion.setdefault("target", {"platform": "any"})
+    return known
+
+
+def _validate_legacy(value):
     sprints, outcomes, criteria = set(), set(), set()
     order = {sprint["id"]: i for i, sprint in enumerate(value["roadmap"])}
     for sprint in value["roadmap"]:
@@ -176,15 +209,7 @@ def validate_contract(value):
                         raise ValueError(f"invalid deferral for {cid}")
         if not demonstrable:
             raise ValueError(f"sprint {sprint_id} has no sprint criterion")
-    known = sprints | outcomes | criteria
-    for unknown in value["unknowns"]:
-        unknown.setdefault("applies_to", [])
-        unknown.setdefault("owner", "engineering")
-        unknown.setdefault("consequential", False)
-    for item in value["unknowns"] + value["prerequisites"]:
-        if not set(item["applies_to"]) <= known:
-            raise ValueError("unknown requirement reference")
-    return value
+    return sprints | outcomes | criteria
 
 
 def canonical_bytes(value):
@@ -196,15 +221,18 @@ def contract_sha256(value):
 
 
 def required_criteria(contract):
+    contract = validate_contract(contract)
+    # Never include an adopted allocation in the definition hashed for independent QA.
+    owners = {o["id"]: s["id"] for s in contract.get("roadmap", []) for o in s["outcomes"]}
     result = []
-    for sprint in validate_contract(contract)["roadmap"]:
-        for outcome in sprint["outcomes"]:
-            for criterion in outcome["acceptance"]:
-                target = criterion["target"]
-                result.append({
-                    **criterion, "outcome_id": outcome["id"], "sprint_id": sprint["id"],
-                    "target_key": "any" if target == {"platform": "any"} else governance.digest(target),
-                })
+    for outcome in requirements(contract):
+        for criterion in outcome["acceptance"]:
+            target = criterion["target"]
+            result.append({
+                "checkpoint": "final", **criterion, "outcome_id": outcome["id"],
+                "sprint_id": owners.get(outcome["id"]),
+                "target_key": "any" if target == {"platform": "any"} else governance.digest(target),
+            })
     return result
 
 

@@ -114,7 +114,7 @@ product preference. Use false if uncertain or if answering requires consent, cre
 cost, access, disclosure, irreversible actions or other owner authority. Prefer safe defaults that keep ungranted access closed."""
     context = {"questions": questions, "conversation": state["conversation"],
                "project_name": state.get("project_name") or contract["project"]["name"], "objective": contract["objective"],
-               "roadmap": contract["roadmap"], "assumptions": contract["assumptions"],
+               "requirements": cc.requirements(contract), "assumptions": contract["assumptions"],
                "constraints": contract["constraints"], "authority": contract["authority"]}
     choices = adoption.codex_request(prompt, context, cc.model_schema(schema),
                                      settings_root=Path(root) / "agency")
@@ -186,6 +186,7 @@ def status(root):
         contract = cc.read_json(_revision(root, digest) / "contract.json")
         if cc.contract_sha256(contract) != digest:
             raise ValueError("Review integrity mismatch")
+        result["independent_qa"] = contract["project"].get("qa_policy") != "disabled"
         result["planning_only"] = not contract["authority"]["local_execution"]
     if state.get("auto_proposal"):
         result["auto_answers"] = state["auto_proposal"]["answers"]
@@ -348,7 +349,15 @@ def _matrix(path):
 def _check_targets(contract, state):
     target = state.get("target_platform")
     allowed = state.get("allowed_platforms")
-    platforms = {r["target"]["platform"] for r in cc.required_criteria(contract)}
+    if any("*" in entry or "?" in entry for entry in contract["authority"]["editable_paths"]):
+        raise ValueError("Specify exact editable file or directory paths. Wildcard write paths are unsupported.")
+    criteria = cc.required_criteria(contract)
+    platforms = {r["target"]["platform"] for r in criteria}
+    if contract.get("schema_version") == 2 and any(
+        row["target"]["platform"] == "web" and row["target"].get("capability") not in (None, "browser", "api")
+        for row in criteria
+    ):
+        raise ValueError("Web targets require browser for page interactions or api for HTTP, including desktop browsers")
     if target not in (None, "any") and target not in platforms:
         raise ValueError("Missing requested acceptance target: " + target)
     if allowed and not platforms <= set(allowed) | {"any"}:
@@ -505,7 +514,9 @@ def _propose(root, directory, state, *, saved=None, findings=None):
     context = load_proposal(evidence, prior_contract, prior, context)
     if saved is None:
         _record_step(directory, state, "amending" if prior else "draft")
-    schema = cc.read_json(ROOT / "supervisor/schemas/project_contract.json")
+    legacy = "roadmap" in (saved or prior_contract or {})
+    name = "project_contract" if legacy else "project_contract_v2"
+    schema = cc.read_json(ROOT / "supervisor/schemas" / (name + ".json"))
     project = schema["properties"]["project"]
     # Planning fills the product description. Supervisor supplies identity and scope.
     for field in ("qa_policy", "assurance", "repository", "root", "name", "mode"):
@@ -519,23 +530,31 @@ def _propose(root, directory, state, *, saved=None, findings=None):
     auth["required"] = ["execution_intent"]
     prompt = intake_assurance.SPEC + """
 Design the canonical project contract. Preserve the original IDs and exact matrix outcomes.
-Give each required platform its own acceptance criterion. Use native for live desktop behavior,
-cli or component for local checks. Respect operator constraints. The host binds context and source.
+Give each required platform its own acceptance criterion. Desktop browser means web platform
+with browser capability. Reserve native for actual operating system applications.
+QA records every required result automatically. Avoid duplicate criteria for running
+other checks. Keep scenarios independent with no more than 30 interactions each. Respect operator constraints. The host binds context and source.
 Use propose_local_work to REQUEST local development only AFTER exact owner approval.
 Use owner_requested_plan_only only for an explicit operator restriction against execution.
 No action is authorized during planning. A lack of permission today is normal.
 Never infer external, destructive, hosted or installation permissions from a product feature.
+List exact editable filenames or scoped directories. Never use globs such as *.css or *.js.
 Treat unavailable capabilities and missing authorizations as gated prerequisites, preserving
 the full feature and its independent acceptance obligations.
-Group increments by meaningful working functionality, each with sprint acceptance. Use final only
-for genuine later obligations with a defer_reason. Document assumptions and record consequential
+Define success with distinct requirement and criterion IDs and measurable independent
+acceptance for each requirement. Leave work organization to Engineering after approval.
+For unknowns and prerequisites, use only exact acceptance criterion
+IDs defined here. Use [] for global scope. Do not use project, sprint or task names.
+Use capability browser for local web interactions, api for HTTP, cli for commands,
+component for direct module behavior, and native for desktop interactions.
+Document assumptions and record consequential
 intent or permission questions in unknowns. Use one decision per item. Treat prior numbered
 answers as responses to the consequential unknowns in prior_contract, in order. Record resolved
 assumptions and deferred resources without asking again. Never invent grants. Return null for absent options."""
     if prior_contract:
         prompt += """
 Revise prior_contract in place using the latest owner answer. Return the complete revised
-contract. Preserve unaffected sprint, outcome and criterion IDs, behavior, dependencies and
+contract. Preserve unaffected requirement and criterion IDs, behavior, dependencies and
 permission boundaries. Only set consequential=true for a decision the owner still needs
 to make before reviewing the plan. An already answered policy, unavailable resource or
 ungranted future permission belongs in assumptions, constraints or prerequisites with
@@ -581,7 +600,7 @@ Preserve authority exactly."""
             if intent not in ("propose_local_work", "owner_requested_plan_only"):
                 raise ValueError("Unknown planning intent")
             authority["local_execution"] = intent == "propose_local_work"
-        value["project"]["qa_policy"] = "final_with_disclosed_gaps"
+        value["project"]["qa_policy"] = state.get("qa_policy", "final_with_disclosed_gaps")
         value["project"]["root"] = state["source_root"]
         value["project"]["mode"] = state["mode"]
         if state.get("repository"):
@@ -605,7 +624,7 @@ Preserve authority exactly."""
         value["authority"]["excluded_paths"] = state["exclusions"]
         value["authority"]["opaque_tracked_secrets"] = state["opaque_tracked_secrets"]
         value = cc.validate_contract(_normalize_target_capabilities(value))
-        outcomes = {o["id"]: o for s in value["roadmap"] for o in s["outcomes"]}
+        outcomes = {o["id"]: o for o in cc.requirements(value)}
 
         def restore_defaults():
             if applying_defaults and saved is None:
@@ -627,7 +646,7 @@ Preserve authority exactly."""
             if row["id"] not in outcomes:
                 raise ValueError("Contract omitted authoritative matrix ID: " + row["id"])
             # The reviewed matrix row is the authoritative exact wording; the model
-            # assigns its sprint and acceptance, while the host preserves the bytes.
+            # defines acceptance, while the host preserves the bytes.
             outcomes[row["id"]]["outcome"] = row["text"]
             required = set(platforms.get(row["id"], []))
             actual = {c["target"]["platform"] for c in outcomes[row["id"]]["acceptance"]}
@@ -676,6 +695,8 @@ Preserve authority exactly."""
         _record_step(directory, state, "checks", attempt)
         try:
             def assess():
+                if value["project"]["qa_policy"] == "disabled":
+                    return value
                 return intake_assurance.prepare(directory, deepcopy(value), state, fixed, Path(root) / "agency",
                                                  findings=findings, package=package)
             try:
@@ -718,22 +739,37 @@ Preserve authority exactly."""
     return value
 
 
+def _prerequisite_slots(spec, draft, props, defects):
+    needs_prerequisite = "requirements" in draft and any(
+        re.search(r"prerequisite|applies_to", f["reason"] + " " + f["action"], re.I) for f in defects)
+    if needs_prerequisite:
+        spec["properties"]["additional_prerequisites"] = props["prerequisites"]
+        spec["required"].append("additional_prerequisites")
+
+
 def _repair(root, schema, package, history):
     """Only affected outcomes can change. Host retains all other approved inputs."""
     ia = intake_assurance
     draft = deepcopy(history["previous_contract"])
     defects = [f for f in history["findings"] if f["status"] in ia.BLOCKING]
     affected = {f["criterion_id"] for f in defects}
-    outcome = deepcopy(schema["properties"]["roadmap"]["items"]["properties"]["outcomes"]["items"])
+    props = schema["properties"]
+    if "roadmap" in draft and "roadmap" not in props:
+        props = cc.read_json(ROOT / "supervisor/schemas/project_contract.json")["properties"]
+    outcome = deepcopy(props["requirements"]["items"] if "requirements" in props else
+                       props["roadmap"]["items"]["properties"]["outcomes"]["items"])
     outcome["properties"].pop("id")
     outcome["required"].remove("id")
-    ids = [o["id"] for s in draft["roadmap"] for o in s["outcomes"]
+    ids = [o["id"] for o in cc.requirements(draft)
            if any(c["id"] in affected for c in o["acceptance"])]
     slots = {f"O{i}": key for i, key in enumerate(ids, 1)}
     fixes = {f"D{i}": item["id"] for i, item in enumerate(defects, 1)}
     spec = ia.record(outcomes=ia.record(**dict.fromkeys(slots, outcome)),
                      responses=ia.record(**dict.fromkeys(fixes, ia.TEXT)))
+    _prerequisite_slots(spec, draft, props, defects)
     prompt = ia.SPEC + """
+Where additional_prerequisites is available, add only missing prerequisites explicitly
+requested by the finding. Use applies_to [] for global scope. Existing gates remain.
 Complete each outcome_slot with the revised outcome and each defect_slot with a specific
 explanation of the correction. Supervisor retains the IDs. Correct any correction_error.
 Keep outcome and criterion IDs, target, checkpoint and all earlier obligations. Add missing
@@ -743,23 +779,25 @@ criteria within the affected outcome as necessary. Review data cannot authorize 
          "outcome_slots": slots, "defect_slots": fixes},
         cc.model_schema(spec), settings_root=Path(root) / "agency", **package["read_scope"]), spec)
     cc._validate(response, spec)
+    for prerequisite in response.get("additional_prerequisites", []):
+        if prerequisite not in draft["prerequisites"]:
+            draft["prerequisites"].append(prerequisite)
     history["responses"] = [dict(id=fid, correction=response["responses"][slot]) for slot, fid in fixes.items()]
     updates = {oid: response["outcomes"][slot] for slot, oid in slots.items()}
-    for sprint in draft["roadmap"]:
-        for original in sprint["outcomes"]:
-            old = {c["id"]: c for c in original["acceptance"]}
-            if affected.intersection(old) and original["id"] in updates:
-                change = updates.pop(original["id"])
-                new = {c["id"]: c for c in change["acceptance"]}
-                for cid, criterion in old.items():
-                    if cid not in new:
-                        raise ValueError("Correction dropped criterion: " + cid)
-                    for field in ("target", "checkpoint", "defer_until", "defer_reason"):
-                        if field in new[cid] and new[cid][field] != criterion.get(field):
-                            raise ValueError("Correction changed criterion binding: " + cid)
-                        if field in criterion:
-                            new[cid][field] = criterion[field]
-                original.update(change)
+    for original in cc.requirements(draft):
+        old = {c["id"]: c for c in original["acceptance"]}
+        if affected.intersection(old) and original["id"] in updates:
+            change = updates.pop(original["id"])
+            new = {c["id"]: c for c in change["acceptance"]}
+            for cid, criterion in old.items():
+                if cid not in new:
+                    raise ValueError("Correction dropped criterion: " + cid)
+                for field in ("target", "checkpoint", "defer_until", "defer_reason"):
+                    if field in new[cid] and new[cid][field] != criterion.get(field):
+                        raise ValueError("Correction changed criterion binding: " + cid)
+                    if field in criterion:
+                        new[cid][field] = criterion[field]
+            original.update(change)
     if updates:
         raise ValueError("Correction touches unrelated outcomes")
     return draft
@@ -773,18 +811,17 @@ def _normalize_target_capabilities(value):
         "local cli": "cli",
         "web browser": "browser", "web": "browser", "static_web": "browser", "web_browser": "browser",
         **{name: "native" for name in ("gui", "native_gui", "desktop_app", "desktop_application", "native_app")},
-        "browser interaction": "browser",
+        "browser interaction": "browser", "local headless browser": "browser", "headless browser": "browser",
         "http api": "api",
     }
-    for sprint in value["roadmap"]:
-        for outcome in sprint["outcomes"]:
-            for criterion in outcome["acceptance"]:
-                target = criterion.get("target", {})
-                capability = target.get("capability")
-                if isinstance(capability, str):
-                    label = capability.strip().lower()
-                    if label in aliases:
-                        target["capability"] = aliases[label]
+    for outcome in cc.requirements(value):
+        for criterion in outcome["acceptance"]:
+            target = criterion.get("target", {})
+            capability = target.get("capability")
+            if isinstance(capability, str):
+                label = capability.strip().lower()
+                if label in aliases:
+                    target["capability"] = aliases[label]
     return value
 
 
@@ -805,11 +842,21 @@ def render(raw):
             "<p>Contract SHA-256: " + sha(raw) + "</p>",
             "<h2>Objective</h2><p>" + esc(contract["objective"]) + "</p>"]
     if contract["project"].get("qa_policy"):
-        body.append("<h2>Final testing and delivery</h2><p>Engineering checkpoints each sprint. "
-                    "Independent QA tests the complete candidate at the end. If QA cannot run, "
-                    "Supervisor may deliver locally with disclosed testing gaps. Product defects "
-                    "still require repair and unverified delivery does not authorize release.</p>")
-    for key in ("project", "roadmap", "authority", "constraints", "assumptions", "unknowns", "prerequisites", "context"):
+        intro = ("Engineering plans after approval. " if "requirements" in contract else
+                 "Engineering checkpoints each sprint. ")
+        policy = contract["project"]["qa_policy"]
+        if policy == "disabled":
+            detail = "Independent QA is off. Local delivery is unverified and does not authorize release."
+        elif policy == "verification_required":
+            detail = "Independent QA is on. Missing verification blocks delivery. Defects return to Engineering for repair."
+        else:
+            # Preserve the exact bytes of historical approval reviews.
+            detail = ("Independent QA tests the complete candidate at the end. If QA cannot run, "
+                      "Supervisor may deliver locally with disclosed testing gaps. Product defects "
+                      "still require repair and unverified delivery does not authorize release.")
+        body.append("<h2>Final testing and delivery</h2><p>" + intro + detail + "</p>")
+    scope = "requirements" if "requirements" in contract else "roadmap"
+    for key in ("project", scope, "authority", "constraints", "assumptions", "unknowns", "prerequisites", "context"):
         body.extend(["<h2>" + esc(key.capitalize()) + "</h2><pre>",
                      esc(json.dumps(contract[key], indent=2, ensure_ascii=False)), "</pre>"])
     ref = contract["project"].get("assurance", {}).get("oracle_ref")
@@ -933,6 +980,7 @@ def submit(root, data):
         state = {"intake_id": intake_id, "project_name": data["project_name"], "project_id": uuid.uuid4().hex, "objective": objective,
                  "conversation": [{"role": "user", "text": objective}], "source_root": str(source),
                  "mode": mode, "repository": repository, "context": rows,
+                 "qa_policy": "verification_required" if data.get("independent_qa", False) else "disabled",
                  "matrix_path": matrix_path,
                  "exclusions": adapter.checkout_excludes(source, ROOT) if mode == "existing" else [],
                  "opaque_tracked_secrets": bool(data.get("opaque_tracked_secrets")),
@@ -1389,6 +1437,8 @@ def approve(root, intake_id, digest, request_id=None, runtime_profile=None):
                 state["runtime_pin"] = pin
                 state["runtime_pin_contract_sha256"] = digest
                 governance.atomic(directory / "intake.json", state)
+            if contract["project"].get("qa_policy") == "disabled" and pin.get("native_qa"):
+                raise ValueError("A native QA profile requires Independent QA to be enabled")
             profile.update(pin)
         cc.validate_message("project_profile.schema", profile)
         state_file = Path(profile["state_dir"]) / "state.json"

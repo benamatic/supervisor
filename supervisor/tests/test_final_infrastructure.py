@@ -16,6 +16,335 @@ class InfrastructureTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
+    def test_retest_diagnostics_remain_bound(self):
+        from supervisor.sprint_runtime import prior_qa_diagnostics
+        config = dict(state_dir=str(self.root))
+        row = dict(id="C1",target_key="web")
+        assignment = dict(criteria=[row],project_id="project",contract_sha256="current",
+                          candidate_manifest_sha256="candidate")
+        reason = "Independent QA could not establish criterion:C1. Missing tool state."
+        item = dict(status="blocked",candidate_manifest_sha256="candidate",disposition_reason=reason)
+        governance.atomic(self.root/"state.json",dict(assignment,criteria={cc.criterion_key(row):item}))
+        def diagnostic(**changes):
+            return prior_qa_diagnostics(config,"qa_observation_request",dict(assignment,**changes))
+        self.assertEqual(diagnostic(),dict(prior_diagnostics=[dict(id="C1",reason=reason)]))
+        self.assertFalse(diagnostic(candidate_manifest_sha256="different"))
+        self.assertFalse(diagnostic(contract_sha256="different"))
+        self.assertFalse(diagnostic(project_id="different"))
+        self.assertFalse(diagnostic(prior_diagnostics=[dict(id="C1",reason="newer")]))
+        self.assertFalse(prior_qa_diagnostics(config,"qa_behavior_review",assignment))
+
+    def test_grouping_keeps_new_checks_separate_without_skipping_passes(self):
+        rows = [dict(id=i,target_key="web",target=dict(platform="web")) for i in "abc"]
+        runtime = SimpleNamespace(config=dict(state_dir=str(self.root),
+            native_qa=dict(builds=dict(web=dict(provider="static_web")))))
+        ledger = {cc.criterion_key(row):dict(status="passed",current_evidence={"path":"test"},
+                                            candidate_manifest_sha256="current") for row in rows}
+        ledger[cc.criterion_key(rows[1])]["status"] = "blocked"
+        governance.atomic(self.root/"state.json",dict(criteria=ledger))
+        assignment = dict(purpose="final",candidate_manifest_sha256="current")
+        groups = final_qa._group_retests(assignment,runtime,rows,{})
+        self.assertEqual(groups,[[rows[1]],[rows[0],rows[2]]])
+        assignment["candidate_manifest_sha256"] = "different"
+        self.assertEqual(final_qa._group_retests(assignment,runtime,rows,{}),[rows])
+
+    def test_browser_gaps_are_retried_after_ordinary_results(self):
+        rows = [dict(id=i,target_key="web",target=dict(platform="web")) for i in "abcd"]
+        results = {qa._target_key(row):dict(row,status=status,observed=reason)
+                   for row,status,reason in zip(rows,["passed","failed","blocked","blocked"],
+                       ["ok","defect","Testing unavailable: Native check blocked: inconclusive at #tool","worker ownership"])}
+        rt = SimpleNamespace(config=dict(native_qa=dict(builds=dict(web=dict(provider="static_web")))),
+                             should_stop=lambda:False)
+        with patch.object(qa_activity,"note"), patch.object(qa,"execute",return_value=dict(
+                results=[dict(rows[2],status="passed")])) as retry:
+            final_qa._retry_static_gaps({},rt,rows,results,{})
+            self.assertEqual(retry.call_args.args[0]["criteria"],[rows[2]])
+            self.assertIn("#tool",retry.call_args.kwargs["retry_notes"][0]["reason"])
+            self.assertEqual([x["status"] for x in results.values()],["passed","failed","passed","blocked"])
+            final_qa._retry_static_gaps({},rt,rows,results,{})
+            retry.assert_called_once()
+
+    def test_browser_contradiction_must_repeat(self):
+        from supervisor import observation_evidence as ev
+        refs = []
+        for i in range(2):
+            f = self.root/f"trial{i}.json"
+            governance.atomic(f,dict(results=[dict(passed=False,assertion={"expected":"true"},actual="false")]))
+            refs.append(ev.reference(f))
+        receipt = dict(native_refs=refs)
+        self.assertEqual(len(ev.browser_failure_trials(receipt)),2)
+        governance.atomic(f,dict(results=[dict(passed=False,assertion={"expected":"true"},actual="other")]))
+        refs[1] = ev.reference(f)
+        with self.assertRaises(ValueError):
+            ev.browser_failure_trials(receipt)
+
+    def test_archive_inspection_does_not_disclose_urls(self):
+        from native_qa.local_web import inspect_assets
+        report = inspect_assets({"index.html":b"<script src='local.js'></script>",
+                                 "local.js":b"fetch('https://example.invalid/a')",
+                                 "styles.css":b"body { background: url(//example.invalid) }"})
+        self.assertEqual(report["scanned"],3)
+        self.assertEqual(report["external_literal_files"],2)
+        self.assertNotIn("example.invalid",str(report))
+        self.assertEqual(inspect_assets({"a.css":b"grid-template-rows:auto"})["flagged"],[])
+        self.assertEqual(inspect_assets({"a.js":b"new WebSocket('ws://example.invalid')"})["flagged"],["a.js"])
+
+    def test_single_entry_with_adjacent_assets(self):
+        from native_qa.local_web import single_entry
+        self.assertTrue(single_entry(["index.html","app.js","css/main.css"]))
+        self.assertFalse(single_entry(["index.html","nested/other.HTM"]))
+        self.assertFalse(single_entry(["other.html"]))
+
+    def test_failed_control_reading_and_diagnostic_agree(self):
+        from native_qa.browser_runner import control_state, state_reading
+        from unittest.mock import Mock
+        target = Mock()
+        target.is_enabled.return_value = False
+        target.evaluate.return_value = True
+        locate = Mock(return_value=target)
+        action = dict(selector="enabled:#apply",operator="equal",expected="true")
+        observed = control_state(action,locate)
+        self.assertFalse(observed["passed"])
+        diagnostic = state_reading(action["selector"],locate,True)
+        self.assertEqual(diagnostic,dict(passed=True,output="false"))
+        self.assertTrue(all(c.args == ("#apply",) for c in locate.call_args_list))
+        target.inner_text.assert_not_called()
+        target.click.assert_not_called()
+
+    def test_page_keyboard_preserves_focus_and_bounds(self):
+        from native_qa.browser_runner import keyboard_input, control_reading
+        from unittest.mock import Mock, call
+        page = Mock()
+        keyboard_input(page,"key:Tab")
+        keyboard_input(page,"keys:a+*")
+        keyboard_input(page,"key:Shift+Tab")
+        self.assertEqual(page.keyboard.method_calls,[call.press("Tab"),call.type("a"),
+            call.press("Shift+Equal"),call.press("Shift+Digit8"),call.press("Shift+Tab")])
+        for selector in ("key:Control+L", "key:Alt+F4", "keys:", "keys:"+"a"*33, "keys:a\nb"):
+            with self.assertRaises(ValueError):
+                keyboard_input(page,selector)
+        self.assertEqual(len(page.keyboard.method_calls),5)
+        locate = Mock()
+        locate.return_value.evaluate.return_value = False
+        self.assertEqual(control_reading("focused:#field",locate)[1],"false")
+        locate.return_value.focus.assert_not_called()
+
+    def test_locator_diagnostics_are_read_only_and_bounded(self):
+        from native_qa.browser_runner import locator_diagnostic
+        from unittest.mock import Mock
+        target = Mock()
+        target.count.return_value = 9
+        match = target.nth.return_value
+        match.evaluate.side_effect = lambda *a,**k:dict(tag="button",id="primary",name="Next")
+        match.is_visible.return_value = True
+        match.is_enabled.return_value = False
+        report = locator_diagnostic(target)
+        self.assertEqual(report["count"],9)
+        self.assertEqual(len(report["matches"]),4)
+        self.assertFalse(report["matches"][0]["enabled"])
+        action = dict(selector="button")
+        data = dict(last_action=action,runtime=dict(locator=report))
+        reason = qa._native_reason(dict(status="inconclusive",observation=dict(diagnostics=data)),"")
+        self.assertIn('"count":9',reason)
+        match.click.assert_not_called()
+        match.input_value.assert_not_called()
+        target.count.return_value = 0
+        self.assertEqual(locator_diagnostic(target),dict(count=0,matches=[]))
+        target.count.side_effect = ValueError("bad selector")
+        self.assertEqual(locator_diagnostic(target),dict(unresolved=True))
+
+    def test_browser_interactions(self):
+        from native_qa.browser_runner import pointer_gesture
+        from unittest.mock import Mock
+        page = Mock(viewport_size=dict(width=200,height=200))
+        element = Mock()
+        element.is_enabled.return_value = False
+        element.bounding_box.return_value = dict(x=10,y=20,width=100,height=100)
+        locate = Mock(return_value=element)
+        pointer_gesture(page,locate,"attempt:50:50:#clear")
+        page.mouse.move.assert_called_once_with(60,70)
+        for invalid in ("attempt:1:50:#clear","point:1:50:#clear","attempt:100:50:#clear"):
+            with self.assertRaises(ValueError):
+                pointer_gesture(page,locate,invalid)
+        element.evaluate.return_value = False
+        with self.assertRaises(ValueError):
+            pointer_gesture(page,locate,"attempt:50:50:#clear")
+        element.is_enabled.return_value = True
+        pointer_gesture(page,locate,"stroke:10:10:90:50:#canvas")
+        page.mouse.move.assert_called_with(100,70,steps=32)
+        self.assertEqual(page.mouse.up.call_count,2)
+
+    def test_review_attaches_only_identified_frames(self):
+        from supervisor.sprint_runtime import file_ref
+        root = self.root/"native-qa"
+        root.mkdir()
+        path = root/"measure-0.png"
+        path.write_bytes(bytes.fromhex("89504e470d0a1a0a"))
+        record = root/"measure.json"
+        artifact = dict(name=path.name,sha256=file_ref(path)["sha256"])
+        governance.atomic(record,dict(results=[dict(artifact=artifact)]))
+        request = dict(dynamic_browser=dict(actions=[dict(operation="screenshot")]))
+        receipt = dict(native_refs=[file_ref(record)],assertion_request=request)
+        rt = SimpleNamespace(config=dict(state_dir=str(self.root)))
+        frames = []
+        self.assertEqual(qa._review_frames(receipt,rt,frames)[0]["image_number"],1)
+        self.assertEqual(frames,[str(path)])
+        path.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            qa._review_frames(receipt,rt,[])
+
+    def test_static_slot_retry_honors_stop(self):
+        from unittest.mock import Mock
+        busy = ValueError("Shared host native capacity exhausted")
+        rt = Mock()
+        rt.should_stop.return_value = False
+        with patch.object(qa,"_run_native",side_effect=[busy,42,busy]), patch.object(
+                qa,"_native_policy",return_value=dict(provider="static_web")), patch.object(
+                qa.time,"sleep") as sleep:
+            self.assertEqual(qa._wait_for_static_slot({}, {}, rt, []),42)
+            rt.should_stop.return_value = True
+            with self.assertRaises(ValueError):
+                qa._wait_for_static_slot({}, {}, rt, [])
+            sleep.assert_called_once_with(1)
+
+    def test_large_qa_groups_and_limits(self):
+        from supervisor.sprint_runtime import department_budget
+        criteria = [dict(id=i,target=dict(platform="web")) for i in range(27)]
+        grouped = final_qa._ordinary_groups(criteria,{})
+        self.assertEqual([len(g) for g in grouped],[12,12,3])
+        self.assertEqual(sum(grouped,[]),criteria)
+        self.assertEqual(final_qa._ordinary_groups(criteria,{"pinned":{}}), [criteria])
+        binding = dict(department="qa",criterion_keys=criteria)
+        self.assertEqual(department_budget({},binding),1620)
+        self.assertEqual(department_budget(dict(department_budgets={"qa":60}),binding),60)
+        self.assertEqual(department_budget({},dict(binding,department="engineering")),600)
+
+    def test_static_repeat_requires_identical_approved_candidate(self):
+        from supervisor.sprint_runtime import file_ref
+        row = dict(id="C1",target_key="web")
+        rt = SimpleNamespace(config=dict(state_dir=str(self.root),
+            native_qa=dict(builds=dict(web=dict(provider="static_web")))))
+        assignment = dict(schema_version=1,purpose="final",project_id="p",contract_sha256="a"*64,
+            candidate_manifest_sha256="b"*64,operation_id="operation",assignment_id="fresh",
+            sprint_id=None,criteria=[row],candidate=dict(tree_id="same"),test_scope=dict(oracle_ref={"path":"plan"}))
+        script = dict(method="browser",id="repeated")
+        receipt = self.root/"runs"/"cycle"/"evidence"/"old.json"
+        governance.atomic(receipt,dict(assignment,assignment_id="old",method="browser",status="passed",
+                                      assertion_request=dict(dynamic_browser=script)))
+        ledger = {cc.criterion_key(row):dict(status="passed",current_evidence=file_ref(receipt))}
+        governance.atomic(self.root/"state.json",dict(criteria=ledger))
+        with patch.object(qa,"_validate_selection",side_effect=lambda req,*args:req) as validate:
+            proposal = qa._repeat_static_plan(assignment,rt,{})
+            self.assertEqual(proposal["assignment_id"],"fresh")
+            self.assertEqual(proposal["observations"],[script])
+            self.assertNotIn("status",proposal)
+            self.assertIsNone(qa._repeat_static_plan(dict(assignment,contract_sha256="c"*64),rt,{}))
+            self.assertIsNone(qa._repeat_static_plan(dict(assignment,candidate=dict(tree_id="other")),rt,{}))
+            receipt.write_text("{}")
+            self.assertIsNone(qa._repeat_static_plan(assignment,rt,{}))
+            validate.assert_called_once()
+
+    def test_only_released_static_browser_retries_file_lock(self):
+        from native_qa import integration
+        from unittest.mock import Mock
+        cfg = dict(state_dir=str(self.root), native_qa=dict(builds=dict(web=dict(provider="static_web"))))
+        runtime = SimpleNamespace(config=cfg, should_stop=lambda:False)
+        manager = Mock()
+        locked = PermissionError("Permission denied: local-web/owned/ready.json")
+        with patch.object(qa,"_run_native",side_effect=[locked,["fresh"],locked,locked]) as run, \
+             patch.object(integration,"policy",return_value=dict(project="P")), \
+             patch.object(integration,"manager",return_value=manager),patch.object(qa.time,"sleep"):
+            manager.status.return_value = dict(leases=[])
+            self.assertEqual(qa._measure_web({}, {}, runtime, []),["fresh"])
+            manager.status.return_value = dict(leases=[dict(project="P")])
+            with self.assertRaises(PermissionError):
+                qa._measure_web({}, {}, runtime, [])
+            cfg["native_qa"]["builds"]["web"]["provider"]="web"
+            with self.assertRaises(PermissionError):
+                qa._measure_web({}, {}, runtime, [])
+            self.assertEqual(run.call_count,4)
+
+    def test_uniform_grid_adds_measurement_without_replacing_assertion(self):
+        grid = dict(operation="assert", operator="equal", selector="grid:8:8:.cell", expected="#ffffff")
+        cell = dict(grid, selector="pixel:50:50:.cell:nth-child(1)", expected="#ff0000")
+        click = dict(operation="click",selector="#clear")
+        original = dict(method="browser",actions=[cell,click,grid])
+        updated = qa._grid_baseline(original)
+        self.assertEqual(updated["actions"], [cell,click,grid,dict(cell,expected="#ffffff")])
+        self.assertEqual(original["actions"], [cell,click,grid])
+        unrelated = dict(original,actions=[cell,click,dict(grid,selector="grid:8:8:.other")])
+        self.assertEqual(qa._grid_baseline(unrelated),unrelated)
+
+    def test_grid_geometry_and_export_bounds(self):
+        from native_qa import browser_runner
+        from unittest.mock import Mock
+        page = Mock()
+        page.screenshot.return_value = b"capture"
+        cells = Mock()
+        cells.count.return_value = 4
+        items = [Mock() for _ in range(4)]
+        cells.all.return_value = items
+        for i, item in enumerate(items):
+            item.bounding_box.return_value = dict(x=i%2*10,y=i//2*10,width=10,height=10)
+        png, points = browser_runner.grid_points(page,cells,2,2)
+        self.assertEqual(png, b"capture")
+        self.assertEqual(points, [[5,5],[15,5],[5,15],[15,15]])
+        items[1].bounding_box.return_value["x"] = 9
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            browser_runner.grid_points(page,cells,2,2)
+        with self.assertRaisesRegex(ValueError, "dimensions"):
+            browser_runner.grid_points(page,cells,4,4)
+        with self.assertRaisesRegex(ValueError, "No measured PNG"):
+            browser_runner.sample_pixel(None,page,None,
+                dict(selector="png:20:50:export",operator="equal"),None)
+        with self.assertRaisesRegex(ValueError, "percentage"):
+            browser_runner.sample_pixel(None,page,None,
+                dict(selector="pixel:100:0:#canvas",operator="equal"),None)
+
+    def test_registered_browser_counts_and_legacy_target(self):
+        target = dict(platform="web", capability="local headless browser")
+        self.assertEqual(qa._oracle_methods(dict(target=target)), ["browser"])
+        plan = dict(required_observations=[dict(description="No external resource requests")])
+        self.assertTrue(qa._browser_request_trace(plan))
+        plan["required_observations"].append(dict(description="No unrelated input events"))
+        self.assertFalse(qa._browser_request_trace(plan))
+        ref = self.root / "trace.json"
+        def verify(counts):
+            governance.atomic(ref, dict(results=[dict(request_counts=dict(local=n, external=e),
+                routing="same-origin only, other routes aborted, service workers blocked",
+                request_events=[dict(sequence=i+1,scope="local") for i in range(n)]) for n,e in counts]))
+            qa.evidence.browser_requests(dict(native_refs=[qa.evidence.reference(ref)],
+                assertion_request=dict(dynamic_browser=dict(actions=[{}, {}]))))
+        verify([(1,0),(3,0)])
+        for counts in [[(1,0)], [(1,0),(2,1)], [(2,0),(1,0)], [(0,0),(0,0)]]:
+            with self.assertRaises(ValueError):
+                verify(counts)
+
+    def test_qa_attempts_and_blocked_verdicts(self):
+        for attempted, verdict in [(True, "blocked"), (False, "untested")]:
+            check = dict(name="A", target="Web", attempted=attempted)
+            log = []
+            qa_activity._include_verdict(check, dict(id="A", status="blocked",
+                observed="Missing independent assessment"), [], log, "now")
+            self.assertEqual(check["status"], verdict)
+            self.assertIn(verdict.capitalize(), log[0]["message"])
+
+    def test_partial_selection_retries_only_missing(self):
+        from unittest.mock import Mock
+        rows = [dict(id=letter,target_key="web") for letter in "ABC"]
+        assignment = dict(schema_version=1,project_id="project",assignment_id="assignment",
+            operation_id="op",contract_sha256="a"*64,sprint_id=None,candidate_manifest_sha256="b"*64,
+            criteria=rows,test_scope={},delivery={})
+        def request(*ids):
+            return dict(qa._header(assignment), observations=[
+                dict(criterion_keys=[dict(criterion_id=i,target_key="web")]) for i in ids])
+        runtime = SimpleNamespace(should_stop=lambda:False, invoke=Mock(return_value=request("B")))
+        with patch.object(qa,"_validate_selection",side_effect=lambda req,*args:req):
+            result = qa._retry_individual_plans(assignment,runtime,"",assignment,request("A","C"))
+        self.assertEqual(runtime.invoke.call_count,1)
+        self.assertEqual(runtime.invoke.call_args.args[-1]["criteria"],[rows[1]])
+        self.assertEqual(result,request("A","C","B"))
+
     def test_qa_activity(self):
         from json import dumps
         read = lambda suffix="": service_web.get(None, self.root, "/api/qa-runs" + suffix)
@@ -35,6 +364,9 @@ class InfrastructureTests(unittest.TestCase):
         (live/"evidence").mkdir()
         runtime = SimpleNamespace(cycle=live)
         qa_activity.note(runtime,"start")
+        qa_activity.note(runtime,"missing",[row],detail="Independent event capture unavailable")
+        qa_activity.note(runtime,"plan",[row],detail="Component checks")
+        qa_activity.note(runtime,"correction",[row],detail="Missing baseline")
         qa_activity.note(runtime,"test",[row])
         qa_activity.note(runtime,"done",[row])
         qa_activity.note(runtime,"private prompt")
@@ -46,6 +378,10 @@ class InfrastructureTests(unittest.TestCase):
         view = read()
         self.assertEqual([x["status"] for x in view["runs"]],["running","failed"])
         self.assertEqual(view["detail"]["checks"][0]["status"],"processed")
+        messages = [event["message"] for event in view["detail"]["log"]]
+        self.assertIn("Testing unavailable · Independent event capture unavailable · C1", messages)
+        self.assertIn("Choosing tests for the approved criteria · Component checks · C1", messages)
+        self.assertIn("Correcting the proposed checks · Missing baseline · C1", messages)
         self.assertIn("Running checks", dumps(view))
         self.assertIn("Save changes", dumps(view))
         with patch("dashboard_data.pid_alive", return_value=False):
@@ -195,13 +531,13 @@ class InfrastructureTests(unittest.TestCase):
         with patch.object(readiness,"verify"),patch.object(final_qa,"desktop_context",return_value=({},{})), \
              patch.object(final_qa,"manual",side_effect=ValueError("control absent")) as manual, \
              patch.object(final_qa,"fresh_desktop",return_value=nullcontext(("owned",))), \
-             patch.object(final_qa.time,"sleep"),patch.object(assisted_qa,"operate",return_value=repair) as driver, \
+             patch.object(final_qa.time,"sleep"),patch.object(assisted_qa,"repair",return_value=repair) as driver, \
              patch.object(qa,"_run_native",side_effect=[RuntimeError("automation failed"),[{"status":"passed"}]]) as run:
             def check():
                 return final_qa.desktop({"delivery":{}},runtime,row,{})["status"]
             self.assertEqual(check(),"passed")
             self.assertEqual(run.call_count,2)
-            self.assertEqual(driver.call_args.args[-2],"automation failed")
+            self.assertEqual(driver.call_args.args[-1],"automation failed")
             manual.assert_not_called()
             driver.reset_mock()
             run.side_effect=[[{"status":"passed"}],[{"status":"failed"}]]
@@ -221,44 +557,60 @@ class InfrastructureTests(unittest.TestCase):
             driver.assert_not_called()
             manual.assert_called_once()
 
-    def test_assisted_input_boundary(self):
-        import time
+    def test_control_timeout_diagnosis(self):
         from native_qa import host_visual
+        from unittest.mock import Mock
+        capture = Mock(side_effect=[dict(words=[]), TimeoutError("Desktop OCR did not finish within its budget")])
+        with patch.object(host_visual.time, "sleep"), self.assertRaisesRegex(TimeoutError, "Control '8'.*match: 1"):
+            host_visual._locate_control(capture, "8", float("inf"))
+
+    def test_extra_read_keeps_terminal_expectation(self):
         from supervisor import assisted_qa
-        frame=self.root/"frame.ppm"
-        frame.write_bytes(b"P6\n120 120\n255\n"+b"\x00"*43200)
-        observed=dict(screenshot_path=str(frame),screenshot_sha256=governance.digest("test"),
-                      text="Window",words=[],width=240,height=240)
-        cfg=dict(state_dir=str(self.root))
-        governance.atomic(self.root/"qa-recovery.json",True)
-        rt=SimpleNamespace(config=cfg,cycle=self.root,should_stop=lambda:False)
-        row=dict(id="CA",target_key="target",expected="Change a value",target=dict(platform="windows"))
-        assignment=dict(assignment_id="run",candidate_manifest_sha256="a"*64)
-        def attempt(control):
-            live=dict(state="ready",expires=time.time()+90,cancelled=False,project="trial",candidate="candidate",config="test")
-            provider=SimpleNamespace(directory=lambda _:self.root)
-            manager=SimpleNamespace(providers=dict(windows=provider),lease=lambda _:dict(live))
-            def decide(*args):
-                if control=="takeover":
-                    (self.root/"operator-request").write_text("test")
-                elif control=="cancel":
-                    live["cancelled"]=True
-                else:
-                    live["expires"]=0
-                return dict(action="click",x=10,y=10,label="")
-            with patch.object(host_visual,"observe",return_value=observed),patch.object(assisted_qa,"decide",side_effect=decide), \
-                    patch.object(browser_console,"transport") as transport, \
-                    patch.object(time,"sleep",side_effect=lambda _: (self.root/"operator-held").unlink(missing_ok=True)):
-                with self.assertRaises((RuntimeError,TimeoutError)):
-                    assisted_qa.operate(assignment,rt,row,[],control,(manager,"lease",{}))
-                transport.assert_not_called()
-                self.assertFalse((self.root/"visual-running").exists())
-        for control in ("cancel","expired","takeover"):
-            attempt(control)
+        from unittest.mock import Mock
+        initial = dict(verb="expect", label="", value="0")
+        intermediate = dict(initial, value="12")
+        clicks = [dict(verb="click", label=str(i), value="") for i in range(18)]
+        original = [initial, *clicks, initial]
+        reply = dict(diagnosis="Measure before clearing", steps=[initial, clicks[0], intermediate, *clicks[1:]])
+        runtime = SimpleNamespace(config={}, cycle=self.root, invoke=Mock(return_value=reply))
+        corrected = assisted_qa.repair({},runtime,dict(id="A1",target_key="windows"),{},original,"No change")
+        self.assertEqual(corrected, [*reply["steps"], initial])
+        final_qa.preserve_expectations(original, corrected)
+        for bad in (corrected[1:], [*corrected[:-1], intermediate], [initial, *clicks, *clicks[:2], initial]):
+            with self.assertRaises(ValueError):
+                final_qa.preserve_expectations(original, bad)
+
+    def test_component_before_and_after(self):
+        from supervisor import qa_python
+        import json
+        def source(*keys):
+            calls = json.dumps([["press", k] for k in keys])
+            step = dict(cwd=".",argv=qa_python.PREFIX+["calculator","Calculator","display",calls])
+            return qa._local_source(step, dict(source="stdout"), "component")
+        before, after = source("8"), source("8", "toggle")
+        self.assertTrue(qa._same_measurement(source(), before))
+        self.assertTrue(qa._same_measurement(before, after))
+        self.assertFalse(qa._same_measurement(before, source("7", "toggle")))
+        self.assertFalse(qa._same_measurement(before, before))
+        self.assertFalse(qa._same_measurement(after, before))
+        self.assertFalse(qa._ordered_effect([(0,before,"8"),(1,after,"8")]))
+
+    def test_assisted_input_boundary(self):
+        from supervisor import assisted_qa
+        from unittest.mock import Mock
+        runtime = SimpleNamespace(config={}, cycle=self.root, invoke=Mock())
+        row = dict(id="A1", target_key="windows")
+        with patch.object(browser_console, "transport") as console:
+            runtime.invoke.return_value = dict(diagnosis="Missing event capture", steps=[])
+            with self.assertRaisesRegex(ValueError, "Missing event capture"):
+                assisted_qa.repair({},runtime,row,{},[],"observer missing")
+            runtime.invoke.return_value = dict(action="click", x=10, y=20)
+            with self.assertRaises(ValueError):
+                assisted_qa.repair({},runtime,row,{},[],"OCR timeout")
+            console.assert_not_called()
 
     def test_input_contract(self):
         from native_qa import host_visual
-        from supervisor import assisted_qa
         step=final_qa.normalize_step(dict(verb="expect",label="Record",value=""))
         self.assertEqual(step["value"],"Record")
         for value in ("","success","OK"):
@@ -267,9 +619,6 @@ class InfrastructureTests(unittest.TestCase):
         word=dict(text="Record",x=15,y=20,width=100,height=18)
         self.assertEqual(len(host_visual.matches([word,word],"Record")),2)
         self.assertEqual(len(host_visual.matches([word,dict(word,x=121,text="name")],"Record name")),1)
-        for point in ((-1,0),(40,400),(640,30),(True,40)):
-            with self.assertRaises(ValueError):
-                assisted_qa.position(point,640,400)
 
     def test_desktop_plan_and_replay(self):
         from native_qa import integration
@@ -440,45 +789,26 @@ class InfrastructureTests(unittest.TestCase):
                                verified_delivery=lambda *a:[dict(delivery,location=str(self.root))],
                                verify_gates=lambda *a:dict(verified=True,integration=[],release=[]))
         decision=completion.evaluate(scope,approval,state,candidate,reader)
-        self.assertEqual(decision["status"],"delivered",decision)
-        record=completion.record_payload(decision)
-        self.assertIn("Independent testing incomplete",completion.render_delivery(record))
-        state.update(status="delivered",completion=save("completion/original.json",record))
+        self.assertEqual(decision["status"], "blocked", decision)
+        self.assertIsNone(state["completion"])
+        self.assertEqual(state["blocker"]["department"], "qa")
+        self.assertEqual(state["blocker"]["blocked_operation"], pending)
+        self.assertEqual(sprint_loop.next_action(scope, state, dict(integrity_verified=True,
+                         recovery_eligible=True), "run", governance.utc())["kind"], "recovery")
+        with self.assertRaises(ValueError):
+            completion.record_payload(decision)
+        self.assertTrue(completion.retryable_final_qa(state))
+        for hold in (dict(recovery_enabled=False), dict(user_request={"required": True})):
+            self.assertFalse(completion.retryable_final_qa(dict(state, blocker={**state["blocker"], **hold})))
+        # A pre-upgrade delivery must be readable but cannot grant acceptance.
+        state.update(status="delivered", blocker=None, completion=save("completion/original.json", {}))
         sprint_state.validate(state)
-        with patch.object(completion,"inspect_profile",return_value=(scope,approval,state,candidate,reader)):
-            projection=completion.project_status({})
+        with patch.object(completion, "inspect_profile", return_value=(scope,approval,state,candidate,reader)):
+            projection = completion.project_status({})
+            self.assertEqual(projection["status"], "blocked")
+            self.assertEqual(projection["completion_decision"], "qa_required")
             self.assertFalse(projection["release_ready"])
-            self.assertEqual(projection["status"],"delivered")
-        from supervisor import owner_checks
-        profile = dict(state_dir=str(self.root), source_root=str(self.root), approval=state["approval_ref"],
-                       ownership_lock_root=str(self.root/"locks"), profile_version=2)
-        reader.profile, reader.contract = profile, scope
-        save("state.json", state)
-        control = self.root/"control"
-        save("control/agency/profile/project.json", profile)
-        def inspect(profile, current=None):
-            return scope, approval, current or sprint_state.load(self.root/"state.json"), candidate, reader
-        request = dict(keys[0], completion=state["completion"]["sha256"])
-        with patch.object(completion, "inspect_profile", side_effect=inspect), patch.object(
-                sprint_loop, "profile_inputs", return_value=(scope, approval)), patch.object(
-                completion, "ProfileEvidenceReader", return_value=reader):
-            with self.assertRaisesRegex(ValueError, "Delivery changed"):
-                owner_checks.record(profile, dict(request, completion="0"*64))
-            with self.assertRaisesRegex(ValueError, "unverified"):
-                owner_checks.record(profile, dict(request, target_key="other"))
-            result = service_web.mutate(None, control, "owner-check", request)
-            self.assertEqual(result["status"], "OWNER CHECKED")
-            projection = completion.project_status(profile)
-            self.assertTrue(projection["release_ready"], projection["reason"])
-            record = projection["completion"]
-            self.assertEqual(record["criteria"][0]["status"], "owner_checked")
-            self.assertIn("OWNER CHECKED", completion.render_delivery(record))
-            with self.assertRaises(ValueError):
-                owner_checks.record(profile, request)
-            checked = sprint_state.load(self.root/"state.json")
-            changed = dict(candidate, manifest_sha256="0"*64)
-            self.assertEqual(completion.evaluate(scope, approval, checked, changed, reader)["status"], "blocked")
-            Path(record["criteria"][0]["evidence_ref"]["path"]).write_text("{}")
-            self.assertFalse(completion.project_status(profile)["release_ready"])
+            self.assertIsNone(projection["completion"])
+            self.assertFalse(projection["criterion_projection"][0]["owner_eligible"])
         state["processed_results"].clear()
         self.assertEqual(completion.evaluate(scope,approval,state,candidate,reader)["status"],"blocked")

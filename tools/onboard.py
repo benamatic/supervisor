@@ -74,6 +74,7 @@ def main():
     parser.add_argument("--editable-path", action="append", help="Approved relative editable path")
     parser.add_argument("--opaque-tracked-secrets", action="store_true",
                         help="Authorize fingerprinting tracked sensitive files without including their contents in planning evidence")
+    parser.add_argument("--independent-qa", action="store_true", help="Require independent verification before delivery")
     parser.add_argument("--target-platform", choices=("windows", "linux"))
     parser.add_argument("--allowed-platforms", nargs="+", choices=("windows", "linux"))
     args = parser.parse_args()
@@ -102,6 +103,7 @@ def main():
         data = {
             "project_name": args.project_name, "objective": args.objective, "references": args.reference, "attachments": args.attachment,
             "opaque_tracked_secrets": args.opaque_tracked_secrets,
+            "independent_qa": args.independent_qa,
         }
         for key, value in (
             ("location", args.location), ("repository_ref", args.repository_ref), ("spec", args.spec),

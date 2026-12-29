@@ -18,7 +18,8 @@ def _validate_interactive_job(job, actions):
         or job["files"]
         or job["argv"]
         or not isinstance(actions, list)
-        or not 1 <= len(actions) <= 20
+        or not 1 <= len(actions) <= 24
+        or sum(not isinstance(a, dict) or a.get("operation") != "assert" for a in actions) > 19
     ):
         raise ValueError("Invalid host visual job")
 
@@ -72,7 +73,8 @@ def validate(job):
         for action in actions:
             c.action("windows", action)
             if action["operation"] not in ("click", "double_click", "right_click", "move", "scroll", "key", "drag", "type", "assert", "wait", "app_close") or (
-                    action["operation"] == "assert" and action["selector"] != "screen"):
+                    action["operation"] == "assert" and action["selector"] != "screen"
+                    and (action["selector"], action["operator"]) != ("screen:readout", "equal")):
                 raise ValueError("Host visual jobs require visible text clicks and screen assertions")
         if actions[-1]["operation"] != "assert" or job["observation"]["stream"] != "stdout":
             raise ValueError("Host visual job requires a final screen assertion")

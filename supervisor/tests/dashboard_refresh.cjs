@@ -79,7 +79,7 @@ async function nativeRoleSettings(){
   const settings={default:{engine:"codex",provider:"openai",model:"initial"},areas:{}};
   const fixture={settings,roles:["test"],engines:["codex","opencode"],revision:"original",
     providers:[{id:"openai",engines:["codex","opencode"]}]};
-  const env={node,panel:()=>node(),structuredClone,beginView:()=>true,button:(p,k,f)=>buttons[k]=f,
+  const env={dirty:false,node,panel:()=>node(),structuredClone,beginView:()=>true,button:(p,k,f)=>buttons[k]=f,
     api:async path=>path==="/api/settings"?fixture:[],table(){},colStatus:{},inspectRow(){},act:(a,data)=>data};
   vm.runInNewContext(js.slice(js.indexOf("async function settingsView("),js.indexOf("let infraResource=")),env);
   await env.settingsView(1);
@@ -102,9 +102,36 @@ async function nativeRoleSettings(){
   assert.ok(model.disabled);
   assert.equal(engine.value,"codex");
   assert.equal(buttons["Save role settings"]().settings.areas.test,undefined);
-  console.log("Native role labels, inheritance, overrides and save passed");
+  assert.equal(buttons["Add Reviewer"],undefined);
+  console.log("Native role settings remain separate from workflow design");
 }
 nativeRoleSettings().catch(e=>{console.error(e);process.exitCode=1;});
+
+async function livePreview(){
+  let canvas,draws=0,next,available=true;
+  const node=tag=>{
+    const element={isConnected:true,append(){},setAttribute(){},getContext:()=>({drawImage(){draws++;}})};
+    if(tag==="canvas")canvas=element;
+    return element;
+  };
+  const env={node,badge(){},document:{querySelector:()=>null},api:async()=>({csrf:"test"}),
+    setTimeout:cb=>{next=cb;},button(){throw Error("Web preview is read only");},
+    fetch:async (path,request)=>{
+      assert.equal(path,"/api/console");
+      assert.deepEqual(JSON.parse(request.body),{instance:"lease",agency:true,op:"frame"});
+      return {ok:available,blob:async()=>({})};
+    },createImageBitmap:async()=>({width:640,height:480,close(){}})};
+  vm.runInNewContext(js.slice(js.indexOf("function desktopPreview("),js.indexOf("async function qaView(")),env);
+  env.desktopPreview(node(),{platform:"web",id:"lease",state:"active"});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(draws,1);
+  assert.equal(canvas.hidden,false);
+  available=false;
+  await next();
+  assert.equal(canvas.hidden,true);
+  console.log("Read-only lease preview and stale frame clearing passed");
+}
+livePreview().catch(e=>{console.error(e);process.exitCode=1;});
 
 async function liveQaScroll(){
   const nodes={}, page={scrollY:0,scrollTo({top}){this.scrollY=top;}};

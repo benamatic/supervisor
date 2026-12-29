@@ -3,7 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import shlex
 
-from supervisor import governance, project_contract, sprint_state, owner_checks
+from supervisor import engineering_plan, governance, project_contract, sprint_state, owner_checks
 from supervisor.observation_evidence import compatibility, verify_receipt
 from supervisor.sprint_runtime import config, profile_inputs, snapshot_for, verified_ref
 
@@ -34,7 +34,7 @@ def _check_pending_operation(pending):
 def _ledger_changed(ledger, row):
     return (
         ledger["expected_sha256"] != governance.digest(row)
-        or ledger["sprint_id"] != row["sprint_id"]
+        or (row["sprint_id"] is not None and ledger["sprint_id"] != row["sprint_id"])
         or ledger["criterion_id"] != row["id"]
         or ledger["target_key"] != row["target_key"]
     )
@@ -44,7 +44,7 @@ def _failed_criteria(criteria, sid, state):
     return [
         _key(row)
         for row in criteria
-        if row["sprint_id"] == sid
+        if state["criteria"][project_contract.criterion_key(row)]["sprint_id"] == sid
         and state["criteria"][project_contract.criterion_key(row)]["status"] == "failed"
     ]
 
@@ -71,6 +71,9 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
         _validate_final_state(digest, state, approval, evidence_reader, live_candidate)
         pending = state["pending_operation"]
         _check_pending_operation(pending)
+        units = engineering_plan.roadmap(contract, state)
+        if not units:
+            return _decision("planning_required", "Engineering roadmap awaits adoption")
     except (ValueError, OSError, KeyError, TypeError) as exc:
         return _decision("blocked", str(exc))
     if state["blocker"]:
@@ -86,7 +89,7 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
             return _decision("blocked", "Original criterion definition binding changed", criterion_keys=[_key(row)])
 
     # Repair returns to its owning original sprint, including a late final defect.
-    for sprint in contract["roadmap"]:
+    for sprint in units:
         sid = sprint["id"]
         ledger = state["sprints"].get(sid)
         if not ledger:
@@ -99,7 +102,7 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
             return _decision("engineering_required", "Original implementation remains outstanding", sprint_id=sid)
 
     # Require real delivery metadata and verify the live location and byte lineage.
-    last_id = contract["roadmap"][-1]["id"]
+    last_id = units[-1]["id"]
     try:
         delivery = evidence_reader.verified_delivery(contract, state, live_candidate)
     except (ValueError, OSError, KeyError, TypeError) as exc:
@@ -109,22 +112,27 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
 
     # One outstanding batch. Whole-candidate compatibility is the conservative
     # default; a receipt from an earlier changed candidate is retained as history.
-    outstanding, accepted, gaps = [], [], []
+    skipped = contract["project"].get("qa_policy") == "disabled"
+    outstanding, accepted = [], []
     for row in criteria:
         ledger = state["criteria"][project_contract.criterion_key(row)]
         ref = ledger["current_evidence"]
+        if skipped:
+            if ledger["status"] not in ("pending", "skipped") or ref or ledger["records"]:
+                return _decision("blocked", "Independent QA history conflicts with the approved setting")
+            accepted.append({**_key(row), "status": "skipped", "target": row["target"],
+                             "expected": row["expected"], "reason": "Independent QA disabled at approval"})
+            continue
         if ledger["status"] == "blocked":
             if contract["project"].get("qa_policy") and _current_gap(state, ledger, row, live_candidate, evidence_reader):
-                gaps.append({**_key(row), "status":"unverified", "target":row["target"],
-                             "expected":row["expected"], "reason":ledger["disposition_reason"],
-                             "report":ledger["records"][-1]})
+                outstanding.append(_key(row))
                 continue
             return _decision("blocked", ledger["disposition_reason"], criterion_keys=[_key(row)])
         applicable = _applicable(state, ledger, row, live_candidate, evidence_reader)
         if not applicable:
             outstanding.append(_key(row))
         else:
-            accepted.append({**_key(row), "sprint_id": row["sprint_id"], "outcome_id": row["outcome_id"],
+            accepted.append({**_key(row), "sprint_id": ledger["sprint_id"], "outcome_id": row["outcome_id"],
                              "target": row["target"], "expected": row["expected"], "status": ledger["status"],
                              "evidence_ref": deepcopy(ref), "candidate_manifest_sha256": live_candidate["manifest_sha256"]})
     if outstanding:
@@ -147,16 +155,16 @@ def evaluate(contract, approval, state_snapshot, live_candidate, evidence_reader
             {"id": sprint["id"], "goal": sprint["goal"], "disposition": "accepted",
              "outcomes": deepcopy(state["sprints"][sprint["id"]]["outcome_dispositions"]),
              "accepted_candidate": deepcopy(state["sprints"][sprint["id"]]["accepted_candidate"])}
-            for sprint in contract["roadmap"]
+            for sprint in units
         ],
-        "criteria": accepted + gaps, "integration": deepcopy(gates["integration"]),
+        "criteria": accepted, "integration": deepcopy(gates["integration"]),
         "release": deepcopy(gates["release"]), "blockers": [], "defects": [],
         "reconciliation_required": False,
         "completed_at": (state.get("last_transition") or {}).get("at", approval["approved_at"]),
     }
     project_contract.validate_message("completion", record)
-    if gaps:
-        return _decision("delivered", f"Delivered locally. {len(gaps)} criteria could not be independently tested.", record=record)
+    if skipped:
+        return _decision("delivered", "Delivered locally without Independent QA. Unverified, release withheld.", record=record)
     return _decision("complete", _acceptance_reason(accepted), record=record)
 
 
@@ -256,7 +264,9 @@ def _key(row):
 
 
 def record_payload(decision):
-    if decision["status"] not in ("complete", "delivered"):
+    allowed = {"complete": {"passed", "owner_checked"}, "delivered": {"skipped"}}.get(decision["status"])
+    if not allowed or not decision["record"]["criteria"] or any(
+            row["status"] not in allowed for row in decision["record"]["criteria"]):
         raise ValueError("Only a complete decision has a completion record")
     return deepcopy(project_contract.validate_message("completion", decision["record"]))
 
@@ -265,7 +275,7 @@ def render_delivery(record):
     record = project_contract.validate_message("completion", record)
     lines = ["# Delivery", "", f"Project {record['project_id']}", "",
              f"Candidate {record['candidate']['candidate_id']}", ""]
-    gaps = [r for r in record["criteria"] if r["status"] == "unverified"]
+    gaps = [r for r in record["criteria"] if r["status"] in ("unverified", "skipped")]
     if gaps:
         lines.extend(["## Independent testing incomplete", "", "Local delivery only. Release approval withheld.", ""])
         lines.extend(f"- {r['criterion_id']} ({r['target']['platform']}) — {r['reason']}" for r in gaps)
@@ -340,7 +350,7 @@ class ProfileEvidenceReader:
         snapshot = snapshot_for(candidate)
         files = snapshot["files"]
         retained = None
-        for sprint in reversed(contract["roadmap"]):
+        for sprint in reversed(engineering_plan.roadmap(contract, state)):
             item = state["sprints"][sprint["id"]].get("retained_candidate") or {}
             identity = item.get("identity", {})
             if (identity.get("manifest_sha256") == candidate["manifest_sha256"]
@@ -433,9 +443,6 @@ class ProfileEvidenceReader:
                             break
                     except (ValueError, OSError, KeyError, TypeError):
                         continue
-                if (matched is None and ledger["status"] == "blocked" and contract["project"].get("qa_policy")
-                        and _current_gap(state, ledger, row, candidate, self)):
-                    continue  # This remains unverified and cannot yield a release record.
                 if matched is None:
                     return {"verified": False, "reason": "Required protected/native check lacks current independent evidence: " + check["id"]}
                 records.append({"check_id": check["id"], **_key(row), "evidence_ref": matched})
@@ -505,6 +512,7 @@ def inspect_profile(profile, state=None):
     state = state if state is not None else sprint_state.load(Path(profile["state_dir"]) / "state.json")
     if state["approval_ref"] != profile["approval"]:
         raise ValueError("Current approval reference differs from authoritative state")
+    engineering_plan.roadmap(contract, state)
     reader = ProfileEvidenceReader(profile, contract)
     live_candidate = None
     if not agency.pending_worker_records(Path(profile["state_dir"])):
@@ -533,6 +541,14 @@ def unverified_delivery(state):
     return None
 
 
+def retryable_final_qa(state):
+    blocker = state["blocker"]
+    return bool(not state["active"] and not state["reconciliation_required"] and blocker
+                and blocker["department"] == "qa" and blocker.get("recovery_enabled")
+                and not blocker.get("user_request") and blocker["blocked_operation"]["purpose"] == "final"
+                and blocker["candidate"] == state["checkpoint"])
+
+
 def project_status(profile, state=None):
     """Read-only v2 status for both CLI and dashboard, with current readiness."""
     try:
@@ -542,7 +558,7 @@ def project_status(profile, state=None):
         return {"available": True, "status": "blocked", "release_ready": False, "reason": str(exc)}
     status = state["status"]
     current_completion = None
-    reason = decision["reason"]
+    reason = "Engineering review limit reached. Choose a next step." if state.get("workflow_decision") else decision["reason"]
     if decision["status"] in ("complete", "delivered"):
         if state["completion"] and status == ("completed" if decision["status"] == "complete" else "delivered"):
             try:
@@ -569,19 +585,26 @@ def project_status(profile, state=None):
             ledger["disposition_reason"] = "Independent evidence is not currently applicable"
         if ledger["status"] == "owner_checked":
             ledger["disposition_reason"] = "OWNER CHECKED"
-        rows.append({**row, "ledger": ledger, "owner_eligible": bool(
+        rows.append({**row, "sprint_id": ledger.get("sprint_id"), "ledger": ledger, "owner_eligible": bool(
             current_completion and ledger["status"] == "blocked" and owner_checks.eligible(reader, row))})
     return {
         "available": True, "status": status, "release_ready": current_completion is not None and status == "completed",
         "reason": reason, "completion_decision": decision["status"],
+        "retryable_final_qa": retryable_final_qa(state),
+        "independent_qa": contract["project"].get("qa_policy") != "disabled",
         "completion": current_completion, "historical_completion": deepcopy(state["completion"]),
         "project": contract["project"]["name"], "objective": contract["objective"],
         "active_sprint_id": state["active_sprint_id"], "checkpoint": deepcopy(state["checkpoint"]),
         "sprints": deepcopy(state["sprints"]), "criteria": deepcopy(state["criteria"]),
+        "workflow_decision": deepcopy(state.get("workflow_decision")),
         "blocker": deepcopy(state["blocker"]), "reconciliation_required": state["reconciliation_required"],
         "generation": state["generation"], "contract_sha256": state["contract_sha256"],
         "cycle": state["cycle"], "active": deepcopy(state["active"]), "criterion_projection": rows,
-        "roadmap": deepcopy(contract["roadmap"]),
+        "roadmap": deepcopy(engineering_plan.roadmap(contract, state)),
+        **({"engineering_team": deepcopy(state.get("engineering_plan", {}).get("team")),
+            "feedback_units": [unit["id"] for unit in state.get("engineering_plan", {})
+                               .get("proposal", {}).get("units", []) if unit.get("user_feedback")]}
+           if "requirements" in contract else {}),
         "usage": deepcopy(state.get("usage")),
         "execution_overlay": deepcopy(state.get("execution_overlay")),
         "required_external_delivery": external_delivery_requirements(contract),

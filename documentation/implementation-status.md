@@ -1,5 +1,59 @@
 # Implementation status
 
+## Standalone Windows QA Testing Lab
+
+On December 29, 2026 the [development lab](qa-testing-lab.md) completed five rounds of all ten exercises with the configured Independent QA role (gpt-6-luna). Build `1bd314f2a6d8e1444f5e9321b90aebe49c7d4c429c8ade990687eae2fbc54f18` passed 50 of 50. All 50 QEMU leases closed normally. There were no skipped tasks, unsupported pass claims or operator interventions in this campaign. The 360 independent model turns included 273 dispatched inputs, 10 waits, 26 stale frames and one syntax rejection before dispatch, plus 50 verdicts. QA recovered autonomously. Event histories, task-specific state, timestamps, image hashes and process releases were checked separately. These are single-screen controlled Windows fixtures on one host. This result does not establish general product acceptance or cross-host reliability.
+
+The authenticated viewer yielded 1,610 live samples. All 360 frames used by QA matched a viewer sample for the same lease and every retired lease returned HTTP 410. A separate natural-language submission through the standalone server passed with 22 samples, two matched QA frames, HTTP 403 on an invalid credential and HTTP 410 after release. Verification used the served script's syntax and live transport without host GUI automation. The viewer page's rendered appearance was not tested.
+
+Two prior 50-attempt campaigns each recorded 48 passes. The first exposed a dropped final drag position and a focus-event scoring issue. The second blocked unexpected engine tool use and rejected an equivalent undo description. Those results are retained separately. A development recheck also recorded a transient guest worker result-file permission error. Later fresh guests completed. Standard-user UI Automation provided control hints on all 360 qualified turns. The engine emitted its expected Code Mode disabled warning on each turn. No model tools ran outside the supported dispatch path in the qualifying campaign.
+
+## Continuing independent verification
+
+The QA monitor distinguishes attempts blocked by missing evidence from tests that could not start. Mixed desktop results preserve unrelated cases, including after a failed check or missing script. Local static pages run in offline Chromium with resource requests served from the measured archive. Project-owned live previews cover both Chromium and disposable Windows desktops. A real Windows guest exposed its calculator window and input tools, but OCR missed individual keypad labels. This is still a limitation for Windows interaction tests.
+
+Four isolated browser calculators passed 9, 12, 6 and 8 checks respectively. A pixel editor passed 10 checks. All five passed release verification after the latest provider changes. In one pixel editor retest, cases 4 and 8 failed and the ninth assigned case still ran before repair. The tenth already had current evidence. A changed provider invalidates earlier receipts until revalidated. Replayed scripts receive new measurements and an independent assessment.
+
+The next isolated project, an original single-file raster editor, completed 14 engineering units and passed 27 of 27 independent checks. Together the six browser projects passed 72 checks with current evidence and matching exported sources. The editor required intervention during development. The first full run attempted 27 checks before repair. Later runs verified fixes to crop dragging and status bar occlusion, and the final tool selection journey used six screenshots and measured document changes. One complete editor run does not establish unattended repeatability for new projects.
+
+Separate Windows guest diagnostics exercised the original calculator using button clicks and keyboard input. Captured displays included 36 for 12 × 3, 10 and 27 for keyboard arithmetic, and recovery from division by zero. These diagnostics do not establish the absence of unrelated events or count toward acceptance of that project.
+
+## Retest diagnostics and recovery
+
+A live Windows calculator retest made three troubleshooting calls and remained blocked with twelve unverified criteria. The previous single-assignment command ended before runtime recovery. The QA-only command now permits bounded recovery and verified replay. The saved blocker passed recovery assignment validation. An end-to-end runtime recovery remains unverified.
+
+Offline validation admitted all four saved component proposals with the extended input comparison and compiled the repaired desktop script with the original eighteen inputs and readings 0, 12, 0. These checks established plan validity only. Focused checks covered retained terminal assertions, rejected unrelated input sequences, the control lookup diagnostic and activity log reasons. Desktop text recognition, event capture and actual product acceptance remain outstanding.
+
+## Assisted QA troubleshooting
+
+Headless Edge verified that a historical delivery with missing checks shows **Retest missing checks** on Independent QA. The browser emitted the expected `qa-request` action, intercepted before dispatch.
+
+A scripted Runtime invocation selected the configured recovery role, kept the candidate read-only and retained the QA assignment. A simulated OCR timeout with assistance enabled mid-check produced a corrected wait and an independent replay without a guest session for Recovery. Focused checks rejected direct input requests and changed expectations. No live agent or VM was used for this change.
+
+## Optional independent verification
+
+Scripted approval and coordinator tests covered default-off Agile delivery, skipped checks, release denial, opt-in final QA dispatch, blocked verification and historical gap handling. A simulated desktop failure checked enabling assistance mid-script and replay. Headless Edge checked the submission flag at desktop and mobile widths. A real Windows AppContainer ran a CLI fixture and four arithmetic examples on a disposable calculator copy. These observations cover worker execution and receipt verification. Live recovery, desktop OCR and event capture remain unverified.
+
+## Workspace after approval
+
+A headless Edge run used two disposable dashboard services, scripted intake responses and a simulated project launch. The approval job completed, the queue advanced, and the approving tab opened the correct Supervisor page with the approved workspace selected. The queue test also rejected mismatched intakes, unrelated jobs and invalid workspace IDs.
+
+## Independent QA at feedback checkpoints
+
+A disposable Agile run with scripted Engineering dispatched functional QA against the staged first increment and its assigned criterion before promotion. A simulated unavailable QA adapter blocked the run with the source unchanged. Scripted result transitions checked defect routing and pending final verification after promotion. The existing conditional workflow test retained the owner decision and final QA path. These checks did not exercise live models or real observer execution.
+
+## Engineering methodology presets
+
+Headless Edge switched between Default and ten named methodologies, restored a custom workflow with Undo, retained the conditional review loop and checked the layout at 1366 and 390 pixels. The browser intercepted the explicit save. Temporary settings round-tripped all eleven choices and supplied their guidance to planning and building prompts. Live model adherence remains unmeasured.
+
+## Conversational Engineering workflow
+
+A disposable run with scripted roles skipped optional advice, requested a revision, paused at the configured limit and stayed paused through Resume. One additional revision required a fresh decision. The earlier decision was rejected. Explicit handoff advanced to the remaining work and final QA dispatch without granting acceptance. A temporary settings test covered proposal isolation and stale saves. Headless Edge at 1366 and 390 pixels displayed a simulated draft, retained it across Engine navigation and a follow-up question, and emitted a separate save request. The browser save was intercepted. No live model interpretation or reviewer accuracy was measured.
+
+## Criteria-led planning after v0.4.7
+
+A disposable scripted run exercised intake, exact approval, read-only planning assignment, adoption, resume, staged implementation and promotion of two units sharing one requirement. Both criteria remained pending until final QA dispatch. A simulated unavailable QA call withheld release. A separate synthetic failure routed the exit criterion to its owning unit. Focused checks cover rejected allocations and changed plan records, role settings, bounded advisory calls, one planning correction, dashboard workflow controls and compatibility with earlier review and final delivery. No live model, provider, installed runtime or user profile was used. Model quality, real specialist handoffs and independently verified delivery of a new live project remain unqualified.
+
 ## Codex model selection in 0.4.7
 
 The Codex app server listed nine visible model IDs on the test host. The connection history now uses the recorded job state. Offline checks cover catalog pagination, filtering and CLI unavailability. Edge showed the saved recovery result as passed. The selector preserved inherited values and overrides, accepted manual input and produced the expected save payload with submission intercepted.
@@ -38,7 +92,7 @@ The [Sandbox lab](qa-toolset-status.md#windows-sandbox-lab) completed a live QA 
 
 The Infrastructure overview supports parallel desktop preparation and passive startup. Group setup controls now reflect active jobs and verified installations. Focused checks covered unchanged QEMU settings and transient Windows file contention. A disposable Local Chromium setup verified browser and HTTP roles in 33 seconds. Focused tests covered simultaneous preparation with simulated providers, duplicate admission, interrupted workers, tool reuse, download reporting and readiness indicators. End-to-end installation timing for Windows, Linux and Docker remains unverified.
 
-Independent QA supports [owner checks](infrastructure-042.md#owner-testing) for disclosed gaps on verified local deliveries. A disposable final-delivery fixture exercised the control action, completion and rejection of stale or altered evidence. This does not establish a live project acceptance run.
+Before optional QA, local deliveries with gaps supported owner checks. A disposable final-delivery fixture exercised the control action, completion and rejection of stale or altered evidence. This does not establish a live project acceptance run.
 
 ## 0.4.5 refactoring
 

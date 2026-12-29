@@ -101,6 +101,12 @@ legend { font-weight:650; padding:0 5px; }
 /* Independent QA */
 .qa-live,.qa-live h3,.qa-detail h3,.qa-counts,.qa-check {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .qa-live h3 {margin:0}
+.qa-check-reason{display:block;margin-top:4px;color:#875114}
+.qa-previews{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr));gap:16px}
+.qa-preview canvas{width:100%;max-height:46vh;object-fit:contain;background:#102332;border-radius:8px}
+.qa-preview span{font-size:13px;color:#516375}
+.qa-preview .vm-row{margin:0 0 8px}
+.qa-preview button{margin-left:auto}
 .qa-live>span,.qa-grid small,.qa-counts {color:#52647a}
 .qa-live button {margin-left:auto}
 .qa-dot {width:10px;height:10px;border-radius:50%;background:#94a3b8}
@@ -236,8 +242,9 @@ label.engine-role{cursor:pointer}
 .project-composer :is(.project-name,.project-objective){width:100%;border:0;outline:0;font:inherit;padding:9px 5px;display:block;border-radius:0}
 .project-composer .project-name{font-weight:600;border-bottom:1px solid #edf1f6}
 .project-composer .project-objective{font-size:16px;line-height:1.5;min-height:84px;max-height:42vh;field-sizing:content;resize:none;overflow:auto}
-.project-tools{display:flex;align-items:center;gap:14px;margin-top:4px}
-.project-tools .auto-mode{margin:0 0 0 auto;gap:5px;font-size:13px}
+.project-tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:4px}
+.project-tools .auto-mode{margin:0;gap:5px;font-size:13px}
+.project-tools .project-plus{margin-right:auto}
 .project-tools button{border:0;width:36px;height:36px;display:grid;place-items:center;padding:0;border-radius:50%;line-height:1;font-size:24px}
 .project-plus{position:relative;background:#f1f5f9;color:var(--nav)}
 .project-plus:is(:hover,[aria-expanded=true]){background:#dbefec;color:var(--accent)}
@@ -318,3 +325,54 @@ label.engine-role{cursor:pointer}
 .content:has(.infra-chip) .infra-line{min-height:41px}
 .infra-overview .sandbox-card .infra-line h3{margin-right:0}
 .content:has(.infra-chip) .infra.panel{padding:12px;margin-top:8px}
+
+/* Conversational workflow design */
+.flow-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);align-items:start;gap:18px}
+.flow-grid .panel{min-width:0;padding:20px}
+.flow-grid :is(h3,p,blockquote){margin:0}
+.flow-heading,.flow-actions,.flow-samples{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.flow-heading{justify-content:space-between}
+.flow-heading :is(a,small),.flow-grid small,.flow-link{color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.flow-heading a,.flow-link{color:var(--accent);font-weight:600;text-decoration:none}
+.flow-link{float:right;margin:0 0 12px 14px}
+.flow-heading a:hover,.flow-link:hover{text-decoration:underline}
+.flow-thread{max-height:36vh;min-height:150px;overflow:auto;margin:16px 0;display:flex;flex-direction:column;gap:12px;scrollbar-width:thin}
+.flow-bubble{max-width:93%;background:#f1f5f9;border-radius:4px 14px 14px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;align-self:flex-start;line-height:1.55}
+.flow-bubble small{display:block;font-weight:700;color:#41556c;margin-bottom:4px}
+.flow-bubble.user{align-self:flex-end;background:#e4f5f1;border-radius:14px 4px 14px 14px}
+.flow-bubble.user small{color:var(--accent)}
+.flow-samples{gap:6px;margin-bottom:12px}
+.flow-samples button.secondary{border-radius:18px;font-size:12px;padding:6px 10px;margin:0}
+.flow-composer{border:1px solid #bccad8;border-radius:12px;padding:12px;box-shadow:var(--shadow)}
+.flow-composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px #096e6614}
+.flow-composer textarea{width:100%;min-height:72px;border:0;outline:0;padding:0;line-height:1.5;font:inherit;resize:vertical}
+.flow-composer small{flex:1 1 130px}
+.flow-composer .primary,.flow-actions button{margin:0}
+.flow-chat .intake-error:not(:empty){margin-top:12px}
+.flow-picker{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin:14px 0 6px;font-weight:600}
+.flow-picker select{width:auto;max-width:100%;min-width:0;margin:0;font-weight:500}
+.flow-body .flow-practice{border-left:3px solid #98b9e8;padding-left:9px;margin:9px 0;color:#244d80}
+.flow-feedback{font-size:13px;line-height:1.5;margin:12px 0;color:#244d80;overflow-wrap:anywhere}
+.flow-method{white-space:pre-line;overflow-wrap:anywhere;font-size:14px;line-height:1.55;color:#465970;padding:10px 0 14px}
+.flow-phase{display:inline-block;font-size:11px;color:#14655e;background:#e3f4f0;padding:3px 9px;border-radius:14px;font-weight:650}
+.flow-phase.draft,.flow-limit{color:#8a530d;background:#fff5df}
+.flow-track{list-style:none;margin:0;padding:0;counter-reset:none}
+.flow-node{display:flex;gap:12px;position:relative;padding:0 0 14px}
+.flow-node::before{content:"";position:absolute;left:14px;top:29px;bottom:0;border-left:2px solid #cbdedc}
+.flow-index{z-index:1;flex:0 0 30px;height:30px;display:grid;place-items:center;background:var(--accent);color:white;border-radius:50%;font-size:13px;font-weight:650}
+.flow-body{flex:1;min-width:0;border:1px solid var(--border);padding:11px 14px;border-radius:10px;overflow-wrap:anywhere}
+.flow-body p{margin:5px 0;color:#42566c;font-size:13px;line-height:1.45;white-space:pre-wrap}
+.flow-body .flow-phase{background:#eef2f8;color:#48607b}
+.flow-fork{font-size:13px;border-top:1px dashed #ccd9e5;margin-top:9px;padding-top:9px}
+.flow-route{display:flex;gap:8px;align-items:baseline;margin-top:7px;color:#276259}
+.flow-route.loop{color:#94570d}
+.flow-route b{min-width:28px}
+.flow-grid .flow-limit,.flow-limit{margin:0 0 12px;padding:10px 12px;font-size:13px;border-radius:8px}
+.flow-end{padding:10px 12px;background:#e8f6f2;color:#145750;font-size:13px;font-weight:600;border-radius:8px}
+.flow-actions{justify-content:flex-end;padding:16px 0 8px}
+.flow-actions .primary{margin-left:auto}
+.flow-pause{border-left:4px solid #ac710f}
+.flow-pause blockquote{white-space:pre-wrap;overflow-wrap:anywhere;background:#fff7e7;margin:12px 0;padding:14px;border-radius:8px}
+@media(min-width:1081px){.flow-chat{position:sticky;top:80px}}
+@media(max-width:1080px){.flow-grid{grid-template-columns:1fr;gap:0}.flow-thread{min-height:0}.flow-grid .panel{padding:15px}}
+@media(max-width:580px){.flow-link{display:block;float:none;margin:8px 0}.flow-body{padding:10px}.flow-node{gap:8px}.flow-actions{justify-content:start}.flow-actions .primary{margin:0}}

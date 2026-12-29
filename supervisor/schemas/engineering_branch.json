@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 3000
+    },
+    "condition_met": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "note",
+    "condition_met"
+  ],
+  "additionalProperties": false
+}

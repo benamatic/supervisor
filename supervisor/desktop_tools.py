@@ -24,7 +24,7 @@ def catalogue(build, platform=None):
         controls["right_click"] = "Right-click a unique visible OCR phrase in label."
         controls["move"] = "Move to a unique visible OCR phrase in label."
         controls["scroll"] = "Scroll at a unique visible phrase in label. Put up or down in value."
-        controls["key"] = "Send one listed key or shortcut at a unique visible phrase in label. Put the key name in value."
+        controls["key"] = "Use label focus for the current foreground candidate without refocusing or moving the pointer. Alternatively use a unique visible phrase. Send one key in value: tab, enter, escape, backspace, up, down, left, right, home, end, ctrl+a, ctrl+c, ctrl+v, ctrl+z, ctrl+y, shift+tab, space, 0 through 9, + - * / . =."
         controls["drag"] = "Drag from a unique visible phrase in label to one in value."
         controls["type"] = "Replace a uniquely identified visible editable value with up to 80 letters, digits or spaces in value."
     if build.get("provider") == "windows_python_source":
@@ -47,8 +47,8 @@ def compile_steps(steps):
     actions = [visual_action(step) for step in steps]
     if not actions or actions[-1]["operation"] != "assert":
         raise ValueError("End with an observable expectation")
-    return guest_jobs.validate(dict(mode="interactive", timeout=120, files=[], argv=[], visual_actions=actions,
-        observation=dict(stream="stdout", operator="contains", expected=actions[-1]["expected"])))
+    return guest_jobs.validate(dict(mode="interactive", timeout=240 if any(a.get("selector") == "screen:readout" for a in actions) else 120, files=[], argv=[], visual_actions=actions,
+        observation=dict(stream="stdout", operator=actions[-1]["operator"], expected=actions[-1]["expected"])))
 
 
 @contextmanager
@@ -86,6 +86,10 @@ class StaleFrame(ValueError):
 class AmbiguousSelector(ValueError):
     """The current frame contains multiple targets for a requested input."""
 
+
+SERIAL_COMMAND = (r"(?:click|double|right|move) \d{1,5} \d{1,5}|scroll \d{1,5} \d{1,5} (?:up|down)|"
+                 r"drag \d{1,5} \d{1,5} \d{1,5} \d{1,5}|type \d{1,5} \d{1,5} [A-Za-z0-9 ]{1,80}|"
+                 r"key \d{1,5} \d{1,5} (?:tab|enter|escape|backspace|up|down|left|right|home|end|ctrl\+[acvzy]|shift\+tab|space|[0-9.+*/=-])")
 
 class LauncherClient:
     """Nonce-bound serial channel to the fixed, candidate-scoped guest helper."""
@@ -130,7 +134,7 @@ class LauncherClient:
                 raise ValueError("Guest challenge response did not match")
             capabilities=self._exchange("capabilities").split()
             tools=[name for name in capabilities if name in {"click","double","right","move","scroll","drag","type","key"}]
-            diagnostics=[name for name in capabilities if name in {"health","collect","kit","close","audio_inventory","audio_sample","inspect","fixture_ready","fixture_stop"}]
+            diagnostics=[name for name in capabilities if name in {"health","collect","accessibility","kit","close","audio_inventory","audio_sample","inspect","fixture_ready","fixture_stop"}]
             self.discovery={"status":"available","input_transport":"serial_challenge_verified",
                             "tools":tools,"diagnostics":diagnostics,"windows":windows[:40]}
             if "collect" in diagnostics:
@@ -149,7 +153,7 @@ class LauncherClient:
         return json.loads(self.diagnostic("inspect"))
 
     def diagnostic(self, command):
-        if command not in ("health","collect","kit","close","audio_inventory","audio_sample","inspect"):
+        if command not in ("health","collect","accessibility","kit","close","audio_inventory","audio_sample","inspect"):
             raise ValueError("Unsupported launcher diagnostic")
         if self.discovery is None:
             self.discovery=self.discover()
@@ -166,10 +170,7 @@ class LauncherClient:
         return self._exchange(f"fixture_{action} {port} {nonce}")
 
     def call(self, command):
-        grammar=(r"(?:click|double|right|move) \d{1,5} \d{1,5}|scroll \d{1,5} \d{1,5} (?:up|down)|"
-                 r"drag \d{1,5} \d{1,5} \d{1,5} \d{1,5}|type \d{1,5} \d{1,5} [A-Za-z0-9 ]{1,80}|"
-                 r"key \d{1,5} \d{1,5} (?:tab|enter|escape|backspace|up|down|left|right|home|end|ctrl\+[azy]|shift\+tab)")
-        if not re.fullmatch(grammar, command):
+        if not re.fullmatch(SERIAL_COMMAND, command):
             raise ValueError("Unsupported bounded launcher tool command")
         if self.discovery is None:
             self.discovery=self.discover()
@@ -244,6 +245,9 @@ class DesktopTools:
             self.discovery=self.launcher.discover()
             if self.discovery["status"]=="available" and "close" in self.discovery.get("diagnostics",[]):
                 self.state["guest_lifecycle_call"]=self.launcher.diagnostic
+            if "accessibility" in self.discovery.get("diagnostics", []):
+                from supervisor.desktop_readings import accessibility
+                self.discovery["untrusted_controls"] = accessibility(self, 4096, 4096)
             return self.discovery
         except (OSError,RuntimeError,ValueError,KeyError) as exc:
             self.discovery={"status":"unavailable","reason":str(exc)[:400] or type(exc).__name__}
@@ -271,10 +275,7 @@ class DesktopTools:
         return report
 
     def guest_call(self, command):
-        grammar=(r"(?:click|double|right|move) \d{1,5} \d{1,5}|scroll \d{1,5} \d{1,5} (?:up|down)|"
-                 r"drag \d{1,5} \d{1,5} \d{1,5} \d{1,5}|type \d{1,5} \d{1,5} [A-Za-z0-9 ]{1,80}|"
-                 r"key \d{1,5} \d{1,5} (?:tab|enter|escape|backspace|up|down|left|right|home|end|ctrl\+[azy]|shift\+tab)")
-        if self.platform != "windows" or not self.guest_tools or not re.fullmatch(grammar,command):
+        if self.platform != "windows" or not self.guest_tools or not re.fullmatch(SERIAL_COMMAND,command):
             raise ValueError("Unsupported bounded launcher tool command")
         if self.discovery is None:
             self.discover()
@@ -303,6 +304,15 @@ class DesktopTools:
         if action["operation"] not in ("click", "double_click", "right_click", "move", "scroll", "drag", "type", "key"):
             raise ValueError("Expected an input tool")
         def locate(selector):
+            if self.guest_tools and self.platform == "windows":
+                if selector == "focus" and action["operation"] == "key":
+                    return 0, 0
+                point = re.fullmatch(r"point:([0-9]{1,4}):([0-9]{1,4})", selector)
+                if point:
+                    x, y = map(int, point.groups())
+                    if x >= screen["frame_width"] or y >= screen["frame_height"] or not (x or y):
+                        raise ValueError("Outside framebuffer")
+                    return x, y
             hits = host_visual.resolve_selector(screen,selector)
             if len(hits) > 1:
                 raise AmbiguousSelector(f"Cannot choose between {len(hits)} visible controls named {selector}")
@@ -340,6 +350,8 @@ def visual_action(step):
     if verb == "expect":
         if value.strip().casefold() in ("", "ok", "success", "passed", "done", "true"):
             raise ValueError("Missing visible assertion")
+        if label == "readout":
+            return dict(operation="assert", selector="screen:readout", operator="equal", expected=value)
         return dict(operation="assert", selector="screen", operator="contains", expected=value)
     if verb=="wait" and not label and value in {str(n) for n in range(1,11)}:
         return dict(operation="wait",seconds=value)

@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "properties": {
+    "observation": {
+      "type": "string",
+      "maxLength": 700
+    },
+    "command": {
+      "type": "string",
+      "maxLength": 110
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "continue",
+        "passed",
+        "failed",
+        "blocked"
+      ]
+    }
+  },
+  "required": [
+    "observation",
+    "command",
+    "verdict"
+  ],
+  "additionalProperties": false
+}

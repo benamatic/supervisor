@@ -84,6 +84,57 @@ async function operatorPost(path,data){
   const session=await api("/api/session");
   return api(path,{method:"POST",headers:{"Content-Type":"application/json","X-Supervisor-CSRF":session.csrf},body:JSON.stringify(data)});
 }
+let approvalFollow=null;
+async function approveProject(active,data){
+  if(approvalFollow)return;
+  const follow=approvalFollow={};
+  const current=()=>approvalFollow===follow&&selected==="Onboarding";
+  try{
+    const result=await act("approve",data);
+    if(!current())return;
+    if(!active?.workspace||active.intake_id!==data.intake_id){
+      notice("This dashboard service needs a restart for automatic project switching. Use the workspace picker after approval.");
+      return;
+    }
+    if(result.id){
+      const query=new URLSearchParams({workspace:active.workspace,intake:data.intake_id,job:result.id});
+      while(current()){
+        const job=await api("/api/approval-status?"+query);
+        if(!current())return;
+        if(job.state==="completed")break;
+        if(!["starting","running"].includes(job.state)){
+          notice("Approval did not finish. Check the onboarding job before continuing.");
+          await refresh();return;
+        }
+        await new Promise(resolve=>setTimeout(resolve,1500));
+      }
+    }else if(result.state!=="approved"||result.intake_id!==data.intake_id)return;
+    if(!current())return;
+    await openWorkspace(active.workspace,current);
+  }finally{if(approvalFollow===follow)approvalFollow=null;}
+}
+
+async function openWorkspace(id,current=null){
+  const select=byId("projectPicker");
+  if(select.disabled)return;
+  const leave=()=>!(dirty||drafts.size)||confirm("Switch projects and discard unsaved form edits?");
+  if(!current&&!leave())return;
+  select.disabled=true;
+  try{
+    notice("Opening workspace…");
+    const r=await operatorPost("/api/workspace",{id});
+    if(current&&!current())return;
+    if(!r.url&&id==="browse")return;
+    if(r.url&&!/^http:\/\/127\.0\.0\.1:\d+\/#operator=[\w-]+$/.test(r.url))throw Error("Invalid workspace link");
+    if(current&&!leave())return;
+    if(r.url)location.assign(r.url+"&view=Supervisor");
+    else location.hash="Supervisor";
+  }finally{
+    select.disabled=false;
+    if(byId("message").textContent==="Opening workspace…")notice("");
+  }
+}
+
 async function projects(){
   const select=byId("projectPicker");
   if(!select||select.disabled||document.activeElement===select)return;
@@ -102,16 +153,10 @@ async function projects(){
   select.value=list.current;
   select.title=select.selectedOptions[0]?.textContent||"Choose project";
   select.onchange=async()=>{
-    const id=select.value;
-    if((dirty||drafts.size)&&!confirm("Switch projects and discard unsaved form edits?")){select.value=list.current;return;}
-    select.disabled=true;
-    try{
-      byId("message").textContent="Opening workspace…";
-      const r=await operatorPost("/api/workspace",{id});
-      if(r.url&&/^http:\/\/127\.0\.0\.1:\d+\/#operator=[\w-]+$/.test(r.url)){location.assign(r.url+"&view=Supervisor");return;}
-      byId("message").textContent="";
-    }catch(e){byId("message").textContent=e.message;}
-    select.disabled=false;select.value=list.current;
+    approvalFollow=null;
+    try{await openWorkspace(select.value);}
+    catch(e){byId("message").textContent=e.message;}
+    finally{select.value=list.current;}
   };
 }
 
@@ -223,7 +268,7 @@ async function refresh(){
     lastStatusAt=Date.now()/1000;
 
     const progress=statusData.progress||{};
-    if(selected!=="Infrastructure")byId("freshness").textContent=selected==="Onboarding"?
+    if(selected!=="Infrastructure")byId("freshness").textContent=selected==="Engineering Teams"?"Design the workflow for future projects on this computer.":selected==="Onboarding"?
       "Onboarding may take several minutes. Some issues may need your approval below.":
       [globalPage?"This computer":statusData.source||"Local project",
       globalPage?null:progress.status||"Not running",
@@ -267,6 +312,7 @@ for(const event of ["input","change"])byId("content").addEventListener(event,e=>
   dirty=true;
 });
 window.addEventListener("hashchange",()=>{
+  approvalFollow=null;
   notice("");
   if(dirty){
     const fragment=document.createDocumentFragment();
@@ -286,7 +332,7 @@ async function startOperatorSession(){
   const params=new URLSearchParams(location.hash.slice(1));
   const capability=params.get("operator");
   if(capability){
-    selected=["Supervisor","Infrastructure","Independent QA","Engine"].includes(params.get("view"))?params.get("view"):"Onboarding";
+    selected=["Supervisor","Infrastructure","Independent QA","Engine","Engineering Teams"].includes(params.get("view"))?params.get("view"):"Onboarding";
     history.replaceState(null,"",location.pathname+"#"+encodeURIComponent(selected));
     try{
       const response=await fetch("/api/bootstrap",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -389,11 +435,11 @@ function onboardingProgress(intake,jobs=[],card=null) {
   if(card)p.replaceChildren(node("h3","Onboarding"));
   const status=node("div",null,"intake-status");
   status.setAttribute("role","status");
-  status.append(node("span",label),node("span",value+" of 5 milestones"));
+  status.append(node("span",label),node("span",value+" of 5 stages"));
   const bar=node("progress",null,"progress"+(stopped?" break-fix":""));
   bar.max=5;bar.value=value;
   bar.setAttribute("aria-label","Onboarding progress");
-  bar.setAttribute("aria-valuetext",label+" · "+value+" of 5 milestones");
+  bar.setAttribute("aria-valuetext",label+" · "+value+" of 5 stages");
   p.append(status,bar);
   if(Number.isFinite(job?.created) && (running || Number.isFinite(job.finished))){
     const line=node("div",null,"intake-timing");
@@ -634,6 +680,10 @@ function projectComposer(){
     plus.title=used?"Project options ("+used+" selected)":"Project options";
   };
   plus.append(count);tools.append(plus);
+  const qaLabel=node("label",null,"auto-mode"),independent=node("input");
+  independent.type="checkbox";independent.checked=false;
+  qaLabel.append(independent,node("strong","Independent QA"));tools.append(qaLabel);
+  qaLabel.title="Require independent verification before delivery. Leave off for an unverified local build.";
   const auto=autoMode(tools);
   auto.title="Use recommended planning choices. Only you can approve and start work.";
   const submit=node("button","↑","project-send");
@@ -655,7 +705,7 @@ function projectComposer(){
       for(const file of attachments.files){
         uploads.push(await api("/api/intake-attachment",{method:"POST",headers:{"X-Supervisor-CSRF":session.csrf,"X-Onboarding-Session":sessionId,"X-Attachment-Name":encodeURIComponent(file.name)},body:file}));
       }
-      await act("queue-submit",{session_id:sessionId,auto:auto.checked,project_name:projectName.value.trim(),objective:objective.value,
+      await act("queue-submit",{session_id:sessionId,auto:auto.checked,independent_qa:independent.checked,project_name:projectName.value.trim(),objective:objective.value,
         ...(locationField.value?{location:locationField.value}:{}),...(target.value?{target_platform:target.value}:{}),
         references:refs,attachments:uploads});
     }catch(e){byId("message").textContent=e.message;submit.disabled=false;}
@@ -672,10 +722,11 @@ async function render(generation){
     if(selected==="Independent QA")return qaView(generation);
     if(selected==="KPIs")return kpiView(generation);
   }
+  const workflow=selected==="Engineering Teams"&&!statusData.compatibility_notice?await api("/api/engineering-workflow"):null;
   const prompts=selected==="Supervisor"&&snap.sprint_position?await api("/api/department-prompts"):null;
   if(generation!==renderGeneration)return;
   const model=selected==="Onboarding"?[statusData.intake,statusData.jobs,statusData.queue,statusData.compatibility_notice]:
-    [prompts?.revision,snap,statusData.progress===snap?null:statusData.progress,statusData.completion,statusData.compatibility_notice,statusData.intake?.error];
+    [workflow?.revision,workflow?.model,prompts?.revision,snap,statusData.progress===snap?null:statusData.progress,statusData.completion,statusData.compatibility_notice,statusData.intake?.error];
   if(!beginView(generation,model)){
     const card=byId("onboarding-progress");
     if(selected==="Onboarding"&&card)onboardingProgress(statusData.intake||{},statusData.jobs,card);
@@ -732,9 +783,12 @@ async function render(generation){
         button(plan,"Request local execution plan",()=>act("local-plan",{intake_id:intake.intake_id,reviewed_sha256:intake.current_review_sha256}));
       }else if(intake.phase==="review"&&!busy){
         plan.append(node("p","Approval authorizes local work within this exact contract. Review its scope and permissions before starting."));
+        plan.append(node("p",intake.independent_qa===false?
+          "Independent QA is off. Delivery will be local and unverified.":
+          "Independent QA is on. Missing verification blocks delivery.","review-objective"));
         const runtime=node("input");runtime.placeholder="Authorized reviewed runtime profile path (optional)";
         runtime.setAttribute("aria-label",runtime.placeholder);const runtimeLabel=node("label","Confirm runtime profile when required");runtimeLabel.append(runtime);plan.append(runtimeLabel);
-        button(plan,"Approve and Start Project",()=>act("approve",{intake_id:intake.intake_id,sha256:intake.current_review_sha256,
+        button(plan,"Approve and Start Project",()=>approveProject(active,{intake_id:intake.intake_id,sha256:intake.current_review_sha256,
           ...(runtime.value?{runtime_profile:runtime.value}:{})}));
       }
     }
@@ -750,12 +804,13 @@ async function render(generation){
   } else if(selected==="Supervisor Chat"){
     agentHistory();
   } else if(selected==="Supervisor"){
+    workflowDecision(snap.workflow_decision);
     if(snap.prepared&&!snap.sprint_position)stats([["Completion",m.completion==null?null:m.completion+"%","Verified requirements"],["Requirements",m.requirements],[snap.sprint_position?"Sprints":"Tasks",m.tasks],[snap.sprint_position?"Accepted sprints":"Completed tasks",m.completed_tasks]]);
     const applicability=sprintPanel();
     if(statusData.progress?.release_ready!==undefined){
       const progress=statusData.progress;
       if(progress.release_ready||progress.status==="delivered"||snap.sprint_position?.final)
-        applicability.append(node("p",progress.release_ready?"Release ready":progress.status==="delivered"?"Delivered with testing gaps":"Release pending"));
+        applicability.append(node("p",progress.release_ready?"Release ready":progress.independent_qa===false?"Independent QA off · Unverified":"Verification required"));
       if(progress.reason&&!snap.sprint_position?.blocked&&
           (!snap.sprint_position||snap.sprint_position.final||progress.status==="blocked"))
         applicability.append(node("p",progress.reason));
@@ -764,9 +819,10 @@ async function render(generation){
         applicability.append(node("p",staged.warning,"intake-error"));
         details(applicability,"Unverified sprint handoff and testing gaps",staged);
       }
-      if(statusData.progress.status==="delivered"){
-        details(applicability,"Local delivery and unverified criteria",statusData.progress.completion);
-        button(applicability,"Retry missing tests",()=>act("qa-request"));
+      if(progress.status==="delivered"&&progress.independent_qa===false){
+        details(applicability,"Local build · Unverified",progress.completion.delivery);
+      }else if(canRetest(progress)){
+        retestButton(applicability);
       }else if(statusData.completion)details(applicability,"Verified delivery details",statusData.completion);
     }
 
@@ -789,6 +845,23 @@ async function render(generation){
       if(prompts?.functions?.length)promptEditor(prompts);
     }
   } else if(selected==="Engineering Teams"){
+    workflowDecision(snap.workflow_decision);
+    workflowDesigner(workflow);
+    if(snap.engineering_team!==undefined && snap.criterion_projection?.length){
+      const checks=snap.criterion_projection;
+      const verified=checks.filter(c=>["passed","owner_checked"].includes(c.ledger?.status)).length;
+      const p=panel("Current project · "+verified+" of "+checks.length+" criteria satisfied");
+      if(snap.engineering_team){
+        const summary=node("details",null,"details-panel"),diagram=node("div");
+        summary.append(node("summary","Adopted workflow for "+snap.project),diagram);
+        workflowPreview(snap.engineering_team,diagram,snap.feedback_units||[]);p.append(summary);
+      }else p.append(node("p",snap.blocker?.reason||"Waiting for Engineering to propose a roadmap."));
+      projectRequirements();
+      if(!snap.sprint_position)return;
+      sprintPanel();sprintWork();sprintRoadmap();
+      return;
+    }
+    if(!snap.sprint_position&&!snap.sprints?.length&&!snap.requirements?.length)return;
     if(snap.sprint_position){
       sprintPanel();
       sprintWork();
@@ -805,6 +878,228 @@ async function render(generation){
     });
 
   }
+}
+
+function workflowDecision(decision){
+  if(!decision)return;
+  const p=panel("Engineering paused for your decision");
+  p.classList.add("flow-pause");
+  p.append(node("p",decision.role+" requested another change after "+decision.revisions+
+    (decision.revisions===1?" revision.":" revisions.")),node("blockquote",decision.finding),
+    node("p","Work unit "+decision.sprint_id+" · Candidate "+decision.candidate_sha256.slice(0,12)+
+      " · Neither choice grants acceptance."));
+  function choose(choice){
+    const message=choice==="revise"?"Allow one more revision and repeat the review?":
+      "Send this candidate to Supervisor with the finding recorded? All required QA still applies.";
+    if(confirm(message))return act("workflow-decision",{choice,id:decision.id,candidate_sha256:decision.candidate_sha256});
+  }
+  button(p,"Allow one more revision",()=>choose("revise"));
+  button(p,"Send to Supervisor",()=>choose("handoff"));
+}
+
+// Save the instructions themselves. A pinned plan must keep working if a preset changes later.
+const engineeringMethods=[
+  {name:"Default",methodology:"Small working increments, simplest useful delivery first."},
+  {name:"Agile",summary:"Deliver the most valuable usable change first.",
+    plan:"Order small end-to-end features by user value and dependencies.",
+    build:"Demonstrate each increment and use measured feedback to propose changes to remaining work."},
+  {name:"Waterfall",summary:"Design the solution up front and follow a dependency order.",
+    plan:"Map the full scope, interfaces and dependencies before sequencing work from foundations to integration.",
+    build:"Settle the design before coding, verify each completed stage and trace integration results to the requirements."},
+  {name:"Iterative",summary:"Improve a working version through successive passes.",
+    plan:"Start with a runnable baseline and group the remaining criteria into successive refinements.",
+    build:"Measure the baseline, refine the assigned behavior and compare the result with earlier passes."},
+  {name:"Scrum",summary:"Organize a prioritized backlog around sprint goals.",
+    plan:"Group related criteria into small sprints. Give each sprint one goal and a demonstrable increment.",
+    build:"Work toward the sprint goal, check the definition of done against the assigned criteria and report impediments and lessons."},
+  {name:"Kanban",summary:"Keep one item in progress and finish it before pulling another.",
+    plan:"Order small independently deliverable items by readiness, priority and dependencies.",
+    build:"Finish the current item, surface blockers early and record what is ready for handoff. Avoid starting unrelated work."},
+  {name:"Lean",summary:"Deliver value with fewer handoffs and less rework.",
+    plan:"Find the shortest delivery path for every approved outcome. Group related work to remove redundant steps.",
+    build:"Reuse proven components, make the smallest complete change and verify it at the source. Preserve every required check."},
+  {name:"Spiral",summary:"Address the highest risks in repeated cycles.",
+    plan:"Order work by technical risk and dependencies. Name the uncertainty each cycle must resolve.",
+    build:"Compare alternatives, test the riskiest assumption with a bounded experiment, then implement and verify the complete increment."},
+  {name:"V-Model",summary:"Pair design decisions with verification at each level.",
+    plan:"Map requirements to acceptance checks, system design to integration checks and components to unit checks.",
+    build:"Define expected results before coding. Verify from components through integration and trace each result to its criterion."},
+  {name:"Extreme Programming (XP)",summary:"Use test-first development and frequent integration.",
+    plan:"Split behavior into small testable stories with clear examples and minimal dependencies.",
+    build:"Write a failing test, make it pass, then refactor. Integrate frequently and rerun the relevant checks after each change."},
+  {name:"DevOps",summary:"Build repeatable delivery and operational checks into each change.",
+    plan:"Pair each feature with applicable build, configuration, observability and rollback checks.",
+    build:"Automate reproducible local builds and tests. Verify startup and recovery where applicable. Deployment and external actions require explicit authority."}
+].map(m=>({...m,methodology:m.methodology||[m.name,m.summary,"Planning — "+m.plan,"Implementation — "+m.build].join("\n")}));
+
+function workflowMethod(team){
+  return engineeringMethods.find(m=>m.methodology===team.methodology);
+}
+
+function methodPicker(onSelect){
+  const field=node("label",null,"flow-picker"),select=node("select");
+  field.append(node("span","Methodology"),select);
+  for(const m of engineeringMethods){
+    const option=node("option",m.name);option.value=m.name;select.append(option);
+  }
+  const custom=node("option","Custom · from chat");custom.value="";custom.disabled=true;select.append(custom);
+  select.onchange=()=>{
+    const method=engineeringMethods.find(m=>m.name===select.value);
+    if(method)onSelect(method.methodology);
+  };
+  return {field,select,show(team,waiting){
+    const method=workflowMethod(team);
+    custom.hidden=!!method;select.value=method?.name||"";select.disabled=waiting;
+  }};
+}
+
+
+function workflowPreview(team,container,adopted=null){
+  container.replaceChildren();
+  const steps=team.workflow,labels={research:"Research",plan:"Plan",advise:"Advise",build:"Build",review:"Review"};
+  const loops=steps.some(s=>s.phase==="review"&&(!s.branch||[s.branch.yes,s.branch.no].includes("revise")));
+  const method=workflowMethod(team);
+  container.append(node("p",method?.summary?method.name+" \u00b7 "+method.summary:team.methodology,"flow-method"));
+  const list=node("ol",null,"flow-track");
+  const label=s=>(steps.indexOf(s)+1)+" · "+s.role+" ("+labels[s.phase]+")";
+  function destination(step,key){
+    if(key==="revise")return "↩ Repeat build & review";
+    const i=steps.indexOf(step);
+    const to=key==="end"?steps.slice(i+1).find(t=>t.phase!==step.phase):
+      key==="next"?steps[i+1]:steps.find(t=>t.id===key);
+    return to?"→ "+label(to):"→ Supervisor";
+  }
+  for(const [i,s] of steps.entries()){
+    const item=node("li",null,"flow-node"),body=node("div",null,"flow-body");
+    item.append(node("span",i+1,"flow-index"),body);
+    const title=node("div",null,"flow-heading");
+    title.append(node("strong",s.role),node("span",labels[s.phase],"flow-phase"));
+    body.append(title,node("p",s.responsibility));
+    if(method?.[s.phase])body.append(node("p",method[s.phase],"flow-practice"));
+    if(s.phase==="plan"||s.phase==="build")
+      body.append(node("small",s.phase==="plan"?"Once after approval · Supervisor validates the plan":"Per work unit · Can edit staged files"));
+    if(s.branch||s.phase==="review"){
+      const branch=s.branch||{question:"Are changes needed?",yes:"revise",no:"next"};
+      const fork=node("div",null,"flow-fork");
+      fork.append(node("strong",branch.question));
+      for(const arm of ["yes","no"]){
+        const row=node("div",null,"flow-route"+(branch[arm]==="revise"?" loop":""));
+        row.append(node("b",arm==="yes"?"Yes":"No"),node("span",destination(s,branch[arm])));
+        fork.append(row);
+      }
+      body.append(fork);
+    }
+    list.append(item);
+  }
+  container.append(list);
+  if(loops){
+    const count=team.max_revisions||1;
+    container.append(node("p",team.max_revisions?
+      "After "+count+" automatic revision"+(count===1?"":"s")+", another change request pauses for your decision.":
+      "One follow-up, then handoff. Ask to add a review loop to change this.","flow-limit"));
+  }
+  const each=["Agile","Iterative","Scrum","Spiral","Extreme Programming (XP)"].includes(team.methodology.split(/\r?\n/)[0]);
+  if(adopted&&snap.independent_qa===false){
+    container.append(node("div","Independent QA off · Local build only","flow-end"));return;
+  }
+  const checks=adopted?
+    (adopted.length?"Independent QA before promotion for "+adopted.join(", ")+".":"Independent QA at final review."):
+    each?
+    "When enabled, Independent QA checks each increment before promotion. Defects return to Engineering.":
+    "When enabled, Independent QA checks any work unit marked for user feedback before promotion.";
+  container.append(node("p",checks,"flow-feedback"));
+  container.append(node("div","Supervisor checks delivery and applies the approved QA setting","flow-end"));
+}
+
+function workflowDesigner(saved){
+  const root=byId("content"),grid=node("div",null,"flow-grid");
+  const chat=node("article",null,"panel flow-chat"),visual=node("article",null,"panel flow-visual");
+  const thread=node("div",null,"flow-thread"),composer=node("form",null,"flow-composer");
+  const text=node("textarea"),send=node("button","Send","primary");
+  const diagram=node("div"),mark=node("span",null,"flow-phase"),save=node("button","Save workflow","primary");
+  const undo=node("button","Undo","secondary"),discard=node("button","Discard draft","secondary");
+  const log=[],history=[];
+  let team=saved.team,waiting=false;
+  const caption=node("div",null,"flow-heading");
+  const link=node("a",saved.model+" ↗");link.href="#Engine";link.title="Engineering model settings";
+  caption.append(node("h3","Chat with Supervisor"),link);chat.append(caption);
+  thread.setAttribute("role","log");thread.setAttribute("aria-live","polite");
+  function bubble(who,message){
+    const row=node("div",null,"flow-bubble "+who);
+    row.append(node("small",who==="user"?"You":"Supervisor"),node("div",message));
+    thread.append(row);thread.scrollTop=thread.scrollHeight;return row;
+  }
+  bubble("assistant","How should Engineering work? Describe who plans, who builds and when to send work back. I’ll show the steps before you save.");
+  const samples=node("div",null,"flow-samples");
+  for(const [title,prompt] of [
+    ["Add a review loop","Add a reviewer after each build. If it finds a concrete defect, send it back for a fix. After two revisions, pause for me if it still fails."],
+    ["Branch by risk","Before building, have a researcher flag data or security risks. Only flagged work goes to an architect for advice."],
+    ["Keep it simple","Use one Engineer to plan and build small working increments. Remove optional roles and loops."]]){
+    const chip=node("button",title,"secondary");chip.type="button";
+    chip.onclick=()=>{text.value+=(text.value.trim()?"\n":"")+prompt;dirty=true;text.focus();sync();};
+    samples.append(chip);
+  }
+  text.placeholder="Describe your workflow or ask for a change…";text.setAttribute("aria-label","Message Supervisor");
+  text.rows=3;text.maxLength=6000;text.oninput=sync;
+  text.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!send.disabled)composer.requestSubmit();}};
+  const toolbar=node("div",null,"flow-heading");
+  toolbar.append(node("small","Uses the Engineering model · Shift + Enter for a new line"),send);
+  composer.append(text,toolbar);chat.append(thread,samples,composer);
+  const title=node("div",null,"flow-heading"),actions=node("div",null,"flow-actions");
+  title.append(node("h3","Workflow preview"),mark);
+  actions.append(undo,discard,save);
+  const picker=methodPicker(methodology=>{
+    if(waiting||methodology===team.methodology)return;
+    history.push(team);team={...team,methodology};log.length=0;
+    dirty=true;error.textContent="";paint();
+  });
+  visual.append(title,picker.field,node("small","Switching modes keeps your roles, branches and review limits."),diagram,actions,node("small","Saves on this computer for future plans. Existing projects keep their adopted workflow."));
+  grid.append(chat,visual);root.append(grid);
+  const error=node("p",null,"intake-error");error.setAttribute("role","alert");chat.append(error);
+  function sync(){
+    picker.show(team,waiting);
+    const changed=JSON.stringify(team)!==JSON.stringify(saved.team);
+    mark.textContent=changed?"Draft":"Saved";
+    mark.className="flow-phase"+(changed?" draft":"");
+    send.disabled=waiting||!text.value.trim();save.disabled=waiting||!changed||!!text.value.trim();
+    save.title=text.value.trim()?"Send or clear your unsent message first":"Apply this preview to future plans";
+    undo.disabled=waiting||!history.length;discard.disabled=waiting||(!changed&&!history.length&&!log.length&&!text.value);
+    for(const chip of samples.children)chip.disabled=waiting;
+  }
+  function paint(){workflowPreview(team,diagram);sync();}
+  undo.onclick=()=>{team=history.pop();bubble("assistant","Restored the previous preview.");log.length=0;paint();};
+  discard.onclick=()=>{if(confirm("Discard this conversation and reload the saved workflow?")){dirty=false;lastPaint="";refresh();}};
+  composer.onsubmit=async e=>{
+    e.preventDefault();
+    const request=text.value.trim();
+    if(waiting||!request)return;
+    dirty=true;waiting=true;error.textContent="";text.value="";text.disabled=true;sync();
+    const user=bubble("user",request),pending=bubble("assistant","Preparing a draft…");
+    try{
+      const data={request,team,history:log.slice(-12)};
+      while(data.history.length&&new TextEncoder().encode(JSON.stringify(data)).length>64000)data.history.splice(0,2);
+      if(new TextEncoder().encode(JSON.stringify(data)).length>64000)throw Error("Shorten the message or workflow before sending.");
+      const reply=await operatorPost("/api/control",{action:"workflow-draft",data});
+      log.push({role:"user",text:request},{role:"assistant",text:reply.message});
+      if(reply.team){history.push(team);team=reply.team;}
+      pending.remove();bubble("assistant",reply.message);
+    }catch(exc){
+      user.remove();pending.remove();text.value=request;error.textContent=exc.message;
+    }finally{waiting=false;text.disabled=false;paint();if(text.isConnected)text.focus({preventScroll:true});}
+  };
+  save.onclick=async()=>{
+    if(save.disabled)return;
+    waiting=true;sync();text.disabled=true;
+    try{
+      const request_id=crypto.randomUUID().replaceAll("-","");
+      const result=await operatorPost("/api/control",{action:"workflow-save",request_id,data:{team,revision:saved.revision}});
+      saved.team=team;saved.revision=result.revision;history.length=0;log.length=0;
+      bubble("assistant","Saved for future Engineering plans.");
+      if(grid.isConnected){dirty=false;notice("Saved");}
+    }catch(exc){error.textContent=exc.message;}
+    finally{waiting=false;text.disabled=false;sync();}
+  };
+  paint();
 }
 
 function projectRequirements(){
@@ -881,6 +1176,7 @@ function sprintRoadmap(){
   const ordered=order?.length?order.map(id=>rows.find(r=>r.id===id)).filter(Boolean):rows;
   table("Sprint plan",ordered.map((r,i)=>({...r,number:i+1})),[
     ["Sprint",r=>r.number],["Goal",r=>r.id===s.id?node("strong",r.task):r.task],
+    ...(snap.feedback_units?.length?[["Independent QA",r=>snap.feedback_units.includes(r.id)?"Feedback + final":"Final"]]:[]),
     ["Status",r=>badge(r.id===s.id&&!s.final?(s.blocked?"Blocked":s.upcoming?"Up next":"Current · "+r.status):
       r.status==="ready"?"Upcoming":r.status)]]);
 }
@@ -924,7 +1220,9 @@ function sprintPanel(){
     }else if(statusData.intake?.phase==="error"){
       p.append(node("p","Onboarding stopped before the first sprint.","intake-error"),node("p",statusData.intake.error));
       button(p,"View onboarding",()=>{location.hash="Onboarding";});
-    }else p.append(node("p",snap.prepared?"Waiting for the first sprint record.":"No sprint has started. The sprint plan will appear here after onboarding and approval.","empty-state"));
+    }else if(snap.blocker?.reason){
+      p.append(node("p",snap.blocker.reason,"stage-blocker"));
+    }else p.append(node("p",snap.prepared?"Waiting for Engineering to plan the approved criteria.":"Engineering will plan the work after approval.","empty-state"));
     return p;
   }
   p.append(node("p",[snap.project,"Onboarding approved",snap.cycle?"Cycle "+snap.cycle:null].filter(Boolean).join(" · "),"sprint-meta"));
@@ -1039,6 +1337,18 @@ function agentHistory(){
   role.onchange=sprint.onchange=draw;draw();
 }
 
+function canRetest(progress){
+  return progress.independent_qa===true && !progress.active && !progress.reconciliation_required &&
+    (progress.retryable_final_qa===true || (!progress.blocker && progress.completion_decision==="qa_required"));
+}
+function retestButton(panel){
+  const run=node("button","Retest missing checks","primary");
+  run.onclick=async()=>{
+    run.disabled=true;
+    try{await act("qa-request");}catch{run.disabled=false;}
+  };
+  panel.append(run);
+}
 function recoverySetting(pref){
   const p=panel("Assisted QA");p.classList.add("engine-strip");
   const toggle=node("button",pref.enabled?"On":"Off","qa-toggle");
@@ -1046,7 +1356,7 @@ function recoverySetting(pref){
   toggle.setAttribute("aria-label","Assisted QA");
   toggle.setAttribute("aria-checked",String(pref.enabled));
   p.querySelector("h3").append(toggle);
-  p.append(node("small","This project only. If an interaction cannot be automated, gpt-6.3-astra receives guest screenshots and can operate the assigned VM. Supervisor verifies the result and handles product fixes."));
+  p.append(node("small","The Blocker recovery agent selected in Engine diagnoses blocked checks and proposes script fixes or approved runtime repairs. Independent QA reruns the check. Unresolved checks block delivery."));
   toggle.onclick=async()=>{
     toggle.disabled=true;
     try{
@@ -1092,7 +1402,52 @@ function ownerChecklist(progress){
     p.append(box);
   }
 }
+function desktopPreview(parent,lease){
+  const card=node("div",null,"qa-preview"),screen=node("canvas"),caption=node("span","Waiting for the guest display…");
+  const label=lease.platform+" · "+lease.id.slice(0,8);
+  screen.hidden=true;
+  screen.setAttribute("aria-label","Live QA desktop "+label);
+  const header=node("div",null,"vm-row");
+  header.append(node("strong",label),badge(lease.state));
+  if(lease.platform!=="web")button(header,"Observe QA",()=>openConsole({...lease,agency:true}));
+  card.append(header,screen,caption);
+  parent.append(card);
+  let busy=false;
+  async function refreshFrame(){
+    if(!card.isConnected)return;
+    if(!document.hidden&&!document.querySelector(".vm-console[open]")&&!busy){
+      busy=true;
+      try{
+        const session=await api("/api/session");
+        const frame=await fetch("/api/console",{method:"POST",headers:{"Content-Type":"application/json","X-Supervisor-CSRF":session.csrf},
+          body:JSON.stringify({instance:lease.id,agency:true,op:"frame"})});
+        if(!frame.ok)throw Error("Guest display unavailable");
+        const image=await createImageBitmap(await frame.blob());
+        try{
+          screen.width=image.width;screen.height=image.height;
+          screen.getContext("2d").drawImage(image,0,0);
+          screen.hidden=false;
+          caption.textContent="Observe only · Captured "+new Date().toLocaleTimeString();
+        }finally{image.close();}
+      }catch{
+        screen.hidden=true;
+        caption.textContent="Waiting for a current frame from this guest…";
+      }finally{busy=false;}
+    }
+    if(card.isConnected)setTimeout(refreshFrame,2500);
+  }
+  refreshFrame();
+}
 async function qaView(generation){
+  const progress=statusData.progress||{};
+  if(progress.independent_qa===false){
+    if(beginView(generation,["qa-disabled",progress.status,progress.completion])){
+      const off=panel("Independent QA is off");
+      off.append(node("p","This project was approved for local delivery without independent verification. Engineering checks still apply. Release approval is withheld."));
+      if(progress.completion)details(off,"Local build",progress.completion.delivery);
+    }
+    return;
+  }
   const root=byId("content"), id=route().record;
   const [data,agency]=await Promise.all([api("/api/qa-runs"+(id?"?run="+encodeURIComponent(id):"")),api("/api/agency-leases")]);
   if(generation!==renderGeneration)return;
@@ -1104,8 +1459,7 @@ async function qaView(generation){
   const offset=prev?.scrollTop, listOffset=list?.scrollTop;
   const prevWasFocused=prev&&document.activeElement===prev;
   const focus=prevWasFocused?null:document.activeElement?.dataset.run;
-  const progress=statusData.progress||{};
-  const retry=["qa_required","delivered"].includes(progress.completion_decision)&&!progress.active&&!progress.blocker;
+  const retry=!current&&canRetest(progress);
   if(!beginView(generation,[data,retry,snap.qa_matrix,agency,statusData.stages,location.hash,progress.historical_completion,progress.status]))return;
   const labels={running:"Running",passed:"Passed",failed:"Failed",blocked:"Blocked",interrupted:"Interrupted",unavailable:"Report unavailable",pending:"Pending",processed:"Processed",untested:"Untested",unverified:"Unverified"};
   const pill=s=>node("span",labels[s]||"Unknown","status-pill qa-"+s);
@@ -1118,25 +1472,25 @@ async function qaView(generation){
   live.append(node("span",active?active.title+" "+number(active)+" · Started "+date(active.started):
     runs.length?"Latest run "+number(runs[0])+" · "+labels[runs[0].status]:"Runs will appear when Supervisor sends work to QA."));
   if(id&&id!==runs[0]?.id)button(live,current?"View live run":"View latest run",()=>{location.hash="Independent QA";});
-  if(retry)button(live,"Request outstanding QA",()=>act("qa-request"));
+  if(retry)retestButton(live);
   ownerChecklist(progress);
   recoverySetting(data.qa_recovery);
   if(r?.assisted?.length){
     table("Assisted QA attempts",r.assisted,[
       ["Check",a=>a.criterion],["Model",a=>a.model],["Trigger",a=>a.trigger],
-      ["Decisions",a=>String(a.actions)],["Driver",a=>a.status],["QA result",a=>a.verdict||"Pending"]
+      ["Decisions",a=>String(a.actions)],["Diagnosis",a=>a.status],["QA result",a=>a.verdict||"Pending"]
     ]);
   }
+  const desktops=(agency.leases||[]).filter(l=>(["windows","linux"].includes(l.platform)||l.preview==="chromium")&&!l.cancelled);
+  if(current&&!desktops.length)
+    live.append(node("small","No active test display. Background checks have no desktop. A live preview appears when a guest or browser is ready."));
   if(agency.leases?.length){
     const body=panel("Project test machines");
     const vmId=new URLSearchParams(location.hash.split("?")[1]).get("vm");
     const requested=agency.leases.find(row=>row.id===vmId&&!row.cancelled);
-    if(requested&&openedConsole!==vmId){openedConsole=vmId;openConsole({...requested,agency:true}).catch(e=>byId("message").textContent=e.message);}
-    for(const lease of (agency.leases||[]).filter(l=>["windows","linux"].includes(l.platform)&&!l.cancelled)){
-      const live=node("div",null,"vm-row");
-      live.append(node("strong","QA / "+lease.id.slice(0,8)),badge(lease.state));
-      button(live,"Observe QA",()=>openConsole({...lease,agency:true}));body.append(live);
-    }
+    if(requested&&requested.platform!=="web"&&openedConsole!==vmId){openedConsole=vmId;openConsole({...requested,agency:true}).catch(e=>byId("message").textContent=e.message);}
+    const previews=node("div",null,"qa-previews");body.append(previews);
+    for(const lease of desktops)desktopPreview(previews,lease);
   table("Agency leases",agency.leases,[colId,["State",r=>badge(r.cancelled?"cancelled":r.state)],["Platform",r=>r.platform]],r=>{
     if(r.cancelled){inspectRow(r);return;}
     const id=prompt("Enter the exact agency lease ID to request cancellation: "+r.id);
@@ -1169,8 +1523,8 @@ async function qaView(generation){
   const bar=node("progress");bar.max=n||1;bar.value=done;bar.setAttribute("aria-label","Checks processed");
   box.append(node("strong",done+" of "+n+" checks processed"),bar);
   const counts=node("div",null,"qa-counts");
-  for(const s of ["passed","failed","untested","processed","unverified","pending"]){
-    if(count(s)||["passed","failed","untested"].includes(s))counts.append(node("span",count(s)+" "+(s==="processed"?"awaiting verdict":s)));
+  for(const s of ["passed","failed","blocked","untested","processed","unverified","pending"]){
+    if(count(s)||["passed","failed","blocked","untested"].includes(s))counts.append(node("span",count(s)+" "+(s==="processed"?"awaiting verdict":s)));
   }
   box.append(counts);
   if(["interrupted","unavailable"].includes(r.status))box.append(node("p","No validated report is available for this run."));
@@ -1185,7 +1539,9 @@ async function qaView(generation){
   const checks=node("article",null,"panel");checks.append(node("h3","Checks"));
   for(const c of r.checks){
     const line=node("div",null,"qa-check");
-    line.append(node("span",c.expected||c.name),node("small",c.target),pill(c.status));checks.append(line);
+    const description=node("span",c.name+" · "+(c.expected||c.target));
+    if(c.reason)description.append(node("small",(c.attempted?"Attempted · ":"Could not start · ")+c.reason,"qa-check-reason"));
+    line.append(description,node("small",c.target),pill(c.status));checks.append(line);
   }
   right.append(box,events,checks);
   if(same&&prevWasFocused)log.focus({preventScroll:true});
@@ -1201,8 +1557,11 @@ async function settingsView(generation){
   const [s,checks,models]=await Promise.all([api("/api/settings"),api("/api/connections"),api("/api/codex-models").catch(()=>[])]);
   if(!beginView(generation,[s,checks,models]))return;
   const draft=structuredClone(s.settings);
-  const p=panel("Native role settings");
-  p.append(node("small","Check a role to override the default. Saved changes apply to the next call across all projects on this computer."));
+  delete draft.engineering_team;
+  const p=panel("Models by department");
+  const shortcut=node("a","Design the Engineering workflow ↗","flow-link");
+  shortcut.href="#Engineering%20Teams";p.append(shortcut);
+  p.append(node("small","Choose a default model and override it where needed. Changes apply to the next call across projects."));
   const matrix=node("div",null,"engine-matrix");
   p.append(matrix);
   const head=node("div",null,"engine-row engine-head");
@@ -1288,7 +1647,7 @@ async function settingsView(generation){
     group.onchange=update;if(optional)followers.push(sync);sync();
   }
   editor("Default",draft.default,false,v=>draft.default=v);
-  for(const role of s.roles)editor(s.role_labels?.[role]||role,draft.areas[role],true,v=>{if(v)draft.areas[role]=v;else delete draft.areas[role];});
+  for(const role of s.roles)editor(role==="engineering"?"Engineering":s.role_labels?.[role]||role,draft.areas[role],true,v=>{if(v)draft.areas[role]=v;else delete draft.areas[role];});
   button(p,"Save role settings",()=>{
     if(matrix.querySelector?.("input[required]:invalid"))throw Error("Enter a native model ID before saving.");
     return act("settings",{settings:draft,revision:s.revision});
@@ -1436,7 +1795,20 @@ async function openConsole(vm){
         status.textContent=control?"Keyboard and mouse active":"Observe only";
       }
       setTimeout(frame,300);
-    }catch(e){status.textContent=e.message;setTimeout(frame,2000);}
+    }catch(e){
+      screen.getContext("2d").clearRect(0,0,screen.width,screen.height);
+      status.textContent=e.message;
+      if(vm.agency&&running){
+        try{
+          const data=await api("/api/agency-leases");
+          if(!data.leases.some(l=>l.id===vm.id&&!l.cancelled)){
+            status.textContent="This QA desktop has closed. Close the viewer to see current desktops.";
+            running=false;return;
+          }
+        }catch{}
+      }
+      setTimeout(frame,2000);
+    }
   }
   frame();
 }

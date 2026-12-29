@@ -104,6 +104,8 @@ def submit_direct(source, data):
     """Preserve the synchronous CLI result when free and queue behind a current review."""
     from supervisor import project_intake
     root = service.control(source)
+    # A CLI-only account may have no dashboard monitor to retire an approved intake.
+    pump(root)
     with _lock(root):
         if service.read(_path(root), []):
             return _enqueue(root, source, data)
@@ -264,11 +266,29 @@ def pump(root):
             _launch(root, queue[0])
 
 
+def approval_status(root, workspace, iid, jid):
+    """Read the approving tab's job even after the FIFO advances."""
+    if (root.parent.name != "projects" or not re.fullmatch("[0-9a-f]{24}", workspace)
+            or not re.fullmatch("[0-9a-f]{32}", iid) or not re.fullmatch("[0-9a-f]{32}", jid)):
+        raise ValueError("Invalid approval reference")
+    target = root.parent / workspace
+    if target.is_symlink() or service.read(target / "agency/current-intake.json", {}).get("intake_id") != iid:
+        raise ValueError("The approval workspace has changed")
+    job = service.read(target / "local-jobs" / jid / "state.json", {})
+    if job.get("id") != jid or job.get("operation") != "approve" or job.get("intake_id") != iid:
+        raise ValueError("Approval job does not match this project")
+    if job["state"] == "completed":
+        receipt = job.get("intake", {})
+        if receipt.get("state") != "approved" or receipt.get("intake_id") != iid:
+            raise ValueError("Missing project approval")
+    return {"state": job["state"]}
+
+
 def view(root):
     from supervisor import project_intake
     from supervisor.service_web import clean
     queue = service.read(_path(root), [])
-    rows = [dict(name=item["name"], intake_id=item["intake_id"], auto=item.get("auto", False),
+    rows = [dict(name=item["name"], workspace=item["workspace"], intake_id=item["intake_id"], auto=item.get("auto", False),
                  notice=item.get("notice")) for item in queue]
     response = dict(queue=rows, jobs=[], intake=None, observed_at=time.time())
     if queue:

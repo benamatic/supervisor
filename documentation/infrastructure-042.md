@@ -91,30 +91,59 @@ Open **Independent QA** to see whether a run is active. Select a run to see its 
 
 The progress bar counts processed criterion and target pairs. A completed bar can include failures and untested checks. A check awaiting a verdict has activity but no admitted result yet. Interrupted runs and missing or changed reports cannot show a pass. Older runs may have only an assignment time and a report summary. **Current candidate evidence** always refers to the current build, even when viewing an earlier run.
 
-**Assisted QA** in **Independent QA** is a project preference. The original on or off choice is retained. The default is off. Enabling it allows gpt-6.3-astra to receive assigned guest screenshots and choose bounded guest actions when the planner cannot produce a usable interaction or automation encounters an obstacle. Use only approved screen content and synthetic inputs. The run shows triggers, decisions, driver status and any admitted verdict. Control and cancellation invalidate interrupted attempts. Model or image access failure leaves the case unverified.
+**Assisted QA** is an optional project switch under **Independent QA**. Select its model in **Engine → Blocker recovery**. It defaults to off and retains existing preferences. The recovery agent diagnoses blocked checks from the diagnostic, approved behavior and test script. It receives no guest control or screenshot feed. The run history shows the trigger, model, diagnosis and independent verdict.
 
 ## Final QA and recovery
 
-New reviews disclose `final_with_disclosed_gaps`. Exact approval binds the policy. Contracts without the policy retain the earlier sprint acceptance requirements. Engineering checkpoints still validate the staged tree, authorized scope and delivery artifacts. They do not issue QA receipts. The final evaluator assigns the outstanding approved criteria against the integrated candidate.
+The owner chooses Independent QA at submission. Approval binds that decision. Disabled projects skip independent assurance, feedback checks and final QA. Engineering checkpoints still validate the staged tree, authorized scope and delivery artifacts. With QA enabled, Supervisor checks feedback increments and evaluates outstanding criteria against the integrated candidate.
 
 QA prefers direct checks when possible. An explicit runtime policy takes precedence. For a service-managed intake without one, the selected installation can supply static Chromium and a single delivered Linux AppImage or Windows MSI per target. Automatic MSI handling assumes the installed executable is the package stem plus .exe at the installation root. Other deployments require a compatible recipe. Visibility of a resource does not authorize arbitrary setup by QA.
 
+On 64-bit Windows CPython, an authorized Python source project without a configured worker, toolchain or QA recipe can use a disposable AppContainer for direct CLI and component observations. Supervisor stages a verified interpreter and standard library. For a state transition, QA starts two fresh instances and reads the same public field. The second sequence must repeat every earlier input in order and append at least one more. Each sequence allows up to 128 calls. Public method calls and field comparisons cannot substitute for required interface observations or event traces.
+
 For a Windows Python source delivery, QA can inspect the first guest screen and interface definitions before choosing a script, a live walkthrough, a useful subset or a concrete missing capability. The preview alone proves nothing. The first script can use the untouched preview lease. Walkthroughs must replay on a fresh overlay. Exact visible field contents can be selected and replaced. A unique adjacent label can locate a light edit box on its right. After a clean exit, Relaunch starts the pinned entry point in the same disposable overlay.
 
-When assistance is enabled, Astra replaces the ordinary walkthrough on an automation obstacle. Supervisor validates each structured response, rechecks ownership and frame state and operates the guest. Only actions reproducible by the independent observer can go to verdict admission. Gestures without a replay representation remain partial. Original assertions remain ordered. A missing trace, unsupported effect, altered screenshot or incomplete workflow cannot earn a pass. Two desktop failure receipts must show the same divergence. For protected behavioral plans, an independent reviewer must also confirm the measured contradiction.
+Supervisor reads the switch again when a script fails. After releasing any preview, it can request one corrected script per blocked case, up to four requests per assignment. Supervisor checks that the original assertions remain in order and the final expectation stays last. A repair can add intermediate readings within 24 steps. The original limit of 19 non-observation steps remains in force. Independent QA runs the corrected check on a clean guest. A missing trace, unsupported effect or incomplete workflow cannot earn a pass. A measured product failure follows the normal Engineering repair path. A remaining QA block can go to Recovery for diagnostics, a readiness probe or preparation of an explicitly approved runtime. Only verified readiness permits an automatic retry of the original operation.
 
 Supervisor owns the product repair loop. Assisted QA cannot edit the product, tests or approval. Engineering, promotion, final evaluation and exhausted redesign blockers cannot dispatch the Recovery agent.
 
 Measured product failures return to their original sprint. The existing repair limits, bounded split into smaller tasks, mini-rearchitecture and ineffective-redesign stop remain in force. An unavailable observer is not an Engineering failure. Product defects take precedence in mixed batches.
 
-## Owner testing
-
-Open **Independent QA** after a local delivery with disclosed availability gaps. Use the displayed folder, setup instructions and launch command for the current build. Perform the remaining checks on each listed target. Select **Mark OWNER CHECKED** and confirm only observed successes. Leave unsuccessful checks open. The original QA report remains unchanged.
-
-Each owner receipt binds the approval, candidate, original QA report, criterion and target. The last eligible check can complete acceptance when all other gates pass. Changed source or altered evidence invalidates readiness. Failures, active or unreconciled work, protected checks, required native jobs and external delivery obligations cannot be signed off this way.
-
 ## Delivery and retry
 
-A fully verified candidate can reach `completed`. A locally runnable candidate with only admitted QA availability gaps can reach `delivered`. The delivery report lists each gap and its reason. Until resolved, missing criteria remain blocked and `release-check` returns false. A changed candidate, missing report, failed protected evidence, unresolved ownership, owner stop or outstanding external delivery obligation cannot be excused by an availability gap.
+Only a contract with QA disabled can reach local `delivered` with checks recorded as `skipped`. Release remains unavailable. With QA enabled, completion requires applicable evidence and all other gates. Missing verification blocks delivery even under a historical `final_with_disclosed_gaps` approval. Historical records remain intact. New owner sign-offs cannot close those gaps.
 
-After fixing the testing environment, choose **Retry missing tests** or use `qa-request`. The controller rechecks the same candidate and retains earlier evidence history. A confirmed product defect returns to the owning sprint. Resume normal execution to let Engineering repair it.
+After fixing the testing environment, choose **Retest missing checks** on Independent QA or Supervisor or use `qa-request`. The controller rechecks the same candidate and retains earlier evidence history. A confirmed product defect returns to the owning sprint. Resume normal execution to let Engineering repair it.
+
+## Browser verification
+
+The registered static browser records cumulative local and external request counts during the scenario. For an approved no-external-requests obligation, QA requires the recorded trace with zero external requests and at least one local request. Input-event obligations still require separate instrumentation. A visible state read alone cannot prove an exact result.
+
+Chromium is set offline before creating the static page. The runner fulfills local asset loads from the immutable archive under the same content security policy and blocks nonlocal routes. The trace distinguishes archive reads from external requests. An exact text assertion also records the measured element bounds, computed font size, visibility, enabled state and click readiness where available. Click readiness does not demonstrate activation.
+
+Static browser plans support these additional selector forms.
+
+| Operation | Selector example | Observation |
+| --- | --- | --- |
+| assert | `line:20:30:70:30:#canvas` | Measure every CSS pixel on a horizontal or vertical segment including endpoints. Require one RGB value across the segment. |
+| assert | `pixel:25:50:#canvas` | Compare an element screenshot at 25% across and 50% down with lowercase `#rrggbb`. |
+| assert | `grid:8:8:.cell` | Require 64 visible enabled elements in nonoverlapping rows and measure the center of each. A uniform grid returns a single color. |
+| click | `fixture:#file` | Set a synthetic 32 by 32 PNG with red and blue halves on a file input. No caller-provided path or bytes are accepted. |
+| click | `download:#save` | Capture a download from this control. Bound the PNG to 8 MiB and 4096 pixels on each side. |
+| click | `point:25:50:#canvas` | Press and release at the given percentage coordinates. |
+| click | `stroke:10:50:90:50:#canvas` | Drag across the canvas in 32 steps. |
+| click | `attempt:50:50:#clear` | Use the mouse at the center of a visible, unobscured, disabled control. Measure the output again to establish a no-op. |
+| click | `invalid:#file` | Supply a fixed corrupt PNG to test error handling. |
+| assert | `value:#width` | Compare the current visible numeric, range or color input value with an exact string. |
+| assert | `enabled:#apply` | Require the visible control to be enabled or disabled with exact `true` or `false`. |
+| assert | `exposed:#status` | Check whether the center of a visible element hits that element or a descendant in the viewport before scrolling. |
+| assert | `size:export` | Read the captured PNG dimensions. Use `size:#canvas` for canvas dimensions. |
+| assert | `png:75:50:export` | Sample the captured export inside an isolated decoder. |
+
+Capture another measurement after any relevant edit. A single sample cannot establish that an entire image is correct.
+
+When index.html is the only HTML document, Chromium opens a synthetic file URL. The observer fulfills requests under that synthetic directory only from the approved archive, including adjacent scripts and styles. The direct_file_entry flag distinguishes this from the loopback-style origin used for multiple pages. Both run offline. Direct entry does not exercise Windows Explorer or operating system file associations.
+
+The static provider can wait up to 45 seconds for shared capacity, subject to cancellation. During review, up to six screenshot actions can attach their actual images. Each attachment must match the measured record, action number, file identity, digest, size limit and PNG signature.
+
+Each navigation records an archive scan of HTML, JavaScript, CSS, SVG, XML, JSON and web manifest files. It reports counts and up to 40 filenames with potential external literals. This inspection complements the request trace. It can flag inert strings and cannot detect all computed URLs. The reviewer receives the scan and measured request counts. Element hit testing concerns the center only. Use a screenshot for broader layout, clipping and contrast questions.

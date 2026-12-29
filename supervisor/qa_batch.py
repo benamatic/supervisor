@@ -35,10 +35,14 @@ For missing capabilities state the exact missing observation. Do not provision,
 debug infrastructure, propose patches or issue verdicts."""
     response = runtime.invoke("qa", "qa_batch", prompt, request)
     project_contract.validate_message("qa_batch", response)
-    indexed = {c["case_id"]: c["program"] for c in response["cases"]}
-    if len(response["cases"]) != len(cases) or set(indexed) != {c["case_id"] for c in cases}:
-        raise ValueError("Batch response omitted, duplicated or invented a case")
-    return [indexed[c["case_id"]] for c in cases]
+    # Never replay an ambiguous script. Retain other explicitly bound cases.
+    selected = []
+    for case in cases:
+        matches = [r["program"] for r in response["cases"] if r["case_id"] == case["case_id"]]
+        selected.append(matches[0] if len(matches) == 1 else dict(
+            requires_interaction=False, steps=[], coverage="explore",
+            reason="Batch response omitted or duplicated " + case["case_id"]))
+    return selected
 
 
 def _prepare_batch(runtime, batch, results):
@@ -61,7 +65,7 @@ def execute(assignment, runtime, pairs):
         if platform in unavailable:
             for key, row in zip(keys, rows):
                 results[key] = final_qa.unavailable(row, unavailable[platform])
-                qa_activity.note(runtime, "missing", [row])
+                qa_activity.note(runtime, "missing", [row], detail=unavailable[platform])
             continue
         qa_activity.note(runtime, "plan", rows, detail=f"Desktop group of {len(rows)}")
         stage = "readiness"
@@ -74,7 +78,13 @@ def execute(assignment, runtime, pairs):
                 if runtime.should_stop():
                     raise TimeoutError("Stopped before desktop planning")
                 stage = "planning"
-                selected = programs(runtime, packet, batch)
+                try:
+                    selected = programs(runtime, packet, batch)
+                except ERRORS as exc:
+                    if runtime.should_stop() or not qa_activity.enabled(runtime.config):
+                        raise
+                    selected = [dict(requires_interaction=False, steps=[], coverage="explore",
+                                     reason="Interaction planning failed: " + str(exc)[:300]) for _ in batch]
                 for index, ((row, plan), program) in enumerate(zip(batch, selected, strict=True)):
                     if runtime.operator_stop():
                         raise RuntimeError("QA interrupted by operator")
@@ -105,7 +115,10 @@ def execute(assignment, runtime, pairs):
                 if key not in results or stage == "cleanup":
                     results[key] = final_qa.unavailable(row, f"{stage}: {exc}")
         for key, row in zip(keys, rows):
-            qa_activity.note(runtime, "missing" if results[key]["status"] == "blocked" else "done", [row])
+            if results[key]["status"] == "blocked":
+                qa_activity.note(runtime, "missing", [row], detail=results[key]["observed"])
+            else:
+                qa_activity.note(runtime, "done", [row])
     return results
 
 
@@ -141,9 +154,11 @@ def report(assignment, runtime, rows, results, start_calls):
                           checkpoints=checkpoints(refs, runtime),
                           reason=result["observed"][:800],
                           evidence=refs))
+    repairs = getattr(runtime, "_assisted_calls", 0)
     governance.atomic(Path(runtime.cycle)/"evidence"/"desktop-batch.json",
         dict(assignment=assignment["assignment_id"], candidate=assignment["candidate_manifest_sha256"],
-             cases=cases, assisted_invocations=getattr(runtime,"_assisted_calls",0), planner_and_review_invocations=getattr(runtime,"calls",0)-start_calls))
+             cases=cases, assisted_invocations=repairs,
+             planner_and_review_invocations=max(0, getattr(runtime,"calls",0)-start_calls-repairs)))
 
 def observe_sequence(tools, cases):
     """Independent observations on one disposable lease, never a promotion receipt.

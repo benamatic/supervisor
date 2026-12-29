@@ -4,11 +4,25 @@
 
 On Supervisor, select the department and function, edit the prompt, and choose Save prompt. Restore default removes just that override. Each approved project stores its own settings. Stale saves are rejected. Changes apply when the updated coordinator next prepares that function. Active calls keep their original prompt. Keep secrets out of the editor. The selected engine receives the prompt and the run records retain it.
 
-The editor covers sprint Engineering, Independent QA, Assisted QA guest control and available recovery functions. Machine-wide onboarding, the approved contract, runtime instructions, schema validation and Supervisor’s repair policy stay separate. Engineering Teams holds the sprint plan and full requirements list.
+The editor covers sprint Engineering, Independent QA, Assisted QA troubleshooting and available recovery functions. Machine-wide onboarding, the approved contract, runtime instructions, schema validation and Supervisor’s repair policy stay separate. Engineering Teams holds the sprint plan and full requirements list.
+
+## Engineering workflow
+
+Choose **Methodology** in the workflow preview to try Agile, Waterfall, Iterative, Scrum, Kanban, Lean, Spiral, V-Model, Extreme Programming (XP) or DevOps. **Default** restores the original small increments approach. Compare the Plan and Build instructions before saving. Switching modes keeps the roles, branches and revision limits and makes no model call. Use **Undo** to recover a custom method. Chat can refine any preset. Revised instructions appear as **Custom**.
+
+The saved instructions guide Engineering during planning and implementation. Supervisor retains dispatch, evidence checks and independent QA. Modes do not add tools, schedule meetings or authorize deployment.
+
+Use **Engineering Teams** to chat with Supervisor about roles, responsibilities, methodology and decisions. Try “Have an analyst flag high-risk changes. Ask an architect for advice only when the analyst flags a risk. Have a reviewer send defects back to Engineering, up to twice.”
+
+With QA enabled, the preview shows when independent QA runs. Agile, Iterative, Scrum, Spiral and XP check each increment. Other methods check units marked for feedback. Owner decisions remain yours.
+
+**Send** requests a read-only draft from the Engineering model with the current preview, message and recent conversation. No project source is attached. Leave credentials and private material out of the conversation. Starter suggestions only fill the composer. Review the preview and its Yes and No destinations, ask for changes, undo a revision or discard the draft. **Save workflow** applies the preview to future plans on this computer. The conversation is a tab draft and a reload can clear it. **Engine** manages model selection and connections separately.
+
+The current project section shows the adopted workflow, approved criteria and roadmap when available. At the review limit, **Engineering Teams** and **Supervisor** show the finding and the two candidate-specific actions. See [Engineering workflow](agents.md#engineering-workflow).
 
 ## Sprint progress and agent chat
 
-Supervisor and Engineering Teams start with the same project, cycle, sprint and assignment status. A blocked assignment shows the recorded reason and time. An approved plan can have zero accepted sprints. Engineering Teams lists current outcomes, expandable acceptance checks and the ordered sprint plan. An upcoming sprint does not represent an attempt. A blocked request can appear without an accepted reply.
+Supervisor and Engineering Teams share project, cycle, sprint and assignment status. A blocked assignment shows the recorded reason and time. An approved plan can have zero accepted sprints. Engineering Teams lists current outcomes, expandable acceptance checks and the ordered sprint plan. An upcoming sprint does not represent an attempt. A blocked request can appear without an accepted reply.
 
 During sprint work, tabs share an in-flight snapshot read. Final acceptance, delivery and owner requests still retrieve live status. A cold read after a state change may take longer. Startup reconnects from saved infrastructure settings. Desktop checks run on request.
 
@@ -20,7 +34,11 @@ Supervisor shows the current or next sprint, its goal, the active department, re
 
 In **Onboarding**, the **Start a new project** composer appears above the progress card when the queue is empty. Type a project name and an objective. Open **+** for a local root or GitHub URL, application target, references and supporting files. **Escape** closes the options and retains your choices. **Shift+Enter** adds a line to the objective. Submit with **Enter** or **↑** to request a review.
 
+After **Approve and Start Project**, stay on Onboarding. The approving tab follows that specific job and opens the approved workspace on **Supervisor** when it succeeds. Waiting reviews remain available under Onboarding. Changing pages or choosing another workspace cancels automatic navigation. Unsaved edits require confirmation before switching. If you reload or close the tab, use the workspace picker to reopen the project.
+
 While an intake is active, the composer disappears and progress moves to the top. The queue shows the current task and any waiting submissions in order. Each submission gets a fresh control folder, uploads, conversation, investigation, draft and review history. A local source path you explicitly supply still refers to that source. Answering a question continues only that intake. A waiting task starts after the current one is approved and the worker exits. You can set a failed task aside while retaining its records.
+
+**Independent QA** starts unchecked for new projects. Turn it on before submitting to require independent verification. Check the testing policy in the review. Leaving it off skips independent feedback checks and final QA. The local build remains unverified and ineligible for release. Assisted QA helps an enabled check recover and cannot change this policy.
 
 **Auto mode** starts unchecked for each project. Enable it when submitting or on the queue entry. It applies recommended planning preferences across revisions. The service continues when the tab closes. Turn Auto mode off to answer future questions manually. Consent and unclassified questions keep restricted actions disabled. Supervisor retains future acceptance obligations and shows its proposed answers at final review. It pauses on repeated questions, exhausted correction limits or unavailable evidence. Only an authenticated owner can approve the exact reviewed plan.
 
@@ -30,13 +48,13 @@ The picker lists local control anchors by project name. An older project can use
 
 ## 0.4.4
 
-The Infrastructure inventory uses typed setup, installation and health jobs. Browser-only POST `/api/console` uses the existing same-origin session and CSRF checks. Console input and frames bypass the persistent command journal. QA input requires an acknowledged takeover. The Supervisor and QA pages can retry a delivery with testing gaps. See [Infrastructure and final testing](../infrastructure-042.md).
+The Infrastructure inventory uses typed setup, installation and health jobs. Browser-only POST `/api/console` uses the existing same-origin session and CSRF checks. Console input and frames bypass the persistent command journal. QA input requires an acknowledged takeover. Supervisor can retry eligible blocked final checks. See [Infrastructure and final testing](../infrastructure-042.md).
 
 ## Current v2 boundary
 
 Supervisor's browser dashboard is a local operator interface to the same deterministic project workflow that the CLI uses. It requires the local Python service and a browser. There is no Docker dependency for the dashboard.
 
-Onboarding counts five milestones. Supervisor accepts the intake, gathers context, drafts the contract, makes a checked review available and records approval. Clarification pauses progress before review. A stopped job shows the recorded reason. The bar measures workflow milestones, independent of elapsed time and project delivery. Windows background workers use a windowless console for command-line helpers.
+Onboarding counts five stages. Supervisor accepts the intake, gathers context, drafts the contract, makes a checked review available and records approval. Clarification pauses progress before review. A stopped job shows the recorded reason. The bar measures workflow stages, independent of elapsed time and project delivery. Windows background workers use a windowless console for command-line helpers.
 
 When independent testing is incomplete, the release panel can show an unverified sprint handoff with its staged location and outstanding targets. The release stays pending.
 
@@ -56,8 +74,8 @@ The printed **Operator dashboard** link is private, expires after ten minutes, a
 | --- | --- |
 | Onboarding | Conversational objective, optional local repository or GitHub source, nonsecret context and attachments, exact current review, correction and explicit approval. |
 | Supervisor | Current sprint and criteria, active operation, blockers, release-readiness reason, completion and delivery details, lifecycle controls. |
-| Engineering Teams | Scoped sprint progress and recorded assignment evidence. |
-| Independent QA | Live status, run history, retries and [owner testing](../infrastructure-042.md#owner-testing) for eligible gaps. |
+| Engineering Teams | Conversational workflow design, branching preview, review decisions, scoped sprint progress and recorded assignment evidence. |
+| Independent QA | Testing policy, live status and run history for enabled projects. |
 | Infrastructure | [Set up providers](../infrastructure-042.md#quick-setup), check readiness and manage VM consoles. |
 | KPIs | Recorded usage and metric observations where the relevant projection exists. |
 | Engine | Nonsecret default and departmental Codex engine selection, named connection and configuration. |
@@ -84,7 +102,7 @@ The core manual-test candidate exposes an optional requested application target 
 
 Browser mutations require a valid operator session, matching loopback Origin and `X-Supervisor-CSRF`. Send an object containing `action`, `data` and a unique 32-character lowercase hexadecimal `request_id`. Reuse a request ID only for a retry of the identical request. Use the exact current digest for `approve` and the current review digest for a `clarify` correction. Stale revisions are rejected. Machine clients use the restricted service endpoint file in the canonical control directory. Keep its bearer token private.
 
-The [QA monitor](../infrastructure-042.md#watching-independent-qa) reads `/api/qa-runs` with an optional `run` cycle ID. It lists up to 50 QA assignments among the latest 200 cycles for the current approval. The selected run shows up to 300 recent events from bounded telemetry and the admitted result. Raw agent output stays out of this view. The revision-checked `qa-recovery` action updates the Assisted QA project switch on Independent QA. Each project keeps its own choice independently of the shared model selection.
+The [QA monitor](../infrastructure-042.md#watching-independent-qa) reads `/api/qa-runs` with an optional `run` cycle ID. It lists up to 50 QA assignments among the latest 200 cycles for the current approval. The selected run shows up to 300 recent events from bounded telemetry and the admitted result. Planning events identify the group and criterion IDs. A validation correction or rejection occurs before any check runs. Checks that could not start appear as untested. Attempts with insufficient evidence appear as blocked. Raw agent output stays out of this view. The revision-checked `qa-recovery` action updates the Assisted QA project switch on Independent QA. Each project keeps its own choice independently of the shared model selection.
 
 Ordinary approved actions include `submit`, `clarify`, `approve`, `job`, `pause`, `resume`, `stop`, `release-check`, eligible `qa-request` and exact `resolve-blocker`. The latter receives the precise response object described in [command reference](cli.md#exact-blocker-responses). Submitting an operator response cannot itself manufacture readiness or acceptance.
 
@@ -97,3 +115,9 @@ Ordinary approved actions include `submit`, `clarify`, `approve`, `job`, `pause`
 - [engine_settings.py](../../supervisor/engine_settings.py) verifies persisted settings and revisions.
 
 Older stage projections, compiled-plan approval and historical QA-policy screens are available in the pinned [v0.3.13 reference](https://github.com/benamatic/supervisor/blob/v0.3.13/documentation/reference/dashboard.md). The current dashboard works with v2 approval and does not implicitly migrate a legacy profile.
+
+## Following a QA run
+
+Open QA to see which criteria were attempted and why a check could not run. A blocked check can indicate missing infrastructure, an invalid plan or insufficient evidence. Review the activity before sending a product defect to Engineering.
+
+Active desktop previews use the current project’s leases. The static browser preview is read-only. Short checks can finish between refreshes. A released lease has no live frame.

@@ -176,9 +176,9 @@ def _validate_input(op, value):
         "home",
         "end",
         "ctrl+a",
-        "ctrl+z",
+        "ctrl+c", "ctrl+v", "ctrl+z",
         "ctrl+y",
-        "shift+tab",
+        "shift+tab", "space", *"0123456789.+-*/=",
     }:
         raise ValueError("Guest key is unavailable")
     if op == "drag" and (not value["selector"] or not value["destination"]):

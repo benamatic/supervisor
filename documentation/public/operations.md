@@ -6,7 +6,7 @@ Supervisor runs one original sprint at a time and manages product repair, task s
 
 Select **Independent QA** to see the current status. Choose a run for its timestamped log and individual checks. The progress bar counts processed checks, including failures and untested items. Choose **View live run** to return to current activity.
 
-Enable **Assisted QA** in **Independent QA** for each project that may share guest screenshots with gpt-6.3-astra for bounded interaction. The default is off. Existing preferences carry forward. Only independently verified observations count.
+Select a model under **Engine → Blocker recovery**, then enable **Assisted QA** in **Independent QA** for the project. Recovery diagnoses blocked checks and proposes script corrections or approved runtime repairs. Independent QA performs the test and verifies the result.
 
 When the approved policy allows local delivery with testing gaps, inspect the missing checks, restore the resource and retry outstanding QA. Those checks remain unverified and release readiness stays false.
 

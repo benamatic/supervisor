@@ -38,6 +38,43 @@ def verify_receipt(ref, runtime):
     return receipt
 
 
+def browser_requests(receipt):
+    """Recheck the registered observer's cumulative counts for every browser action."""
+    refs = receipt["native_refs"]
+    if len(refs) != 1 or reference(refs[0]["path"]) != refs[0]:
+        raise ValueError("Browser request evidence changed")
+    results = read_json(refs[0]["path"])["results"]
+    if len(results) != len(receipt["assertion_request"]["dynamic_browser"]["actions"]):
+        raise ValueError("Browser request trace is incomplete")
+    previous = 0
+    ordered, timeline = [], []
+    for result in results:
+        counts = result.get("request_counts") or {}
+        local, external = counts.get("local"), counts.get("external")
+        if type(local) is not int or type(external) is not int or local < previous or external != 0:
+            raise ValueError("Missing browser measurements or external requests observed")
+        events = result.get("request_events", [])
+        if (len(events) != local or events[:previous] != ordered
+                or result.get("routing") != "same-origin only, other routes aborted, service workers blocked"
+                or any(e.get("sequence") != i or e.get("scope") != "local" for i,e in enumerate(events, 1))):
+            raise ValueError("Browser request event sequence is incomplete")
+        ordered = events
+        timeline.append(dict(action_index=len(timeline), local=local, external=external,
+                             actual=result.get("actual","")[:500], screenshot_sha256=result.get("screenshot_sha256"),
+                             bounds=result.get("bounds"), viewport=result.get("viewport"), font=result.get("font"),
+                             visible=result.get("visible"), enabled=result.get("enabled"),
+                             center_exposed=result.get("center_exposed"),sample_count=result.get("sample_count"),
+                             click_trial=result.get("clickable")))
+        previous = local
+    if not previous:
+        raise ValueError("No local navigation was measured")
+    return dict(local=previous, external=0, routing=results[-1]["routing"],
+                offline_assets=all(r.get("offline_assets") is True for r in results),
+                direct_file_entry=all(r.get("direct_entry") is True for r in results),
+                archive_scan=next((r["archive_scan"] for r in results if r.get("archive_scan")), None),
+                events=ordered, after_each_action=timeline)
+
+
 def screens(receipt, plan):
     """Review the full observed text, including surrounding negations and failed controls."""
     ref, = receipt["native_refs"]
@@ -93,8 +130,27 @@ def require_judgment(review, identity, ids):
             raise ValueError("Independent QA could not establish " + item["id"] + ". " + item["reason"])
 
 
+def browser_failure_trials(receipt):
+    """Include the measured mismatch from each independent reproduction."""
+    trials = []
+    for ref in receipt["native_refs"]:
+        if reference(ref["path"]) != ref:
+            raise ValueError("Changed browser failure evidence")
+        results = read_json(ref["path"])["results"]
+        failures = [dict(index=i,assertion=r["assertion"],actual=str(r.get("actual"))[:500])
+                    for i,r in enumerate(results) if r.get("passed") is False and "assertion" in r]
+        if not failures:
+            raise ValueError("Browser trial lacks measured contradiction")
+        trials.append(failures)
+    if len(trials) != 2 or trials[0] != trials[1]:
+        raise ValueError("Browser failure did not repeat at the same action")
+    return trials
+
+
 def _check_schema(plan, receipt, desktop_failure, runtime):
-    if plan["schema_version"] == 3 and (receipt["status"] == "passed" or desktop_failure):
+    browser_failure = receipt["status"] == "failed" and receipt["method"] == "browser" and (
+        "dynamic_browser" in receipt["assertion_request"])
+    if plan["schema_version"] == 3 and (receipt["status"] == "passed" or desktop_failure or browser_failure):
         payload = dict(receipt)
         payload.pop("observation_id")
         decision = payload.pop("behavior_review", None)
@@ -104,6 +160,9 @@ def _check_schema(plan, receipt, desktop_failure, runtime):
         ids = receipt.get("oracle_observation_ids", [])
         if desktop_failure:
             failure_screens(receipt)
+            ids = ["confirmed-defect"]
+        if browser_failure:
+            browser_failure_trials(receipt)
             ids = ["confirmed-defect"]
         require_judgment(review, governance.digest(payload), ids)
 
@@ -122,6 +181,13 @@ def _check_browser_request(request, qa, scenario, rows, receipt):
         or len({r["path"] for r in receipt["worker_refs"]}) != len(scenario["steps"])
     ):
         raise ValueError("Missing independent local worker evidence")
+
+
+def _verify_browser_trace(request, plan, receipt, rows):
+    if "dynamic_browser" in request and plan.get("schema_version") == 3 and receipt["status"] == "passed":
+        protected = next(p for p in plan["criteria"] if p["criterion_id"] == rows[0]["id"])
+        if protected["independent_trace"]:
+            browser_requests(receipt)
 
 
 def verify_plan(receipt, contract, runtime):
@@ -165,6 +231,7 @@ def verify_plan(receipt, contract, runtime):
         if scenario["method"] != receipt["method"] or qa._keys(scenario["criterion_keys"]) != qa._keys(keys):
             raise ValueError("Measured scenario differs from approved target")
         _check_browser_request(request, qa, scenario, rows, receipt)
+        _verify_browser_trace(request, plan, receipt, rows)
         binding = qa.oracle_selection(assignment, scenario)
     if any(receipt.get(k) != v for k, v in binding.items()):
         raise ValueError("Missing or changed protected observations")
@@ -187,6 +254,10 @@ def _verify_measurement(receipt, runtime):
         _verify_dynamic_browser(receipt, runtime, environment)
         return
     scenario = request["scenario"]
+    if "python_identity" in environment:
+        from supervisor import qa_python
+        if environment["python_identity"] != qa_python.identity():
+            raise ValueError("Built-in Python observer changed")
     if governance.digest(scenario) != receipt["assertion_sha256"] or scenario["method"] != receipt["method"]:
         raise ValueError("Observation assertion definition changed")
     actions = receipt["actions"]

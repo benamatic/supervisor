@@ -376,8 +376,15 @@
             "minLength": 1
           },
           "sprint_id": {
-            "type": "string",
-            "minLength": 1
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "target_key": {
             "type": "string",

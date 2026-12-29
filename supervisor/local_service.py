@@ -224,7 +224,7 @@ def validate(data):
     allowed = set(SUBMISSION_PATHS) | {
         "project_name", "objective", "references", "attachments", "location", "source", "repository_ref",
         "session_handoff", "target_platform", "allowed_platforms", "editable_paths",
-        "runtime_profile", "opaque_tracked_secrets", "intake_id"}
+        "runtime_profile", "opaque_tracked_secrets", "intake_id", "independent_qa"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("Unknown submission fields")
     from supervisor.workspaces import name
@@ -236,6 +236,8 @@ def validate(data):
         del data["runtime"]
     if not isinstance(data.get("objective"), str) or not 0 < len(data["objective"].strip()) <= 32000:
         raise ValueError("A nonempty objective is required")
+    if type(data.get("independent_qa", False)) is not bool:
+        raise ValueError("Independent QA must be on or off")
     if type(data.get("opaque_tracked_secrets", False)) is not bool:
         raise ValueError("Tracked sensitive file authorization must be boolean")
     target = data.get("target_platform")
@@ -1094,6 +1096,7 @@ def _dispatch_service_command(command, p):
         p.add_argument("--repository-ref")
         p.add_argument("--editable-path", dest="editable_paths", action="append")
         p.add_argument("--attachment", action="append", default=[])
+        p.add_argument("--independent-qa", action="store_true", help="Require independent verification before delivery")
         p.add_argument("--opaque-tracked-secrets", action="store_true")
         for flag in ("spec", "handoff", "acceptance-matrix", "runtime", "runtime-profile"):
             p.add_argument("--" + flag, type=lambda v: v if "://" in v else str(Path(v).resolve()))

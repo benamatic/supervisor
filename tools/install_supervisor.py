@@ -49,7 +49,7 @@ def inventory(source, *, use_manifest=True):
                    "documentation/technology-stack.md", "documentation/user-guide.md",
                    "docs/project-onboarding.md", "docs/native-qa.md", "mkdocs.yml",
                    "requirements-docs.txt", "requirements-native.txt", "RELEASE-NOTES.md"}
-    public_docs.update({"documentation/core-continuity.md", "documentation/qa-execution-plan.md", "documentation/qa-toolset-status.md"})
+    public_docs.update({"documentation/core-continuity.md", "documentation/qa-execution-plan.md", "documentation/qa-testing-lab.md", "documentation/qa-toolset-status.md"})
     public_docs.update({"documentation/sprint-workflow.md", "documentation/infrastructure-042.md"})
     names = set(public_docs)
     public_tools = {"qa_disk_reader.py", "adoption.py", "install_supervisor.py", "supervisor.py", "onboard.py", "onboarding_plan.py",
