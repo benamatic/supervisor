@@ -52,7 +52,7 @@ async function act(action,data={}) {
     lastPaint="";
     if(["settings","provider-connections"].includes(action))notice("Saved");
     else if(["infrastructure","infrastructure-installation","local-plan","queue-auto","queue-submit","submit","clarify","approve","decision-options","department-prompt"].includes(action))notice("");
-    else notice(action==="connection-test"?"Check recorded. See connection check history.":"Request recorded");
+    else notice(action==="connection-test"?"Connection check queued.":"Request recorded");
     await refresh(); return v;
   } catch(e){byId("message").textContent=e.message; throw e;}
 }
@@ -1198,8 +1198,8 @@ async function qaView(generation){
 }
 
 async function settingsView(generation){
-  const [s,checks]=await Promise.all([api("/api/settings"),api("/api/connections")]);
-  if(!beginView(generation,[s,checks]))return;
+  const [s,checks,models]=await Promise.all([api("/api/settings"),api("/api/connections"),api("/api/codex-models").catch(()=>[])]);
+  if(!beginView(generation,[s,checks,models]))return;
   const draft=structuredClone(s.settings);
   const p=panel("Native role settings");
   p.append(node("small","Check a role to override the default. Saved changes apply to the next call across all projects on this computer."));
@@ -1237,6 +1237,28 @@ async function settingsView(generation){
     const providers=()=>s.providers.filter(x=>x.engines.includes(fields.engine.value)).map(x=>x.id);
     field("provider","Provider",providers(),base.provider);
     field("model","Native model ID",null,base.model);
+    const manual=fields.model;manual.required=true;
+    const picker=node("select");
+    picker.setAttribute("aria-label",manual.getAttribute("aria-label"));
+    function syncModel(){
+      const previous=fields.model, value=previous.value;
+      const usePicker=fields.engine.value==="codex"&&!fields.connection.value&&models.length;
+      const next=usePicker?picker:manual;
+      if(usePicker){
+        options(picker,[...new Set([value,...models])]);
+        const custom=node("option","Enter another ID...");custom.value="";picker.append(custom);
+      }
+      next.value=value;
+      if(previous!==next){previous.replaceWith(next);fields.model=next;}
+    }
+    picker.onchange=event=>{
+      if(picker.value)return;
+      event.stopPropagation();
+      picker.replaceWith(manual);fields.model=manual;
+      manual.disabled=false;manual.value="";
+      manual.dispatchEvent(new Event("input",{bubbles:true}));
+      manual.focus();
+    };
     field("reasoning_effort","Reasoning effort",["",...(s.efforts_by_engine?.[base.engine]||s.efforts||[])],base.reasoning_effort);
     field("connection","Named connection",null,base.connection);
     field("variant","OpenCode variant",null,base.options?.variant);
@@ -1251,11 +1273,13 @@ async function settingsView(generation){
     }
     function sync(){
       if(optional&&!enabled.checked){
+        if(fields.model===picker){picker.replaceWith(manual);fields.model=manual;}
         fields.engine.value=draft.default.engine;
         fields.engine.onchange();
         for(const k of ["provider","model","reasoning_effort","connection"])fields[k].value=draft.default[k]||"";
         fields.variant.value=draft.default.options?.variant||"";
       }
+      syncModel();
       for(const [key,f] of Object.entries(fields)){
         f.disabled=(optional&&!enabled.checked)||(key==="variant"&&fields.engine.value!=="opencode");
         f.title=f.value||(key==="reasoning_effort"?"Provider default":f.getAttribute("aria-label"));
@@ -1265,14 +1289,22 @@ async function settingsView(generation){
   }
   editor("Default",draft.default,false,v=>draft.default=v);
   for(const role of s.roles)editor(s.role_labels?.[role]||role,draft.areas[role],true,v=>{if(v)draft.areas[role]=v;else delete draft.areas[role];});
-  button(p,"Save role settings",()=>act("settings",{settings:draft,revision:s.revision}));
+  button(p,"Save role settings",()=>{
+    if(matrix.querySelector?.("input[required]:invalid"))throw Error("Enter a native model ID before saving.");
+    return act("settings",{settings:draft,revision:s.revision});
+  });
   const test=panel("Connection checks"), role=node("select");test.classList.add("engine-strip");
   role.setAttribute("aria-label","Saved role");
+  role.onchange=e=>e.stopPropagation();
+  role.oninput=e=>e.stopPropagation();
   for(const name of ["default",...s.roles]){const o=node("option",s.role_labels?.[name]||name);o.value=name;role.append(o);}
   test.append(role);role.title="Tests use the saved selection and may invoke the native provider.";
   button(test,"Test saved role",()=>confirm("Send one native request?")&&act("connection-test",{role:role.value}));
   button(test,"Discover OpenCode models",()=>confirm("Read the local OpenCode catalog?")&&act("catalog-refresh"));
-  table("Connection check history",checks,[["Role",r=>r.role],colStatus,["Recorded",r=>r.created_at||r.created]],inspectRow);
+  table("Connection check history",checks,[["Role",r=>s.role_labels?.[r.role]||r.role],
+    ["Model",r=>r.selection?.model],["Status",r=>badge(r.state||r.status)],
+    ["Recorded",r=>r.created_at||(r.created?new Date(r.created*1000).toLocaleString():"")],
+    ["Next step",r=>r.remediation||r.error||""]],inspectRow);
   if(s.connection_registry){
     const reg=structuredClone(s.connection_registry), cp=panel("Named provider connections");
     cp.append(node("p","Native profiles refer to operator-owned configuration. Credentials stay in the native provider."));

@@ -89,7 +89,7 @@ class WindowsSelection(unittest.TestCase):
             self.assertEqual(original("linux", custom), custom_linux)
             restored = setup.restore_request(setup.setup_parser().parse_args(["repair", "--root", temp]),
                                              {"setup_request": setup.setup_request(custom)})
-            self.assertEqual(restored.probe_config, probes)
+            self.assertEqual(restored.probe_config, probes.resolve())
             self.assertTrue(restored.refresh_managed_role)
             spec = {"root": "test", "accel": "whpx"}
             base = windows_base.recipe_identity("a" * 64, spec)

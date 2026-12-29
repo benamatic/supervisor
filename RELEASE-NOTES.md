@@ -4,6 +4,7 @@
 - Windows verification shares a boot for compatible checks and isolates the deliberate failure test. A stalled TLS handshake no longer blocks the next guest connection.
 - On one WHPX host with local Server 2022 Evaluation media, setup reached Ready in 9m 15s from installation media and 4m 40s from a cached QCOW2. These measurements include enrollment and desktop checks and exclude downloads.
 - Start a project from a compact composer. Use **+** for options and select **Auto** below the text area. Progress stays visible while the active project is onboarding.
+- Choose a native model from the signed-in Codex CLI catalog or enter an ID manually. Connection history displays the tested model, recorded result and any suggested next step.
 - Engine settings fit narrow screens. Successful role and connection saves display **Saved** for ten seconds or until refresh. Connection warnings clear when the affected read succeeds.
 - The release ZIP excludes test suites and lab assets. Existing approvals retain their pinned runtime.
 

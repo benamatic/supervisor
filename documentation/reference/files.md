@@ -1,5 +1,7 @@
 # Repository file reference
 
+[Codex model discovery](../../supervisor/codex_catalog.py) reads the signed-in CLI catalog for the [Engine controls](dashboard.md).
+
 The following source links describe the development checkout. The installed ZIP excludes the test harnesses and optional kit builder.
 
 [Desktop batches](../../supervisor/qa_batch.py) own compatible case planning and checkpoint reporting. [The response contract](../../supervisor/schemas/qa_batch.json) binds case programs. [The offline builder](https://github.com/benamatic/supervisor/blob/v0.4.7/tools/pack_windows_qa.py) packages [Windows tools](https://github.com/benamatic/supervisor/tree/v0.4.7/tools/windows_qa/) for [the source launcher](../../supervisor/native_qa/windows_source.py). [QA lab](https://github.com/benamatic/supervisor/blob/v0.4.7/tools/qa_lab.py) runs the disposable demonstration. The [PowerShell wrapper](https://github.com/benamatic/supervisor/blob/v0.4.7/tools/qa_windows_batch.ps1) verifies the toolkit pin and restores the calling environment. [Audio preparation](https://github.com/benamatic/supervisor/blob/v0.4.7/tools/qa_prepare_hardware.py) owns the private test image. [The repair trial](https://github.com/benamatic/supervisor/blob/v0.4.7/tools/qa_repair_lab.py) runs final QA and checks repair routing. [The index generator](https://github.com/benamatic/supervisor/blob/v0.4.7/tools/qa_trial_index.py) summarizes diagnostic and scored trials. See [Windows QA execution](../qa-execution-plan.md).

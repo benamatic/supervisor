@@ -324,6 +324,9 @@ def get(source, root, path):
         import engine_settings
         return dict(settings_view(settings_root(root), engine_settings),
                     qa_recovery=qa_activity.preference(read(profile_for(root), {}), root)[1])
+    if route.path == "/api/codex-models":
+        import codex_catalog
+        return codex_catalog.visible_models()
     if route.path == "/api/catalog":
         import engine_settings
         return engine_settings.catalog(settings_root(root))

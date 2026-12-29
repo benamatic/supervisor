@@ -1,5 +1,9 @@
 # Implementation status
 
+## Codex model selection in 0.4.7
+
+The Codex app server listed nine visible model IDs on the test host. The connection history now uses the recorded job state. Offline checks cover catalog pagination, filtering and CLI unavailability. Edge showed the saved recovery result as passed. The selector preserved inherited values and overrides, accepted manual input and produced the expected save payload with submission intercepted.
+
 ## Local WIM setup and Engine layout in 0.4.7
 
 [Windows image setup](infrastructure-042.md#building-a-windows-base) now restores a clean Microsoft WIM with QEMU and DISM. On one WHPX host, a clock-corrected prototype reached Ready in 549.3 seconds. A separate integrated **Setup** run took 555.2 seconds from request through Ready. The base was available after 277 seconds including setup preparation, with 0.008 seconds of measured guest clock skew. Both runs used already-local Server 2022 Evaluation media, QEMU and drivers. They passed build, interactive user and desktop checks and caught the deliberate negative assertion. Network download time, other Windows editions and broad reliability across machines are unmeasured. A missing revision in the first console test request was rejected before a build started.
