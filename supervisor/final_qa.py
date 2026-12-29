@@ -247,16 +247,16 @@ def _desktop(assignment, runtime, row, plan, stack):
 
 def prepare_desktop(assignment, runtime, row, plan, stack):
     """One verified environment and capability discovery for a compatible group."""
-    from native_qa import readiness
+    from native_qa import integration, readiness, sandbox_setup
     platform = row["target"]["platform"]
-    from native_qa import sandbox_setup, integration
-    if sandbox_setup.selected(runtime.config["native_qa"]["builds"].get(platform,{})):
-        integration.check_capability(runtime.config["native_qa"],{"platform":platform})
+    policy = runtime.config["native_qa"]
+    build = policy.get("builds", {}).get(platform, {})
+    if sandbox_setup.selected(build):
+        integration.check_capability(policy, {"platform": platform})
     else:
-        readiness.verify(Path(runtime.config["native_qa"]["install_root"]),platform)
+        readiness.verify(Path(policy["install_root"]), platform)
     prepared = None
     packet = {"criterion":row,"behavior":plan,"delivery":assignment["delivery"]}
-    build = runtime.config["native_qa"].get("builds", {}).get(platform, {})
     if build.get("provider") == "windows_python_source":
         if not hasattr(runtime, "_source_preview"):
             qa_activity.note(runtime,"launch",[row])

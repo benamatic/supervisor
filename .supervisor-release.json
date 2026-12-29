@@ -1,5 +1,5 @@
 {
-  "version": "65793c712cf47590945df428f7e7d5f194002330a3d400c3c287a9ea4db3be13",
+  "version": "66d4b803ba18ac27629ac57f33dc77a3e0d7a72fbebdd4a6cf35bdc13b443a68",
   "files": {
     "AGENTS.md": "60faf30d0965f31fe51561a9584eefe0e580e527da423b81afd3c9bc3c5c2ace",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -88,7 +88,7 @@
     "supervisor/execution_reuse.py": "1965cb9d6f60b7a0f7e525aa0fd8ca324f782dd2046e02c84a4b04151c4c8bfc",
     "supervisor/failure_probe.py": "87f28895eb348f842c8312a367e40e6a63ae54234ab5bb7a2f9fa81231d2817a",
     "supervisor/failure_reproduction.py": "5fd6c48c01b96006bb2c828846a3ce34235da988d50a50b35bf529a2f94e1ce5",
-    "supervisor/final_qa.py": "5094949f874d4b15ca87df18116076637b5cd24e1295ae971744c3b4333e334d",
+    "supervisor/final_qa.py": "ccf6e3e9ccb954a6cbe56bc583d71994d2820d9a5c947ca3e3bea6066310aa5b",
     "supervisor/functional_qa.py": "ce051b87eb4b37d2252a6e554e1f1b05fe0acb6fa9fac7fca01c1f14b8ff8566",
     "supervisor/github_issues.py": "49f77cd1c36fc66a91fd357424cbc8902a7bd3267a06124188cd5108efa4e8ef",
     "supervisor/governance.py": "86ab13290329dfe1e07aa0037f9ed5074acb615fcc1f3555c218534f6d7fe633",
