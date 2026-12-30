@@ -1812,7 +1812,7 @@ events is the ordered browser request stream. after_each_action gives cumulative
 at each zero-based action index and the locator visibility, enabled and trial click checks
 where measured. A trial checks whether input can reach a control without activating it.
 On static pages click key: and keys: dispatch browser keyboard events with real focus.
-focused: measures :focus. Use screenshots to assess whether the focus indicator is visible.
+checked: measures the current state of one visible native checkbox or radio input.\nfocused: measures :focus. Use screenshots to assess whether the focus indicator is visible.
 value: reads a visible numeric, range, color or read-only text input's current value.
 enabled: asserts enabled state on a visible element. exposed: asserts a center hit test.
 center_exposed is a hit test before any trial click scrolls the view. A visible DOM box
@@ -2152,13 +2152,14 @@ and external requests during navigation and actions. For usable control obligati
 exercise each required type, asserting the visible display before and after, and
 include equal assertions for each required button label. Use
 method browser. Do not try to query network events from candidate JavaScript.
-Use standard CSS pseudo-classes for current checkbox state. No checked: prefix
-exists. A unique visible target qualified with :has(...) may combine several
-input:checked and input:not(:checked) predicates in one selector. Assert its actual
-innerText exactly. This can verify a complete simultaneous state after each action
-within the 50-action budget. Measure each independent toggle and combination where
-required. Arithmetic or labels alone cannot establish checked state. Keep separate
-before/after readings on an identical selector for changed output.
+For offline static pages use assert checked:#control with operator equal and expected
+"true" or "false" on a unique visible native checkbox or radio input. Use the same
+selector before and after input. Read each relevant control separately, including
+unchanged siblings for independence. Prefer this over text or compound :has selectors.
+For keyboard obligations send actual key:Tab events, verify focused: on the control,
+then key:Space and measure the resulting selection. Stay within 50 actions.
+Arithmetic or labels alone cannot establish checked state. Keep separate before/after
+readings on an identical selector for changed output.
 exposed: requires a visible bounding box. It cannot read hidden nodes. For absence
 verify a visible ancestor or sibling with a relational selector testing the actual
 hidden/empty state, exact visible text and a screenshot. Avoid guessing whitespace.

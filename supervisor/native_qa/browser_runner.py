@@ -279,10 +279,13 @@ def keyboard_input(page, selector):
             page.keyboard.type(char)
 
 
+CONTROL_READINGS = ("value:", "enabled:", "exposed:", "focused:", "checked:")
+
+
 def state_reading(selector, locate, offline):
     # Failure diagnostics use the same extended selector as the measured assertion.
     # Never send an observer instruction to the CSS parser or repeat an input.
-    if offline and selector.startswith(("value:", "enabled:", "exposed:", "focused:")):
+    if offline and selector.startswith(CONTROL_READINGS):
         return dict(passed=True, output=control_reading(selector, locate)[1])
     if offline and selector.startswith(("line:", "pixel:", "grid:", "png:", "size:", "stroke:", "point:",
                                         "attempt:", "fixture:", "invalid:", "download:", "key:", "keys:")):
@@ -294,6 +297,11 @@ def control_reading(instruction, locate):
     mode, selector = instruction.split(":",1)
     target = locate(selector)
     target.wait_for(state="visible", timeout=3000)
+    if mode == "checked":
+        if not target.evaluate("""el => el.tagName === 'INPUT' &&
+                ['checkbox', 'radio'].includes(el.type) && !el.indeterminate"""):
+            raise ValueError("Expected a visible native checkbox or radio with a definite state")
+        return target, "true" if target.is_checked() else "false"
     if mode == "focused":
         return target, "true" if target.evaluate("el => el.matches(':focus')") else "false"
     if mode == "value":
@@ -442,7 +450,7 @@ def serve(offline=None, standalone=False):
 
         def assertion(a):
             from playwright.sync_api import TimeoutError as BrowserTimeout
-            if offline and a["selector"].startswith(("enabled:", "exposed:", "value:", "focused:")):
+            if offline and a["selector"].startswith(CONTROL_READINGS):
                 return control_state(a, locate)
             if offline and a["selector"].startswith("size:"):
                 return image_dimensions(a, locate, exported)

@@ -195,6 +195,7 @@ Static browser plans support these additional selector forms.
 | click | `attempt:50:50:#clear` | Use the mouse at the center of a visible, unobscured, disabled control. Measure the output again to establish a no-op. |
 | click | `invalid:#file` | Supply a fixed corrupt PNG to test error handling. |
 | assert | `value:#width` | Compare the current visible numeric, range or color input value with an exact string. |
+| assert | `checked:#choice` | Read a visible native checkbox or radio in an offline page with exact `true` or `false`. Mixed states are rejected. |
 | assert | `enabled:#apply` | Require the visible control to be enabled or disabled with exact `true` or `false`. |
 | assert | `exposed:#status` | Check whether the center of a visible element hits that element or a descendant in the viewport before scrolling. |
 | assert | `size:export` | Read the captured PNG dimensions. Use `size:#canvas` for canvas dimensions. |

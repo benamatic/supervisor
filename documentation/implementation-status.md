@@ -1,5 +1,9 @@
 # Implementation status
 
+## Observe native checkbox and radio state directly in static browser QA
+
+Development browser cycle 12 admitted nine of ten. Two compound locators matched nothing. Added exact visible control reads to the observer and its diagnostics. Two focused checks passed and the registered static browser remains available.
+
 ## Bind QA planning to approved observations and retain individual diagnostics
 
 Development CLI cycle 6 admitted five of seven. The remaining plans omitted required IDs or exit checks. Scoped planning and bounded individual correction passed three focused checks. No prior outcomes were rescored.

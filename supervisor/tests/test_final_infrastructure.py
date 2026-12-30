@@ -111,6 +111,24 @@ class InfrastructureTests(unittest.TestCase):
         target.inner_text.assert_not_called()
         target.click.assert_not_called()
 
+    def test_checkbox_reading_uses_live_state(self):
+        from native_qa.browser_runner import control_state, state_reading
+        from unittest.mock import Mock
+        target = Mock()
+        locate = Mock(return_value=target)
+        target.evaluate.return_value = True
+        target.is_checked.return_value = False
+        action = dict(selector="checked:#flag", operator="equal", expected="true")
+        self.assertFalse(control_state(action, locate)["passed"])
+        self.assertEqual(state_reading(action["selector"], locate, True)["output"], "false")
+        target.is_checked.return_value = True
+        self.assertTrue(control_state(action, locate)["passed"])
+        target.evaluate.return_value = False
+        with self.assertRaises(ValueError):
+            control_state(action, locate)
+        target.click.assert_not_called()
+        target.inner_text.assert_not_called()
+
     def test_page_keyboard_preserves_focus_and_bounds(self):
         from native_qa.browser_runner import keyboard_input, control_reading
         from unittest.mock import Mock, call
