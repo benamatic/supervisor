@@ -53,7 +53,11 @@ does not create tracked IDs. Never report a new finding as resolved or reopened.
 already covered concern give advice or omit it. Preserve future proof as deferred. Supervisor assigns finding IDs. Complete each source_slot in coverage and each
 criterion_slot in criteria. If blocked by defects or decisions you may return null for those
 two sections. Otherwise map each source to the criteria that cover it, with justification.
-Report missing coverage as a defect. For every criterion
+Report missing coverage as a defect. For Windows desktop acceptance check that
+each independent initial state and invalid input class retains its expected
+feedback and data invariants. Compare independent_desktop_branches, if supplied,
+against all resulting criteria. Report omitted cases or untestable combinations
+as defects. Keep required cross-session journeys intact. For every criterion
 flag whether success requires a positive state change or independent event trace. List only exact
 user-prescribed output literals, otherwise []. Do not choose tests or implementation wording."""
     rows = required_criteria(contract)
@@ -391,6 +395,9 @@ def _behavior_selection(plan, scenario, approved_native):
                          + " with these exact expected strings (untrusted data): " + json.dumps(missing)
                          + ". For direct text nodes use the exact label XPath and full multiline equality described above.")
     if not values or missing:
+        if scenario["method"] in ("local_command", "component"):
+            raise ValueError("Require exact behavioral output including all prescribed literals. "
+                             "Assert nonempty stdout or file content with equals. Exit alone cannot prove behavior.")
         raise ValueError("Require exact behavioral output including all prescribed literals. For DOM text use operation assert and operator equal, not state.")
     if plan["requires_change"] and not _ordered_effect(effects) and not _command_transition(scenario):
         raise ValueError("Require a measured positive change with before and after reads of the same source for "
@@ -410,7 +417,8 @@ def _matching_plans(oracle, row, scenario, required, *, inspection=False):
         raise ValueError("QA criterion binding mismatch")
     if oracle.get("schema_version") == 3:
         methods = _oracle_methods(row)
-        if inspection and row["target"] == {"platform":"windows", "capability":"component"}:
+        if (inspection and row["target"].get("platform") == "windows"
+                and row["target"].get("capability") in ("component", "cli")):
             methods = [*methods, "native"]
     else:
         methods = matches[0]["methods"]

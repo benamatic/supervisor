@@ -28,6 +28,15 @@ def enrolled_profiles():
     return record
 
 
+def window_launch(text):
+    """Recognize desktop launch effects without consuming console checks."""
+    text = " ".join(text.lower().split())
+    return bool(re.search(r"\b(?:launch\w*|start(?:s|ing|up)?|run(?:s|ning)?|opens?|shows?|displays?)\b", text)
+                and re.search(r"\b(?:window|gui|graphical interface|desktop interface|desktop application)\b", text)
+                and not re.search(r"\b(?:stdout|stderr|standard (?:output|error)|(?:exit|return) (?:status|code)|"
+                                  r"prints?|console output|headless|without (?:a |any )?window)\b", text))
+
+
 def needs_profiles(text):
     """Routing hint only. Neither source names nor project names select a guest."""
     return bool(re.search(

@@ -200,8 +200,21 @@ def source_component(row, builds):
     """Windows source inspection combined with real application startup."""
     target = row["target"]
     expected = row.get("expected", "")
-    return bool(target.get("platform") == "windows" and target.get("capability") == "component"
-                and builds.get("windows", {}).get("provider") == "windows_python_source"
+    build = builds.get("windows", {})
+    if target.get("platform") != "windows" or build.get("provider") != "windows_python_source":
+        return False
+    from supervisor.native_selection import window_launch
+    capability = target.get("capability")
+    if capability == "cli":
+        # Existing command targets require the actual deployed Python entry.
+        from native_qa.windows_source import entrypoint
+        commands = re.findall(r"\x60([^\x60\r\n]+)\x60", expected)
+        entries = [entrypoint(cmd) for cmd in commands if re.match(r"(?i)^(?:python|py)\s+", cmd)]
+        return bool(window_launch(expected) and build.get("entry") and entries == [build["entry"]])
+    if capability in ("native", "desktop"):
+        return bool(window_launch(expected) and re.search(
+            r"\b(?:imports?|source|dependencies|standard[ -]library)\b", expected, re.I))
+    return bool(capability == "component"
                 and re.search(r"\b(?:inspect|review|examine|verify|check)\b", expected, re.I)
                 and re.search(r"(?:\.py\b|\bimports?\b|\bsource\b)", expected, re.I)
                 and re.search(r"\b(?:startup|launch\w*|window|desktop|gui|tkinter)\b", expected, re.I))

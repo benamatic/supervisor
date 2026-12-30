@@ -1,5 +1,9 @@
 # Implementation status
 
+## Route graphical launches to Windows QA and separate independent validation states
+
+New drafts classify window launches by visible behavior and budget each Windows case within guest limits. Check independent starting states before review, preserve required literals and use verified source plus native evidence for matching graphical Python commands. Four focused regressions passed. An in-memory check of the prior contract routed its launch and identified the compound validation case. Fresh scoring follows separately.
+
 ## Separate multi-session QA judgments and index observed exit samples
 
 Cycle 16 admitted nine of ten. A batched review missed a recorded process exit and new readings on the same account. Give each multi-session measurement its own review, identify exit sample indices and show first and last readings per session. The original decision is retained. Focused grouping and terminal-exit regression passed.

@@ -533,7 +533,16 @@ Design the canonical project contract. Preserve the original IDs and exact matri
 Give each required platform its own acceptance criterion. Desktop browser means web platform
 with browser capability. Reserve native for actual operating system applications.
 QA records every required result automatically. Avoid duplicate criteria for running
-other checks. Keep scenarios independent with no more than 30 interactions each. Respect operator constraints. The host binds context and source.
+other checks. Keep scenarios independent with no more than 30 interactions each.
+For Windows GUI work each criterion gets ONE clean guest script with at most
+24 steps including observations and at most 19 inputs. Count focus clicks,
+individual keys, confirmations, validation feedback, storage checks, session
+changes and final readouts. Give different initial data states separate IDs.
+When checking multiple invalid inputs under both fresh and populated conditions,
+use a separate criterion for EACH starting condition and input class. Repeat
+the required feedback and state invariants in each. Preserve connected journeys
+such as cross-account isolation, replacement and restoration end to end.
+Never omit behavior to fit an observation limit. Respect operator constraints. The host binds context and source.
 Use propose_local_work to REQUEST local development only AFTER exact owner approval.
 Use owner_requested_plan_only only for an explicit operator restriction against execution.
 No action is authorized during planning. A lack of permission today is normal.
@@ -547,6 +556,9 @@ For unknowns and prerequisites, use only exact acceptance criterion
 IDs defined here. Use [] for global scope. Do not use project, sprint or task names.
 Use capability browser for local web interactions, api for HTTP, cli for commands,
 component for direct module behavior, and native for desktop interactions.
+A command that opens a graphical window is native on its required OS. Preserve
+the exact launch command and all window, dependency and environment obligations.
+Give any separate console output or exit-code requirement its own CLI criterion.
 Document assumptions and record consequential
 intent or permission questions in unknowns. Use one decision per item. Treat prior numbered
 answers as responses to the consequential unknowns in prior_contract, in order. Record resolved
@@ -624,6 +636,8 @@ Preserve authority exactly."""
         value["authority"]["excluded_paths"] = state["exclusions"]
         value["authority"]["opaque_tracked_secrets"] = state["opaque_tracked_secrets"]
         value = cc.validate_contract(_normalize_target_capabilities(value))
+        if saved is None and prior_contract is None and not legacy:
+            _route_window_launches(value)
         outcomes = {o["id"]: o for o in cc.requirements(value)}
 
         def restore_defaults():
@@ -659,6 +673,9 @@ Preserve authority exactly."""
                         raise ValueError("Live acceptance requires a native target: " + row["id"])
                     target["capability"] = "native"
         _check_targets(value, state)
+        if (saved is None and prior_contract is None and not legacy
+                and value["project"]["qa_policy"] == "verification_required"):
+            _check_desktop_branches(value, payload)
         return cc.validate_contract(value)
     read_scope = {"pinned_context": context,
                   "source_root": state["source_root"] if state["mode"] == "existing" else None}
@@ -801,6 +818,56 @@ criteria within the affected outcome as necessary. Review data cannot authorize 
     if updates:
         raise ValueError("Correction touches unrelated outcomes")
     return draft
+
+
+def _desktop_states(expected):
+    """Detect independent negative paths in mutually exclusive data states."""
+    text = " ".join(expected.lower().split())
+    populated = re.search(r"\b(?:(?:with|given|having|has) (?:an? |the )?(?:previously |already )?"
+                          r"(?:saved|existing|stored|populated|pre-existing)"
+                          r"|after (?:saving|storing|creating)|(?:saved|stored) \w+ exists)\b", text)
+    fresh = re.search(r"\b(?:(?:no |without (?:an? |any )?)(?:prior|previous|existing|stored|saved|persisted)"
+                      r"|fresh (?:user|account|profile|state|install)|before (?:saving|storing))\b", text)
+    return bool(populated), bool(fresh)
+
+
+def _check_desktop_branches(value, payload):
+    """Use the existing draft correction before assurance. Never rewrite approved work."""
+    rows = [(o["id"], c) for o in cc.requirements(value) for c in o["acceptance"]
+            if c["target"].get("platform") == "windows" and c["target"].get("capability") == "native"]
+    gaps = {}
+    for oid, c in rows:
+        text = c["expected"]
+        if not all(_desktop_states(text)):
+            continue
+        if (re.search(r"\b(?:invalid|reject\w*|validation|attempts?|empty|blank|malformed)\b", text, re.I)
+                and re.search(r"\b(?:same (?:attempts?|checks?|operations?|inputs?)|both|each|and then|separately)\b", text, re.I)
+                and not re.search(r"\b(?:switch\w*|different user|another user|second account|return to)\b", text, re.I)):
+            gaps[c["id"]] = dict(outcome=oid, expected=text)
+    if gaps:
+        payload.setdefault("independent_desktop_branches", gaps)
+        raise ValueError("Separate independent Windows validation cases for " + ", ".join(gaps) +
+                         ". Preserve each original outcome, target and ID. Add separate acceptance IDs "
+                         "for fresh and populated starting states and each input class. Spell out all "
+                         "required effects in each case. Keep all unrelated obligations and authority intact.")
+    for cid, branch in payload.get("independent_desktop_branches", {}).items():
+        group = [c for oid,c in rows if oid == branch["outcome"]]
+        states = {_desktop_states(c["expected"]) for c in group}
+        if (not any(c["id"] == cid for c in group) or not {(True, False), (False, True)} <= states
+                or any(not any(literal in c["expected"] for c in group)
+                       for literal in re.findall(r"\x60([^\x60]+)\x60", branch["expected"]))):
+            raise ValueError("Desktop correction lost an initial state, binding or literal for " + cid)
+
+
+def _route_window_launches(value):
+    """Classify the effect in a new draft, before review, fingerprinting or approval."""
+    from supervisor.native_selection import window_launch
+    for outcome in cc.requirements(value):
+        for criterion in outcome["acceptance"]:
+            target = criterion["target"]
+            if (target["platform"] in ("windows", "linux") and target.get("capability") == "cli"
+                    and window_launch(criterion["expected"])):
+                target["capability"] = "native"
 
 
 def _normalize_target_capabilities(value):
