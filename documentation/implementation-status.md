@@ -1,5 +1,9 @@
 # Implementation status
 
+## Match pinned inline and stdin checks to recorded Python output
+
+Development stopped before QA when Engineering described imports by output. Require a real top-level candidate import, quoted measured output for the new match, explicit exit propagation and the correct exit status. Focused command provenance regression passed.
+
 ## Observe native checkbox and radio state directly in static browser QA
 
 Development browser cycle 12 admitted nine of ten. Two compound locators matched nothing. Added exact visible control reads to the observer and its diagnostics. Two focused checks passed and the registered static browser remains available.

@@ -28,9 +28,9 @@ class CommandEvidenceTests(unittest.TestCase):
         command = (r'"C:\\Tools\\pwsh.exe" -Command "@' + "'\nimport sample as s\n"
                    + r'print(\"ok\")' + "\n'@ | & '" + str(exe).replace("\\", "\\\\")
                    + "' -E -s -S -B -; exit \"'$LASTEXITCODE'")
-        def measure(line, code=0):
+        def measure(line, code=0, output=""):
             event = dict(type="item.completed", item=dict(id="item_8", type="command_execution",
-                                                         command=line, exit_code=code))
+                                                         command=line, exit_code=code, aggregated_output=output))
             events.write_text(json.dumps(event), encoding="utf8")
             governance.atomic(self.root / "engineering-1.invocation.json",
                               dict(assignment_id="a", events=file_ref(events)))
@@ -46,6 +46,19 @@ class CommandEvidenceTests(unittest.TestCase):
                     measure(bad)
             with self.assertRaises(ValueError):
                 measure(command, 1)
+            check["description"] = "Pinned runtime. Output: Import OK; Version 2.; Entry: True. Exit code 0."
+            inline = (r'"C:\\Tools\\pwsh.exe" -Command "& ' + "'" + str(exe).replace("\\", "\\\\")
+                      + r"""' -E -s -S -B -c \"import sample; print('Import OK; Version 2. Entry: True')\"; exit "'$LASTEXITCODE'""")
+            for cmd in (inline, command):
+                output = "Import OK; Version 2.\r\nEntry: True\n"
+                self.assertTrue(measure(cmd, output=output))
+                with self.assertRaises(ValueError):
+                    measure(cmd, output=output.replace("True", "False"))
+                for bad in ("import unrelated", "if False: import sample", "# import sample"):
+                    with self.assertRaises(ValueError):
+                        measure(cmd.replace("import sample", bad), output=output)
+                with self.assertRaises(ValueError):
+                    measure(cmd, 1, output)
 
     def test_component_selection(self):
         row = dict(id="C", target_key="k", target=dict(platform="any", capability="component"))

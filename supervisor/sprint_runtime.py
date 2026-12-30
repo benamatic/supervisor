@@ -320,10 +320,10 @@ def engineering_python(config, department):
     return exe, entries
 
 
-def _piped_python_import(command, files, description, pinned):
-    """Recognize a top-level import in a literal stdin check, without executing it."""
+def _pinned_python_import(command, files, description, pinned, output, report):
+    """Recognize a top-level import in a literal stdin or inline check, without executing it."""
     import ast
-    if not pinned or command.count("@'") != 1 or command.count("'@") != 1:
+    if not pinned:
         return False
     text = command.strip()
     # Codex displays the -Command argument with escaped paths and a separately
@@ -338,6 +338,14 @@ def _piped_python_import(command, files, description, pinned):
         + re.escape("'" + str(pinned[0]) + "'")
         + r"(?:[ \t]+-[EsSB])*[ \t]+-[ \t]*(?:;|\r?\n)\s*exit\s+\$LASTEXITCODE",
         text, re.S | re.I)
+    stdin = bool(match)
+    if stdin and (command.count("@'") != 1 or command.count("'@") != 1):
+        return False
+    if not stdin:
+        match = re.fullmatch(
+            r"&[ \t]+" + re.escape("'" + str(pinned[0]) + "'")
+            + r'(?:[ \t]+-[EsSB])*[ \t]+-c[ \t]+"(?P<body>[^"$\x60\r\n]+)"'
+              r"[ \t]*;[ \t]*exit[ \t]+\$LASTEXITCODE", text, re.I)
     if not match:
         return False
     try:
@@ -346,9 +354,15 @@ def _piped_python_import(command, files, description, pinned):
         return False
     modules = {alias.name for node in body if isinstance(node, ast.Import) for alias in node.names}
     modules.update(node.module for node in body if isinstance(node, ast.ImportFrom) and not node.level)
-    return any(name.isidentifier() and files.get(name + ".py")
-               and re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"\.py\b", description)
-               for name in modules if name)
+    names = [name for name in modules if name and name.isidentifier() and files.get(name + ".py")]
+    if stdin and any(re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"\.py\b", description)
+                     for name in names):
+        return True
+    lines = [" ".join(line.split()) for line in output.splitlines() if line.strip()] if isinstance(output, str) else []
+    measured = r";? ".join(map(re.escape, lines))
+    claimed = re.search(r"\bOutput:\s+(.+)", " ".join(report.split()))
+    return bool(names and len(" ".join(lines)) >= 16 and claimed
+                and re.fullmatch(measured + r"\.?(?:\s+.*)?", claimed[1]))
 
 
 class ObserverUnavailable(RuntimeError):
@@ -557,8 +571,9 @@ class Runtime:
                     if invalid_command(args, discovery, mentioned, reported):
                         continue
                 elif missing_identifiers(ids, command, candidate_command, static_inspection):
-                    if not _piped_python_import(command, actual["files"], description,
-                                                engineering_python(self.config, self.binding["department"])):
+                    if not _pinned_python_import(command, actual["files"], description,
+                                                 engineering_python(self.config, self.binding["department"]),
+                                                 item.get("aggregated_output"), check["description"]):
                         continue
                 if (check["result"] == "passed") != (item["exit_code"] == 0):
                     continue
