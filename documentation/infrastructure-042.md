@@ -115,7 +115,7 @@ Execute authored complete readout-only observations when no input is requested a
 
 For protected profile editor and display transcription provide an additional hash-checked nearest-neighbor window zoom alongside the full original. No expected value, interpolation or substitution for native evidence.
 
-Separate review of account changes uses a chronological digest index and session images alongside the original records. Limit other profile batches to three so every case receives frame space. Log and retry malformed read-only JSON once before any send.
+Separate review of both account changes and same-account relaunches uses a chronological digest index, observed exit and following sample indices, and session images alongside the original records. The index does not assert relaunch success. Limit other profile batches to three so every case receives frame space. Log and retry malformed read-only JSON once before any send.
 
 Plan multiple Windows users separately within the existing replay limits. Ask protected visual QA to locate repeated buttons and reconfirm exact faces before pointer input. Preserve a malformed observation and allow one identical independent replay on a clean guest for a JSON control character error.
 

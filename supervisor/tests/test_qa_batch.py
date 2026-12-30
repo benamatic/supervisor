@@ -205,6 +205,13 @@ class GroupChecks(TestCase):
         timeline=qa._account_timeline(samples)
         self.assertEqual([s["session"] for s in timeline],[1,1,2,2,2,3])
         self.assertEqual([s["account"] for s in timeline],["account-1"]*2+["account-2"]*3+["account-1"])
+        same = entry("AAAA")
+        facts = same[2]["assertion_request"]["profile_samples"]
+        facts[1].update(action=-1, token="exited")
+        self.assertEqual([set(g) for g in qa._review_groups({1:entry("A"),2:same})],[{2},{1}])
+        self.assertEqual(qa._session_boundaries(facts), [dict(exit_sample=1, token="exited",
+            exit_storage="absent", following_sample=2, following_action=2)])
+        self.assertIsNone(qa._session_boundaries(facts[:2])[0]["following_sample"])
         samples[-1]["user_sha256"]="C"
         self.assertEqual(qa._account_timeline(samples)[-1]["account"],"account-3")
 

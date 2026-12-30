@@ -1,5 +1,9 @@
 # Implementation status
 
+## Separate multi-session QA judgments and index observed exit samples
+
+Cycle 16 admitted nine of ten. A batched review missed a recorded process exit and new readings on the same account. Give each multi-session measurement its own review, identify exit sample indices and show first and last readings per session. The original decision is retained. Focused grouping and terminal-exit regression passed.
+
 ## Recheck missing desktop transitions before guest input
 
 Cycle 15 completed the previously missing validation journey. Launch planning dropped repeated readings during correction and combined inspection declined live observations. Mark combined work explicitly and request one pre-input revision preserving terminal expectations. Three focused tests passed.

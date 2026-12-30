@@ -1688,8 +1688,9 @@ def _desktop_review_context(receipt, runtime, frames, measured):
     if facts:
         measured["profile_observations"]=facts
         measured["account_timeline"]=_account_timeline(facts)
+        measured["session_boundaries"]=_session_boundaries(facts)
     indices={0,len(results)-1}
-    if facts and len({f["user_sha256"] for f in facts})>1:
+    if facts and _separate_sessions(facts):
         sessions=[[]]
         for f in facts:
             if f["action"]==-1:
@@ -1738,12 +1739,24 @@ def _account_timeline(facts):
     return sequence
 
 
+def _separate_sessions(facts):
+    return any(f["action"] == -1 for f in facts) or len({f["user_sha256"] for f in facts}) > 1
+
+
+def _session_boundaries(facts):
+    """Index only observed exit samples, without inferring a successful relaunch."""
+    return [dict(exit_sample=i, token=f["token"], exit_storage=f["storage"],
+                 following_sample=i+1 if i+1 < len(facts) else None,
+                 following_action=facts[i+1]["action"] if i+1 < len(facts) else None)
+            for i,f in enumerate(facts) if f["action"] == -1]
+
+
 def _review_groups(pending):
-    """Reserve the full six-frame allowance for a transition between accounts."""
+    """Reserve the full six-frame allowance for each multi-session measurement."""
     batch={}
     for key,entry in pending.items():
         facts=entry[2]["assertion_request"].get("profile_samples",[])
-        if facts and len({item["user_sha256"] for item in facts})>1:
+        if facts and _separate_sessions(facts):
             yield {key:entry}
         else:
             batch[key]=entry
@@ -1887,7 +1900,11 @@ separately. Request traces concern resource loading, not unrelated input instrum
                                    "in the judgment. Require both direct source evidence and matching measured guest "
                                    "behavior for combined inspections. Reject any missing or contradictory proof.")
                     if measured.get("account_timeline"):
-                        prompt += (" Compare account_timeline, indexed from profile_observations, to the "
+                        prompt += (" Read session_boundaries as sample indices, not a verdict. Verify the exit "
+                                   "token, intervening launcher action and following process readings directly. "
+                                   "Account identity may stay constant across sessions. Distinguish session numbers "
+                                   "from account labels. Cite the sample indices for each claimed exit and return. "
+                                   "Compare account_timeline, indexed from profile_observations, to the "
                                    "individual samples in order. Account labels within one measurement "
                                    "encode equality of full observed user hashes only. Check each session, "
                                    "including its storage before and after changes. Report each session's "
