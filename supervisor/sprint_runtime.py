@@ -355,7 +355,7 @@ def _pinned_python_import(command, files, description, pinned, output, report):
     modules = {alias.name for node in body if isinstance(node, ast.Import) for alias in node.names}
     modules.update(node.module for node in body if isinstance(node, ast.ImportFrom) and not node.level)
     names = [name for name in modules if name and name.isidentifier() and files.get(name + ".py")]
-    if stdin and any(re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"\.py\b", description)
+    if stdin and any(re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"(?:\.py|\s+module)\b", description)
                      for name in names):
         return True
     lines = [" ".join(line.split()) for line in output.splitlines() if line.strip()] if isinstance(output, str) else []

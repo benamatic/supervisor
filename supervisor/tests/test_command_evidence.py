@@ -46,6 +46,10 @@ class CommandEvidenceTests(unittest.TestCase):
                     measure(bad)
             with self.assertRaises(ValueError):
                 measure(command, 1)
+            check["description"] = "Executed the staged sample module."
+            self.assertTrue(measure(command))
+            with self.assertRaises(ValueError):
+                measure(command.replace("import sample", "import other"))
             check["description"] = "Pinned runtime. Output: Import OK; Version 2.; Entry: True. Exit code 0."
             inline = (r'"C:\\Tools\\pwsh.exe" -Command "& ' + "'" + str(exe).replace("\\", "\\\\")
                       + r"""' -E -s -S -B -c \"import sample; print('Import OK; Version 2. Entry: True')\"; exit "'$LASTEXITCODE'""")

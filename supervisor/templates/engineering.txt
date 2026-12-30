@@ -67,7 +67,9 @@ bytes and checks the candidate inventory. These files cannot prove a test ran.
 Run each test command separately and propagate its exit code. Never append
 checkpoint reads or file listings that could mask a failed command.
 Record relevant checks with the actual command, output and observed result
-in the description. Every check.outcome_ids entry must be an assigned
+in the description. For Python import checks identify the exact imported
+candidate filename including its .py suffix. Quote the full short measured
+output after the label "Output:" when available. Every check.outcome_ids entry must be an assigned
 original outcome ID (for example R1), not an acceptance criterion ID
 (for example C1 or C2). Include a visible tool identifier if available; the host
 may use a different event identifier, so do not guess one. If no

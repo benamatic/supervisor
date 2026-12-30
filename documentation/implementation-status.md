@@ -1,5 +1,9 @@
 # Implementation status
 
+## Bind explicit Python module descriptions to measured stdin imports
+
+Development cycle 8 named the module without its extension. Accept the explicit module form with the same pinned stdin and AST checks and request filenames in future reports. Focused positive and unrelated-import regression passed.
+
 ## Match pinned inline and stdin checks to recorded Python output
 
 Development stopped before QA when Engineering described imports by output. Require a real top-level candidate import, quoted measured output for the new match, explicit exit propagation and the correct exit status. Focused command provenance regression passed.
