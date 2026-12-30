@@ -1,0 +1,112 @@
+"""Focused regressions for command provenance and Windows local QA."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from supervisor import functional_qa as qa, governance, project_contract as cc, qa_python
+from supervisor.sprint_runtime import Runtime, bind_qa_request_schema, file_ref
+
+
+class CommandEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        (self.root / "evidence").mkdir()
+
+    def test_import_requires_real_pinned_command(self):
+        api = Mock()
+        api.snapshot.return_value = {"files": {"sample.py": "d" * 64}}
+        binding = dict(department="engineering", assignment_id="a")
+        runtime = Runtime(api, {}, self.root, self.root, {}, {}, binding, lambda: False)
+        exe = Path(r"C:\Pinned Runtime\python.exe")
+        events = self.root / "events.jsonl"
+        check = dict(description="Checked sample.py via Python stdin", result="passed")
+        command = (r'"C:\\Tools\\pwsh.exe" -Command "@' + "'\nimport sample as s\n"
+                   + r'print(\"ok\")' + "\n'@ | & '" + str(exe).replace("\\", "\\\\")
+                   + "' -E -s -S -B -; exit \"'$LASTEXITCODE'")
+        def measure(line, code=0):
+            event = dict(type="item.completed", item=dict(id="item_8", type="command_execution",
+                                                         command=line, exit_code=code))
+            events.write_text(json.dumps(event), encoding="utf8")
+            governance.atomic(self.root / "engineering-1.invocation.json",
+                              dict(assignment_id="a", events=file_ref(events)))
+            return runtime.measure_engineering_check(check, binding)
+        with patch("supervisor.sprint_runtime.engineering_python", return_value=(exe, [])):
+            ref = measure(command)
+            self.assertEqual(cc.read_json(ref["path"])["observed_commands"][0]["command"], command)
+            for bad in ("# import sample", "import unrelated", "if False: import sample", "'import sample'"):
+                with self.assertRaises(ValueError):
+                    measure(command.replace("import sample as s", bad))
+            for bad in (command.replace("Pinned", "Other"), command.replace("$LASTEXITCODE", "0")):
+                with self.assertRaises(ValueError):
+                    measure(bad)
+            with self.assertRaises(ValueError):
+                measure(command, 1)
+
+    def test_component_selection(self):
+        row = dict(id="C", target_key="k", target=dict(platform="any", capability="component"))
+        spec = cc.read_json(Path(qa.__file__).parent / "schemas/qa_observation_request.json")
+        scoped = bind_qa_request_schema(spec, dict(criteria=[row]), {})
+        self.assertEqual(scoped["properties"]["observations"]["items"]["properties"]["method"]["enum"],
+                         ["component"])
+        self.assertFalse(qa._allowed_local(row, "local_command"))
+        self.assertFalse(qa._allowed_local(dict(target=dict(platform="windows", capability="native")), "component"))
+
+    def test_disposable_component_streams(self):
+        stage = self.root / "stage"
+        stage.mkdir()
+        script = stage / "echo.py"
+        script.write_text("import sys\nprint(sys.argv[1])\nif sys.argv[1]=='b': print('warning',file=sys.stderr)\n")
+        runtime = SimpleNamespace(config=dict(profile_version=2, state_dir=str(self.root)),
+            cycle=self.root, stage=stage, files={script.name: file_ref(script)["sha256"]},
+            contract=dict(authority=dict(local_execution=True), project=dict(qa_policy="verification_required")),
+            should_stop=lambda: False, verify_evidence=lambda ref: Path(ref["path"]).is_relative_to(self.root))
+        if not qa_python.available(runtime):
+            self.skipTest("requires Windows base x64 CPython")
+        self.addCleanup(qa_python.release, runtime)
+        row = dict(id="C", target_key="k", target=dict(platform="any", capability="component"),
+                   expected="Check dependency behavior and output")
+        keys = [dict(criterion_id="C", target_key="k")]
+        assignment = dict(schema_version=1, assignment_id="a", project_id="p", operation_id="op",
+                          contract_sha256="c"*64, sprint_id=None, candidate_manifest_sha256="d"*64,
+                          candidate=dict(manifest_sha256="d"*64), criteria=[row])
+        scenario = dict(id="s", method="component", criterion_keys=keys, timeout_seconds=60,
+                        fixture_refs=[], steps=[], assertions=[])
+        for i, arg in enumerate("aba"):
+            scenario["steps"].append(dict(id=str(i), argv=["python", "echo.py", arg], cwd="."))
+            for source, value in (("stdout", arg+"\n"), ("exit_code", 0), ("stderr", "")):
+                scenario["assertions"].append(dict(id=source+str(i), criterion_keys=keys,
+                    step_id=str(i), source=source, operator="equals", expected=value))
+        qa._validate_selection(dict(qa._header(assignment), observations=[scenario]), assignment, runtime, {})
+        qa._behavior_selection(dict(literals=["a"], requires_change=True, independent_trace=False), scenario, False)
+        # A valid independent expectation for both streams must survive replay.
+        warning = next(a for a in scenario["assertions"] if a["id"] == "stderr1")
+        warning["expected"] = "warning\n"
+        result, = qa._measure_scenario(assignment, scenario, runtime, {}, [row])
+        good, = result["observations"][0]["evidence_refs"]
+        self.assertEqual(qa.evidence.verify_receipt(good, runtime)["status"], "passed")
+
+        warning["expected"] = ""
+        scenario["method"] = "local_command"
+        row["target"]["capability"] = "cli"
+        result, = qa._measure_scenario(assignment, scenario, runtime, {}, [row])
+        ref, = result["observations"][0]["evidence_refs"]
+        receipt = qa.evidence.verify_receipt(ref, runtime)
+        self.assertEqual(receipt["status"], "failed")
+        readings = receipt["assertion_request"]["measurements"]
+        self.assertEqual(readings["stderr0"]["actual"], "")
+        self.assertEqual(readings["stderr1"]["actual"], "warning\n")
+        self.assertEqual(readings["stdout1"]["actual"], "b\n")
+        self.assertFalse(readings["stderr1"]["passed"])
+        self.assertEqual(qa._worker_context(receipt)["appcontainer_capability_counts"], [0, 0, 0])
+        qa.evidence._verify_command_logs(receipt, transition=True)
+        receipt["actions"][1]["stderr_ref"] = receipt["actions"][0]["stderr_ref"]
+        with self.assertRaisesRegex(ValueError, "Unbound command streams"):
+            qa.evidence._verify_measurement(receipt, runtime)
+        Path(receipt["actions"][0]["stderr_ref"]["path"]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Invalid observation evidence"):
+            qa.evidence.verify_receipt(ref, runtime)

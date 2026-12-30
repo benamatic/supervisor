@@ -1,5 +1,11 @@
 # Implementation status
 
+## Fresh trial and local command evidence corrections
+
+The December 30 trial on 24cb861c recorded one verified delivery after autonomous browser recovery. CLI QA admitted four of seven targets. Component selection proposed an incompatible method and two commands lacked independent stderr evidence. Windows Engineering stopped before QA when a pinned Python stdin check imported a module without its filename extension. This trial did not exercise automatic two-account selection.
+
+The follow-up branch scopes the QA method schema, supports controlled public script checks for component targets, carries worker context into component review, separates command streams and recognizes literal pinned stdin imports. Six focused checks passed, including a disposable Windows AppContainer scenario with independent stream replay, a negative stderr assertion and tamper rejection. The recorded Engineering event matched in a read-only parser check. These results cover the affected paths only. No product was rerun or rescored and fresh end-to-end qualification remains open.
+
 ## Automatic Windows profile selection
 
 The local trial checkout can route new, approved Windows Python source projects to an enrolled two-account QEMU child without operator action after approval. A synthetic routing check exercised ordinary and paired paths. A disposable neutral window verified two distinct standard accounts, input on both, denied socket probes and return to the first account. A fresh three-project campaign remains outstanding.

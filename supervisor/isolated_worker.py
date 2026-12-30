@@ -550,7 +550,7 @@ def _prepare_fixture(scratch, cwd, readonly, fixture_root):
 
 
 def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metadata=(), fixture_root=None,
-        writable_cwd=False, metrics=None, boundary_dir=None):
+        writable_cwd=False, metrics=None, boundary_dir=None, stderr_log=None):
     """Launch suspended, attach a non-breakaway job, and wait within a deadline."""
     started = time.monotonic()
     if os.name != "nt":
@@ -599,13 +599,15 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
                 raise TimeoutError("Worker job did not drain")
             time.sleep(0.05)
 
-    with measured_container(readonly, scratch, directory_metadata, fixture_root, boundary_dir, metrics) as (sid, record_path, record), open(os.devnull, "rb") as stdin, Path(log).open("xb") as output:
+    with (measured_container(readonly, scratch, directory_metadata, fixture_root, boundary_dir, metrics)
+          as (sid, record_path, record), open(os.devnull, "rb") as stdin, Path(log).open("xb") as output,
+          (Path(stderr_log).open("xb") if stderr_log is not None else contextlib.nullcontext()) as errors):
         command_started = time.monotonic()
         initial_bytes = os.fstat(output.fileno()).st_size
         deadline = started + timeout
         if command_started >= deadline:
             raise TimeoutError("Isolated worker setup exhausted its deadline")
-        handles = [msvcrt.get_osfhandle(f.fileno()) for f in (stdin, output)]
+        handles = [msvcrt.get_osfhandle(f.fileno()) for f in (stdin, output, errors) if f is not None]
         for handle in handles:
             os.set_handle_inheritable(handle, True)
         size = ctypes.c_size_t()
@@ -626,7 +628,7 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
             si = StartupEx()
             si.StartupInfo.cb = ctypes.sizeof(si)
             si.StartupInfo.dwFlags = 0x100
-            si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput, si.StartupInfo.hStdError = handles[0], handles[1], handles[1]
+            si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput, si.StartupInfo.hStdError = handles[0], handles[1], handles[-1]
             si.AttributeList = attrs
             job = checked(k.CreateJobObjectW(None, None))
             limits = ExtendedLimits()
@@ -675,6 +677,9 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
                                         "initial_bytes": initial_bytes, "final_bytes": os.fstat(output.fileno()).st_size,
                                         "log_sha256": hashlib.sha256(Path(log).read_bytes()).hexdigest(),
                                         "seconds": round(time.monotonic() - command_started, 3)}
+            if errors is not None:
+                record["command_result"]["stderr"] = {
+                    "path": str(stderr_log), "sha256": hashlib.sha256(Path(stderr_log).read_bytes()).hexdigest()}
             gov.atomic(record_path, record)
             return code.value
         finally:

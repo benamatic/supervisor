@@ -285,8 +285,8 @@ def _verify_browser_trace(request, plan, receipt, rows):
             browser_requests(receipt)
 
 
-def _verify_command_transition(receipt):
-    """Each changed-output reading must belong to its own fresh, drained invocation."""
+def _verify_command_logs(receipt, *, split=False, transition=False):
+    """Match each stream and exit code to one fresh, drained invocation."""
     logs = {}
     for ref in receipt["worker_refs"]:
         result = read_json(ref["path"])["command_result"]
@@ -297,9 +297,16 @@ def _verify_command_transition(receipt):
         log = action["log_ref"]
         result = logs.pop(log["path"], {})
         if (result.get("initial_bytes") != 0 or result.get("final_bytes") != Path(log["path"]).stat().st_size
-                or result.get("final_bytes", 0) <= 0 or result.get("log_sha256") != log["sha256"]
+                or (transition and result.get("final_bytes", 0) <= 0)
+                or result.get("log_sha256") != log["sha256"]
                 or result.get("exit_code") != action["exit_code"]):
             raise ValueError("Unbound command output transition")
+        if split:
+            error = action.get("stderr_ref")
+            if (not error or error not in receipt["evidence_refs"] or error["path"] == log["path"]
+                    or result.get("stderr") != error
+                    or action.get("stderr_bytes") != Path(error["path"]).stat().st_size):
+                raise ValueError("Unbound command streams")
     if logs:
         raise ValueError("Unmatched command worker")
 
@@ -348,7 +355,7 @@ def verify_plan(receipt, contract, runtime):
         _verify_browser_trace(request, plan, receipt, rows)
         if (receipt["status"] == "passed" and qa._command_transition(scenario)
                 and any(p["criterion_id"] == rows[0]["id"] and p.get("requires_change") for p in plan["criteria"])):
-            _verify_command_transition(receipt)
+            _verify_command_logs(receipt, transition=True)
         binding = qa.oracle_selection(assignment, scenario)
     if any(receipt.get(k) != v for k, v in binding.items()):
         raise ValueError("Missing or changed protected observations")
@@ -379,6 +386,11 @@ def _verify_measurement(receipt, runtime):
         raise ValueError("Observation assertion definition changed")
     actions = receipt["actions"]
     measurements = request["measurements"]
+    if environment.get("split_streams"):
+        _verify_command_logs(receipt, split=True)
+    elif (any("stderr_ref" in action or "stderr_bytes" in action for action in actions)
+          or any(a["source"] == "stderr" for a in scenario["assertions"])):
+        raise ValueError("Combined command output cannot establish stderr")
     if [step["id"] for step in scenario["steps"]] != [action["id"] for action in actions]:
         raise ValueError("Observation action order differs")
     criterion_keys = {(row["criterion_id"], row["target_key"]) for row in receipt["criterion_keys"]}
@@ -389,6 +401,10 @@ def _verify_measurement(receipt, runtime):
             actual = action["exit_code"]
         elif source == "stdout":
             actual = log_ref["sha256"] if hash_assertion else output
+        elif source == "stderr":
+            error = action["stderr_ref"]
+            actual = error["sha256"] if hash_assertion else Path(error["path"]).read_text(
+                encoding="utf-8", errors="replace")
         else:
             ref = measurement["value_ref"]
             if ref not in receipt["evidence_refs"]:

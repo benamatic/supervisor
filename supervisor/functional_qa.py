@@ -325,7 +325,7 @@ def _local_source(step, assertion, method):
 def _command_transition(scenario):
     """Controlled, reversible input change at one public command, with an exact repeat."""
     steps = scenario.get("steps", [])
-    if scenario["method"] != "local_command" or len(steps) < 3:
+    if scenario["method"] not in ("local_command", "component") or len(steps) < 3:
         return False
     entry = steps[0]["argv"][:2]
     if len(entry) != 2 or entry[0] not in ("python", "python.exe") or not entry[1].endswith(".py"):
@@ -337,12 +337,15 @@ def _command_transition(scenario):
             return False
         checks = _select_checks(scenario, step)
         exact = {a["source"]: a["expected"] for a in checks if a["operator"] == "equals"}
-        if len(checks) != 2 or not isinstance(exact.get("stdout"), str) or not exact["stdout"].strip():
+        if (len(checks) != len(exact) or set(exact) - {"stdout", "stderr", "exit_code"}
+                or not isinstance(exact.get("stdout"), str) or not exact["stdout"].strip()
+                or not isinstance(exact.get("stderr", ""), str)):
             return False
-        readings.append((step["argv"], _text_lf(exact["stdout"]), exact["exit_code"]))
+        readings.append((step["argv"], _text_lf(exact["stdout"]),
+                         exact["exit_code"], _text_lf(exact.get("stderr"))))
     return (readings[0] == readings[-1] and
             any(args != readings[0][0] and text.strip() != readings[0][1].strip()
-                for args, text, _ in readings[1:-1]))
+                for args, text, _, _ in readings[1:-1]))
 
 
 def _behavior_selection(plan, scenario, approved_native):
@@ -368,7 +371,7 @@ def _behavior_selection(plan, scenario, approved_native):
                     source = _local_source(step, a, scenario["method"])
                     effects.append((i, source, a["expected"]))
     values = [v for _, _, v in effects if isinstance(v, str) and v.strip()]
-    if scenario["method"] == "local_command":
+    if scenario["method"] in ("local_command", "component"):
         # The assertion still compares the complete stream, including the terminator.
         values.extend(_text_lf(v).removesuffix(chr(10)) for _, src, v in effects
                       if src[0] == "stdout" and isinstance(v, str) and v.strip())
@@ -410,7 +413,7 @@ def _matching_plans(oracle, row, scenario, required):
     else:
         methods = matches[0]["methods"]
     if scenario.get("method") not in methods:
-        raise ValueError("QA strategy criterion or method mismatch")
+        raise ValueError(f"QA strategy criterion or method mismatch for {row['id']}. Allowed methods: {methods}")
     for observation in matches[0]["required_observations"]:
         if observation["id"] in required:
             raise ValueError("Duplicate protected observation identity")
@@ -758,8 +761,8 @@ def _validate_steps(steps, assertions, rows):
 
 def _validate_pattern(assertion):
     if assertion["operator"] == "matches_sha256":
-        if assertion["source"] not in ("stdout", "file"):
-            raise ValueError("Raw byte digest requires stdout or file source")
+        if assertion["source"] not in ("stdout", "stderr", "file"):
+            raise ValueError("Raw byte digest requires stdout, stderr or file source")
         expected = assertion["expected"]
         if not isinstance(expected, dict) and (
             not isinstance(expected, str)
@@ -771,7 +774,7 @@ def _validate_pattern(assertion):
 
 def _verify_assertion_links(assertions, row):
     linked = [a for a in assertions if _target_key(row) in _keys(a["criterion_keys"])]
-    if not any(a["source"] != "exit_code" for a in linked) and "exit" not in row["expected"].lower():
+    if not any(a["source"] in ("stdout", "file") for a in linked) and "exit" not in row["expected"].lower():
         raise ValueError("Criterion requires a behavioral assertion beyond exit status")
 
 
@@ -784,7 +787,7 @@ def _validate_local_scenario(scenario, runtime, rows):
     if len(set(step_ids)) != len(step_ids):
         raise ValueError("Duplicate step identity")
     for assertion in assertions:
-        if assertion["step_id"] not in step_ids or assertion["source"] not in ("exit_code", "stdout", "file"):
+        if assertion["step_id"] not in step_ids or assertion["source"] not in ("exit_code", "stdout", "stderr", "file"):
             raise ValueError("Unsupported local assertion source or missing step")
         if isinstance(assertion["expected"], dict):
             _validate_output_reference(assertion["expected"], step_ids[:step_ids.index(assertion["step_id"])])
@@ -1113,6 +1116,8 @@ def _run_local(assignment, scenario, runtime, rows):
                 else (actions[-1]["log_ref"]["sha256"] if hash_assertion else output)
             )
             value_ref = None
+            if source == "stderr":
+                actual = actions[-1]["stderr_ref"]["sha256"] if hash_assertion else stderr
             if source == "file":
                 relative = assertion["relative_path"]
                 canonical_scope([relative])
@@ -1153,11 +1158,12 @@ def _run_local(assignment, scenario, runtime, rows):
         if remaining <= 0 or getattr(runtime, "should_stop", lambda: False)():
             raise TimeoutError("QA scenario deadline exhausted")
         log = evidence_dir / f"{stem}-{index}.log"
+        error_log = evidence_dir / f"{stem}-{index}.stderr"
         actual_argv = [str(program), *argv[1:]]
         env = {"PATH": str(program.parent), "PYTHONPATH": os.pathsep.join(map(str, (work, work / "src"))),
                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1"}
         code = run(actual_argv, cwd=cwd, scratch=scratch, readonly=readonly, env=env,
-                   log=log, timeout=remaining, writable_cwd=True,
+                   log=log, stderr_log=error_log, timeout=remaining, writable_cwd=True,
                    boundary_dir=boundaries, directory_metadata=[scratch.parent])
         if pending(cycle):
             raise ValueError("Unreleased observation worker")
@@ -1166,12 +1172,14 @@ def _run_local(assignment, scenario, runtime, rows):
         for name, digest in files.items():
             if digest is not None and sha(work / name) != digest:
                 raise ValueError("Candidate files modified in QA copy")
-        if log.stat().st_size > 1024 * 1024:
+        if log.stat().st_size + error_log.stat().st_size > 1024 * 1024:
             raise ValueError("Observation output exceeds limit")
         output = log.read_text(encoding="utf-8", errors="replace")
-        refs.append(evidence.reference(log))
+        stderr = error_log.read_text(encoding="utf-8", errors="replace")
+        stdout_ref, stderr_ref = evidence.reference(log), evidence.reference(error_log)
+        refs.extend((stdout_ref, stderr_ref))
         actions.append({"id": step["id"], "argv": actual_argv, "cwd": step["cwd"], "exit_code": code,
-                        "log_ref": evidence.reference(log)})
+                        "log_ref": stdout_ref, "stderr_ref": stderr_ref, "stderr_bytes": error_log.stat().st_size})
         if _access_denied_without_output(code, output):
             worker_refs = [evidence.reference(path) for path in sorted(set(boundaries.glob("*.json")) - existing)]
             diagnostic = evidence_dir / (stem + "-access-denied.json")
@@ -1194,7 +1202,7 @@ def _run_local(assignment, scenario, runtime, rows):
     configuration = project_runner.check_configuration(config)
     if builtin:
         qa_python.prepare(runtime)  # Verify the read-only inventory after execution.
-    governance.atomic(environment, {"platform": "windows", "method": scenario["method"],
+    governance.atomic(environment, {"platform": "windows", "method": scenario["method"], "split_streams": True,
                                      **({"python_identity": qa_python.identity()} if builtin else {}),
                                      "configuration_sha256": configuration})
     # One sealed receipt per criterion preserves mixed outcomes and exact mapping.
@@ -1916,11 +1924,12 @@ separately. Request traces concern resource loading, not unrelated input instrum
             # passing protected probe source or credentials to the reviewer.
             measured["registered_observation"] = job.get("observation")
             measured["registered_actions"] = job.get("visual_actions", check.get("actions", []))
-        if receipt["method"] == "local_command" and receipt.get("worker_refs"):
+        if receipt["method"] in ("local_command", "component") and receipt.get("worker_refs"):
             measured["worker_context"] = _worker_context(receipt)
         measurements.append(measured)
     if any("worker_context" in m for m in measurements):
         prompt += """
+The host records stderr_bytes separately for each split-stream command. Zero proves empty stderr.
 Worker context comes from hash-checked host records. Each count is the number of
 capabilities granted at Windows AppContainer creation. Zero grants no network
 capabilities. This is isolation evidence, not a trace of attempted requests.
@@ -2383,10 +2392,16 @@ Windows Python is available in a restricted background worker. Prefer python and
 script for CLI checks. For a stateless command requiring changed output, use one controlled
 series per criterion. Invoke the same public script in the same directory at least three
 times. Vary only literal inputs and measure different nonempty outputs, then repeat the
-first invocation exactly as the last control. Every step needs exactly two equals assertions:
-complete stdout including any final newline and the numeric process exit code. Include all
+first invocation exactly as the last control. For every step assert complete stdout including
+any final newline and numeric exit_code with equals. Where stderr is specified, also assert
+its exact value with equals (empty string for empty stderr). Include all
 required cases, including negative cases in the same controlled series even if all invalid inputs produce identical output. Stateful behavior still requires the identical read before and after a real
 mutation. A change of arguments cannot prove persistence or a state mutation.
+For a component target use method component even when exercising a public script.
+For dependency and offline checks, inspect imports in the pinned source read-only and
+exercise the script in the restricted standard-library worker using the controlled series
+above. Do not invoke analysis utilities as product entrypoints. The independent reviewer
+checks dependencies alongside the measured outputs and worker isolation.
 For a Python component with a public no-argument class use method
 component, cwd of its module and argv ["python","-I","-S","-B","-m","supervisor_probe",
 "module","Class","field","[]"]. The final argument is a JSON array of arrays, each starting

@@ -149,7 +149,7 @@ A label with direct text and a separate child line requires a unique XPath equal
 
 Browser selection identifies missing exact readings by target. The planner distinguishes CSS checked-state predicates from unsupported control prefixes and visible hit tests from hidden-state checks.
 
-Command reviews receive hash-checked AppContainer capability counts and the verified interpreter identity. QA can inspect pinned source for dependencies and general properties alongside mandatory public executions.
+Command reviews receive hash-checked AppContainer capability counts and the verified interpreter identity. Component checks using the local worker receive the same context. The worker captures stdout and stderr separately for [receipt verification](reference/execution.md#local-command-streams). QA can inspect pinned source for dependencies and general properties alongside mandatory public executions.
 
 For stateless Python commands, a controlled input change uses the same entry point and working directory. Require different nonempty outputs, an identical repeat, exact stream and exit assertions per call, and fresh log measurements bound to released workers. Line terminators remain part of exact stream equality. Stateful effects still need their own readback.
 

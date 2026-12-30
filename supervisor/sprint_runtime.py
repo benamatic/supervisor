@@ -250,15 +250,16 @@ def approved_guest_job_ids(cfg, criterion):
 def bind_qa_request_schema(spec, assignment, cfg):
     item_schema = spec["properties"]["observations"]["items"]
     local_schema, browser_schema, approved_schema = item_schema["anyOf"]
-    local_schema["properties"]["method"]["enum"] = ["local_command", "component"]
     approved = assignment.get("test_scope", {}).get("approved_checks", [])
     from supervisor.functional_qa import _allowed_local, web_capability
     criteria = assignment["criteria"]
     missing_guest = [row["id"] for row in criteria if approved_guest_job_ids(cfg, row) == set()]
     if missing_guest:
         raise ValueError("Reviewed exact typed native guest job required for: " + ", ".join(missing_guest))
-    choices = [local_schema] if any(_allowed_local(row, method) for row in criteria
-                                      for method in ("local_command", "component")) else []
+    methods = [method for method in ("local_command", "component")
+               if any(_allowed_local(row, method) for row in criteria)]
+    local_schema["properties"]["method"]["enum"] = methods
+    choices = [local_schema] if methods else []
     browser = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
     browser_methods = [method for method in ("browser", "api") if any(
         row["target"]["platform"] in ("any", "web") and web_capability(row["target"]) in (None, method)
@@ -307,6 +308,37 @@ def engineering_python(config, department):
     entries.extend(p for p in root.glob("*.dll") if p.is_file() and p.resolve() == p
                    and re.fullmatch(r"(python3[0-9]*t?|vcruntime140(_1)?)\.dll", p.name, re.I))
     return exe, entries
+
+
+def _piped_python_import(command, files, description, pinned):
+    """Recognize a top-level import in a literal stdin check, without executing it."""
+    import ast
+    if not pinned or command.count("@'") != 1 or command.count("'@") != 1:
+        return False
+    text = command.strip()
+    # Codex displays the -Command argument with escaped paths and a separately
+    # quoted final variable. Unwrap only this representation, never a shell expression.
+    wrapper = re.fullmatch(r'"[^"]*\\pwsh\.exe"\s+-Command\s+"(.*)"(\'\$LASTEXITCODE\')?', text, re.I | re.S)
+    if wrapper:
+        text = wrapper[1].replace(r'\"', '"').replace("\\\\", "\\")
+        if wrapper[2]:
+            text += "$LASTEXITCODE"
+    match = re.fullmatch(
+        r"@'\r?\n(?P<body>.*?)\r?\n'@[ \t]*\|[ \t]*&[ \t]*"
+        + re.escape("'" + str(pinned[0]) + "'")
+        + r"(?:[ \t]+-[EsSB])*[ \t]+-[ \t]*(?:;|\r?\n)\s*exit\s+\$LASTEXITCODE",
+        text, re.S | re.I)
+    if not match:
+        return False
+    try:
+        body = ast.parse(match["body"]).body
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    modules = {alias.name for node in body if isinstance(node, ast.Import) for alias in node.names}
+    modules.update(node.module for node in body if isinstance(node, ast.ImportFrom) and not node.level)
+    return any(name.isidentifier() and files.get(name + ".py")
+               and re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"\.py\b", description)
+               for name in modules if name)
 
 
 class ObserverUnavailable(RuntimeError):
@@ -515,7 +547,9 @@ class Runtime:
                     if invalid_command(args, discovery, mentioned, reported):
                         continue
                 elif missing_identifiers(ids, command, candidate_command, static_inspection):
-                    continue
+                    if not _piped_python_import(command, actual["files"], description,
+                                                engineering_python(self.config, self.binding["department"])):
+                        continue
                 if (check["result"] == "passed") != (item["exit_code"] == 0):
                     continue
                 commands.append({"event_id": item["id"], "command": command, "exit_code": item["exit_code"],

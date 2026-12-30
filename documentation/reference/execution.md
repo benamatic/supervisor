@@ -4,6 +4,14 @@
 
 For a directly piped PowerShell script, the Engineering event matcher recognizes the absolute Python interpreter supplied by Supervisor even when PATH selects another version. The event still needs explicit exit propagation. Independent QA remains separate.
 
+A literal PowerShell here-string piped to the pinned Python interpreter can import an inventoried root module by name. Supervisor parses the recorded stdin script without running it. A top-level import, including an alias, must correspond to the file identified in the check description. Comments, quoted examples, conditional imports and a different interpreter do not establish this link. The assignment, event digest and exit result still have to match.
+
+### Local command streams
+
+New local QA commands and component checks use separate stdout and stderr handles in the same restricted worker. The worker seals both logs. Replay checks the stream references against the released worker, exit code and byte counts. An exact empty stderr assertion needs an actual empty log. Older combined logs cannot prove that assertion. Text comparisons normalize newlines and raw digests cover the original bytes. Dynamic argument references still use stdout only.
+
+The selection schema offers local methods compatible with the assigned targets. Component-only requests retain the component method when exercising an inventoried public Python script. The controlled input sequence still needs distinct nonempty output, an exact repeat and exit assertions. Independent review checks the source for dependency claims alongside the interpreter identity, worker capabilities and runtime measurements. Isolation alone cannot prove the absence of attempted network requests.
+
 ## 0.4.4
 
 Independent QA is opt-in at submission. Enabled projects use the simplest compatible observer for each obligation, including direct component and command-line checks before desktop automation. Missing capabilities block delivery. Disabled projects skip independent dispatch and record unverified local delivery only after the other gates pass. See [Infrastructure and final testing](../infrastructure-042.md).
