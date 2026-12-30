@@ -19,9 +19,25 @@ def groups(pairs):
             yield bucket[start:start + MAX_CASES]
 
 
+def _reopen(case):
+    return bool(re.search(r"\b(?:re-?(?:open|launch|start)(?:s|ed|ing)?|(?:next|subsequent) launch|launch(?:ing)? again)\b",
+                          case["criterion"].get("expected", ""), re.I))
+
+
+def _session_gap(case, steps):
+    if not _reopen(case):
+        return ""
+    launches = [i for i,s in enumerate(steps)
+                if s["verb"] == "click" and s["label"] in ("point:1:1", "point:1:120")]
+    if not launches or not any(s["verb"] == "expect" and s["label"].startswith("readout")
+                               for s in steps[launches[-1]+1:]):
+        return " Missing requested relaunch followed by a fresh exact readout. Reserve the complete final session."
+    return ""
+
+
 def programs(runtime, packet, pairs):
     prompt = department_prompts.for_call(runtime, "qa_interaction")
-    if len(pairs) == 1:
+    if len(pairs) == 1 and not packet.get("tools", {}).get("profile_evidence"):
         return [runtime.invoke("qa", "qa_interaction", prompt, packet)]
     cases = [dict(case_id=f"case-{i}", criterion=row, behavior=plan)
              for i, (row, plan) in enumerate(pairs)]
@@ -82,12 +98,19 @@ debug infrastructure, propose patches or issue verdicts."""
     if common.get("tools", {}).get("guest_ui", {}).get("profile_switch"):
         from supervisor.native_selection import needs_profiles
         multi = [case for case in cases if needs_profiles(case["criterion"].get("expected", ""))]
-    ordinary = [case for case in cases if case not in multi]
+    sessions = [case for case in cases if case not in multi and _reopen(case)
+                and common.get("tools", {}).get("guest_ui", {}).get("profile_switch")]
+    ordinary = [case for case in cases if case not in multi + sessions]
     proposals = []
-    for group in ([ordinary] if ordinary else []) + [[case] for case in multi]:
+    for group in ([ordinary] if ordinary else []) + [[case] for case in sessions + multi]:
         if runtime.should_stop() or runtime.operator_stop():
             raise TimeoutError("Stopped before planning desktop interactions")
-        extra = "" if group is ordinary else """
+        extra = """
+Budget from the required final observation backwards. Avoid optional relaunches
+or extra workflows that displace a required reading. Preserve all obligations.
+If automatic environment facts are needed, review the profile_evidence tool:
+those samples require a real local_text_file target from source and readouts.
+""" if group is ordinary else """
 Plan this account transition independently. In reason, specify each session's
 step count and the total including the return session. Budget backwards from
 the required FINAL exact readouts. Include both switch clicks and every exit,
@@ -96,6 +119,15 @@ before a switch distinct from the later return. Budget for each independently.
 For arbitrary input use exactly ONE digit per
 distinct value here, never a pair. Prescribed values take priority. Never
 truncate a plan at a switch. If coverage cannot fit, explicitly report the gap."""
+        if group[0] in sessions:
+            extra = """
+Plan the required reopen independently. Count backwards from the last exact
+readings. Reserve steps for user exit, same-user launcher and verification
+AFTER reopening. A file hash cannot substitute for restoration. Count every
+focus click and key. For long workflows use one digit per arbitrary value
+when allowed. Avoid extra assertions unrelated to the approved observations.
+Include the total step count and session subtotals in reason. Do not omit
+any branch to fit the limit. Report partial if the full workflow cannot fit."""
         response = runtime.invoke("qa", "qa_batch", prompt + extra, dict(common, cases=group))
         project_contract.validate_message("qa_batch", response)
         if any(item["case_id"] not in {c["case_id"] for c in group} for item in response["cases"]):
@@ -277,13 +309,13 @@ def _retry_missing_labels(runtime, common, cases, selected, prompt):
                 elif closed and step["verb"] == "expect" and step["label"].startswith("readout"):
                     missing.append(number)
         case = cases[index]
-        change_error = ""
+        change_error = (_session_gap(case, steps) if common.get("tools", {}).get("guest_ui", {}).get("profile_switch") else "")
         if case["behavior"].get("requires_change"):
             from supervisor.desktop_tools import require_readout_change
             try:
                 require_readout_change(program["steps"])
             except ValueError as exc:
-                change_error = str(exc)
+                change_error += " " + str(exc)
         if common.get("tools",{}).get("profile_evidence"):
             try:
                 _preflight(program,common["tools"])
@@ -311,6 +343,9 @@ expect value in order, including button labels, repeated values and blanks.
 For missing_literals add the omitted exact reads of prescribed visible text.
 Never introduce an unsupported action or reduce the required coverage.
 Resolve Replay validation using only supported actions. Preserve the expected values.
+If a script reached 24 steps without a final expectation, plan it again from
+the last required readout backwards. Do not repeat a truncated script. Omit
+only surplus actions outside the criterion, never a required interaction.
 For a missing change add baseline and subsequent exact reads on the same control
 separated by a real input. Even for startup or inspection, if requires_change
 is true, first measure initial facts, then exercise a reversible interaction

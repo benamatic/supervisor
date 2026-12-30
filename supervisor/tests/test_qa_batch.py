@@ -28,6 +28,22 @@ class GroupChecks(TestCase):
                 dict(verb="click",label="Open",value=""),dict(verb="expect",label="",value=r["id"])]))
             for i,r in enumerate(self.rows)]
 
+    def test_missing_relaunch_replanned_before_guest_input(self):
+        from copy import deepcopy
+        self.rows[0]["expected"] = "After reopening, restore the previous view"
+        self.cases[0]["program"]["steps"][-1]["label"] = "readout:display:1"
+        revision = deepcopy(self.cases[:1])
+        steps = revision[0]["program"]["steps"]
+        steps.extend([dict(verb="close", label="", value=""), dict(verb="click", label="point:1:1", value=""),
+                      dict(steps[-1])])
+        packet = dict(tools=dict(guest_ui=dict(profile_switch=True), profile_evidence="present"))
+        self.runtime.invoke.side_effect = [dict(cases=self.cases[:1]), dict(cases=revision)]
+        result = qa_batch.programs(self.runtime, packet, [(self.rows[0], {})])
+        self.assertEqual(result[0], revision[0]["program"])
+        case = dict(criterion=self.rows[0])
+        self.assertTrue(qa_batch._session_gap(case, steps[:-1]))
+        self.assertFalse(qa_batch._session_gap(case, steps))
+
     def test_missing_readout_replanned(self):
         from copy import deepcopy
         revision = deepcopy(self.cases[:1])

@@ -119,6 +119,8 @@ Separate review of account changes uses a chronological digest index and session
 
 Plan multiple Windows users separately within the existing replay limits. Ask protected visual QA to locate repeated buttons and reconfirm exact faces before pointer input. Preserve a malformed observation and allow one identical independent replay on a clean guest for a JSON control character error.
 
+Independent QA budgets Windows relaunch cases separately on switch-capable guests. Before replay, a missing launcher or post-launch reading goes back to the planner with the existing assertion-preserving correction. This is a planning diagnostic only. The original requirements, independent judgment and 24-step limit still apply.
+
 Preflight uses the native action validator and checks required profile transitions before replay. Refresh UI Automation before and after targeting. Resolve a unique enabled named control by role and name, otherwise validate the planned point against the owned window and fresh image. Check focus when an editable control exposes it. Retry only read-only uncertainty before input. An abstained transcription needs two agreeing independent rereads of the same frame. Profile evidence includes observed QEMU process networking, Windows firewall scope, installer events and uninstall registry digests.
 
 Prepared profile source replays compare the initial planning image and a fresh QEMU frame before a coordinate click inside the application. Independent visual QA must confirm the same visible control. Supervisor rechecks target pixels and window bounds before sending input. Select All and Copy measure ASCII spaces and record any LF or CRLF terminator separately. No inferred control hit is accepted as an outcome.

@@ -1,5 +1,9 @@
 # Implementation status
 
+## Budget independent Windows relaunch plans and check for post-launch observations
+
+Cycle 13 admitted eight of ten including distinct storage across A, B and A. One script ended at the launcher and another omitted the required reopen. Separate planning for relaunch cases and use the bounded pre-input correction with the original expectations and action limits. Three focused tests passed.
+
 ## Measure both Windows AppData roots and pair source inspection with desktop proof
 
 Development Windows cycle 12 admitted two of ten. Add a separate roaming baseline and restricted hash-only selector, preserve the last assertion during planning, and bind combined Windows source inspections to deployed inputs and measured guest behavior. Three focused regressions passed and the paired adapter compiled.
