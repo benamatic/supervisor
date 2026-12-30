@@ -44,6 +44,23 @@ class GroupChecks(TestCase):
         self.assertTrue(qa_batch._session_gap(case, steps[:-1]))
         self.assertFalse(qa_batch._session_gap(case, steps))
 
+    def test_transition_correction_keeps_repeated_readings(self):
+        title = dict(verb="expect", label="readout:caption:1", value="Heading")
+        baseline = dict(verb="expect", label="readout:editor:1", value="")
+        change = [baseline, dict(verb="key", label="focus", value="4"), dict(baseline, value="4")]
+        original = dict(steps=[title, title], coverage="complete", reason="startup", requires_interaction=True)
+        packet = dict(tools=dict(profile_evidence="present"))
+        case = dict(case_id="x", criterion=self.rows[0], behavior=dict(requires_change=True))
+        for steps, allowed in [([title] + change, False), (change + [title], False), ([title]+change+[title], True)]:
+            selected = [original]
+            self.runtime.invoke.return_value = dict(cases=[dict(case_id="x",program=dict(original,steps=steps))])
+            qa_batch._complete_transitions(self.runtime, packet, [case], selected, "")
+            self.assertEqual(selected[0]["steps"], steps if allowed else original["steps"])
+        empty = dict(original, steps=[], coverage="noninteractive", requires_interaction=False)
+        selected = [empty]
+        qa_batch._complete_transitions(self.runtime, packet, [dict(case, combined_inspection=True)], selected, "")
+        self.assertEqual(selected[0]["steps"], [title]+change+[title])
+
     def test_missing_readout_replanned(self):
         from copy import deepcopy
         revision = deepcopy(self.cases[:1])

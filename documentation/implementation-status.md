@@ -1,5 +1,9 @@
 # Implementation status
 
+## Recheck missing desktop transitions before guest input
+
+Cycle 15 completed the previously missing validation journey. Launch planning dropped repeated readings during correction and combined inspection declined live observations. Mark combined work explicitly and request one pre-input revision preserving terminal expectations. Three focused tests passed.
+
 ## Preserve measured expectations while expanding partial desktop plans
 
 Cycle 14 admitted nine of ten. A partial script omitted two workflow branches. Give the independent planner separate remaining action and reading budgets, and accept expansions only through validation and independent measurement. Three focused tests passed including missing blank and missing relaunch negatives.

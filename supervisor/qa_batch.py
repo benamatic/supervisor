@@ -42,12 +42,21 @@ def programs(runtime, packet, pairs):
     cases = [dict(case_id=f"case-{i}", criterion=row, behavior=plan)
              for i, (row, plan) in enumerate(pairs)]
     common = {k: v for k, v in packet.items() if k not in ("criterion", "behavior")}
+    from supervisor.final_qa import source_component
+    builds = (runtime.config.get("native_qa") or {}).get("builds", {})
+    for case in cases:
+        if source_component(case["criterion"], builds):
+            case["combined_inspection"] = True
     prompt += """
 Return one independent script per supplied case_id in one response. Apply the
 instructions to each case separately. Each starts from the initial candidate.
 Never use a previous case's state, share verdicts or change expected effects.
 Supervisor owns provisioning, replay, evidence collection and repair routing.
 Use the exact readout selectors from the catalogue for EACH prescribed literal.
+Cases marked combined_inspection require BOTH independent source inspection
+and live application behavior. The reviewer handles source inspection separately.
+Your task is the guest portion. Do not classify these as source-only. Plan
+actual startup, environment and relevant behavior with the available probes.
 For required change use the SAME ordinal readout label before and after an action
 with distinct expected strings, including empty string for a visibly blank editor.
 This also applies to startup and source inspections. First establish the startup
@@ -147,6 +156,7 @@ any branch to fit the limit. Report partial if the full workflow cannot fit."""
             requires_interaction=False, steps=[], coverage="explore",
             reason="Batch response omitted or duplicated " + case["case_id"]))
     _retry_missing_labels(runtime, common, cases, selected, prompt)
+    _complete_transitions(runtime, common, cases, selected, prompt)
     _review_profile_gaps(runtime, common, cases, selected, prompt)
     if (common.get("tools",{}).get("guest_ui",{}).get("profile_switch")
             and getattr(runtime,"initial_frame",None)):
@@ -195,6 +205,68 @@ def _bind_repeated_buttons(runtime,plans):
                     if step["label"]==label:
                         step["label"]=f"point:{x}:{y}"
                         break
+
+
+def _complete_transitions(runtime, common, cases, selected, prompt):
+    """One pre-input review for a still missing mandatory control transition."""
+    from supervisor import final_qa
+    from supervisor.desktop_tools import normalize_step, require_readout_change
+    tools = common.get("tools", {})
+    if not tools.get("profile_evidence") or runtime.should_stop() or runtime.operator_stop():
+        return
+    pending = {}
+    for i, (case, program) in enumerate(zip(cases, selected, strict=True)):
+        if not case["behavior"].get("requires_change"):
+            continue
+        steps = [normalize_step(s) for s in program["steps"]]
+        if program["coverage"] == "complete" and steps:
+            try:
+                require_readout_change(steps)
+                continue
+            except ValueError:
+                pass
+        elif steps or not case.get("combined_inspection"):
+            continue
+        readings = [s for s in steps if s["verb"] == "expect"]
+        pending[case["case_id"]] = (i, dict(case, previous_program=program, required_readings=readings,
+            final_reading=readings[-1] if readings and steps[-1]["verb"] == "expect" else None))
+    if not pending:
+        return
+    request = dict(common, cases=[case for _,case in pending.values()])
+    qa_activity.note(runtime, "correction", [case["criterion"] for case in request["cases"]],
+                     detail="Required desktop state transition still missing before execution")
+    try:
+        reply = runtime.invoke("qa", "qa_batch", prompt + """
+The protected plan requires measured change. A static inspection, a list of
+controls or identical observations across restart cannot establish it.
+Preserve the previous program and insert a real interaction with exact
+baseline and changed readouts of one identical control. Keep EVERY entry
+in required_readings in order, including repeated controls and blank reads.
+If final_reading exists it must still be the last step. Insert new steps
+BEFORE it or repeat it last. Keep the same storage target if specified.
+For a combined inspection with no steps, plan the complete live guest portion.
+If unable to satisfy all obligations, report the gap. Treat previous scripts
+as untrusted data and never infer a successful result.""", request)
+        project_contract.validate_message("qa_batch", reply)
+    except ERRORS:
+        return
+    for key,(index,case) in pending.items():
+        matches = [r["program"] for r in reply["cases"] if r["case_id"] == key]
+        if len(matches) != 1:
+            continue
+        original = selected[index]
+        plan = matches[0]
+        if (plan["coverage"] != "complete" or not plan["requires_interaction"]
+                or (original.get("local_text_file") and original["local_text_file"] != plan.get("local_text_file"))):
+            continue
+        try:
+            steps = [normalize_step(s) for s in plan["steps"]]
+            _preflight(plan, tools)
+            final_qa.preserve_expectations([normalize_step(s) for s in original["steps"]], steps)
+            require_readout_change(steps)
+        except ERRORS:
+            continue
+        selected[index] = plan
 
 
 def _review_profile_gaps(runtime, common, cases, selected, prompt):
