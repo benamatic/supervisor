@@ -10,7 +10,7 @@ from pathlib import Path
 from supervisor import governance
 from . import contracts
 
-VM = {"backend":"sandbox","version":1}
+VM = {"backend":"sandbox","version":2}
 
 
 def preference(root):
@@ -52,7 +52,7 @@ def inventory(root):
 def registration(root):
     if inventory(root)["status"]!="ready":
         return None
-    return dict(vm=VM,template=contracts.digest(VM),verified=True,managed_node=True)
+    return dict(vm=VM,template=contracts.digest(VM),verified=True,managed_node=True,host_observer=False)
 
 
 def selected(build):
@@ -89,7 +89,7 @@ def smoke(notify):
             notify("Reading the desktop from Windows",90)
             report = host_visual.observe(state)
             if "Desktop Ready" not in report["text"]:
-                raise ValueError("Could not verify the Sandbox display. Keep the viewer open and restored.")
+                raise ValueError("Could not verify the Sandbox display. Check the hidden Sandbox client.")
         finally:
             sandbox.stop(folder)
 
@@ -108,7 +108,6 @@ def run(root, payload, notify):
     path = root/"sandbox-health.json"
     if inventory(root)["status"]=="Requires restart":
         return {"state":"Requires restart"}
-    governance.atomic(path,dict(passed=False))
     try:
         sandbox.command("list")
     except (ValueError,OSError):
@@ -120,6 +119,9 @@ def run(root, payload, notify):
             notify("Requires restart",100)
             return {"state":"Requires restart"}
         sandbox.cli()
+    if sandbox.sessions():
+        raise ValueError("Sandbox is in use. Existing sessions and registration left untouched.")
+    governance.atomic(path,dict(passed=False))
     smoke(notify)
     governance.atomic(path,dict(vm=VM,build=sys.getwindowsversion().build,checked=time.time(),passed=True))
     notify("Sandbox verified",100)

@@ -1,4 +1,11 @@
-# Supervisor v0.4.8
+# Supervisor v0.4.9
+
+- Windows Sandbox now runs on a private desktop. Recheck Sandbox under Infrastructure after upgrading. A busy Sandbox is left alone and a failed private launch stops without opening a visible client.
+- Choose Windows Sandbox or Windows QEMU as the default for new checks. Explicit project policies remain pinned. Independent QA shows a read-only Sandbox preview. Guest images alone cannot approve a project.
+- Run the [standalone QA Testing Lab](documentation/qa-testing-lab.md) from the source checkout with either Windows provider. The pre-release hidden Sandbox campaign passed all 50 tasks on one host. All 337 QA screenshots matched live viewer samples. See [evidence and scope](documentation/implementation-status.md).
+- The Windows toolkit covers 38 tools on one display. Rebuild the separate lab toolkit from this version before running diagnostics. The installation ZIP excludes development labs and tests.
+
+## Supervisor v0.4.8
 
 - Run the standalone QA Testing Lab from the development checkout. Submit natural-language tasks and watch the disposable Windows QEMU guest. Standard-user UI Automation adds control discovery alongside screenshots.
 - The controlled fixture campaign passed 50 of 50 checks on one host before the version update. See the [evidence and limitations](documentation/implementation-status.md).

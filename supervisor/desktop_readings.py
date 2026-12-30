@@ -50,8 +50,13 @@ def reader(runtime):
 def capture(tools):
     from native_qa import host_visual, browser_console
     tools.guard()
-    if "sandbox" in tools.state or tools.state["name"] != "sqa-" + tools.owner["id"]:
+    if tools.state["name"] != "sqa-" + tools.owner["id"]:
         raise ValueError("No bound QEMU framebuffer")
+    if "sandbox" in tools.state:
+        from native_qa.hidden_desktop import frame
+        data=browser_console.png(frame(tools.state["folder"],tools.state["sandbox"],work_area=True))
+        tools.guard()
+        return data
     with tempfile.TemporaryDirectory(prefix="qa-frame-") as tmp:
         path = Path(tmp)/"frame.ppm"
         host_visual._display(tools.state, "screendump", {"filename": str(path)})
@@ -131,8 +136,8 @@ def live(runtime, tools, objective, folder, notify, *, observe=None):
     folder.mkdir(parents=True, exist_ok=True)
     discovery = tools.discover()
     governance.atomic(folder/"discovery.json", discovery)
-    if discovery.get("input_transport") != "serial_challenge_verified":
-        raise ValueError("Verified serial transport unavailable")
+    if discovery.get("input_transport") != ("sandbox_guest" if "sandbox" in getattr(tools,"state",{}) else "serial_challenge_verified"):
+        raise ValueError("Desktop tool transport unavailable")
     history = []
     for index in range(40):
         tools.guard()

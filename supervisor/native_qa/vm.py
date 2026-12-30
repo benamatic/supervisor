@@ -185,11 +185,11 @@ class VM:
         return Node(state["endpoint"], self.platform).execute(lease, action)
 
     def _attach_launcher(self, state, cfg, node, lease):
-        if (self.backend == "sandbox" or self.platform != "windows"
+        if (self.platform != "windows"
                 or cfg.get("node_app", {}).get("executable") != "SupervisorSource.exe"):
             return
         from supervisor.desktop_tools import LauncherClient
-        client = LauncherClient(node, lease, state)
+        client = LauncherClient(None if self.backend=="sandbox" else node, lease, state)
         if client.discover()["status"] == "available":
             state["guest_tool_call"] = client.call
             state["guest_lifecycle_call"] = client.diagnostic
@@ -310,7 +310,7 @@ class VM:
                 raise TimeoutError("Host visual observation deadline exceeded")
             return {"completed": True, "exit_code": 0, "stdout": results[-1]["actual"], "stderr": "",
                     "screenshot_sha256": results[-1]["screenshot_sha256"],
-                    "visual_results": results, "observer_isolation": "host_sandbox" if sandbox else "host_qmp",
+                    "visual_results": results, "observer_isolation": "guest_sandbox" if sandbox else "host_qmp",
                     "launch_reused": already_launched,
                     "job_sha256": c.digest(job), "candidate": json.loads(lease["candidate"]),
                     "lease": lease["id"], "files_sha256": c.digest(bundle["files"]) if bundle else None}

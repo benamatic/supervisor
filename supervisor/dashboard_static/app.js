@@ -1409,7 +1409,7 @@ function desktopPreview(parent,lease){
   screen.setAttribute("aria-label","Live QA desktop "+label);
   const header=node("div",null,"vm-row");
   header.append(node("strong",label),badge(lease.state));
-  if(lease.platform!=="web")button(header,"Observe QA",()=>openConsole({...lease,agency:true}));
+  if(lease.platform!=="web"&&lease.preview!=="sandbox")button(header,"Observe QA",()=>openConsole({...lease,agency:true}));
   card.append(header,screen,caption);
   parent.append(card);
   let busy=false;
@@ -1488,7 +1488,7 @@ async function qaView(generation){
     const body=panel("Project test machines");
     const vmId=new URLSearchParams(location.hash.split("?")[1]).get("vm");
     const requested=agency.leases.find(row=>row.id===vmId&&!row.cancelled);
-    if(requested&&requested.platform!=="web"&&openedConsole!==vmId){openedConsole=vmId;openConsole({...requested,agency:true}).catch(e=>byId("message").textContent=e.message);}
+    if(requested&&requested.platform!=="web"&&requested.preview!=="sandbox"&&openedConsole!==vmId){openedConsole=vmId;openConsole({...requested,agency:true}).catch(e=>byId("message").textContent=e.message);}
     const previews=node("div",null,"qa-previews");body.append(previews);
     for(const lease of desktops)desktopPreview(previews,lease);
   table("Agency leases",agency.leases,[colId,["State",r=>badge(r.cancelled?"cancelled":r.state)],["Platform",r=>r.platform]],r=>{
@@ -2195,7 +2195,7 @@ async function infrastructureView(generation){
   body.append(settings);
   if(key==="sandbox"){
     sandboxPanel(v,body);
-    body.append(node("p","Fresh desktop per test. Keep the viewer open and restored while QA runs.","sprint-meta"));
+    body.append(node("p","Hidden desktop per test. Watch from Independent QA without opening a Sandbox window.","sprint-meta"));
     if(info.checked)body.append(node("small","Verified "+new Date(info.checked*1000).toLocaleString()));
     return;
   }

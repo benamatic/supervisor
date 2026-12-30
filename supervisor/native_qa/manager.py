@@ -15,7 +15,10 @@ from . import capacity
 
 
 def visual_observer(config):
-    return "host_sandbox" if config.get("vm", {}).get("backend") == "sandbox" else "host_qmp"
+    vm = config.get("vm", {})
+    if vm.get("backend")=="sandbox":
+        return "host_sandbox" if vm.get("version")==1 else "guest_sandbox"
+    return "host_qmp"
 
 
 class Manager:

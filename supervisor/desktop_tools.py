@@ -100,6 +100,11 @@ class LauncherClient:
     def _exchange(self, command):
         import socket
         from native_qa import qemu
+        if "sandbox" in self.state:
+            from native_qa.hidden_desktop import exchange
+            if self.state["name"]!="sqa-"+self.lease["id"]:
+                raise ValueError("Sandbox lease mismatch")
+            return exchange(self.state["folder"],self.state["sandbox"],command)
         port=self.state.get("guest_tool_port")
         if type(port) is not int or self.state["name"]!="sqa-"+self.lease["id"]:
             raise ValueError("Owned guest serial endpoint unavailable")
@@ -125,7 +130,7 @@ class LauncherClient:
 
     def discover(self):
         try:
-            report=self.node.execute(self.lease,{"operation":"windows"})
+            report=self.node.execute(self.lease,{"operation":"windows"}) if self.node else {}
             windows=[line[:180] for line in report.get("output","").splitlines() if line.strip()]
         except (OSError,RuntimeError,ValueError) as exc:
             windows=[str(exc)[:180]]
@@ -135,7 +140,7 @@ class LauncherClient:
             capabilities=self._exchange("capabilities").split()
             tools=[name for name in capabilities if name in {"click","double","right","move","scroll","drag","type","key"}]
             diagnostics=[name for name in capabilities if name in {"health","collect","accessibility","kit","close","audio_inventory","audio_sample","inspect","fixture_ready","fixture_stop"}]
-            self.discovery={"status":"available","input_transport":"serial_challenge_verified",
+            self.discovery={"status":"available","input_transport":"sandbox_guest" if "sandbox" in self.state else "serial_challenge_verified",
                             "tools":tools,"diagnostics":diagnostics,"windows":windows[:40]}
             if "collect" in diagnostics:
                 self.discovery["window"] = self.diagnostic("collect")
@@ -188,14 +193,14 @@ class DesktopTools:
     def __init__(self, desktop, platform, stop, *, guest_tools=False):
         self.manager, self.lease, self.state = desktop
         self.platform = platform
-        self.guest_tools = guest_tools and "sandbox" not in self.state
+        self.guest_tools = guest_tools
         self.discovery = None
         self.stop = stop
         self.owner = self.manager.lease(self.lease)
         self.folder = self.manager.providers[platform].directory(self.owner)
         if platform == "windows" and self.guest_tools:
             from native_qa.remote import Node
-            self.node=Node(self.state["endpoint"],platform)
+            self.node=None if "sandbox" in self.state else Node(self.state["endpoint"],platform)
             self.launcher=LauncherClient(self.node,self.owner,self.state)
         else:
             self.node=None

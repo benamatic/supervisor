@@ -6,7 +6,7 @@ Implemented in the development checkout for new contracts. Qualify plan quality,
 
 ## Windows QA follow-up
 
-SUP-03 now includes [grouped desktop QA](qa-execution-plan.md). Verify the next multi-criterion production repair journey with protected per-target receipts. The controlled single-screen trial covered 38 tools. Multi-monitor transitions remain outside scope.
+SUP-03 now includes [grouped desktop QA](qa-execution-plan.md). Verify the next multi-criterion production repair journey with protected per-target receipts. The controlled single-screen trial covered 38 tools.
 
 ## 0.4.2 release
 
@@ -34,6 +34,7 @@ The development checkout's v0.4.0 implementation plan and acceptance matrix dist
 | v0.4.6 | Windows Sandbox, independent provider setup, persistent readiness and owner checks. |
 | v0.4.8 | Criteria-led planning, independent verification and standalone Windows QA Testing Lab. |
 | v0.4.7 | Windows WIM restore, QCOW2 reuse, guest authentication and verification improvements, compact onboarding and Engine controls. |
+| v0.4.9 | Hidden Windows Sandbox, read-only guest preview and independent Windows provider selection. |
 | Subsequent Windows/Linux qualification | Owner-led testing on actual application workloads. Fix concrete defects and verify affected behavior as needed. Preserve existing project checkpoints and approved criteria. |
 | v0.5.0 | Additional coding engines and harnesses using the established departmental interfaces. Require dynamic onboarding decisions and review continuity across supported onboarding engines (SUP-21). Retain exact scope, evidence, role isolation and acceptance requirements. |
 | Later platform qualification | Additional host and application environments, independent provider verification, infrastructure improvements and distribution as actual needs warrant. |

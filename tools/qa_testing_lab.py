@@ -16,12 +16,18 @@ from native_qa import readiness, sandbox_setup
 from supervisor import governance as g
 
 
-def fingerprint():
+SANDBOX = lab.LAB/"hidden-windows"
+def fingerprint(provider_name="qemu"):
     files = [p for p in (lab.ROOT/"supervisor").rglob("*") if p.suffix in (".py",".txt",".json",".ps1")]
     files += list((lab.ROOT/"tools").glob("qa*.*"))
     profile = lab.engine_settings.resolve(lab.LOCAL/"engine","qa")
     import shutil
     engine=Path(shutil.which("codex")).resolve()
+    if provider_name=="sandbox":
+        from native_qa import windows_source
+        return g.digest([lab.sr.file_ref(engine),lab.sr.file_ref(SANDBOX/"sandbox-health.json"),
+                         sorted((p.relative_to(lab.ROOT).as_posix(),lab.sr.file_ref(p)["sha256"]) for p in files),
+                         profile,windows_source.recipe("desk.py",sandbox_setup.VM)])
     provider=lab.read(lab.LAB/"provider.json")
     return g.digest([lab.sr.file_ref(engine),lab.sr.file_ref(Path(provider["root"])/"capabilities.json"),sorted((p.relative_to(lab.ROOT).as_posix(),lab.sr.file_ref(p)["sha256"]) for p in files),
                      profile, lab.read(lab.LAB/"provider.json")])
@@ -30,6 +36,7 @@ def fingerprint():
 class Exercise:
     def __init__(self, record, viewer):
         self.record = record
+        self.sandbox_root = SANDBOX if record.get("provider")=="sandbox" else None
         self.viewer = viewer
         self.folder = Path(record["directory"])/"visual"
 
@@ -60,12 +67,18 @@ class Exercise:
     def run(self, assignment, runtime, row):
         cfg = runtime.config["native_qa"]
         root = Path(cfg["install_root"])
-        if sandbox_setup.selected(cfg["builds"]["windows"]) or root.resolve().parent!=lab.LAB.resolve():
+        if self.sandbox_root:
+            if root.resolve()!=SANDBOX.resolve() or not sandbox_setup.selected(cfg["builds"]["windows"]) or not sandbox_setup.registration(root):
+                raise ValueError("Private hidden Sandbox registration required")
+        elif sandbox_setup.selected(cfg["builds"]["windows"]) or root.resolve().parent!=lab.LAB.resolve():
             raise ValueError("Private QEMU registration required")
-        readiness.verify(root,"windows")
+        else:
+            readiness.verify(root,"windows")
         with desktop_tools.fresh_desktop(assignment,runtime,row) as owned, \
                 desktop_tools.DesktopTools(owned,"windows",runtime.should_stop,guest_tools=True) as tools:
             self.record.update(lease=tools.owner["id"],guest=tools.state["name"])
+            if self.sandbox_root:
+                self.record["sandbox_id"]=tools.state["sandbox"]
             lab.save(self.folder.parent/"attempt.json", self.record)
             time.sleep(4)
             if self.viewer:
@@ -87,22 +100,27 @@ class Exercise:
                     self.viewer.bind(None)
 
 
-def attempt(folder, case, seed, build, objective=None, viewer=None):
+def attempt(folder, case, seed, build, objective=None, viewer=None, *, provider="qemu"):
     home=folder/f"r{seed+1}-c{case}"
     home.mkdir(exist_ok=True)
     if (home/"attempt.json").exists():
         raise ValueError("Attempt directory already used")
     role=lab.engine_settings.resolve(lab.LOCAL/"engine","qa")
-    record=dict(attempt=uuid.uuid4().hex,case=case,seed=seed,directory=str(home),build=build,
+    record=dict(provider=provider,attempt=uuid.uuid4().hex,case=case,seed=seed,directory=str(home),build=build,
                 objective=objective or tasks(seed)[case-1],custom=bool(objective),started=g.utc(),
                 role="qa",model=role["model"],status="running")
     lab.save(home/"attempt.json",record)
     print(home,flush=True)
     try:
-        if fingerprint()!=build:
+        if fingerprint(provider)!=build:
             raise ValueError("Frozen build changed")
         lab.trial("live",seed,record,standalone=Exercise(record,viewer))
-        if fingerprint()!=build:
+        if provider=="sandbox":
+            from native_qa import sandbox
+            if record["sandbox_id"] in sandbox.sessions():
+                raise ValueError("Disposable Sandbox did not close")
+            record["closed"]=True
+        if fingerprint(provider)!=build:
             raise ValueError("Build changed during QA")
     except Exception as exc:
         if record.get("verdict")=="passed":
@@ -117,7 +135,40 @@ def attempt(folder, case, seed, build, objective=None, viewer=None):
 
 
 
-def monitored(folder,build,cases):
+def complete(folder, results, build, provider):
+    """Require all independent task checks, fresh leases and the viewer audit."""
+    if (len(results)!=50 or {(r["seed"],r["case"]) for r in results}!=
+            {(seed,case) for seed in range(5) for case in range(1,11)}):
+        return False
+    if not all(r.get("lease") and r["status"]=="pass" and r.get("corroborated")
+               and r.get("verdict")=="passed" and not r["false_positive"] and r["build"]==build
+               and not r["custom"] and r["provider"]==provider for r in results):
+        return False
+    leases={r["lease"] for r in results}
+    if len(leases)!=50:
+        return False
+    if provider=="sandbox" and len({r["sandbox_id"] for r in results if r.get("closed")})!=50:
+        return False
+    samples=[json.loads(line) for line in (folder/"viewer.jsonl").read_text().splitlines()]
+    if any("error" in x or ("retired" in x and x["status"]!=410) for x in samples):
+        return False
+    if {x["retired"] for x in samples if "retired" in x}!=leases:
+        return False
+    viewed={(x["lease"],x["sha256"]) for x in samples if "lease" in x}
+    for r in results:
+        home=Path(r["directory"])
+        history=lab.read(home/"visual/history.json")
+        timeline=[json.loads(line) for line in (home/"timeline.jsonl").read_text().splitlines()]
+        if not corroborate(r["case"],r["seed"],lab.read(home/"events.json"),history,timeline):
+            return False
+        for row in history:
+            if (r["lease"],row["sha256"]) not in viewed or hashlib.sha256(
+                    (home/"visual"/row["frame"]).read_bytes()).hexdigest()!=row["sha256"]:
+                return False
+    return True
+
+
+def monitored(folder,build,cases,provider="qemu"):
     """Exercise read-only live transport across lease changes. No GUI or inputs."""
     import qa_lab_viewer
     from urllib.request import urlopen, Request
@@ -155,13 +206,18 @@ def monitored(folder,build,cases):
         results=[]
         try:
             for seed,case in cases:
-                if (folder/"STOP").exists() or fingerprint()!=build:
+                if (folder/"STOP").exists() or fingerprint(provider)!=build:
                     return
-                results.append(attempt(folder,case,seed,build,viewer=viewer))
+                results.append(attempt(folder,case,seed,build,viewer=viewer,provider=provider))
                 lab.save(folder/"results.json",results)
             time.sleep(2)
-            print("Qualified",len(results)==50 and all(r["status"]=="pass" for r in results)
-                  and len({r.get("lease") for r in results})==50)
+            if len(cases)==50:
+                stop.set()
+                thread.join()
+                qualified=complete(folder,results,build,provider)
+                print("Qualified",qualified,flush=True)
+                if not qualified:
+                    raise SystemExit(1)
         finally:
             stop.set()
             thread.join()
@@ -173,22 +229,29 @@ def main():
     parser.add_argument("--case",type=int,choices=range(1,11),default=1)
     parser.add_argument("--seed",type=int,choices=range(5),default=0)
     parser.add_argument("--task")
+    parser.add_argument("--provider",choices=["sandbox","qemu"],default="qemu")
     args=parser.parse_args()
     if args.mode=="campaign" and args.task:
         parser.error("Custom tasks cannot qualify")
+    lab.LAB.mkdir(exist_ok=True)
+    if args.provider=="sandbox":
+        SANDBOX.mkdir(exist_ok=True)
+        if not sandbox_setup.registration(SANDBOX):
+            sandbox_setup.run(SANDBOX,dict(check=True),lambda *a:print(*a,flush=True))
     folder=Path(tempfile.mkdtemp(prefix=args.mode+"-",dir=lab.LAB))
     print(folder,flush=True)
-    build=fingerprint()
-    lab.save(folder/"build.json",dict(mode=args.mode,build=build,started=g.utc()))
+    build=fingerprint(args.provider)
+    lab.save(folder/"build.json",dict(provider=args.provider,mode=args.mode,build=build,started=g.utc()))
     if args.mode=="serve":
         import qa_lab_viewer
-        return qa_lab_viewer.serve(folder,build,attempt)
+        from functools import partial
+        return qa_lab_viewer.serve(folder,build,partial(attempt,provider=args.provider))
     if args.mode=="trial":
-        return attempt(folder,args.case,args.seed,build,args.task)
+        return attempt(folder,args.case,args.seed,build,args.task,provider=args.provider)
     if args.mode=="recheck":
-        return monitored(folder,build,[(1,9),(4,3)])
+        return monitored(folder,build,[(1,9),(4,3)],args.provider)
     rounds=5 if args.mode=="campaign" else 1
-    monitored(folder, build, [(seed,case) for seed in range(rounds) for case in range(1,11)])
+    monitored(folder, build, [(seed,case) for seed in range(rounds) for case in range(1,11)],args.provider)
 
 
 if __name__=="__main__":

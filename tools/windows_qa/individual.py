@@ -606,21 +606,6 @@ def position(i):
 
 
 @case
-def multi_monitor(i):
-    with fixture(i) as (s, cv):
-        areas = d.monitor_areas()
-        equal(True, len(areas) >= 2)
-        for area in [areas[1], areas[0]]:
-            x, y = area[0] + 60 + i * 10, area[1] + 110
-            s.place(x, y, 640, 360)
-            equal(
-                list(area),
-                list(d.api.GetMonitorInfo(d.api.MonitorFromWindow(s.h))["Work"]),
-            )
-            equal([x, y], list(d.gui.GetWindowRect(s.h)[:2]))
-
-
-@case
 def screenshot(i):
     with fixture(i) as (s, cv):
         color = (120 + i * 9, 80, 60)

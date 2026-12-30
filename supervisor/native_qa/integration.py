@@ -161,7 +161,7 @@ def verify_guest_acceptance(cfg, root, candidate, rows, definitions):
                 return False
             try:
                 validate_guest_selection(request, {"candidate": candidate, "environment_ready": True,
-                    "observer_isolation": "host_qmp", "inspection": {"screen": visual[0]["actual"]}},
+                    "observer_isolation": receipt.get("observer_isolation"), "inspection": {"screen": visual[0]["actual"]}},
                     definitions[rid], candidate)
             except (ValueError, KeyError, TypeError):
                 return False

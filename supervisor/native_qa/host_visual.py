@@ -155,7 +155,7 @@ def _display(state, query, arguments):
     from . import sandbox
     if query=="screendump":
         sandbox.flush(state)
-        sandbox.capture(state["sandbox"], arguments["filename"])
+        sandbox.capture(state, arguments["filename"])
     else:
         state.setdefault("sandbox_input", []).extend(sandbox.event_codes(query, arguments))
 

@@ -39,12 +39,7 @@ def qualify(count, sandbox=False):
             order.remove("private_clipboard")
             order.append("private_clipboard")
         for name in order:
-            if name=="multi_monitor" and not sandbox:
-                continue
             rows = report["results"][name] = []
-            if name == "multi_monitor" and len(report["monitors"]) < 2:
-                report["blocked"] = {name: "Two guest monitors required"}
-                continue
             for i in range(count):
                 if sandbox and name in ISOLATED:
                     isolated(tests.out, name, i)

@@ -1,0 +1,75 @@
+<!doctype html><meta charset="utf-8"><title>Desktop</title>
+<style>
+body{background:#edf2f5;color:#142540;font:22px Arial}
+main{background:white;margin:48px auto;padding:32px;width:530px;border-radius:12px}
+h1{font-size:30px;margin:0 0 24px}button,input{font:inherit;padding:12px;margin:6px;border:1px solid #6084a3;border-radius:6px}
+button{background:#e2efff;color:#142540;min-width:100px;cursor:pointer}
+input{width:330px}input[type=checkbox]{width:22px;height:22px}output{display:block;font:36px monospace;background:#edf2f5;padding:12px;margin:6px}
+p{color:#215e56}
+</style><main></main><script>
+const kind="VARIANT", server=SERVICE, main=document.querySelector("main");
+window.audit=[["start",kind,"LEASE"]]
+const emit=(...args)=>audit.push(args)
+async function request(path,v) {
+ const response=await fetch(path,v===undefined?{}:{method:"POST",body:JSON.stringify(v)})
+ if(!response.ok) throw Error("Service unavailable")
+ return response.json()
+}
+async function store(v){
+ if(server)await request("/record",v)
+ else localStorage.setItem("record",JSON.stringify(v))
+}
+async function load(){return server?await request("/record"):JSON.parse(localStorage.getItem("record"))}
+function page(title){main.replaceChildren();add("h1",title)}
+function add(tag,text){let node=document.createElement(tag);node.textContent=text||"";main.append(node);return node}
+function button(text,fn){add("button",text).onclick=async()=>{window.busy=true;try{await fn()}finally{window.busy=false}}}
+function input(title,value){add("div",title);let el=add("input");el.value=value;return el}
+if(kind==="calculator"){
+ page("Calculator")
+ let screen=add("output","0"), expr=""
+ async function enter(ch,mode){
+  if(ch==="C")expr=""
+  else if(ch==="="){
+   let m=expr.match(/^(\d+)([+-])(\d+)$/)
+   expr=server?await request("/calculate",expr):m?String(+m[1]+(m[2]==="+"?1:-1)*m[3]):"Error"
+  }else expr+=ch
+  screen.textContent=expr||"0"
+  emit("calc",mode,ch,screen.textContent)
+ }
+ for(let ch of "789-456+123C0=")button(ch,()=>enter(ch,"mouse"))
+ document.onkeydown=async e=>{
+  if(/^[0-9+=-]$/.test(e.key)||e.key==="Enter"){
+   e.preventDefault();window.busy=true
+   try{await enter(e.key==="Enter"?"=":e.key,"keyboard")}finally{window.busy=false}
+  }
+ }
+}
+if(kind==="preferences"){
+ function home(message){page("Account");button("Preferences",edit);add("p",message)}
+ async function edit(){
+  let [name,theme,enabled]=await load()||["Cedar","Light",false]
+  page("Preferences")
+  let box=input("Display name",name)
+  add("div","Theme")
+  let current=add("div",theme)
+  for(let item of ["Light","Dark"])button(item,()=>current.textContent=item)
+  add("div")
+  let label=add("label","Notifications"),toggle=add("input")
+  toggle.type="checkbox";toggle.checked=enabled;label.prepend(toggle)
+  add("div")
+  button("Save",async()=>{let v=[box.value,current.textContent,toggle.checked];await store(v);emit("save",...v);home("Saved")})
+  button("Cancel",()=>home(""))
+  emit("open",name,theme,enabled)
+ }
+ home("")
+}
+if(kind==="editor"){
+ page("Notes")
+ let nameBox=input("Document name",""),content=input("Contents","")
+ let status=add("p","New document")
+ button("Save",async()=>{let v=[nameBox.value,content.value];await store(v);emit("save",...v);status.textContent="Saved"})
+ button("New",()=>{nameBox.value=content.value="";status.textContent="New document";emit("new",nameBox.value,content.value)})
+ button("Open",async()=>{let v=await load();if(!v){status.textContent="No document";return}
+ [nameBox.value,content.value]=v;emit("open",nameBox.value,content.value);status.textContent="Opened"})
+}
+</script>

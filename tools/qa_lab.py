@@ -115,11 +115,11 @@ root.mainloop()
     return assignment_fixture(expected, "final_with_disclosed_gaps")
 
 
-def assignment_fixture(expected, policy):
+def assignment_fixture(expected, policy, platform="windows"):
     c=contract()
     c['roadmap']=c['roadmap'][:1]
     c['project'].update(qa_policy=policy)
-    c['roadmap'][0]['outcomes'][0]['acceptance'][0].update(expected=expected,target=dict(platform='windows',capability='native'))
+    c['roadmap'][0]['outcomes'][0]['acceptance'][0].update(expected=expected,target=dict(platform=platform,capability='browser' if platform=='web' else 'native'))
     if policy=="verification_required":
         c.update(schema_version=2,objective=expected,requirements=c.pop("roadmap")[0]["outcomes"])
     c=cc.validate_contract(c)
@@ -190,7 +190,10 @@ def trial(case,seed,record, *, loop=None, standalone=None):
     ref=save(intake/'oracle.json',oracle)
     c['project']['assurance']=dict(oracle_ref=ref,risk_factors=['desktop'],coverage_ref=save(intake/'coverage.json',cc.required_criteria(c)))
     cr=save(intake/'contract.json',c)
-    save(home/'agency/native-qa-install.json',read(LAB/'provider.json' if (LAB/'provider.json').exists() else LOCAL/'infrastructure/selection.json'))
+    if getattr(standalone,"sandbox_root",None):
+        save(home/'agency/native-qa-install.json',dict(root=str(standalone.sandbox_root)))
+    else:
+        save(home/'agency/native-qa-install.json',read(LAB/'provider.json' if (LAB/'provider.json').exists() else LOCAL/'infrastructure/selection.json'))
     if case=='qualify' or loop is not None:
         save(home/'agency/native-qa-install.json',read(LAB/'audio-provider.json'))
     profile=dict(profile_version=2,project_id=loop["project"] if loop is not None else uuid.uuid4().hex,source_root=str(stage),state_dir=str(state),contract=cr,
@@ -205,7 +208,7 @@ def trial(case,seed,record, *, loop=None, standalone=None):
     save(state/'state.json',dict(checkpoint=identity,sprints=dict(lab=dict(retained_candidate=dict(identity=identity,delivery=delivery)))))
     save(intake/'profile/project.json',profile)
     cfg=sr.config(profile)
-    if 'windows' not in cfg.get('native_qa',{}).get('builds',{}):
+    if not getattr(standalone, 'external_provider', False) and 'windows' not in cfg.get('native_qa',{}).get('builds',{}):
         raise ValueError('No Windows source deployment '+str(cfg.get('_windows_source_gap')))
     rows=cc.required_criteria(c)
     b=dict(schema_version=1,assignment_id=str(uuid.uuid4()),project_id=cfg['project_id'],contract_sha256=cc.contract_sha256(c),

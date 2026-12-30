@@ -2,6 +2,8 @@
 
 [QA Testing Lab](../qa-testing-lab.md) uses [visual QA](../../supervisor/desktop_readings.py), the [standalone runner](../../tools/qa_testing_lab.py), [viewer](../../tools/qa_lab_viewer.py), [guest fixture](../../tools/qa_lab_guest.py) and [host scorer](../../tools/qa_lab_cases.py).
 
+The [cross-provider lab](../../tools/qa_cross_lab.py) uses [bounded input](../../tools/qa_cross_input.py), the [browser and service driver](../../tools/qa_cross_web.py), [desktop adapters](../../tools/qa_cross_native.py), [host scoring](../../tools/qa_cross_score.py) and [offline replay](../../tools/qa_cross_replay.py). The [web](../../tools/qa_cross.html), [GTK](../../tools/qa_cross_gtk.py) and [WinForms](../../tools/qa_cross_guest.cs) fixtures expose public tasks and synthetic events. [Focused controls](../../tools/test_qa_cross.py) run without live providers.
+
 [Codex model discovery](../../supervisor/codex_catalog.py) reads the signed-in CLI catalog for the [Engine controls](dashboard.md).
 
 The following source links describe the development checkout. The installed ZIP excludes the test harnesses and optional kit builder.
@@ -22,7 +24,7 @@ The following source links describe the development checkout. The installed ZIP 
 
 ## 0.4.4
 
-[sandbox_setup.py](../../supervisor/native_qa/sandbox_setup.py) owns verification and the Windows preference. [sandbox.py](../../supervisor/native_qa/sandbox.py) manages disposable project desktops and guest input. [sandbox_capture.ps1](../../supervisor/native_qa/sandbox_capture.ps1) captures only the owned viewer for [Windows desktop testing](../infrastructure-042.md#windows-testing).
+[sandbox_setup.py](../../supervisor/native_qa/sandbox_setup.py) owns verification and the Windows preference. [sandbox.py](../../supervisor/native_qa/sandbox.py) manages disposable project desktops and guest input. [hidden_desktop.py](../../supervisor/native_qa/hidden_desktop.py) and [sandbox_hidden.ps1](../../supervisor/native_qa/sandbox_hidden.ps1) own the private client, guest preview and request transport for [Windows desktop testing](../infrastructure-042.md#windows-testing).
 
 [sandbox_qa.py](../../supervisor/sandbox_qa.py) manages the [Sandbox lab](../qa-toolset-status.md#windows-sandbox-lab). In the source checkout, `tools/pack_sandbox_languages.py` builds the pinned assets for `tools/windows_qa/offline.py`. The native test window lives in `tools/windows_qa/native_fixture.py`. [qa_qualification.py](../../supervisor/qa_qualification.py) compares guest observations for both Windows labs.
 

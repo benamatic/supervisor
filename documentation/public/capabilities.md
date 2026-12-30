@@ -1,8 +1,8 @@
 # Capability status
 
-## v0.4.8 release
+## v0.4.9 release
 
-The v0.4.8 release implements reviewed intake, exact approval, one active original sprint, flexible Engineering, independent functional QA, measured corrective steering, optional QA recovery, final completion and compatible legacy migration. It is prepared for owner-led manual application testing. Full complex autonomous project qualification remains open.
+The v0.4.9 release implements reviewed intake, exact approval, one active original sprint, flexible Engineering, independent functional QA, measured corrective steering, optional QA recovery, final completion and compatible legacy migration. It is prepared for owner-led manual application testing. Full complex autonomous project qualification remains open.
 
 | Area | Current scope |
 | --- | --- |

@@ -44,7 +44,7 @@ class SandboxProviderTests(unittest.TestCase):
         qemu = dict(vm=dict(backend="qemu"))
         with patch.object(registry,"registered_capabilities",side_effect=lambda root:{"windows":qemu}), \
              patch.object(final_qa.cc,"required_criteria",return_value=[dict(target=dict(platform="windows"))]), \
-             patch.object(setup,"registration",return_value=dict(vm=setup.VM)) as reg:
+             patch.object(setup,"registration",return_value=dict(vm=setup.VM,host_observer=False)) as reg:
             def discover():
                 profile=dict(cfg)
                 final_qa.discover(profile)
@@ -52,9 +52,11 @@ class SandboxProviderTests(unittest.TestCase):
             self.assertTrue(setup.selected(discover()))
             reg.return_value=None
             self.assertFalse(setup.selected(discover()))
-            reg.return_value=dict(vm=setup.VM)
+            reg.return_value=dict(vm=setup.VM,host_observer=False)
             setup.run(install,dict(prefer="qemu"),None)
             self.assertFalse(setup.selected(discover()))
+            setup.run(install,dict(prefer="sandbox"),None)
+            self.assertTrue(setup.selected(discover()))
             profile=dict(cfg,native_qa={"explicit":True})
             final_qa.discover(profile)
             self.assertEqual(profile["native_qa"],{"explicit":True})

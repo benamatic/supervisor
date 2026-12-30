@@ -14,11 +14,13 @@ The controlled single-screen run exercised these tools on a Windows VM. Each too
 | Edge | Navigate, fill, select option, submit with local server verification | 20/20 |
 | Execution controls | Wait, timeout, error detection, cancel, cleanup | 25/25 |
 
-The optional toolkit also exposes monitor placement. Multi-monitor operation, physical microphone and speaker behavior, general dictation and arbitrary third-party applications remain outside this measurement. Guest qualification covers the tested environment and backend. A QA planner can request only the actions allowed by the approved provider. Each product criterion requires its own admitted evidence.
+Physical microphone and speaker behavior, general dictation and arbitrary third-party applications remain outside this measurement. Guest qualification covers the tested environment and backend. A QA planner can request only the actions allowed by the approved provider. Each product criterion requires its own admitted evidence.
 
 ## Windows Sandbox lab
 
-The opt-in lab runs synthetic tool checks. [Project Sandbox testing](infrastructure-042.md#windows-testing) has a separate host observer. It cannot approve a release or replace the independent QEMU observer. Use Windows 11 with Windows Sandbox enabled, any required restart completed and the [Microsoft Sandbox CLI](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli) available.
+On December 30, 2026 the integrated hidden client completed all 190 single-monitor checks without retries in run `tools-b7975da`. Guest playback was muted and loopback still passed. The [independent task campaign](implementation-status.md#hidden-windows-sandbox) uses a separate scorer and does not count these diagnostics as QA tasks.
+
+The opt-in lab runs synthetic tool checks. [Project Sandbox testing](infrastructure-042.md#windows-testing) uses a separate observer inside the guest. It cannot approve a release or replace the independent QEMU observer. Use Windows 11 with Windows Sandbox enabled, any required restart completed and the [Microsoft Sandbox CLI](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli) available.
 
 From the source checkout use the pinned CPython 3.13 toolkit environment and build a new archive with `python tools/pack_windows_qa.py ABSOLUTE_OUTPUT_PATH`. Set `SUPERVISOR_QA_WINDOWS_KIT` to that absolute path and `SUPERVISOR_QA_WINDOWS_KIT_SHA256` to the printed digest. The archive stays outside the distribution.
 
@@ -31,7 +33,7 @@ Create a separate local asset directory containing the Windows x64 CPython 3.13 
 
 Supervisor starts and connects to a uniquely identified interactive sandbox with networking, host clipboard and microphone sharing disabled. The guest receives a read-only kit and a dedicated writable results directory. The guest must echo the session identity before QA sends a fixed request. Supervisor checks the response identity, full inventory, attempt sequence, retries and expected versus observed pairs.
 
-Leave the guest desktop open and avoid interacting with it during the checks. Follow `output/attempts.jsonl` for individual attempts. Inspect `output/report.json` and `summary.json` in the printed run directory. A single-monitor guest reports the 39th tool as blocked. The command returns a nonzero exit code for any failure or blocked tool. The controller requests shutdown only for its own Sandbox ID.
+The client opens on a private desktop. Run only when Sandbox is free. Before running diagnostics the guest bootstrap mutes and verifies the guest playback endpoints. Loopback still measures the signal. No host volume changes are requested. Follow `output/attempts.jsonl` for individual attempts. Inspect `output/report.json` and `summary.json` in the printed run directory. Qualification requires five successful checks for each of the 38 tools. Rebuild older toolkit archives from this checkout before testing. The controller requests shutdown only for its own Sandbox ID.
 
 The guest uses real Microsoft Edge against a guest-local page. Calculator and Notepad are unavailable in the tested image. A separate Win32 test program supplies buttons, a display, an editor and a Save command. These checks exercise native input and file handling. They do not demonstrate Calculator arithmetic, Notepad compatibility or UI Automation provider support. Use a provisioned Windows VM for those checks.
 

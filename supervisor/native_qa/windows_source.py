@@ -65,7 +65,29 @@ class SupervisorGuestTools : Form {
     void Status(string status) {
         if(!IsDisposed) BeginInvoke((Action)delegate { Text="SupervisorTools serial "+status; });
     }
+    void ServeSandbox() {
+        using(var stream=new FileStream(@"C:\Candidate\commands",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite))
+        using(var input=new StreamReader(stream,System.Text.Encoding.ASCII)){
+            while(true){
+                string line=input.ReadLine();
+                if(line==null){System.Threading.Thread.Sleep(35);continue;}
+                if(line.Length<18 || line.Length>512 || line[16]!=' ') continue;
+                string token=line.Substring(0,16);
+                if(!Regex.IsMatch(token,@"\A[0-9a-f]{16}\z") || token==lastToken) continue;
+                lastToken=token;
+                string result;
+                try { result=Run(line.Substring(17)); }
+                catch(Exception e){result="unavailable "+e.GetType().Name;}
+                if(result.Length>24000) result="unavailable diagnostic output too large";
+                File.WriteAllText(@"C:\Feed\"+token,result.Replace('\n',' ').Replace('\r',' ')+"\n");
+            }
+        }
+    }
     void Serve() {
+        if(Environment.GetEnvironmentVariable("SUPERVISOR_SANDBOX_CHANNEL")=="1"){
+            try { ServeSandbox(); } catch(Exception e){Status("unavailable "+e.GetType().Name);}
+            return;
+        }
         try {
             using(var port=new SerialPort("COM1",115200,Parity.None,8,StopBits.One)) {
                 port.ReadTimeout=300; port.WriteTimeout=12000; port.NewLine="\n";

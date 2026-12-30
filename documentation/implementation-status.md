@@ -1,5 +1,28 @@
 # Implementation status
 
+## Hidden Windows Sandbox
+
+The [standalone testing lab](qa-testing-lab.md#hidden-windows-sandbox) completed 50 of 50 tasks on December 29-30, 2026 in campaign `campaign-lrv09jxv`. Build `f91909009717df1ee66905adaaf968e5516e017cf2f1bd7d3ecdf4c4f072e8b1` used the configured Independent QA role on 50 separate guests. All ten scenarios passed in each of five rounds without intervention. The host scorer supported all verdicts. Replay matched 337 QA frames against 1,872 live viewer samples and all 50 retired leases returned HTTP 410. Removing the last event invalidated each of 50 copies. All five drawing cases also rejected an out-of-bounds stroke with recomputed event digests.
+
+The read-only dashboard service returned changing full guest frames, denied input and refused the retired lease. Testing excluded interactive host browser rendering. The private desktop replaces the visible client in this checkout. Sandbox v2 guest frames are useful for observation and controlled exercises. They cannot independently authorize arbitrary project results. When both are registered, automatic discovery follows the Windows provider preference. MSI deployment and first-time feature activation remain unverified.
+
+## Cross-provider QA Testing Lab
+
+On December 29, 2026 the [standalone cross-provider trials](qa-testing-lab.md#cross-provider-trials) used the configured Independent QA role (gpt-6-luna) on one Windows host. Each provider completed five variants each of calculator mouse and keyboard input, preferences save and reopen, and document save, blank and reopen. The host replayed the retained evidence for 60 distinct closed sessions. Eight stale views prevented input and two changed final views required a fresh assessment. No final pass lacked the required fixture events.
+
+| Provider | Passed | QA turns | Inputs dispatched | Campaign directory under the temporary supervisor-qa-lab folder |
+| --- | ---: | ---: | ---: | --- |
+| Linux QEMU | 15/15 | 108 | 93 | cross-linux-x7db5z1a |
+| Windows Sandbox | 15/15 | 106 | 91 | cross-sandbox-s1m6o904 |
+| Local Chromium | 15/15 | 118 | 98 | cross-chromium-roqm39rh |
+| Docker | 15/15 | 113 | 93 | cross-docker-81aujkbs |
+
+Each campaign used one fixed build per provider. The Linux and browser campaigns preceded the explicit repeat command. The Sandbox campaign used it after an earlier foreground capture failure stopped a separate run at seven passes. The retry for transient capture failures was exercised with simulated faults. The final Sandbox campaign did not need a capture retry. Earlier development also exposed a changed final browser frame and repeated pointer commands. Unfinished and rejected trials remain outside the complete campaign counts.
+
+Four additional standalone calculator trials on the revised input code required an intentional repeated digit. All four passed and replayed. Sandbox withheld a duplicate click, then QA explicitly repeated it and verified both answers.
+
+The four environments share a lab input vocabulary and host scorer. Guest apps provide synthetic events. Docker uses a service in the same container as its browser. These exercises cover same-session readback and navigation. They do not establish application restart persistence, parity across arbitrary applications, or project acceptance. The original Windows QEMU exercises differ in control layout, dialog coverage and input granularity. No production acceptance logic changed.
+
 ## Standalone Windows QA Testing Lab
 
 On December 29, 2026 the [development lab](qa-testing-lab.md) completed five rounds of all ten exercises with the configured Independent QA role (gpt-6-luna). Build `1bd314f2a6d8e1444f5e9321b90aebe49c7d4c429c8ade990687eae2fbc54f18` passed 50 of 50. All 50 QEMU leases closed normally. There were no skipped tasks, unsupported pass claims or operator interventions in this campaign. The 360 independent model turns included 273 dispatched inputs, 10 waits, 26 stale frames and one syntax rejection before dispatch, plus 50 verdicts. QA recovered autonomously. Event histories, task-specific state, timestamps, image hashes and process releases were checked separately. These are single-screen controlled Windows fixtures on one host. This result does not establish general product acceptance or cross-host reliability.
@@ -84,7 +107,7 @@ A loopback test held a TLS connection open while a valid client completed an aut
 
 ## 0.4.6 infrastructure and owner testing
 
-[Windows Sandbox](infrastructure-042.md#windows-testing) is the preferred automatically discovered Windows desktop. Infrastructure setup completed on an enabled host in about 30 seconds. A pinned Tk application was launched in a new guest, previewed, clicked and read back using host capture. Native QA revalidated the receipt after cleanup. Tests cover provider preference, fallback, observer mismatch and simulated restart handling. First-time feature activation on a second host and MSI deployment remain unverified.
+The earlier visible [Windows Sandbox](infrastructure-042.md#windows-testing) v1 used host-window capture. The following observations apply to v1 only. Infrastructure setup completed on an enabled host in about 30 seconds. A pinned Tk application was launched in a new guest, previewed, clicked and read back using host capture. Native QA revalidated the receipt after cleanup. Tests cover provider preference, fallback, observer mismatch and simulated restart handling. First-time feature activation on a second host and MSI deployment remain unverified.
 
 Recovered a Windows QEMU installation from its existing, checksum-verified QCOW2 without rerunning Packer. The local desktop passed interaction, deliberate negative control, restricted guest and build checks. A disposable project fixture selected the same registered VM through final QA discovery. Duplicate checks superseded earlier evidence during recovery. Subsequent setup uses validated receipts from the same job. A focused regression covers this optimization. A new timed installation has not been performed.
 
@@ -116,7 +139,7 @@ The service serves the operations dashboard and its shared styles. The former da
 
 ## Single-screen VM qualification, December 28
 
-The controlled Windows run recorded five first-attempt passes for each of 38 in-scope tools on one unchanged package. The 190 attempts took 224.26 seconds including setup and cleanup, with no retries or QA engine invocations. Multi-monitor handling was excluded by request. The [execution guide](qa-execution-plan.md) covers the isolated audio endpoint, file-based speech checks, distinct product receipts and rerun instructions. This supersedes the earlier seven-check guest baseline for the tested configuration only.
+The controlled Windows run recorded five first-attempt passes for each of 38 in-scope tools on one unchanged package. The 190 attempts took 224.26 seconds including setup and cleanup, with no retries or QA engine invocations. The [execution guide](qa-execution-plan.md) covers the isolated audio endpoint, file-based speech checks, distinct product receipts and rerun instructions. This supersedes the earlier seven-check guest baseline for the tested configuration only.
 
 The controlled two-criterion repair exercise passed. Two VM leases confirmed the persistence failure, while Cancel passed. Only the failing criterion entered repair. Both passed on the corrected candidate using fresh receipts. Each candidate required a single planning invocation and a single review. The fixture correction was scripted. Live Engineering and real-project acceptance are outside this evidence.
 

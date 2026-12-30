@@ -15,7 +15,7 @@ Supervisor is a local agentic software-engineering system that takes a project f
 ### Prerequisites
 
 - Python and Git.
-- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.8.
+- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.9.
 - A suitable local workspace and authorized runtime for the product you want to build. Windows is the currently exercised Supervisor coordinator environment. Windows and Linux are the focus of subsequent complex application testing, with existing approved VM resources when native verification is required.
 
 Supervisor's local operator dashboard runs on a Python loopback HTTP server and requires no Docker, frontend build or VM simply to open it.
@@ -89,13 +89,13 @@ Use the [command reference](documentation/reference/cli.md) for clarification, r
 
 Engineering operates on a scoped candidate. Supervisor owns admission, promotion and state. QA independently evaluates the candidate. A failed observation returns the original sprint for repair; genuine blockers retain the work and require verified recovery or a precise operator response. Completion requires applicable independent evidence and a usable delivery record.
 
-## v0.4.8 status and scope
+## v0.4.9 status and scope
 
 The [QA Testing Lab](documentation/qa-testing-lab.md) runs from the source checkout. Give Independent QA a task and watch its hidden Windows guest without onboarding a product.
 
 Windows QEMU setup reuses compatible QCOW2 bases or restores a fresh Windows image from installation media without Packer. See the [release notes](RELEASE-NOTES.md) for setup timings and the new onboarding and Engine controls.
 
-Set up [Windows Sandbox or QEMU](documentation/infrastructure-042.md#windows-testing) under Infrastructure. Sandbox is preferred for eligible Windows desktop checks. Owner checks can resolve eligible testing gaps on a verified local delivery. See the [development guide](documentation/development.md#complexity-check) for the Python complexity limits and reproduction steps.
+Set up [Windows Sandbox or QEMU](documentation/infrastructure-042.md#windows-testing) under Infrastructure. Choose your default for Windows desktop checks. Sandbox runs on a private desktop and offers a read-only preview in Independent QA. QEMU supplies independent host captures. Owner checks can resolve eligible testing gaps on a verified local delivery. See the [development guide](documentation/development.md#complexity-check) for the Python complexity limits and reproduction steps.
 
 Start with a short objective and references. Supervisor infers a product and independently reviews its proposed contract. You approve the exact scope and permissions before work begins.
 

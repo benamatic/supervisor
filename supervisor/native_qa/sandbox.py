@@ -1,14 +1,16 @@
-"""Windows Sandbox desktop. Only read-only payloads cross into the guest."""
+"""Private Windows Sandbox. Read-only payload and a separate untrusted return channel."""
 import json
 import os
 from pathlib import Path
 import shutil
+import tempfile
 import subprocess
 import time
 import uuid
 from xml.etree import ElementTree as ET
 
-from . import contracts, windows_source
+from . import contracts, windows_source, hidden_desktop
+from .locking import try_lock
 from .build import sha
 from .vm import VM
 
@@ -39,6 +41,22 @@ class Guest {
  }
  static int Main(string[] args){
   SetProcessDPIAware();
+  if(args[0]=="mail"){
+   if(args.Length!=2)return 2;
+   var line=System.Text.Encoding.ASCII.GetString(Convert.FromBase64String(args[1]));
+   if(line.Length>512 || line.IndexOfAny(new[]{'\r','\n'})>=0)return 3;
+   using(var f=new FileStream(@"C:\Candidate\commands",FileMode.Append,FileAccess.Write,FileShare.ReadWrite)){
+    byte[] data=System.Text.Encoding.ASCII.GetBytes(line+"\n");
+    f.Write(data,0,data.Length);
+   }
+   return 0;
+  }
+  if(args[0]=="observer"){Preview.Start();return 0;}
+  if(args[0]=="bootstrap"){
+   Process.Start(@"C:\Payload\Control.exe","observer");
+   if(args.Length==1)return 0;
+   args=new[]{"probe"};
+  }
   if(args[0]=="probe"){
    using(var form=new Form()){
     form.Text="Supervisor";form.Width=600;form.Height=220;
@@ -66,6 +84,7 @@ class Guest {
     }
    }
    Directory.SetCurrentDirectory(Path.GetDirectoryName(app));
+   Environment.SetEnvironmentVariable("SUPERVISOR_SANDBOX_CHANNEL","1");
    using(var process=Process.Start(app)){
     Thread.Sleep(1800); if(process.HasExited)return 7;
    }
@@ -89,7 +108,7 @@ def cli():
 
 
 def command(*args, timeout=90):
-    if args[0] in ("start","connect","stop"):
+    if args[0] in ("start","stop"):
         subprocess.run([cli(), *args], stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                        creationflags=subprocess.CREATE_NO_WINDOW,check=True,timeout=timeout)
         return {}
@@ -109,14 +128,14 @@ def guest(identity, *operations):
 
 def compile_control(payload):
     src = payload/"Control.cs"
-    src.write_text(INPUT, encoding="ascii")
+    src.write_text(INPUT+hidden_desktop.GUEST_AUDIO+hidden_desktop.OBSERVER, encoding="ascii")
     subprocess.run([windows_source.compiler(), "/nologo", "/target:winexe", "/out:Control.exe",
                     "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll", src.name],
                    cwd=payload, timeout=30, check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
     src.unlink()
 
 
-def configuration(payload, probe):
+def configuration(payload, probe, feed=None):
     root = ET.Element("Configuration")
     for key in ("Networking", "ClipboardRedirection", "AudioInput", "VideoInput", "PrinterRedirection"):
         ET.SubElement(root, key).text = "Disable"
@@ -125,46 +144,71 @@ def configuration(payload, probe):
     ET.SubElement(folder, "HostFolder").text = str(payload.resolve())
     ET.SubElement(folder, "SandboxFolder").text = r"C:\Payload"
     ET.SubElement(folder, "ReadOnly").text = "true"
-    if probe:
+    if feed is not None:
+        out=ET.SubElement(root.find("MappedFolders"),"MappedFolder")
+        ET.SubElement(out,"HostFolder").text=str(feed.resolve())
+        ET.SubElement(out,"SandboxFolder").text=r"C:\Feed"
+        ET.SubElement(out,"ReadOnly").text="false"
+        ET.SubElement(ET.SubElement(root,"LogonCommand"),"Command").text = r"C:\Payload\Control.exe bootstrap"+(" probe" if probe else "")
+    elif probe:
         ET.SubElement(ET.SubElement(root,"LogonCommand"),"Command").text = r"C:\Payload\Control.exe probe"
     return ET.tostring(root, encoding="unicode")
 
 
+def sessions():
+    return {row["Id"].lower() for row in command("list")["WindowsSandboxEnvironments"]}
+
+
+def launch(identity, config):
+    lock=try_lock(Path(tempfile.gettempdir())/"supervisor-sandbox-start.lock")
+    if lock is None:
+        raise ValueError("Another Sandbox is starting")
+    with lock:
+        if sessions():
+            raise ValueError("Windows Sandbox is busy. Existing session left untouched.")
+        command("start","--id",identity,"--config",config)
+        if sessions()!={identity}:
+            raise ValueError("Sandbox ownership mismatch")
+
+
 def start(folder, probe=False):
+    folder = Path(folder).resolve()
     identity = str(uuid.uuid4())
     payload = folder/"payload"
     compile_control(payload)
-    command("start","--id",identity,"--config",configuration(payload, probe))
-    state = {"sandbox":identity}
+    hidden_desktop.prepare(folder)
+    if sessions():
+        raise ValueError("Windows Sandbox is busy. Existing session left untouched.")
+    state = {"sandbox":identity, "name":"sqa-"+folder.name, "folder":str(folder)}
     (folder/"vm.json").write_text(json.dumps(state))
-    command("connect","--id",identity)
-    deadline = time.monotonic()+65
-    while True:
-        try:
-            guest(identity,"ready")
-            return state
-        except ValueError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(1)
+    try:
+        launch(identity,configuration(payload,probe,folder/"feed"))
+        hidden_desktop.connect(folder,identity)
+        hidden_desktop.frame(folder,identity,timeout=65)
+        (payload/"bootstrap").write_bytes(bytes(32))
+        return state
+    except BaseException:
+        stop(folder)
+        raise
 
 
 def stop(folder):
     path = folder/"vm.json"
     if path.exists():
         identity = str(uuid.UUID(json.loads(path.read_text())["sandbox"]))
-        if any(row["Id"].lower()==identity for row in command("list")["WindowsSandboxEnvironments"]):
-            command("stop","--id",identity)
+        try:
+            if identity in sessions():
+                command("stop","--id",identity)
+            if identity in sessions():
+                raise RuntimeError("Sandbox has not stopped")
+        finally:
+            hidden_desktop.disconnect(folder)
         path.unlink()
+        (folder/"observer.key").unlink(missing_ok=True)
 
 
-def capture(identity, path):
-    script = Path(__file__).with_name("sandbox_capture.ps1")
-    proc = subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
-                           "-File",script,identity,path],capture_output=True,timeout=25,
-                          creationflags=subprocess.CREATE_NO_WINDOW)
-    if proc.returncode:
-        raise ValueError("Sandbox capture unavailable. "+proc.stderr.decode(errors="replace")[:280])
+def capture(state, path):
+    Path(path).write_bytes(hidden_desktop.frame(state["folder"],state["sandbox"]))
 
 
 def event_codes(query, arguments):
@@ -194,6 +238,7 @@ def flush(state):
     if pending:
         state.get("input_guard", lambda: None)()
         guest(state["sandbox"], *pending)
+        hidden_desktop.after_input(state["folder"])
         time.sleep(.2)
 
 
@@ -227,6 +272,7 @@ class Sandbox(VM):
             raise ValueError("Sandbox only accepts candidate launch")
         state = json.loads((self.directory(lease)/"vm.json").read_text())
         guest(state["sandbox"],"launch")
+        hidden_desktop.after_input(state["folder"])
         return {"passed":True}
 
     def renew(self, lease, expires):

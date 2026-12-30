@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import time
 from functools import lru_cache
 from urllib.parse import urlsplit, parse_qs
 
@@ -191,6 +192,8 @@ def agency_leases(root):
             (project,))]
     for row in leases:
         directory = location.parent / "local-web" / row["id"]
+        if row["platform"]=="windows" and (location.parent/"sandboxes"/row["id"]/"vm.json").is_file():
+            row["preview"]="sandbox"
         if row["platform"] == "web" and (directory / "ready.json").is_file():
             row["preview"] = "chromium"
     return {"leases": leases, "revision": governance.digest(leases)}
@@ -213,6 +216,20 @@ def console_request(root, request):
         raise ValueError("QA consoles require an active lease in this project")
     path = profile_for(root)
     location = (path.parent / read(path)["state_dir"]).resolve() / "native-qa"
+    if lease.get("preview")=="sandbox":
+        from native_qa import hidden_desktop
+        folder=location/"sandboxes"/identity
+        if request["op"]!="frame" or folder.resolve()!=folder or lease["state"] not in ("ready","running") or lease["expires"]<=time.time():
+            raise ValueError("Sandbox preview is read-only and requires a live lease")
+        state=read(folder/"vm.json")
+        if state["name"]!="sqa-"+identity or state["folder"]!=str(folder):
+            raise ValueError("Wrong Sandbox owner")
+        data=browser_console.png(hidden_desktop.frame(folder,state["sandbox"]))
+        if not any(row["id"]==identity and not row["cancelled"] and row["state"] in ("ready","running")
+                   and row.get("preview")=="sandbox" and row["expires"]>time.time()
+                   for row in agency_leases(root)["leases"]):
+            raise ValueError("Sandbox preview expired")
+        return data
     if lease.get("preview") == "chromium" and request["op"] == "frame":
         import base64
         from native_qa.local_web import LocalWeb

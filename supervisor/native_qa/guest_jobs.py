@@ -204,6 +204,9 @@ def measured(job, receipt, purpose="verification", *, observer="host_qmp"):
     """Recompute the verdict from authenticated runner observations."""
     validate(job)
     if job.get("visual_actions"):
+        # The guest preview does not have QMP or legacy host-window isolation.
+        if observer=="guest_sandbox":
+            return None
         if (_invalid_receipt(receipt, job, observer)):
             return None
         rows = receipt.get("visual_results")

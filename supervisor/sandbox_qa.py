@@ -11,12 +11,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from supervisor import governance
-from supervisor.native_qa import windows_source
+from supervisor.native_qa import windows_source, hidden_desktop, sandbox
 from supervisor.qa_qualification import TOOL_NAMES, clean_rows
 
 INBOX = r"C:\SupervisorInput"
 OUTBOX = r"C:\SupervisorOutput"
-ALL = TOOL_NAMES | {"multi_monitor"}
 BOOT = r"""
 $ErrorActionPreference='Stop'
 try {
@@ -30,6 +29,15 @@ try {
   $languages="$src\languages.zip"
   if ((Get-FileHash $languages -Algorithm SHA256).Hash -ne $session.languages) { throw 'Language pack hash mismatch' }
   [IO.Compression.ZipFile]::ExtractToDirectory($languages,$work)
+  if ($PSScriptRoot -ne 'C:\SupervisorInput' -or $env:USERNAME -ne 'WDAGUtilityAccount') {
+    throw 'Expected an isolated Sandbox session'
+  }
+  Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+__GUEST_AUDIO__
+'@
+  [GuestSound]::Silence()
   Set-Location -LiteralPath $work
   cmd.exe /d /c 'runtime\python.exe -I -S -B probe.py sandbox > C:\SupervisorOutput\stdout.txt 2> C:\SupervisorOutput\stderr.txt'
   if ($LASTEXITCODE) {throw 'Guest toolkit failed. See stderr.txt'}
@@ -76,7 +84,7 @@ def stage(folder):
     (source/"languages.zip").write_bytes(data)
     session = {"id": str(uuid.uuid4()), "digest": digest, "languages": expected}
     governance.atomic(source/"session.json", session)
-    (source/"start.ps1").write_text(BOOT, encoding="ascii")
+    (source/"start.ps1").write_text(BOOT.replace("__GUEST_AUDIO__", hidden_desktop.GUEST_AUDIO), encoding="ascii")
     return session
 
 
@@ -109,6 +117,8 @@ def dispatch(folder, session, mode):
     wait_for(output, "ready", 180)
     if read_result(output/"ready.json") != session:
         raise ValueError("Unexpected guest session")
+    # Allow the guest shell to finish its first-run focus transitions.
+    time.sleep(7)
     request = dict(session=session, mode=mode, nonce=uuid.uuid4().hex)
     send_request(folder/"input/request.json", request)
     wait_for(output, "done", 900)
@@ -120,16 +130,11 @@ def dispatch(folder, session, mode):
 
 def score(report, mode):
     results = report["results"]
-    if set(results) != ALL or mode not in ("scout", "qualify"):
+    if set(results) != TOOL_NAMES or mode not in ("scout", "qualify"):
         raise ValueError("Incomplete toolkit report")
     count = 5 if mode == "qualify" else 1
-    verdict = {}
-    for name, rows in results.items():
-        if name == "multi_monitor" and not rows and len(report["monitors"]) < 2:
-            verdict[name] = "blocked"
-        else:
-            verdict[name] = "passed" if clean_rows(rows, count) else "failed"
-    return verdict
+    return {name: "passed" if clean_rows(rows, count) else "failed"
+            for name, rows in results.items()}
 
 
 def wsb(*args):
@@ -138,7 +143,7 @@ def wsb(*args):
         exe = Path(os.environ["SystemRoot"])/"System32/wsb.exe"
     if not exe.exists():
         raise ValueError("Sandbox CLI unavailable. Complete Windows feature activation and install or update Windows Sandbox.")
-    subprocess.run([str(exe), *args], check=True, timeout=120)
+    subprocess.run([str(exe), *args], check=True, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def run(folder, mode):
@@ -146,17 +151,23 @@ def run(folder, mode):
     xml = configuration(folder)
     if mode == "prepare":
         return {"prepared":session, "live":False}
-    wsb("start", "--id", session["id"], "--config", xml)
+    if sandbox.sessions():
+        raise ValueError("Sandbox busy. No existing session will be used.")
     try:
+        sandbox.launch(session["id"],xml)
         # CLI start creates a headless guest. LogonCommand needs an interactive session.
-        wsb("connect", "--id", session["id"])
+        hidden_desktop.connect(folder, session["id"])
         report = dispatch(folder, session, mode)
         verdict = score(report, mode)
         result = dict(session=session, mode=mode, verdict=verdict, cloud_calls=0, live=True)
         governance.atomic(folder/"summary.json", result)
         return result
     finally:
-        wsb("stop", "--id", session["id"])
+        try:
+            if session["id"] in sandbox.sessions():
+                wsb("stop", "--id", session["id"])
+        finally:
+            hidden_desktop.disconnect(folder)
 
 
 def main(argv):

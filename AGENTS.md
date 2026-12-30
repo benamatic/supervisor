@@ -27,7 +27,9 @@ Apply the [engineering constitution](supervisor/templates/engineering_constituti
 to Supervisor development and Engineering assignments. Maintain the deterministic
 one-active-sprint coordinator, exact approval, independent criterion-target QA,
 verified recovery and final evidence boundary. See the [sprint workflow](documentation/sprint-workflow.md) and [final testing guide](documentation/infrastructure-042.md).
-The current development version is v0.4.8. Complex
+Windows QA targets one display and 38 tools. Keep Sandbox and QEMU independently selectable and honor the configured default for new checks.
+
+The current development version is v0.4.9. Complex
 application validation focuses on Windows and Linux VMs when actual
 approved behavior requires them. Codex is the current engine; additional engine
 and broader platform qualification are deferred. Do not provision or launch

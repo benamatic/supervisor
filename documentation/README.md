@@ -1,6 +1,6 @@
 # Supervisor documentation
 
-## v0.4.8
+## v0.4.9
 
 Use the [standalone QA Testing Lab](qa-testing-lab.md) for natural-language tasks on hidden Windows guests.
 
