@@ -522,44 +522,31 @@ class SnapshotReader:
         """Project retained lifecycle events once per cycle, caching terminal results."""
         grouped = dict(self.event_groups)
 
-        def index_cycle(aid, grouped):
-            if isinstance(aid, str) and CYCLE.fullmatch(aid):
-                grouped.setdefault(aid, [])
-
-        for decision in decisions + rows(state.get("rejections")):
-            aid = decision.get("cycle_id")
-            index_cycle(aid, grouped)
-
-        def include_active_cycles(grouped):
+        def index_decisions():
+            rejections = rows(state.get("rejections"))
+            for decision in decisions + rejections:
+                aid = decision.get("cycle_id")
+                if isinstance(aid, str) and CYCLE.fullmatch(aid):
+                    grouped.setdefault(aid, [])
             for aid in active_cycles:
                 if CYCLE.fullmatch(aid):
                     grouped.setdefault(aid, [])
+            return ({d.get("cycle_id"): d for d in decisions},
+                    {d.get("cycle_id"): d for d in rejections})
 
-        include_active_cycles(grouped)
-
-        def index_decisions():
-            decision_records = {d.get("cycle_id"): d for d in decisions}
-            decision_cycles = set(decision_records)
-            rejection_records = {d.get("cycle_id"): d for d in rows(state.get("rejections"))}
-            return decision_records, decision_cycles, rejection_records
-
-        decision_records, decision_cycles, rejection_records = index_decisions()
-        reject_cycles = set(rejection_records)
+        decision_records, rejection_records = index_decisions()
         sprints, intervals, roles = [], [], defaultdict(list)
         usage_fields = ("input_tokens", "output_tokens", "cached_input_tokens")
         usage_totals = {key: [] for key in usage_fields}
         model_calls = 0
 
-        def can_reuse_projection(cached, cache_key, aid):
-            return cached and cached[0] == cache_key and aid not in active_cycles
-
-        def resolve_transition(history, aid, decision_cycles, reject_cycles):
+        def resolve_transition(history, aid, decision_records, rejection_records):
             transition = [e for e in history if e.get("event") == "transition"]
             last = transition[-1] if transition else {}
             status = last.get("to")
-            if aid in decision_cycles:
+            if aid in decision_records:
                 status = "accepted"
-            elif not status and aid in reject_cycles:
+            elif not status and aid in rejection_records:
                 status = "failed"
             elif not status and aid in active_cycles:
                 status = "executing"
@@ -589,22 +576,14 @@ class SnapshotReader:
                 queue_wait = round(executing - assigned, 1)
             return queue_wait
 
-        def event_role(event, role):
-            return identifier(event.get("role")) or role or "unknown"
-
-        def accumulate_usage(usage_fields, usage, totals):
+        def finish_phase(event, role, phase, usage):
             for key in usage_fields:
                 value = number(usage.get(key))
                 if value is not None:
                     totals[key].append(value)
-
-        def add_phase_event(role, phase, phases, event):
             if role and phase in phases:
                 phases[phase]["finished"] = iso(stamp(event.get("at")))
                 phases[phase]["observed_model"] = identifier(event.get("model"))
-
-        def resolve_task(last, active, decision):
-            return identifier(last.get("task_id") or active.get("task_id") or decision.get("task_id"))
 
         def finalize_phases(phases, aid, status, contributions, task_id):
             for phase in phases.values():
@@ -664,13 +643,13 @@ class SnapshotReader:
             decision = decision_records.get(aid, {})
             active = active_cycles.get(aid, {})
             task_hint = decision.get("task_id") or active.get("task_id")
-            cache_key = (history[-1]["id"] if history else None, len(history), bool(aid in decision_cycles),
-                         aid in reject_cycles, task_hint, task_map.get(task_hint, {}).get("queue"))
+            cache_key = (history[-1]["id"] if history else None, len(history), aid in decision_records,
+                         aid in rejection_records, task_hint, task_map.get(task_hint, {}).get("queue"))
             cached = self.cycle_projections.get(aid)
-            if can_reuse_projection(cached, cache_key, aid):
+            if cached and cached[0] == cache_key and aid not in active_cycles:
                 sprint, start, end, contributions, totals, calls = cached[1]
             else:
-                transition, last, status = resolve_transition(history, aid, decision_cycles, reject_cycles)
+                transition, last, status = resolve_transition(history, aid, decision_records, rejection_records)
                 start = stamp(history[0].get("at")) if history else stamp(active.get("started_at"))
                 end = terminal_time(status, last, aid, history)
                 queue_wait = measure_queue_wait(transition)
@@ -688,7 +667,7 @@ class SnapshotReader:
                     elif event.get("event") == "phase_finished":
                         usage = obj(event.get("usage"))
                         invocations.append({
-                            "role": event_role(event, role),
+                            "role": identifier(event.get("role")) or role or "unknown",
                             "engine": identifier(event.get("engine")) or "unknown",
                             "provider": identifier(event.get("provider")) or "unknown",
                             "observed_provider": identifier(event.get("observed_provider")),
@@ -709,9 +688,8 @@ class SnapshotReader:
                             "usage": {k: number(usage.get(k)) for k in usage_fields},
                             "cost": number(event.get("cost_usd")),
                         })
-                        accumulate_usage(usage_fields, usage, totals)
-                        add_phase_event(role, phase, phases, event)
-                task_id = resolve_task(last, active, decision)
+                        finish_phase(event, role, phase, usage)
+                task_id = identifier(last.get("task_id") or active.get("task_id") or decision.get("task_id"))
                 contributions = []
                 finalize_phases(phases, aid, status, contributions, task_id)
                 sprint = sprint_record()
@@ -981,20 +959,15 @@ class SnapshotReader:
                 self.event_groups.clear()
                 self.cycle_projections.clear()
                 self.resource_projections.clear()
-            return offset, last_id, additions
+            for event in additions:
+                aid = event.get("attempt_id")
+                if isinstance(aid, str) and CYCLE.fullmatch(aid):
+                    self.event_groups[aid].append(event)
+            self.event_offset = offset + len(additions)
+            self.event_id = last_id
+            return self.event_offset
 
-        offset, last_id, additions = read_new_events(root)
-
-        def index_event(aid, event):
-            if isinstance(aid, str) and CYCLE.fullmatch(aid):
-                self.event_groups[aid].append(event)
-
-        for event in additions:
-            aid = event.get("attempt_id")
-            index_event(aid, event)
-        self.event_offset = offset + len(additions)
-        self.event_id = last_id
-        events = self.event_offset
+        events = read_new_events(root)
         task_path = self.configured_path(config, "tasks_file")
         spec_path = self.configured_path(config, "requirements_file")
 
@@ -1035,10 +1008,7 @@ class SnapshotReader:
 
         active_tasks, active_cycles, dead_cycles = classify_active_cycles(state)
 
-        def filter_decisions(state):
-            return [d for d in rows(state.get("decisions")) if d.get("outcome") == "accepted"]
-
-        decisions = filter_decisions(state)
+        decisions = [d for d in rows(state.get("decisions")) if d.get("outcome") == "accepted"]
 
         def classify_tasks(decisions, state, current, config):
             accepted_tasks = {(d.get("task_id"), d.get("task_signature")) for d in decisions}
@@ -1081,37 +1051,25 @@ class SnapshotReader:
             root=root, recent=recent, decision_records=decision_records, rejection_records=rejection_records,
             task_map=task_map, blocks=blocks, reqs=reqs, definitions=definitions)
 
-        def index_proposals(recent):
-            return {s["proposal"] for s in recent if "proposal" in s}
-
-        proposals = index_proposals(recent)
+        proposals = {s["proposal"] for s in recent if "proposal" in s}
         resources = Counter()
         for _, values in self.resource_projections.values():
             resources.update(values)
 
-        def classify_sprints(rejection_records):
-            return Counter(
-                r.get("classification") or "unclassified" for r in rejection_records.values()
-            )
+        classifications = Counter(r.get("classification") or "unclassified" for r in rejection_records.values())
+        counts = Counter(r["status"] for r in reqs.values())
+        total = len(reqs) - counts["superseded"]
 
-        classifications = classify_sprints(rejection_records)
-
-        def count_outcomes(reqs, sprints):
-            counts = Counter(r["status"] for r in reqs.values())
-            total = len(reqs) - counts["superseded"]
+        def count_outcomes(sprints):
             outcomes = Counter(s["status"] for s in sprints)
-            return counts, total, outcomes
-
-        counts, total, outcomes = count_outcomes(reqs, sprints)
-
-        def count_queues(sprints, proposals):
-            return Counter(
-                s["queue"]
-                for s in sprints
+            queue_totals = Counter(
+                s["queue"] for s in sprints
                 if s["queue"] and s["id"] not in proposals and s["status"] != "transferred"
             )
+            repairs = sum(s["queue"] == "break-fix" and s["status"] == "accepted" for s in sprints)
+            return outcomes, queue_totals, repairs
 
-        queue_totals = count_queues(sprints, proposals)
+        outcomes, queue_totals, repairs = count_outcomes(sprints)
         accepted_count = sum(t["status"] == "delivered" for t in task_map.values())
         attempts = defaultdict(list)
 
@@ -1128,23 +1086,17 @@ class SnapshotReader:
                     attempts[(sprint["task"], sprint["revision"])].append(sprint["status"])
             finished_tasks = {tid for tid, values in attempts.items() if "accepted" in values}
             first_pass = sum(attempts[tid][0] == "accepted" for tid in finished_tasks)
-            return finished_tasks, first_pass
+            retried = sum(any(v in ("failed", "blocked") for v in values[:-1]) for values in attempts.values())
+            return finished_tasks, first_pass, retried
 
-        finished_tasks, first_pass = count_first_passes(recent, rejection_records, attempts)
+        finished_tasks, first_pass, retried = count_first_passes(recent, rejection_records, attempts)
 
-        def count_retries(attempts):
-            return sum(
-                any(v in ("failed", "blocked") for v in values[:-1]) for values in attempts.values()
-            )
-
-        retried = count_retries(attempts)
-        starts = [value for s in sprints if (value := stamp(s["started"])) is not None]
-        ends = [value for s in sprints if (value := stamp(s["finished"])) is not None]
-
-        def elapsed_days(starts, ends):
+        def elapsed_days(sprints):
+            starts = [value for s in sprints if (value := stamp(s["started"])) is not None]
+            ends = [value for s in sprints if (value := stamp(s["finished"])) is not None]
             return max(1, (max(ends) - min(starts)) / 86400) if starts and ends else None
 
-        days = elapsed_days(starts, ends)
+        days = elapsed_days(sprints)
         view_roles = []
 
         def add_supervisor_role(state, now):
@@ -1177,10 +1129,9 @@ class SnapshotReader:
 
         supervisor_status = add_supervisor_role(state, now)
 
-        def running_phases(contributions):
-            return [p for p in contributions if p["active"]]
-
-        def add_role(view_roles, name, running, last):
+        def add_role(name, contributions):
+            running = [p for p in contributions if p["active"]]
+            last = contributions[-1] if contributions else None
             view_roles.append(
                 {
                     "name": name,
@@ -1203,10 +1154,7 @@ class SnapshotReader:
             )
 
         for name in ("Coordinator", "Researcher", "Integration engineer", "Break-fix engineer", "Reviewer", "QA tester", "QA oversight"):
-            contributions = roles.get(name, [])
-            running = running_phases(contributions)
-            last = contributions[-1] if contributions else None
-            add_role(view_roles, name, running, last)
+            add_role(name, roles.get(name, []))
         # A roadmap is free-form Markdown in the current plan format; only explicit IDs may be linked.
         milestones = []
 
@@ -1257,13 +1205,10 @@ class SnapshotReader:
         for sprint in sprints:
             repair_streak = update_repair_streak(sprint, feature_tasks, repair_streak)
 
-        def has_history(state, ledger, events, tasks, spec):
-            return bool(state or ledger or events or tasks or spec)
-
-        has_records = has_history(state, ledger, events, tasks, spec)
         owner_missing = bool(dead_cycles)
 
-        def status_notice(owner_missing, has_records):
+        def status_notice():
+            has_records = bool(state or ledger or events or tasks or spec)
             notice = (
                 "Recorded active owner is absent. Supervisor reconciliation may be required."
                 if owner_missing
@@ -1271,27 +1216,24 @@ class SnapshotReader:
             )
             if not has_records:
                 notice = "No project records have been written yet. Metrics will appear when the supervisor records work."
-            return notice
+            return has_records, notice
 
-        notice = status_notice(owner_missing, has_records)
+        has_records, notice = status_notice()
         import qa_oversight
         change_view = self.change_projection(root, state)
         native_view = self.native_projection(root, config, state)
 
-        def count_passes(assertion_passed, assertion_failed):
-            return assertion_passed if assertion_passed or assertion_failed else None
-
-        def count_failures(assertion_passed, assertion_failed):
-            return assertion_failed if assertion_passed or assertion_failed else None
-
-        def count_regressions(history_points, seen_delivered, observed_regressions):
-            return observed_regressions if history_points and seen_delivered else None
-
-        def aggregate_usage(usage_totals):
-            return {k: sum(v) if v else None for k, v in usage_totals.items()}
-
-        def count_repairs(sprints):
-            return sum(s["queue"] == "break-fix" and s["status"] == "accepted" for s in sprints)
+        def evidence_metrics():
+            assertions = assertion_passed or assertion_failed
+            return {
+                "test_rate": percentage(test_passed, test_passed + test_failed),
+                "test_passed": test_passed, "test_failed": test_failed,
+                "checks_passed": checks_passed, "checks_failed": checks_failed,
+                "assertions_passed": assertion_passed if assertions else None,
+                "assertions_failed": assertion_failed if assertions else None,
+                "resources": dict(resources), "rejection_classes": dict(classifications),
+                "candidate_regressions": observed_regressions if history_points and seen_delivered else None,
+            }
 
         view = {"change_qa": change_view, "native_qa": native_view, "independent_qa": qa_oversight.view(state, now),
                 "qa_matrix": matrix,
@@ -1315,36 +1257,19 @@ class SnapshotReader:
                             "sprint": number(state.get("cycle")), "completed_sprints": outcomes["accepted"] + outcomes["failed"] + outcomes["blocked"],
                             "accepted_sprints": outcomes["accepted"], "rejected_sprints": outcomes["failed"] + outcomes["blocked"],
                             "integration": queue_totals["integration"], "break_fix": queue_totals["break-fix"],
-                            "test_rate": percentage(test_passed, test_passed + test_failed), "test_passed": test_passed, "test_failed": test_failed,
-                            "checks_passed": checks_passed, "checks_failed": checks_failed,
-                            "assertions_passed": count_passes(assertion_passed, assertion_failed),
-                            "assertions_failed": count_failures(assertion_passed, assertion_failed),
-                            "resources": dict(resources), "rejection_classes": dict(classifications),
-                            "candidate_regressions": count_regressions(history_points, seen_delivered, observed_regressions),
+                            **evidence_metrics(),
                             "velocity": round(len(finished_tasks) / days, 2) if days else None,
                             "operating_seconds": union_time(intervals), "model_calls": model_calls if events else None,
-                            "tokens": aggregate_usage(usage_totals),
+                            "tokens": {k: sum(v) if v else None for k, v in usage_totals.items()},
                             "first_pass_rate": percentage(first_pass, len(finished_tasks)), "retry_rate": percentage(retried, len(attempts)),
                             "acceptance_rate": percentage(len(finished_tasks), len(attempts)),
                             "cycle_acceptance_rate": percentage(outcomes["accepted"], outcomes["accepted"] + outcomes["failed"] + outcomes["blocked"]),
-                            "repairs_accepted": count_repairs(sprints),
+                            "repairs_accepted": repairs,
                             "repair_streak": repair_streak},
                 "requirements": list(reqs.values()), "tasks": list(task_map.values()), "milestones": milestones,
                 "sprints": list(reversed(recent)), "roles": view_roles, "history": history_points, "evidence": evidence}
         metrics = view["metrics"]
         cohorts = {}
-
-        def add_cost(cost, cohort):
-            if cost is None:
-                cohort["unknown_cost"] += 1
-            else:
-                cohort["known_cost"] += 1
-                cohort["cost_usd"] = (cohort["cost_usd"] or 0) + cost
-
-        def track_missing_usage(call, cohort):
-            if any(v is None for v in call["usage"].values()):
-                cohort["unknown_usage"] += 1
-
 
         def summarize_engines(sprints, cohorts, view):
             for sprint in sprints:
@@ -1363,8 +1288,13 @@ class SnapshotReader:
                     )
                     cohort["calls"] += 1
                     cost = call["cost"]
-                    add_cost(cost, cohort)
-                    track_missing_usage(call, cohort)
+                    if cost is None:
+                        cohort["unknown_cost"] += 1
+                    else:
+                        cohort["known_cost"] += 1
+                        cohort["cost_usd"] = (cohort["cost_usd"] or 0) + cost
+                    if any(v is None for v in call["usage"].values()):
+                        cohort["unknown_usage"] += 1
                     for field, value in call["usage"].items():
                         if value is not None:
                             cohort["usage"][field] = cohort["usage"].get(field, 0) + value

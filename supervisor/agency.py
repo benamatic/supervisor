@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 
 import codex_access
 import governance as gov
+from change_qa import changed_files
 from runner import Interrupted, run_owned
 
 BASE = Path(__file__).resolve().parent
@@ -495,10 +496,6 @@ def scoped(name, scope):
         return matches(name, canonical_scope(scope))
     except ValueError as exc:
         raise AgencyError(str(exc)) from exc
-
-
-def changed_files(a, b):
-    return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
 
 
 def same_tree(left, right):
@@ -1870,16 +1867,15 @@ def sprint_metrics(cfg, root, active, cycle_dir):
 
 
 def run_agency(cfg, root, state, resume, limit, continuous=False, poll=15):
-    return _dispatch_agency(cfg, root, state, resume, limit, continuous, poll)
-
-
-def _dispatch_agency(cfg, root, state, resume, limit, continuous=False, poll=15):
     from supervisor.sprint_loop import run
     if cfg.get("profile_version") != 2:
         raise AgencyError("Legacy profile requires its compatible pinned Supervisor v0.3.x release or reviewed migrate-v03 conversion")
-    profile = load_json(cfg["_config_path"]) if cfg.get("_config_path") else cfg
-    return run(dict(profile, **({"_config_path": cfg["_config_path"]} if cfg.get("_config_path") else {})),
-               cycles=limit, resume=resume)
+    path = cfg.get("_config_path")
+    if path:
+        profile = dict(load_json(path), _config_path=path)
+    else:
+        profile = dict(cfg)
+    return run(profile, cycles=limit, resume=resume)
 
 
 def _include_evidence_roots(cfg, worker, paths):

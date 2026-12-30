@@ -64,12 +64,6 @@ def sensitive(name):
                or p.endswith((".pem", ".key", ".pfx", ".p12")) for p in parts)
 
 
-def _tracked_files(opaque_tracked, source):
-    return (
-        set(adapter.git_tracked_names(source)) if opaque_tracked and (source / ".git").exists() else set()
-    )
-
-
 def _check_sensitive_path(name, example_template, opaque_tracked, tracked):
     if sensitive(name) and not example_template and not (opaque_tracked and name in tracked):
         raise ValueError(
@@ -95,12 +89,11 @@ def _validate_exclusions(exclusions, snap):
         raise ValueError("The selected directory contains no product files outside the Supervisor checkout")
 
 
-def _private_file(name, plain_document, remaining):
-    return (
-        sensitive(name)
-        or (Path(name).suffix.lower() not in TEXT_EXT and not plain_document)
-        or remaining <= 0
-    )
+def _protected_input(name):
+    plain_document = Path(name).name.lower() in {
+        "readme", "license", "copying", "changelog", "makefile", "dockerfile", "authors", "install"
+    }
+    return sensitive(name) or (Path(name).suffix.lower() not in TEXT_EXT and not plain_document)
 
 
 def inventory(source, source_excludes=None, opaque_tracked=False, *, include_excerpts=True, hash_cache=None):
@@ -122,7 +115,7 @@ def inventory(source, source_excludes=None, opaque_tracked=False, *, include_exc
     started = time.monotonic()
     files = {}
     checked_parents = set()
-    tracked = _tracked_files(opaque_tracked, source)
+    tracked = set(adapter.git_tracked_names(source)) if opaque_tracked and (source / ".git").exists() else set()
     from project_scope import relative_path
     from concurrent.futures import ThreadPoolExecutor
     paths = []
@@ -213,9 +206,7 @@ def inventory(source, source_excludes=None, opaque_tracked=False, *, include_exc
     for name in sorted(snap["files"], key=rank):
         path = source / name
         # A conventional example template is part of source identity but is not planning evidence.
-        plain_document = Path(name).name.lower() in {"readme", "license", "copying", "changelog",
-                                                       "makefile", "dockerfile", "authors", "install"}
-        if _private_file(name, plain_document, remaining):
+        if _protected_input(name) or remaining <= 0:
             continue
         with path.open("rb") as stream:
             raw = stream.read(min(MAX_FILE, remaining))
@@ -326,10 +317,6 @@ def _check_exclusions(evidence, task, rid):
         raise ValueError("Adoption requires specific editable paths")
 
 
-def _implementation_tasks(tasks):
-    return [t for t in tasks if not t.get("verification_only")]
-
-
 def _validate_disposition(disposition, work):
     if disposition == "baseline" and work:
         raise ValueError("Baseline requires verification-only tasks")
@@ -394,7 +381,7 @@ def validate_provenance(plan, evidence):
             raise ValueError("Every requirement needs a task: " + rid)
         for task in tasks:
             _check_exclusions(evidence, task, rid)
-        work = _implementation_tasks(tasks)
+        work = [t for t in tasks if not t.get("verification_only")]
         _validate_disposition(disposition, work)
     _check_provenance(provenance, plan)
     approved_plan.render(plan, "unapproved")
@@ -405,14 +392,6 @@ def evidence_refs(evidence):
             {name for name in evidence.get("files", []) if not sensitive(name)
              and evidence.get("file_hashes", {}).get(name, True) is not None
              and Path(name).suffix.lower() in TEXT_EXT})
-
-
-def _selected_files(names, evidence):
-    return [name for name in names if name in evidence.get("excerpts", {})]
-
-
-def _protected_input(name, plain_document):
-    return sensitive(name) or (Path(name).suffix.lower() not in TEXT_EXT and not plain_document)
 
 
 def codex_request(prompt, context, schema=None, *, accounting=None, should_stop=lambda: False, settings_root=None,
@@ -484,7 +463,7 @@ def codex_request(prompt, context, schema=None, *, accounting=None, should_stop=
         if len(encoded(names).encode("utf-8")) > 64000:
             inventory_path = root / "source-inventory.json"
             inventory_path.write_text(encoded(names), encoding="utf-8")
-            selected = _selected_files(names, evidence)
+            selected = [name for name in names if name in evidence.get("excerpts", {})]
             context = dict(context, evidence=dict(evidence, files=selected,
                 source_inventory={"path": inventory_path.name, "sha256": digest(inventory_path.read_bytes()),
                                   "count": len(names), "orientation_files": len(selected)}))
@@ -517,10 +496,7 @@ def codex_request(prompt, context, schema=None, *, accounting=None, should_stop=
             hashes = evidence.get("file_hashes", {})
             readable = []
             for name, expected in hashes.items():
-                basename = Path(name).name.lower()
-                plain_document = basename in {"readme", "license", "copying", "changelog", "makefile",
-                                               "dockerfile", "authors", "install"}
-                if _protected_input(name, plain_document):
+                if _protected_input(name):
                     continue
                 source = adapter.checked_file(source_root, name)
                 raw = source.read_bytes()

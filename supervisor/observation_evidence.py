@@ -75,15 +75,110 @@ def browser_requests(receipt):
                 events=ordered, after_each_action=timeline)
 
 
+def profile_observations(receipt, native, readings):
+    """Reopen the measurements bound to each actual frame and pre-relaunch event."""
+    from supervisor.desktop_tools import profile_key
+    request=receipt["assertion_request"]
+    scenario=request["dynamic_desktop"]
+    name=scenario.get("local_text_file")
+    switches = [i for i,step in enumerate(scenario["steps"])
+                if step["verb"]=="click" and step["label"]=="point:1:120"]
+    if switches and (len(switches)!=2 or not name):
+        raise ValueError("Require a measured return to the first user")
+    if not name:
+        return []
+    profile_key(name)
+    facts=request.get("profile_samples",[])
+    order=[]
+    for i,step in enumerate(scenario["steps"]):
+        if step["verb"]=="expect" and step["label"].startswith("readout"):
+            order.append((i,readings[i]["screenshot_sha256"]))
+        if step["verb"]=="click" and step["label"] in ("point:1:1","point:1:120"):
+            order.append((i,None))
+    if (not order or len(order)!=len(facts) or len({item["user_sha256"] for item in facts})!=(2 if switches else 1)
+            or not any(frame for _,frame in order)):
+        raise ValueError("Incomplete guest profile sequence")
+    observations=[]
+    identities={}
+    last=-1
+    origin=None
+    for (index,frame),item in zip(order,facts):
+        if "copied_spaces" in item:
+            count=item["copied_spaces"]
+            steps=scenario["steps"][last+1:index]
+            copies=[j for j,s in enumerate(steps) if s["verb"]=="key" and s["value"]=="ctrl+c"]
+            if (item.get("copy_terminator") not in ("none","lf","crlf")
+                    or type(count)!=int or not 1<=count<=32 or len(copies)!=1 or copies[0]==0 or not frame
+                    or [(s["verb"],s["label"],s["value"]) for s in steps[copies[0]-1:copies[0]+1]]!=[
+                        ("key","focus","ctrl+a"),("key","focus","ctrl+c")]):
+                raise ValueError("Unbound space measurement")
+        for point in item.get("window_points",[]):
+            step=point["action"]
+            if not last<step<index or scenario["steps"][step]["verb"]!="click":
+                raise ValueError("Unbound window point")
+            label=scenario["steps"][step]["label"]
+            if not label.startswith("point:") or label in ("point:1:1","point:1:120"):
+                raise ValueError("Unexpected window point")
+            x,y=map(int,label.split(":")[1:])
+            origin=origin or point["origin"]
+            a,b,c,d=origin
+            l,t,r,h=point["window"]
+            proof=point.get("verified_target",{})
+            expected=[l+x-a,t+y-b]
+            if proof.get("resolution")=="unique-name":
+                bx,by,bw,bh=proof["bounds"]
+                if (not proof["enabled"] or not proof.get("name_sha256")
+                        or proof["role"] not in ("Edit","Button","CheckBox","RadioButton","ComboBox","ListItem")):
+                    raise ValueError("Missing live target identity")
+                expected=[bx+bw//2,by+bh//2]
+            if (origin!=point["origin"] or not (a<=x<c and b<=y<d)
+                    or (r-l,h-t)!=(c-a,d-b) or point["point"]!=expected
+                    or not (l<=expected[0]<r and t<=expected[1]<h)):
+                raise ValueError("Mismatched window point")
+        last=index
+        session=sum(s<index for s in switches)
+        user=item["user_sha256"]
+        if frame:
+            identities.setdefault(session,user)
+        if switches and (identities.get(session)!=user or (session==2 and user!=identities.get(0))
+                         or (session==1 and user==identities.get(0))):
+            raise ValueError("Unverified Windows user transition")
+        if (item["lease"]!=native["lease"] or item["action"]!=(index if frame else -1) or item["screenshot"]!=frame
+                or (item["token"]=="exited")!=(frame is None)):
+            raise ValueError("Unbound guest profile reading")
+        hashes=item["storage"].split(":")
+        matches=[]
+        exact=[]
+        for i,reading in enumerate(readings):
+            if i>index:
+                break
+            if "actual" in reading and receipt["actions"][i].get("selector")=="screen:readout":
+                digest=hashlib.sha256(reading["actual"].encode("utf-8")).hexdigest()
+                if digest==hashes[-1]:
+                    matches.append(i)
+                if digest==hashes[0]:
+                    exact.append(i)
+        observations.append(dict(item,exact_utf8_matches=exact,lf_matches=matches))
+    if switches and len(identities)!=3:
+        raise ValueError("Missing Windows session readings")
+    return observations
+
+
 def screens(receipt, plan):
     """Review the full observed text, including surrounding negations and failed controls."""
     ref, = receipt["native_refs"]
     if reference(ref["path"]) != ref:
         raise ValueError("Desktop evidence changed")
-    result, = read_json(ref["path"])["results"]
+    native = read_json(ref["path"])
+    result, = native["results"]
     readings = result["receipt"]["visual_results"]
+    if "dynamic_desktop" in receipt.get("assertion_request",{}):
+        profile_observations(receipt,native,readings)
     visible = [dict(index=i, text=item["actual"], screenshot=item["screenshot_sha256"])
                for i,item in enumerate(readings) if "actual" in item]
+    if plan["requires_change"] and "dynamic_desktop" in receipt["assertion_request"]:
+        from supervisor.desktop_tools import require_readout_change
+        require_readout_change(receipt["assertion_request"]["dynamic_desktop"]["steps"])
     if not visible or (plan["requires_change"] and not any(
             a["text"] != b["text"] and a["screenshot"] != b["screenshot"] and
             any(step["operation"] in ("click","double_click","right_click","drag","type","key","app_close","scroll") for step in receipt["actions"][a["index"]+1:b["index"]])
@@ -190,6 +285,25 @@ def _verify_browser_trace(request, plan, receipt, rows):
             browser_requests(receipt)
 
 
+def _verify_command_transition(receipt):
+    """Each changed-output reading must belong to its own fresh, drained invocation."""
+    logs = {}
+    for ref in receipt["worker_refs"]:
+        result = read_json(ref["path"])["command_result"]
+        if result["log"] in logs:
+            raise ValueError("Repeated command log")
+        logs[result["log"]] = result
+    for action in receipt["actions"]:
+        log = action["log_ref"]
+        result = logs.pop(log["path"], {})
+        if (result.get("initial_bytes") != 0 or result.get("final_bytes") != Path(log["path"]).stat().st_size
+                or result.get("final_bytes", 0) <= 0 or result.get("log_sha256") != log["sha256"]
+                or result.get("exit_code") != action["exit_code"]):
+            raise ValueError("Unbound command output transition")
+    if logs:
+        raise ValueError("Unmatched command worker")
+
+
 def verify_plan(receipt, contract, runtime):
     """Recheck measured requests and applicable QA decisions outside the original assignment."""
     from supervisor import functional_qa as qa, project_contract as cc
@@ -232,6 +346,9 @@ def verify_plan(receipt, contract, runtime):
             raise ValueError("Measured scenario differs from approved target")
         _check_browser_request(request, qa, scenario, rows, receipt)
         _verify_browser_trace(request, plan, receipt, rows)
+        if (receipt["status"] == "passed" and qa._command_transition(scenario)
+                and any(p["criterion_id"] == rows[0]["id"] and p.get("requires_change") for p in plan["criteria"])):
+            _verify_command_transition(receipt)
         binding = qa.oracle_selection(assignment, scenario)
     if any(receipt.get(k) != v for k, v in binding.items()):
         raise ValueError("Missing or changed protected observations")

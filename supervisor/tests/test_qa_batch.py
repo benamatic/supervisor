@@ -28,6 +28,167 @@ class GroupChecks(TestCase):
                 dict(verb="click",label="Open",value=""),dict(verb="expect",label="",value=r["id"])]))
             for i,r in enumerate(self.rows)]
 
+    def test_missing_readout_replanned(self):
+        from copy import deepcopy
+        revision = deepcopy(self.cases[:1])
+        revision[0]["program"]["steps"].insert(0,dict(verb="expect",label="readout:button:1",value="Alpha"))
+        self.runtime.invoke.side_effect = [dict(cases=self.cases),dict(cases=revision)]
+        result=qa_batch.programs(self.runtime,{},[(r,dict(literals=["Alpha"] if i==0 else []))
+                                                 for i,r in enumerate(self.rows)])
+        self.assertEqual(self.runtime.invoke.call_count,2)
+        self.assertEqual(result[0],revision[0]["program"])
+        self.assertEqual(result[1],self.cases[1]["program"])
+
+    def test_invalid_labels_are_replanned_once(self):
+        from copy import deepcopy
+        invalid = deepcopy(self.cases)
+        for case in invalid[:2]:
+            case["program"]["steps"][0]["label"] = ""
+        revision = deepcopy(self.cases[:2])
+        revision[1]["program"]["steps"][-1]["value"] = "changed"
+        self.runtime.invoke.side_effect = [dict(cases=invalid), dict(cases=revision)]
+        result = qa_batch.programs(self.runtime, {}, [(r, {}) for r in self.rows])
+        self.assertEqual(self.runtime.invoke.call_count, 2)
+        self.assertEqual(result[0], self.cases[0]["program"])
+        self.assertEqual(result[1], invalid[1]["program"])
+        self.assertEqual(result[2], self.cases[2]["program"])
+
+    def test_partial_profile_reconsideration(self):
+        from copy import deepcopy
+        for item in self.cases:
+            item["program"].update(coverage="partial",local_text_file="Example/state.txt")
+        proposals=deepcopy(self.cases)
+        for item in proposals:
+            item["program"].update(coverage="complete")
+            item["program"]["steps"].insert(1,dict(verb="expect",label="readout:editor:1",value=""))
+        proposals[1]["program"]["local_text_file"]="Other/state.txt"
+        proposals[2]["program"]["steps"][-1]["value"]="different"
+        self.runtime.invoke.side_effect=[dict(cases=self.cases),dict(cases=proposals)]
+        packet=dict(tools=dict(guest_ui=dict(profile_switch=True),profile_evidence="present"))
+        result=qa_batch.programs(self.runtime,packet,[(r,{}) for r in self.rows])
+        self.assertEqual(self.runtime.invoke.call_count,2)
+        self.assertEqual([p["coverage"] for p in result],["complete","partial","partial"])
+        self.assertEqual(result[0],proposals[0]["program"])
+
+    def test_target_review_per_session(self):
+        def click(label):
+            return dict(verb="click",label=label,value="")
+        key=dict(verb="key",label="focus",value="1")
+        steps=[click("point:100:70"),key,click("Apply"),click("Apply"),
+               click("point:1:1"),key,click("Apply"),click("point:1:120"),key]
+        self.assertEqual(list(qa_batch._target_review(steps)),[4,6,9])
+
+    def test_replay_preflight(self):
+        read=dict(verb="expect",label="readout:editor:1",value="value")
+        switch=dict(verb="click",label="point:1:120",value="")
+        plan=dict(local_text_file="Folder/example.txt",steps=[read,switch,read,switch,read])
+        tools=dict(guest_ui=dict(profile_switch=True))
+        qa_batch._preflight(plan,tools)
+        for steps in ([read,switch,read],[read,switch,switch,read],
+                      [dict(verb="key",label="focus",value="shift+home"),read]):
+            with self.assertRaises(ValueError):
+                qa_batch._preflight(dict(plan,steps=steps),tools)
+
+    def test_account_budget(self):
+        self.rows[1]["expected"]="Verify as another Windows user."
+        self.runtime.invoke.side_effect=[dict(cases=self.cases[::2]),dict(cases=self.cases[1:2])]
+        packet=dict(tools=dict(guest_ui=dict(profile_switch=True)))
+        result=qa_batch.programs(self.runtime,packet,[(r,{}) for r in self.rows])
+        self.assertEqual(result,[c["program"] for c in self.cases])
+        call=self.runtime.invoke.call_args_list[1]
+        self.assertEqual([c["case_id"] for c in call.args[3]["cases"]],["case-1"])
+        self.assertIn("Budget backwards",call.args[2])
+
+    def test_transport_retry(self):
+        from contextlib import ExitStack
+        row=self.rows[0]
+        scenario=self.cases[0]["program"]
+        malformed="Native check blocked: Invalid control character at: line 1 column 500 (char 499)"
+        with patch.object(final_qa,"desktop_context",return_value=({},{})), \
+             patch.object(qa,"approved_oracle_selection") as oracle, \
+             patch.object(qa,"_run_native") as run, ExitStack() as stack:
+            run.side_effect=[ValueError(malformed),[dict(status="passed")]]
+            result=final_qa.run_program(self.assignment,self.runtime,row,{},stack,object(),scenario)
+            self.assertEqual(result["status"],"passed")
+            self.assertEqual(oracle.call_count,2)
+            self.assertNotIn("prepared",run.call_args.kwargs)
+            folder=next((self.root/"evidence").glob("interaction-*"))
+            self.assertIn(malformed,(folder/"script-error.json").read_text())
+            self.assertEqual((folder/"script.json").read_bytes(),(folder/"repair.json").read_bytes())
+            run.reset_mock()
+            run.side_effect=[ValueError(malformed),ValueError(malformed)]
+            result=final_qa.run_program(self.assignment,self.runtime,row,{},stack,None,scenario)
+            self.assertEqual(result["status"],"blocked")
+            self.assertEqual(run.call_count,2)
+            run.reset_mock()
+            run.side_effect=ValueError("Native check blocked: ambiguous display")
+            self.assertEqual(final_qa.run_program(self.assignment,self.runtime,row,{},stack,None,scenario)["status"],"blocked")
+            self.assertEqual(run.call_count,1)
+
+    def test_repeated_button_binding(self):
+        self.runtime.initial_frame="preview.png"
+        self.runtime.invoke.side_effect=[dict(text="75,90"),dict(text=None),dict(text="1,120")]
+        steps=[dict(verb="click",label=s,value="") for s in ("Go","Stop","Next")*2]
+        steps.append(dict(verb="expect",label="readout:button:1",value="Go"))
+        qa_batch._bind_repeated_buttons(self.runtime,[dict(steps=steps,local_text_file="Example/sample")])
+        self.assertEqual(self.runtime.button_bindings,{(75,90):"Go"})
+        self.assertEqual([s["label"] for s in steps[:-1]],["point:75:90","Stop","Next"]*2)
+        self.assertEqual(steps[-1]["value"],"Go")
+        self.assertEqual(self.runtime.readout_frame,"preview.png")
+
+    def test_profile_review_groups(self):
+        def entry(names):
+            facts=[dict(action=i,user_sha256=n,storage="absent") for i,n in enumerate(names)]
+            return (None,None,dict(assertion_request=dict(profile_samples=facts)))
+        pending={i:entry("A") for i in range(7)}
+        pending[7]=entry("AABBBA")
+        groups=list(qa._review_groups(pending))
+        self.assertEqual([set(g) for g in groups],[{7},{0,1,2},{3,4,5},{6}])
+        samples=pending[7][2]["assertion_request"]["profile_samples"]
+        for index in (1,4):
+            samples[index]["action"]=-1
+        timeline=qa._account_timeline(samples)
+        self.assertEqual([s["session"] for s in timeline],[1,1,2,2,2,3])
+        self.assertEqual([s["account"] for s in timeline],["account-1"]*2+["account-2"]*3+["account-1"])
+        samples[-1]["user_sha256"]="C"
+        self.assertEqual(qa._account_timeline(samples)[-1]["account"],"account-3")
+
+    def test_read_only_transport(self):
+        import json
+        from supervisor.desktop_tools import _read_only_json
+        broken=json.JSONDecodeError("Invalid control character at","",0)
+        read=Mock(side_effect=[broken,{"ok":1}])
+        self.assertEqual(_read_only_json("control",read),{"ok":1})
+        self.assertEqual(read.call_count,2)
+        for err,count in [(broken,2),(ValueError("wrong owner"),1),
+                          (json.JSONDecodeError("bad token","",0),1)]:
+            read=Mock(side_effect=err)
+            with self.assertRaises(ValueError):
+                _read_only_json("control",read)
+            self.assertEqual(read.call_count,count)
+
+    def test_observation_only(self):
+        from contextlib import ExitStack
+        row=self.rows[0]
+        reads=[dict(verb="expect",label="readout:editor:1",value=""),
+               dict(verb="expect",label="readout:display:1",value="initial")]
+        case=dict(coverage="complete",reason="observe",requires_interaction=False,steps=reads)
+        plan=dict(requires_change=False)
+        with patch.object(final_qa,"desktop_context",return_value=({},{})), \
+             patch.object(qa,"approved_oracle_selection") as oracle, \
+             patch.object(qa,"_run_native",return_value=[dict(status="passed")]) as run, ExitStack() as stack:
+            def check(program,behavior):
+                return final_qa.run_program(self.assignment,self.runtime,row,behavior,stack,None,program)["status"]
+            self.assertEqual(check(case,plan),"passed")
+            self.assertEqual(run.call_args.kwargs["dynamic_scenario"]["steps"],reads)
+            self.assertEqual(check(case,dict(requires_change=True)),"blocked")
+            for mode in ("partial","unsupported","noninteractive","explore"):
+                self.assertEqual(check(dict(case,coverage=mode),plan),"blocked")
+            for steps in ([],[dict(verb="click",label="Open",value="")]+reads):
+                self.assertEqual(check(dict(case,steps=steps),plan),"blocked")
+            oracle.assert_called_once()
+            run.assert_called_once()
+
     def test_group(self):
         rt=self.runtime
         def plan(role,schema,prompt,packet):

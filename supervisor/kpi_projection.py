@@ -336,40 +336,22 @@ def revision_metrics(attempts, selected, selected_ids, metric, rate):
          "partial")
 
 
-def _build_task_filter(scope):
-    return {key: scope[key] for key in ("task", "queue") if key in scope}
-
-
-def _scope_tasks(task_filter, requirements, tasks):
-    task_scope = {"id" if key == "task" else key: value for key, value in task_filter.items()}
-    tasks = [t for t in tasks if matches(t, task_scope)]
-    ids = {rid for t in tasks for rid in t.get("requirements", [])}
-    requirements = [r for r in requirements if r["id"] in ids]
-    return task_scope, ids, requirements, tasks
-
-
-def _filter_matrix(matrix, ids):
-    return [r for r in matrix if r["criterion"] in ids]
-
-
-def _filter_attempts(attempts, task_filter):
-    return [a for a in attempts if matches(a, task_filter)]
+def _scope_tasks(scope, requirements, tasks, matrix, attempts):
+    task_filter = {key: scope[key] for key in ("task", "queue") if key in scope}
+    if task_filter:
+        task_scope = {"id" if key == "task" else key: value for key, value in task_filter.items()}
+        tasks = [t for t in tasks if matches(t, task_scope)]
+        ids = {rid for t in tasks for rid in t.get("requirements", [])}
+        requirements = [r for r in requirements if r["id"] in ids]
+        matrix = [r for r in matrix if r["criterion"] in ids]
+        attempts = [a for a in attempts if matches(a, task_filter)]
+    return requirements, tasks, matrix, attempts
 
 
 def _validate_time_window(since, lo, until, hi, scope):
     if (since and lo is None) or (until and hi is None) or (lo is not None and hi is not None and lo >= hi):
         raise ValueError("Invalid UTC time window")
-    return {
-        field: scope[key] for key, field in (("attempt", "id"), ("outcome", "status")) if key in scope
-    }
-
-
-def _select_attempts(attempts, terminal_filter, lo, hi):
-    return [
-        a
-        for a in attempts
-        if matches(a, terminal_filter) and inside_window(timestamp(a.get("finished")), lo, hi)
-    ]
+    return {field: scope[key] for key, field in (("attempt", "id"), ("outcome", "status")) if key in scope}
 
 
 def _active_requirements(requirements, rate):
@@ -418,36 +400,28 @@ def _add_approval(approval, rate):
 
 
 def _record_coverage(rate, matrix):
-    rate(
-        "criterion_coverage",
-        "Current criterion coverage",
-        "QA",
-        sum(r["status"] == "verified" for r in matrix),
-        len(matrix),
-        [r["criterion"] for r in matrix],
-    )
+    def coverage(key, label, rows):
+        rate(key, label, "QA", sum(r["status"] == "verified" for r in rows),
+             len(rows), [r["criterion"] for r in rows])
+
+    coverage("criterion_coverage", "Current criterion coverage", matrix)
+    platforms = defaultdict(list)
+    for row in matrix:
+        platforms[row.get("platform") or "unknown"].append(row)
+    for platform, subset in sorted(platforms.items()):
+        coverage("criterion_" + platform, "Current proof · " + platform, subset)
 
 
-def _record_platform_coverage(rate, platform, subset):
-    rate(
-        "criterion_" + platform,
-        "Current proof · " + platform,
-        "QA",
-        sum(r["status"] == "verified" for r in subset),
-        len(subset),
-        [r["criterion"] for r in subset],
-    )
-
-
-def _open_attempts(attempts):
-    return [
+def _report_work_age(metric, attempts, selected, now):
+    open_work = [
         a
         for a in attempts
         if not a.get("finished") and a.get("status") in ("assigned", "executing", "validating", "prepared")
     ]
-
-
-def _report_work_age(metric, ages, selected):
+    metric("wip", "Work in progress", "Flow", "attempts", len(open_work),
+           len(open_work), len(attempts), len(attempts), [a["id"] for a in open_work])
+    ages = [(max(0, now - t), a["id"]) for a in open_work
+            if now is not None and (t := timestamp(a.get("started"))) is not None]
     metric(
         "oldest_work",
         "Oldest active work",
@@ -494,8 +468,25 @@ def _collect_receipts(selected, evidence, rate):
     return receipts, effort
 
 
-def _has_observations(receipts):
-    return any(c.get("worker_record_sha256") or c.get("worker_record") for c in receipts)
+def _record_resources(selected, evidence, rate, metric):
+    receipts, effort = _collect_receipts(selected, evidence, rate)
+    observed = any(c.get("worker_record_sha256") or c.get("worker_record") for c in receipts)
+    for key, label, unit in (
+            ("check_seconds", "Fresh check effort", "seconds"),
+            ("retained_check_seconds", "Retained original check effort", "seconds"),
+            ("fresh_check_receipts", "Fresh check receipts", "records"),
+            ("retained_check_receipts", "Retained check receipts", "records"),
+            ("host_batch_seconds", "Fresh host batch effort", "seconds"),
+            ("fresh_host_batches", "Fresh host batches", "records")):
+        metric(
+            key,
+            label,
+            "Resources",
+            unit,
+            round(effort[key], 3) if observed else None,
+            samples=len(receipts),
+            quality="partial" if effort["unknown_check_measurements"] else "observed",
+        )
 
 
 def _review_status(oversight, metric, now):
@@ -531,14 +522,13 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     scope = scope or {}
     validate_filters(scope, {"task", "queue", "attempt", "outcome"}, "scope")
     approval = approved_coverage(contract, matrix, requirements)
-    task_filter = _build_task_filter(scope)
-    if task_filter:
-        task_scope, ids, requirements, tasks = _scope_tasks(task_filter, requirements, tasks)
-        matrix = _filter_matrix(matrix, ids)
-        attempts = _filter_attempts(attempts, task_filter)
+    requirements, tasks, matrix, attempts = _scope_tasks(scope, requirements, tasks, matrix, attempts)
     lo, hi = timestamp(since), timestamp(until)
     terminal_filter = _validate_time_window(since, lo, until, hi, scope)
-    selected = _select_attempts(attempts, terminal_filter, lo, hi)
+    selected = [
+        a for a in attempts
+        if matches(a, terminal_filter) and inside_window(timestamp(a.get("finished")), lo, hi)
+    ]
     selected_ids = {a["id"] for a in selected}
     metrics = []
     def metric(key, label, family, unit, value, numerator=None, denominator=None, samples=0, records=(), quality="observed"):
@@ -570,16 +560,10 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
         metric("tasks_" + status, "Tasks " + status.replace("_", " "), "Flow", "tasks",
                len(rows), len(rows), len(tasks), len(tasks), [t["id"] for t in rows])
     _record_coverage(rate, matrix)
-    platforms = defaultdict(list)
-    for row in matrix:
-        platforms[row.get("platform") or "unknown"].append(row)
-    for platform, subset in sorted(platforms.items()):
-        _record_platform_coverage(rate, platform, subset)
     scopes = []
     active_index = {r["id"]: (i, r) for i, r in enumerate(active)}
 
     def include_task(active_index, scopes):
-        nonlocal task_scope
         for task in tasks:
             linked = set(task.get("requirements", []))
             task_scope = [r for _, r in sorted(active_index[rid] for rid in linked if rid in active_index)]
@@ -594,35 +578,9 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
                 )
 
     include_task(active_index, scopes)
-    open_work = _open_attempts(attempts)
-    metric("wip", "Work in progress", "Flow", "attempts", len(open_work),
-           len(open_work), len(attempts), len(attempts), [a["id"] for a in open_work])
-    ages = [(max(0, now - t), a["id"]) for a in open_work
-            if now is not None and (t := timestamp(a.get("started"))) is not None]
-    _report_work_age(metric, ages, selected)
+    _report_work_age(metric, attempts, selected, now)
     revision_metrics(attempts, selected, selected_ids, metric, rate)
-    receipts, effort = _collect_receipts(selected, evidence, rate)
-    observed = _has_observations(receipts)
-
-    def record_resource():
-        metric(
-            key,
-            label,
-            "Resources",
-            unit,
-            round(effort[key], 3) if observed else None,
-            samples=len(receipts),
-            quality="partial" if effort["unknown_check_measurements"] else "observed",
-        )
-
-    for key, label, unit in (
-            ("check_seconds", "Fresh check effort", "seconds"),
-            ("retained_check_seconds", "Retained original check effort", "seconds"),
-            ("fresh_check_receipts", "Fresh check receipts", "records"),
-            ("retained_check_receipts", "Retained check receipts", "records"),
-            ("host_batch_seconds", "Fresh host batch effort", "seconds"),
-            ("fresh_host_batches", "Fresh host batches", "records")):
-        record_resource()
+    _record_resources(selected, evidence, rate, metric)
     cohort_rows = invocation_metrics(selected, dimensions, metric, rate)
     timing_metrics(selected, tasks, state, scope, dimensions, lo, hi, metric)
     series = defaultdict(lambda: {"accepted": 0, "failed": 0, "blocked": 0})
@@ -633,39 +591,36 @@ def project(attempts, requirements, tasks, evidence, *, state=None, now=None, si
     oversight = state.get("independent_qa") or {}
     review = _review_status(oversight, metric, now)
 
-    def _project_scorecard():
-        return with_scorecard(
-            {
-                "version": 1,
-                "window": {"since": since, "until": until, "timezone": "UTC", "end_exclusive": True},
-                "scope": "Current requirements and tasks; retained terminal attempt history for time measures",
-                "identity": {
-                    "checkpoint": state.get("checkpoint"),
-                    "plan_sha256": approval["plan_sha256"] if approval else None,
-                },
-                "approved_coverage": approval,
-                "sample_count": len(selected),
-                "retained_attempts": len(attempts),
-                "metrics": metrics,
-                "dimensions": dimensions,
-                "scope_filters": scope,
-                "task_scopes": scopes,
-                "criteria": [
-                    {k: r.get(k) for k in ("criterion", "platform", "status", "candidate", "proofs")}
-                    for r in matrix
-                ],
-                "series": [{"date": d, **v} for d, v in sorted(series.items())],
-                "invocations": cohort_rows,
-                "review": {"last": review.get("at")},
-                "limitations": [
-                    "Command evidence may be limited to recent retained detail",
-                    "Queue wait, deployment and billing require recorded transitions or receipts",
-                    "Original matrix coverage describes the whole approved plan, regardless of task and queue filters",
-                ],
-            }
-        )
-
-    return _project_scorecard()
+    return with_scorecard(
+        {
+            "version": 1,
+            "window": {"since": since, "until": until, "timezone": "UTC", "end_exclusive": True},
+            "scope": "Current requirements and tasks; retained terminal attempt history for time measures",
+            "identity": {
+                "checkpoint": state.get("checkpoint"),
+                "plan_sha256": approval["plan_sha256"] if approval else None,
+            },
+            "approved_coverage": approval,
+            "sample_count": len(selected),
+            "retained_attempts": len(attempts),
+            "metrics": metrics,
+            "dimensions": dimensions,
+            "scope_filters": scope,
+            "task_scopes": scopes,
+            "criteria": [
+                {k: r.get(k) for k in ("criterion", "platform", "status", "candidate", "proofs")}
+                for r in matrix
+            ],
+            "series": [{"date": d, **v} for d, v in sorted(series.items())],
+            "invocations": cohort_rows,
+            "review": {"last": review.get("at")},
+            "limitations": [
+                "Command evidence may be limited to recent retained detail",
+                "Queue wait, deployment and billing require recorded transitions or receipts",
+                "Original matrix coverage describes the whole approved plan, regardless of task and queue filters",
+            ],
+        }
+    )
 
 
 def native_operations(root, since=None, until=None):

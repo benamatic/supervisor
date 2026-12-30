@@ -450,36 +450,20 @@ def _requirement_references(r, evidence, allowed, missing_refs):
         missing_refs.append(r)
 
 
-def _references_by_id(evidence, allowed, correction):
-    return {
+def _verify_references(evidence, allowed, correction, missing_refs):
+    by_id = {
         row["id"]: [ref for ref in canonical_refs(row["refs"], evidence) if ref in allowed]
         for row in correction["references"]
     }
-
-
-def _verify_references(by_id, missing_refs, allowed):
     if (
         len(by_id) != len(missing_refs)
         or set(by_id) != {r["id"] for r in missing_refs}
-        or any(not refs or not set(refs) <= allowed for refs in by_id.values())
+        or any(not refs for refs in by_id.values())
     ):
         raise ValueError(
             "Invalid corrected requirement evidence: " + ", ".join(r["id"] for r in missing_refs)
         )
-
-
-def _covered_requirements(result):
-    return {rid for sprint in result["sprints"] for rid in sprint["requirement_ids"]}
-
-
-def _request_assignments(request, requirements, missing, result):
-    return request(
-        "Assign each missing requirement to an appropriate existing sprint. "
-        "Preserve existing assignments and dependencies. Explain the assignment "
-        "in a concise addition to the sprint summary.",
-        {"missing": [r for r in requirements if r["id"] in missing], "sprints": result["sprints"]},
-        obj(assignments=array(obj(id=STRING, sprint=STRING, summary=STRING))),
-    )
+    return by_id
 
 
 def _verify_assignments(assignments, missing, by_sprint):
@@ -496,32 +480,25 @@ def _validate_blocks(blocked, ids):
         raise ValueError("Invalid acceptance prerequisite")
 
 
-def _platform_index(evidence, result):
+def _platform_index(evidence, result, state, ids):
     platforms = {rid: set(values) for rid, values in matrix_platforms(evidence).items()}
     for row in result.get("live_acceptance", []):
         platforms.setdefault(row["id"], set()).add(row["platform"])
-    return platforms
-
-
-def _desktop_platforms(check_platforms, state, platforms):
-    check_platforms(state["desktop_scope"], (p for values in platforms.values() for p in values))
-
-
-def _validate_platforms(platforms, ids):
+    if state.get("desktop_scope"):
+        from desktop_scope import check_platforms
+        check_platforms(state["desktop_scope"], (p for values in platforms.values() for p in values))
     if not set(platforms) <= ids or any(
         p not in ("linux", "windows", "web", "android", "ios")
         for values in platforms.values()
         for p in values
     ):
         raise ValueError("Invalid live acceptance requirement")
+    return platforms
 
 
 def _add_obligations(obligations, plan):
     if obligations:
         plan["live_requirements"] = {rid: [platform] for rid, platform in obligations.items()}
-
-
-def _live_targets(obligations):
     return {rid: platform for rid, platform in obligations.items() if platform in ("linux", "windows")}
 
 
@@ -589,20 +566,6 @@ def _request_native_actions(request, plan, platform_rows, evidence):
             )
         ),
     )
-
-
-def _check_live_target(rid, platform_rows, seen):
-    if rid not in platform_rows or rid in seen:
-        raise ValueError("Unexpected native acceptance identity")
-
-
-def _check_platform(spec, platform_rows, rid):
-    if spec["platform"] != platform_rows[rid] or spec.get("guest_job"):
-        raise ValueError("Native acceptance platform mismatch")
-
-
-def _requirement_by_id(plan, rid, spec):
-    next(r for r in plan["requirements"] if r["id"] == rid)["native_platforms"] = [spec["platform"]]
 
 
 def _add_guest_acceptance(live, plan, blocked):
@@ -769,18 +732,23 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
             reference_correction = correction
             save(progress_path, {**progress, "identity": identity, "response": result,
                                  "reference_correction": correction})
-        by_id = _references_by_id(evidence, allowed, correction)
-        _verify_references(by_id, missing_refs, allowed)
+        by_id = _verify_references(evidence, allowed, correction, missing_refs)
         for r in missing_refs:
             r["refs"] = by_id[r["id"]]
-    covered = _covered_requirements(result)
+    covered = {rid for sprint in result["sprints"] for rid in sprint["requirement_ids"]}
     missing = ids - covered
 
     def correct_missing_assignments(missing, result):
         # Correct only the missing relationship, retaining the original draft.
         correction = progress.get("assignment_correction") if progress.get("identity") == identity else None
         if correction is None:
-            correction = _request_assignments(request, requirements, missing, result)
+            correction = request(
+                "Assign each missing requirement to an appropriate existing sprint. "
+                "Preserve existing assignments and dependencies. Explain the assignment "
+                "in a concise addition to the sprint summary.",
+                {"missing": [r for r in requirements if r["id"] in missing], "sprints": result["sprints"]},
+                obj(assignments=array(obj(id=STRING, sprint=STRING, summary=STRING))),
+            )
             save(
                 progress_path,
                 {
@@ -809,11 +777,7 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
     blocked = {r["id"]: r["reason"] for r in result["acceptance_blockers"]}
     _validate_blocks(blocked, ids)
     explicit_external = set(blocked)
-    platforms = _platform_index(evidence, result)
-    if state.get("desktop_scope"):
-        from desktop_scope import check_platforms
-        _desktop_platforms(check_platforms, state, platforms)
-    _validate_platforms(platforms, ids)
+    platforms = _platform_index(evidence, result, state, ids)
 
     def initial_plan(requirements, tasks, blocked, ids, result):
         return {
@@ -847,8 +811,7 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
     plan = initial_plan(requirements, tasks, blocked, ids, result)
     plan["qa_policy"] = "functional-v1"
     obligations = expand_platform_obligations(plan, tasks, ids, platforms, blocked, explicit_external)
-    _add_obligations(obligations, plan)
-    live = _live_targets(obligations)
+    live = _add_obligations(obligations, plan)
     ready_platforms = evidence.get("native_job_platforms", evidence.get("native_build_platforms", []))
     prerequisites = {rid: {"kind": "external", "reason": reason} for rid, reason in blocked.items()}
 
@@ -916,11 +879,13 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
             for row in proposals["rows"]:
                 rid = row["id"]
                 spec = row.get("native")
-                _check_live_target(rid, platform_rows, seen)
+                if rid not in platform_rows or rid in seen:
+                    raise ValueError("Unexpected native acceptance identity")
                 seen.add(rid)
                 if not spec:
                     continue
-                _check_platform(spec, platform_rows, rid)
+                if spec["platform"] != platform_rows[rid] or spec.get("guest_job"):
+                    raise ValueError("Native acceptance platform mismatch")
                 check = native_check(row, "PLATFORM-" + str(len(seen)))
                 verification.validate(check["verification"], native=True)
                 if spec["platform"] in state.get("managed_platforms", []) and spec["platform"] != "web":
@@ -933,7 +898,8 @@ def propose(state, evidence, runtime, request, progress_path, save, load):
                 plan["checks"][rid] = {"native": check["id"]}
                 blocked.pop(rid, None)
                 prerequisites.pop(rid, None)
-                _requirement_by_id(plan, rid, spec)
+                requirement = next(r for r in plan["requirements"] if r["id"] == rid)
+                requirement["native_platforms"] = [spec["platform"]]
 
     apply_platform_proposals(platform_rows)
     _add_guest_acceptance(live, plan, blocked)

@@ -1,5 +1,9 @@
 # Execution and evidence
 
+### Pinned Python command evidence
+
+For a directly piped PowerShell script, the Engineering event matcher recognizes the absolute Python interpreter supplied by Supervisor even when PATH selects another version. The event still needs explicit exit propagation. Independent QA remains separate.
+
 ## 0.4.4
 
 Independent QA is opt-in at submission. Enabled projects use the simplest compatible observer for each obligation, including direct component and command-line checks before desktop automation. Missing capabilities block delivery. Disabled projects skip independent dispatch and record unverified local delivery only after the other gates pass. See [Infrastructure and final testing](../infrastructure-042.md).

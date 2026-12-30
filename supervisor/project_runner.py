@@ -575,21 +575,6 @@ def _resolve_program(config, root, argv, stage):
     return tools, program
 
 
-def _check_selection(selection, original_rule, argv, original_argv):
-    if (
-        not selection
-        or len(set(selection)) != len(selection)
-        or not set(selection) <= set(original_rule["expected_tests"])
-        or argv != original_argv
-    ):
-        raise ValueError("Invalid protected reproduction selection")
-
-
-def _verify_command(pairs, argv, rule, expected_rule):
-    if not pairs or argv != pairs[0][0] or rule != expected_rule:
-        raise ValueError("Diagnostic worker plan changed")
-
-
 def _blackbox_mode(rule, stage, work, plan):
     blackbox = bool(rule and rule.get("runner") == "blackbox-unittest")
     if not blackbox:
@@ -610,7 +595,7 @@ def _prepare_npm(npm, blackbox, work):
         shutil.copytree(overlay / "node_modules", project / "node_modules")
 
 
-def _collect_paths(tools):
+def tool_search_paths(tools):
     return [p for tool in tools for p in (tool, tool / "bin") if p.is_dir()]
 
 
@@ -637,12 +622,12 @@ def _verify_dependencies(cwd, work, config, relative_cwd):
     dependency = [item for item in config.get("locked_dependencies", []) if item["directory"] == relative_cwd]
     if len(dependency) > 1:
         raise ValueError("Multiple locked dependency contracts for one command")
+    if dependency:
+        for name, expected in dependency[0]["inputs"].items():
+            path = (cwd / name).resolve(strict=True)
+            if not path.is_relative_to(cwd) or sha(path) != expected:
+                raise ValueError("Candidate dependency lock changed: " + name)
     return dependency
-
-
-def _check_input(path, cwd, expected, name):
-    if not path.is_relative_to(cwd) or sha(path) != expected:
-        raise ValueError("Candidate dependency lock changed: " + name)
 
 
 def _dotnet_runner(kind, program, actual):
@@ -658,28 +643,6 @@ def _pytest_target(actual):
     return [actual[2]] if len(actual) > 2 and not actual[2].startswith("-") else []
 
 
-def _needs_pytest_report(pytest_options):
-    return pytest_options is not None and not any(
-        arg.split("=", 1)[0] in ("--junitxml", "--junit-xml") for arg in pytest_options
-    )
-
-
-def _add_reporting(pytest_options, actual):
-    if not any(arg.startswith("-r") for arg in pytest_options):
-        actual.extend(["-r", "fEX"])
-
-
-def _configure_pytest(pytest_options, observation, env, actual, cwd):
-    if pytest_options is not None:
-        if observation:
-            # Observation selection is explicit even if candidate defaults
-            # would collect or deselect cases.
-            env.pop("PYTEST_ADDOPTS", None)
-            env.pop("PYTEST_PLUGINS", None)
-            actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true"])
-        actual.extend(["-p", "no:cacheprovider"])
-
-
 def _check_generated_files(npm, dependency, work, plan):
     generated = {"node_modules"} if npm else set()
     if dependency:
@@ -692,24 +655,18 @@ def _check_generated_files(npm, dependency, work, plan):
         remove_dependency_outputs(work, plan["files"], generated)
 
 
-def _selected_cases(reported_ids):
-    return [identity for identity in reported_ids if identity]
-
-
-def _reported_cases(reported_ids, pytest_cases):
-    return [
-        identity
-        for identity, row in zip(reported_ids, pytest_cases)
-        if identity and row["outcome"] in ("failure", "error")
-    ]
-
-
 def _check_reproduction_selection(selection, config, plan, stem, argv, rule):
     if selection is not None:
         pairs = protected_commands(config, plan.get("protected_requirement_ids"))
         i = int(stem.removeprefix("protected_commands-"))
         original_argv, original_rule = pairs[i]
-        _check_selection(selection, original_rule, argv, original_argv)
+        if (
+            not selection
+            or len(set(selection)) != len(selection)
+            or not set(selection) <= set(original_rule["expected_tests"])
+            or argv != original_argv
+        ):
+            raise ValueError("Invalid protected reproduction selection")
         expected_rule = dict(original_rule, expected_tests=selection, minimum=len(selection))
         if rule != expected_rule:
             raise ValueError("Protected reproduction rule changed")
@@ -735,7 +692,8 @@ def _resolve_diagnostic(plan, stem, config, argv, rule):
                 "expected_tests": [diagnostic["identity"]],
                 "pattern": None,
             }
-            _verify_command(pairs, argv, rule, expected_rule)
+            if not pairs or argv != pairs[0][0] or rule != expected_rule:
+                raise ValueError("Diagnostic worker plan changed")
     return diagnostic
 
 
@@ -773,7 +731,7 @@ def _run(config, stem, timeout, *, observation=False):
         raise ValueError("Artifact declarations differ from the frozen plan")
     inputs, outputs, transfers = check_artifacts.prepare_inputs(
         evidence, scratch, stem, plan, sha(plan_path), rows)
-    tool_paths = _collect_paths(tools)
+    tool_paths = tool_search_paths(tools)
     tool_paths.extend(p.parent for p in system_tools(config))
 
     def build_environment():
@@ -791,8 +749,6 @@ def _run(config, stem, timeout, *, observation=False):
     log = evidence / (stem + ".worker.log")
     relative_cwd = None  # Protected host assertions have no candidate command directory.
     actual = [str(program), *argv[1:]]
-    failure_report = None
-    case_report = None
     calls = []
     worker_metrics = {}
     count = None
@@ -901,9 +857,6 @@ def _run(config, stem, timeout, *, observation=False):
         dependency = _verify_dependencies(cwd, work, config, relative_cwd)
         if dependency:
             item = dependency[0]
-            for name, expected in item["inputs"].items():
-                path = (cwd / name).resolve(strict=True)
-                _check_input(path, cwd, expected, name)
             cache = verify_inventory(item["cache"], item["cache_manifest"], item["cache_sha256"])
             local_cache = scratch / "dependency-cache"
             shutil.copytree(cache, local_cache)
@@ -934,29 +887,43 @@ def _run(config, stem, timeout, *, observation=False):
             else:
                 raise ValueError("Locked dependency contract does not match project command")
         from local_observation import pytest_args, pytest_report, pytest_node_id
-        pytest_cases = None
-        report = None
-        pytest_options = pytest_args(argv)
-        if _needs_pytest_report(pytest_options):
-            report = scratch / "supervisor-pytest.xml"
-            actual.extend(["--junitxml=" + str(report), "-o", "junit_family=xunit1"])
-            _add_reporting(pytest_options, actual)
-            # The trusted plugin records phase outcomes even when pytest suppresses
-            # its terminal summary. JUnit alone represents XPASS as a pass.
-            import uuid
-            probe_root = evidence / (stem + ".pytest-probe")
-            probe_root.mkdir(exist_ok=False)
-            module = "_supervisor_pytest_" + uuid.uuid4().hex
-            probe = probe_root / (module + ".py")
-            probe.write_bytes(Path(__file__).with_name("pytest_case_probe.py").read_bytes())
-            probe_hash = sha(probe)
-            readonly.append(probe_root)
-            env["PYTHONPATH"] = str(probe_root) + os.pathsep + env["PYTHONPATH"]
-            case_report = scratch / "supervisor-pytest-cases.json"
-            env["SUPERVISOR_PYTEST_CASES"] = str(case_report)
-            actual.extend(["-p", module])
-        _configure_pytest(pytest_options, observation, env, actual, cwd)
-        failure_report = None
+
+        def configure_pytest():
+            pytest_options = pytest_args(argv)
+            report = probe = probe_hash = case_report = None
+            if pytest_options is None:
+                return report, probe, probe_hash, case_report
+            if not any(
+                arg.split("=", 1)[0] in ("--junitxml", "--junit-xml") for arg in pytest_options
+            ):
+                report = scratch / "supervisor-pytest.xml"
+                actual.extend(["--junitxml=" + str(report), "-o", "junit_family=xunit1"])
+                if not any(arg.startswith("-r") for arg in pytest_options):
+                    actual.extend(["-r", "fEX"])
+                # The trusted plugin records phase outcomes even when pytest suppresses
+                # its terminal summary. JUnit alone represents XPASS as a pass.
+                import uuid
+                probe_root = evidence / (stem + ".pytest-probe")
+                probe_root.mkdir(exist_ok=False)
+                module = "_supervisor_pytest_" + uuid.uuid4().hex
+                probe = probe_root / (module + ".py")
+                probe.write_bytes(Path(__file__).with_name("pytest_case_probe.py").read_bytes())
+                probe_hash = sha(probe)
+                readonly.append(probe_root)
+                env["PYTHONPATH"] = str(probe_root) + os.pathsep + env["PYTHONPATH"]
+                case_report = scratch / "supervisor-pytest-cases.json"
+                env["SUPERVISOR_PYTEST_CASES"] = str(case_report)
+                actual.extend(["-p", module])
+            if observation:
+                # Observation selection is explicit even if candidate defaults
+                # would collect or deselect cases.
+                env.pop("PYTEST_ADDOPTS", None)
+                env.pop("PYTEST_PLUGINS", None)
+                actual.extend(["--rootdir=" + str(cwd), "-o", "addopts=", "-o", "xfail_strict=true"])
+            actual.extend(["-p", "no:cacheprovider"])
+            return report, probe, probe_hash, case_report
+
+        report, probe, probe_hash, case_report = configure_pytest()
         if observation and request.get("failure_reproduction"):
             import failure_probe
             validate_request()
@@ -987,28 +954,29 @@ def _run(config, stem, timeout, *, observation=False):
             or (code == 0 and any(row["outcome"] == "failure" for row in pytest_cases))
         )
 
-    def check_case_report():
-        if not case_report or not case_report.is_file() or sha(probe) != probe_hash:
-            raise ValueError("Pytest phase evidence unavailable")
+    def reported_cases(pytest_cases):
+        reported_ids = [pytest_node_id(row) for row in pytest_cases]
+        identities = [identity for identity in reported_ids if identity]
+        failures = [
+            identity for identity, row in zip(reported_ids, pytest_cases)
+            if identity and row["outcome"] in ("failure", "error")
+        ]
+        return identities, failures
 
-    def apply_collection_error(collection_error):
-        nonlocal code
-        if collection_error:
-            code = code or 1
-
-    if not rule and report is not None:
+    def read_pytest_evidence():
+        identities = failed_identities = None
+        pytest_evidence = {}
         try:
             pytest_cases = pytest_report(report)
             saved_report = evidence / (stem + ".pytest.xml")
             shutil.copyfile(report, saved_report)
             pytest_evidence = {"pytest_cases": pytest_cases, "pytest_report": str(saved_report),
                                "pytest_report_sha256": sha(saved_report)}
-            collection_error = (collection_failed(pytest_cases))
-            reported_ids = [pytest_node_id(row) for row in pytest_cases]
-            identities = _selected_cases(reported_ids)
-            failed_identities = _reported_cases(reported_ids, pytest_cases)
+            collection_error = collection_failed(pytest_cases)
+            identities, failed_identities = reported_cases(pytest_cases)
             from local_observation import pytest_outcomes
-            check_case_report()
+            if not case_report or not case_report.is_file() or sha(probe) != probe_hash:
+                raise ValueError("Pytest phase evidence unavailable")
             saved_cases = evidence / (stem + ".pytest-cases.json")
             shutil.copyfile(case_report, saved_cases)
             outcomes = pytest_outcomes(json.loads(saved_cases.read_text(encoding="utf-8")), pytest_cases)
@@ -1016,7 +984,12 @@ def _run(config, stem, timeout, *, observation=False):
             pytest_evidence["pytest_test_outcomes"] = outcomes
         except (OSError, ValueError, __import__("xml.etree.ElementTree", fromlist=["ParseError"]).ParseError):
             collection_error = True
-        apply_collection_error(collection_error)
+        return pytest_evidence, identities, failed_identities, collection_error
+
+    if not rule and report is not None:
+        pytest_evidence, identities, failed_identities, collection_error = read_pytest_evidence()
+        if collection_error:
+            code = code or 1
     unittest_summary = None
     if not rule:
         import unittest_observation
@@ -1024,59 +997,43 @@ def _run(config, stem, timeout, *, observation=False):
             output = log.read_text(encoding="utf-8", errors="replace")
             unittest_summary = unittest_observation.command_summary(output)
             code, collection_error = classify_unittest_command(output, code)
-    integrity_error = None
-    generated_records = []
 
     def verify_generated_files():
-        nonlocal integrity_error, generated_records
+        generated_records = []
         if not blackbox:
             try:
                 generated_records = collect_generated(config, stem, work, plan["files"], evidence)
                 check_files(stage, work, plan["files"], check_source=_batch_inventories is None)
             except (OSError, ValueError) as exc:
-                integrity_error = str(exc)
+                return generated_records, str(exc)
+        return generated_records, None
 
-    verify_generated_files()
-
-    def seal_probe(failure_probe):
-        if sha(probe) != probe_hash:
-            raise ValueError("Trusted failure probe changed")
-        sealed = failure_probe.seal_report(scratch, work, plan["files"], target, sha(plan_path), argv)
-        if (sealed["status"] == "completed") != (code == 0):
-            raise ValueError("Trusted failure probe exit differs")
-        return sealed
-
+    generated_records, integrity_error = verify_generated_files()
 
     def write_failure_probe():
-        nonlocal failure_report
         if observation and request.get("failure_reproduction"):
             import failure_probe
 
-            sealed = seal_probe(failure_probe)
+            if sha(probe) != probe_hash:
+                raise ValueError("Trusted failure probe changed")
+            sealed = failure_probe.seal_report(scratch, work, plan["files"], target, sha(plan_path), argv)
+            if (sealed["status"] == "completed") != (code == 0):
+                raise ValueError("Trusted failure probe exit differs")
             report_path = evidence / (stem + ".failure-probe.json")
             gov.atomic(report_path, sealed)
-            failure_report = {"path": str(report_path), "sha256": sha(report_path)}
+            return {"path": str(report_path), "sha256": sha(report_path)}
 
-    write_failure_probe()
+    failure_report = write_failure_probe()
     command_exit_code = code
 
-    def apply_integrity_result(integrity_error, collection_error):
-        nonlocal code
-        if integrity_error:
-            collection_error = True
-            code = code or 1
-        return collection_error
-
-    collection_error = apply_integrity_result(integrity_error, collection_error)
-
-    def collect_artifacts(cycle, inputs, outputs, transfers, rows):
-        if isolated_worker.pending(cycle):
-            raise ValueError("QA worker has an unreleased boundary")
-        return check_artifacts.finish(inputs, outputs, transfers, rows, stem) if code == 0 else {}
-
-    artifacts = collect_artifacts(cycle, inputs, outputs, transfers, rows)
+    if integrity_error:
+        collection_error = True
+        code = code or 1
 
     def write_worker_record():
+        if isolated_worker.pending(cycle):
+            raise ValueError("QA worker has an unreleased boundary")
+        artifacts = check_artifacts.finish(inputs, outputs, transfers, rows, stem) if code == 0 else {}
         gov.atomic(
             evidence / (stem + ".worker.json"),
             {

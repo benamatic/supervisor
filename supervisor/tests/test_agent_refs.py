@@ -167,6 +167,20 @@ class ReferenceTests(unittest.TestCase):
             full = dict(check, description="python.exe -B -m unittest discover -s app/tests -v exited 0")
             self.assertTrue(runtime.measure_engineering_check(full, binding))
             api.snapshot.return_value = {"files": {"app.js": "d"*64}}
+            pinned = Path("C:/Pinned Runtime/python.exe")
+            with patch("supervisor.sprint_runtime.engineering_python", return_value=(pinned, [])), \
+                    patch("shutil.which", return_value=None):
+                for exe in (pinned, Path("C:/Other/python.exe")):
+                    command = "@'\nprint('app.js')\n'@ | & '" + str(exe).replace("\\", "\\\\") + "' -E -s -S -B -\nexit $LASTEXITCODE"
+                    event["item"]["command"] = command
+                    events.write_text(json.dumps(event), encoding="utf-8")
+                    intake.governance.atomic(folder / "engineering-1.invocation.json",
+                        dict(assignment_id="a", events=file_ref(events)))
+                    if exe == pinned:
+                        self.assertTrue(runtime.measure_engineering_check(check, binding))
+                    else:
+                        with self.assertRaises(ValueError):
+                            runtime.measure_engineering_check(check, binding)
             for suffix in ("node --input-type=commonjs; exit $LASTEXITCODE", "& node; exit $LASTEXITCODE",
                            "& python.exe -E -s -S -B -; exit $LASTEXITCODE",
                            "python -c noop; exit $LASTEXITCODE", "node; exit 0"):

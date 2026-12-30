@@ -27,12 +27,15 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using System.IO.Ports;
+using System.IO.Pipes;
+using System.Security.AccessControl;
 #if SUPERVISOR_SPEECH
 using System.Speech.Synthesis;
 using System.Speech.Recognition;
 #endif
 class SupervisorGuestTools : Form {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
@@ -41,7 +44,7 @@ class SupervisorGuestTools : Form {
     [DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
     [DllImport("winmm.dll")] static extern uint waveOutGetNumDevs();
     static volatile Process target;
-    static volatile IntPtr relaunchButton;
+    static volatile IntPtr relaunchButton, alternateButton;
     string lastToken = "";
     protected override bool ShowWithoutActivation { get { return true; } }
     SupervisorGuestTools() {
@@ -163,6 +166,48 @@ class SupervisorGuestTools : Form {
         return app!=null && !app.HasExited && SystemInformation.VirtualScreen.Contains(p)
             && Owned(GetForegroundWindow(),app) && Owned(WindowFromPoint(p),app);
     }
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+    [StructLayout(LayoutKind.Sequential)] struct Bounds {public int left, top, right, bottom;}
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out Bounds rect);
+    static string Geometry() {
+        IntPtr h=GetForegroundWindow();
+        Bounds rect;
+        if(!Owned(h,target) || !GetWindowRect(h,out rect)) return "unavailable";
+        return rect.left+" "+rect.top+" "+rect.right+" "+rect.bottom;
+    }
+    static uint copied;
+    static bool copyPending;
+    static string SpaceCount() {
+        var app=target;
+        uint before=copied;
+        copied=0;
+        if(!Prepared || !copyPending || !Owned(GetForegroundWindow(),app)) return "unavailable";
+        copyPending=false;
+        string result="unavailable";
+        var thread=new System.Threading.Thread(new System.Threading.ThreadStart(delegate {
+            for(int attempt=0;attempt<10;attempt++) {
+                System.Threading.Thread.Sleep(50);
+                uint current=GetClipboardSequenceNumber();
+                if(current==before || current==0) {result="unchanged";continue;}
+                if(!Owned(GetClipboardOwner(),app)) {result="owner";continue;}
+                try {
+                    string value=Clipboard.GetText(TextDataFormat.UnicodeText);
+                    var spaces=Regex.Match(value,@"\A( {1,32})(\r\n|\n)?\z");
+                    if(spaces.Success && Owned(GetForegroundWindow(),app)
+                       && Owned(GetClipboardOwner(),app) && current==GetClipboardSequenceNumber()) {
+                        int suffix=spaces.Groups[2].Length;
+                        result=spaces.Groups[1].Length.ToString()+" "+(suffix==0?"none":suffix==1?"lf":"crlf");
+                    }
+                    return;
+                } catch(ExternalException) {}
+            }
+        }));
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.IsBackground=true;
+        thread.Start();
+        return thread.Join(1400)?result:"unavailable";
+    }
     static void Key(byte code, byte modifier) {
         if (modifier!=0) keybd_event(modifier,0,0,UIntPtr.Zero);
         keybd_event(code,0,0,UIntPtr.Zero); keybd_event(code,0,2,UIntPtr.Zero);
@@ -171,7 +216,9 @@ class SupervisorGuestTools : Form {
     }
     // This guarded collector reports only the launched candidate. No arbitrary
     // PID, script, clipboard content, path or process enumeration on the wire.
+    public static volatile string failure;
     static string Collect() {
+        if (failure!=null) return failure;
         Process app=target;
         if (app==null || app.HasExited) return "blocked:process_exited";
         app.Refresh();
@@ -227,7 +274,307 @@ class SupervisorGuestTools : Form {
             DescribeNode(child,walker,pid,buffer,depth+1,ref remaining);
     }
 #endif
+    // The wire carries hashes only. Never open an existing profile directory or follow a link.
+    static string localRoot;
+    static System.Collections.Generic.HashSet<string> initialDirs;
+    static string Hex(byte[] data) {
+        using(var h=System.Security.Cryptography.SHA256.Create())
+            return BitConverter.ToString(h.ComputeHash(data)).Replace("-","").ToLowerInvariant();
+    }
+    static string Identity(string name) { return Hex(System.Text.Encoding.UTF8.GetBytes(name.ToLowerInvariant())); }
+    // The fixed staging bootstrap runs before any user code. Only aggregate
+    // digests and event counts are returned, never installed package names.
+    static string HistoryStart,UserStart;
+    static string Installs(Microsoft.Win32.RegistryKey hive) {
+        try {
+            var names=new System.Collections.Generic.List<string>();
+            foreach(var key in new string[]{@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                                             @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"}) {
+                using(var root=hive.OpenSubKey(key,false))
+                    if(root!=null) foreach(string item in root.GetSubKeyNames()) names.Add(key+":"+item);
+            }
+            names.Sort(StringComparer.Ordinal);
+            return Identity(String.Join("\n",names.ToArray()));
+        } catch { return "unknown"; }
+    }
+    static int Marker() {
+        try {
+            using(var log=new EventLog("Application")) {
+                int size=log.Entries.Count;
+                return size==0?0:log.Entries[size-1].Index;
+            }
+        } catch { return -1; }
+    }
+    static int InstallerEvents(int mark) {
+        if(mark<0) return -1;
+        try {
+            using(var log=new EventLog("Application")) {
+                int count=0,size=log.Entries.Count;
+                for(int i=size-1;i>=0 && size-i<=512;i--) {
+                    var entry=log.Entries[i];
+                    if(entry.Index==mark) return count;
+                    if(entry.Index<mark) return -1;
+                    if(String.Equals(entry.Source,"MsiInstaller",StringComparison.OrdinalIgnoreCase)) count++;
+                }
+                if(mark==0 && size<=512) return count;
+            }
+        } catch {}
+        return -1;
+    }
+    public static void BeforeStage(string folder) {
+        if(!Prepared) return;
+        string value=Marker()+" "+Installs(Microsoft.Win32.Registry.LocalMachine)+" "+Installs(Microsoft.Win32.Registry.CurrentUser);
+        using(var stream=new FileStream(Path.Combine(folder,"stage-monitor"),FileMode.CreateNew,FileAccess.Write))
+        using(var writer=new StreamWriter(stream)) writer.Write(value);
+    }
+    static object Property(object obj,string key,params object[] args) {
+        return obj.GetType().InvokeMember(key,BindingFlags.GetProperty,null,obj,args);
+    }
+    static string Firewall() {
+        try {
+            var account=System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+            var policy=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2"));
+            int profiles=(int)Property(policy,"CurrentProfileTypes");
+            if(profiles<=0) return "unknown";
+            foreach(int profile in new int[]{1,2,4})
+                if((profiles&profile)!=0 && !(bool)Property(policy,"FirewallEnabled",profile)) return "disabled";
+            object rules=Property(policy,"Rules");
+            string label=secondary?"Supervisor alternate outbound isolation":"Supervisor runner outbound isolation";
+            object rule=rules.GetType().InvokeMember("Item",BindingFlags.InvokeMethod,null,rules,new object[]{label});
+            if(!(bool)Property(rule,"Enabled") || (int)Property(rule,"Action")!=0 ||
+               (int)Property(rule,"Direction")!=2 || ((int)Property(rule,"Profiles")&profiles)!=profiles ||
+               (int)Property(rule,"Protocol")!=256 || (string)Property(rule,"RemoteAddresses")!="*" ||
+               (string)Property(rule,"LocalAddresses")!="*" || !String.IsNullOrEmpty((string)Property(rule,"ApplicationName")) ||
+               !String.IsNullOrEmpty((string)Property(rule,"ServiceName"))) return "limited";
+            return ((string)Property(rule,"LocalUserAuthorizedList")).Contains(";"+account+")")?"account_block":"unverified";
+        } catch { return "unknown"; }
+    }
+    static string EnvironmentReport() {
+        if(!Prepared || String.IsNullOrEmpty(HistoryStart)) return "unavailable";
+        var parts=HistoryStart.Split(' ');
+        int mark;
+        if(parts.Length!=3 || !Int32.TryParse(parts[0],out mark)) return "unavailable";
+        using(var me=System.Security.Principal.WindowsIdentity.GetCurrent())
+            return Identity(me.User.Value)+" "+Firewall()+" "+mark+" "+InstallerEvents(mark)+" "+
+                   parts[1]+" "+Installs(Microsoft.Win32.Registry.LocalMachine)+" "+
+                   (secondary?UserStart:parts[2])+" "+Installs(Microsoft.Win32.Registry.CurrentUser);
+    }
+    public static void SnapshotRoot() {
+        if(Prepared) {
+            HistoryStart=File.ReadAllText(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),"stage-monitor"));
+            UserStart=Installs(Microsoft.Win32.Registry.CurrentUser);
+        }
+        try {
+            localRoot=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!Path.IsPathRooted(localRoot) || (File.GetAttributes(localRoot)&FileAttributes.ReparsePoint)!=0) return;
+            var baseline=new System.Collections.Generic.HashSet<string>();
+            foreach(string dir in Directory.GetFileSystemEntries(localRoot)) baseline.Add(Identity(Path.GetFileName(dir)));
+            initialDirs=baseline;
+        } catch { initialDirs=null; }
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileInfoNative {
+        public uint attr, c1,c2,a1,a2,w1,w2,volume,high,low,links,indexHigh,indexLow;
+    }
+    [DllImport("kernel32.dll")] static extern bool GetFileInformationByHandle(
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle, out FileInfoNative info);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern uint GetFinalPathNameByHandle(
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle, System.Text.StringBuilder path, uint length, uint flags);
+    static string Measure(string directory, string name) {
+        if (initialDirs==null || initialDirs.Contains(directory)) return "unavailable";
+        int count=0;
+        foreach(string dir in Directory.GetFileSystemEntries(localRoot)) {
+            if (++count>512) return "unavailable";
+            if (Identity(Path.GetFileName(dir))!=directory) continue;
+            if ((File.GetAttributes(dir)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=FileAttributes.Directory)
+                return "unavailable";
+            foreach(string file in Directory.GetFileSystemEntries(dir)) {
+                if (++count>1024) return "unavailable";
+                if (Identity(Path.GetFileName(file))!=name) continue;
+                if (!file.EndsWith(".txt",StringComparison.OrdinalIgnoreCase) ||
+                    (File.GetAttributes(file)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=0) return "unavailable";
+                using(var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                    var canonical=new System.Text.StringBuilder(1024);
+                    FileInfoNative info;
+                    if (!GetFileInformationByHandle(stream.SafeFileHandle,out info) || info.links!=1 ||
+                        GetFinalPathNameByHandle(stream.SafeFileHandle,canonical,1024,0)==0 ||
+                        !String.Equals(canonical.ToString(),@"\\?\"+file,StringComparison.OrdinalIgnoreCase) ||
+                        stream.Length>65536) return "unavailable";
+                    using(var input=new BinaryReader(stream)) {
+                        byte[] data=input.ReadBytes((int)stream.Length);
+                        if (stream.Length!=data.Length) return "unavailable";
+                        string text=new System.Text.UTF8Encoding(false,true).GetString(data);
+                        return Hex(data)+":"+Hex(System.Text.Encoding.UTF8.GetBytes(text.Replace("\r\n","\n")));
+                    }
+                }
+            }
+            return "absent";
+        }
+        return "absent";
+    }
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token,int kind,out int value,int length,out int used);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    static string ProfileFacts(string query) {
+        var fields=query.Split(' ');
+        if(fields.Length!=3 || !Regex.IsMatch(query,@"\Afacts [0-9a-f]{64} [0-9a-f]{64}\z")) return "invalid";
+        string file=Measure(fields[1],fields[2]);
+        using(var self=System.Security.Principal.WindowsIdentity.GetCurrent()) {
+            string sid=Identity(self.User.Value);
+            var app=target;
+            if(app==null || app.HasExited) {
+                if (relaunchButton==IntPtr.Zero || failure!=null) return "unavailable";
+                return sid+" exited none "+file;
+            }
+            if (!Collect().StartsWith("ready:owned_foreground:")) return "unavailable";
+            IntPtr token;
+            if(!OpenProcessToken(app.Handle,8,out token)) return "unavailable";
+            try {
+                int elevation,kind,used;
+                using(var identity=new System.Security.Principal.WindowsIdentity(token)) {
+                    if (!identity.User.Equals(self.User) || !GetTokenInformation(token,20,out elevation,4,out used)
+                        || !GetTokenInformation(token,18,out kind,4,out used)) return "unavailable";
+                    bool admin=false;
+                    foreach (var group in identity.Groups)
+                        if (group.Value=="S-1-5-32-544") admin=true;
+                    string role=!admin && elevation==0 && kind==1?"standard":"nonstandard";
+                    string network="unknown";
+                    using(var sock=new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork,
+                        System.Net.Sockets.SocketType.Stream,System.Net.Sockets.ProtocolType.Tcp)) {
+                        try {
+                            var operation=sock.BeginConnect(System.Net.IPAddress.Parse("10.0.2.100"),9444,null,null);
+                            using(var wait=operation.AsyncWaitHandle) {
+                                if(!wait.WaitOne(1200)) return sid+" "+role+" unknown "+file;
+                                sock.EndConnect(operation);
+                            }
+                            network="connected";
+                        } catch(System.Net.Sockets.SocketException e) {
+                            if(e.SocketErrorCode==System.Net.Sockets.SocketError.AccessDenied) network="denied";
+                        }
+                    }
+                    return sid+" "+role+" "+network+" "+file;
+                }
+            } finally { CloseHandle(token); }
+        }
+    }
+    // Only the sealed, two-user preparation includes this fixed companion.
+#if SUPERVISOR_PROFILE_FIXTURE
+    public static readonly bool Prepared=true;
+#else
+    public static readonly bool Prepared=false;
+#endif
+    const string PeerName="SqaAlternate";
+    const string Bootstrap=@"C:\SupervisorAlternate\once";
+    static Process peer;
+    static StreamReader input;
+    static StreamWriter output;
+    static volatile bool away;
+    public static bool secondary;
+    public static bool Switchable { get { return secondary || peer!=null; } }
+    static string Account { get { return Environment.MachineName+"\\"+PeerName; } }
+    public static void ShareStage(string root) {
+        if(!Prepared) return;
+        if(!File.Exists(Bootstrap)) throw new InvalidDataException();
+        var sid=new System.Security.Principal.NTAccount(Account).Translate(typeof(System.Security.Principal.SecurityIdentifier));
+        foreach(string child in Directory.GetFileSystemEntries(root)) {
+            FileSystemInfo info;
+            var inherit=InheritanceFlags.None;
+            if(Directory.Exists(child)) {
+                info=new DirectoryInfo(child);
+                inherit=InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit;
+            } else info=new FileInfo(child);
+            var rule=new FileSystemAccessRule(sid,FileSystemRights.ReadAndExecute,inherit,PropagationFlags.None,AccessControlType.Allow);
+            var folder=info as DirectoryInfo;
+            if(folder!=null) {
+                var acl=folder.GetAccessControl(); acl.AddAccessRule(rule); folder.SetAccessControl(acl);
+            } else {
+                var file=(FileInfo)info;
+                var acl=file.GetAccessControl(); acl.AddAccessRule(rule); file.SetAccessControl(acl);
+            }
+        }
+    }
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out uint pid);
+    public static string phase="prepare";
+    public static void PreparePeer(string exe) {
+        if(!Prepared) return;
+        if(!File.Exists(Bootstrap)) throw new InvalidDataException();
+        string name="sqa-"+Guid.NewGuid().ToString("N");
+        var acl=new PipeSecurity();
+        acl.SetAccessRuleProtection(true,false);
+        acl.AddAccessRule(new PipeAccessRule(Account,PipeAccessRights.ReadWrite,AccessControlType.Allow));
+        acl.AddAccessRule(new PipeAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User,
+            PipeAccessRights.FullControl,AccessControlType.Allow));
+        var pipe=new NamedPipeServerStream(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous,4096,4096,acl);
+        // Consume the guest-only bootstrap before starting any candidate interpreter.
+        using(var secret=new System.Security.SecureString()) {
+            using(var stream=new FileStream(Bootstrap,FileMode.Open,FileAccess.Read,FileShare.None,128,FileOptions.DeleteOnClose)) {
+                phase="bootstrap-format"; if(stream.Length!=36) throw new InvalidDataException();
+                for(int i=0;i<36;i++) secret.AppendChar((char)stream.ReadByte());
+            }
+            phase="bootstrap-disposal"; if(File.Exists(Bootstrap)) throw new InvalidDataException();
+            secret.MakeReadOnly();
+            var spec=new ProcessStartInfo(exe,"--peer "+name);
+            spec.UserName=PeerName; spec.Domain=Environment.MachineName;
+            spec.Password=secret; spec.LoadUserProfile=true;
+            spec.WorkingDirectory=Path.Combine(Path.GetDirectoryName(exe),"runtime");
+            spec.UseShellExecute=false; spec.CreateNoWindow=true;
+            phase="start"; peer=Process.Start(spec);
+        }
+        phase="connect"; var pending=pipe.BeginWaitForConnection(null,null);
+        if(!pending.AsyncWaitHandle.WaitOne(30000)) throw new TimeoutException();
+        pipe.EndWaitForConnection(pending);
+        input=new StreamReader(pipe); output=new StreamWriter(pipe){AutoFlush=true};
+        phase="client-process";
+        uint pid;
+        if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out pid) || pid!=peer.Id || peer.HasExited)
+            throw new InvalidDataException();
+        phase="client-acknowledgement";
+        if(input.ReadLine()!="ready")
+            throw new InvalidDataException();
+    }
+    public static void AwaitTurn(string name) {
+        if(!Regex.IsMatch(name,@"\Asqa-[a-f0-9]{32}\z") ||
+           !String.Equals(System.Security.Principal.WindowsIdentity.GetCurrent().Name,Account,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException();
+        secondary=true;
+        var pipe=new NamedPipeClientStream(".",name,PipeDirection.InOut,PipeOptions.None,
+            System.Security.Principal.TokenImpersonationLevel.Identification);
+        pipe.Connect(10000);
+        input=new StreamReader(pipe); output=new StreamWriter(pipe){AutoFlush=true};
+        output.WriteLine("ready");
+        if(input.ReadLine()!="start") throw new InvalidDataException();
+        var thread=new System.Threading.Thread(new System.Threading.ThreadStart(delegate {
+            while(true) {
+                string command=input.ReadLine();
+                if(command==null || command.Length>512) return;
+                string reply;
+                try { reply=Run(command); } catch(Exception ex) {reply="unavailable "+ex.GetType().Name;}
+                output.WriteLine(reply.Replace('\r',' ').Replace('\n',' '));
+            }
+        }));
+        thread.IsBackground=true; thread.Start();
+    }
+    public static bool Visit() {
+        if(peer==null || peer.HasExited) return false;
+        output.WriteLine("start");
+        away=true;
+        if(!peer.WaitForExit(240000) || peer.ExitCode!=0) return false;
+        away=false;
+        peer.Dispose(); peer=null;
+        return true;
+    }
     static string Run(string command) {
+        if(away) {
+            output.WriteLine(command);
+            return input.ReadLine() ?? "unavailable peer";
+        }
+        if(command=="spaces") return SpaceCount();
+        copied=0;copyPending=false;
+        if(command=="bounds") return Geometry();
+        if(command=="environment") return EnvironmentReport();
+        if(command.StartsWith("facts ")) return ProfileFacts(command);
 #if SUPERVISOR_UIA
         if (command=="accessibility") return Accessibility();
 #endif
@@ -262,6 +609,7 @@ class SupervisorGuestTools : Form {
         if (command=="capabilities") {
             var dir=Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             return "click double right move scroll drag type key health collect close audio_inventory audio_sample fixture_ready fixture_stop"+
+                (Switchable?" profile_switch":"")+
 #if SUPERVISOR_UIA
                 " accessibility"+
 #endif
@@ -336,15 +684,35 @@ class SupervisorGuestTools : Form {
         }
         string[] parts=command.Split(new[]{' '},command.StartsWith("type ")?4:5,StringSplitOptions.None);
         string op=parts[0]; Process app=target;
+        // A click on this reserved launcher point must never reach a live candidate.
+        if ((command=="click 1 1" || command=="click 1 120") && app!=null && !app.HasExited) return "candidate still running";
         if (app==null || app.HasExited) {
             int rx,ry;
             if (op!="click" || parts.Length!=3 || !Int32.TryParse(parts[1],out rx) || !Int32.TryParse(parts[2],out ry))
                 return "unavailable target";
             var point=new Point(rx,ry);
-            if (relaunchButton==IntPtr.Zero || WindowFromPoint(point)!=relaunchButton)
+            var handle=command=="click 1 120"?alternateButton:relaunchButton;
+            if (handle==IntPtr.Zero)
+                return "normal exit dialog unavailable";
+            if (WindowFromPoint(point)!=handle)
                 return "outside relaunch button";
-            uint pid; GetWindowThreadProcessId(GetForegroundWindow(),out pid);
-            if (pid!=(uint)Process.GetCurrentProcess().Id || !SetCursorPos(rx,ry)) return "focus changed";
+            var button=Control.FromHandle(handle) as Button;
+            if (button==null || button.IsDisposed) return "launcher button unavailable";
+            button.BeginInvoke((Action)delegate {
+                var dialog=button.FindForm();
+                if (dialog!=null && !dialog.IsDisposed) { dialog.Activate(); SetForegroundWindow(dialog.Handle); button.Focus(); }
+            });
+            uint pid=0;
+            for (int n=0;n<15;n++) {
+                GetWindowThreadProcessId(GetForegroundWindow(),out pid);
+                if (pid==(uint)Process.GetCurrentProcess().Id) break;
+                System.Threading.Thread.Sleep(100);
+            }
+            if (pid!=(uint)Process.GetCurrentProcess().Id) return "focus changed";
+            if(!SetCursorPos(rx,ry)) return "launcher cursor unavailable";
+            GetWindowThreadProcessId(GetForegroundWindow(),out pid);
+            if (pid!=(uint)Process.GetCurrentProcess().Id || relaunchButton==IntPtr.Zero
+                || WindowFromPoint(point)!=handle) return "lost launcher focus";
             mouse_event(2,0,0,0,UIntPtr.Zero);
             mouse_event(4,0,0,0,UIntPtr.Zero);
             return "sent";
@@ -377,6 +745,7 @@ class SupervisorGuestTools : Form {
                     code=(byte)name[0]; break;
             }
             if (!Owned(GetForegroundWindow(),app)) return "focus changed";
+            if(Prepared && command=="key 0 0 ctrl+c") {copyPending=true;copied=GetClipboardSequenceNumber();}
             Key(code,mod); return "sent";
         }
         int count=(op=="drag"?5:((op=="scroll" || op=="type")?4:3));
@@ -435,7 +804,7 @@ class SupervisorGuestTools : Form {
         })); thread.IsBackground=true; thread.SetApartmentState(System.Threading.ApartmentState.STA); thread.Start();
     }
     public static void Bind(Process process) { target=process; }
-    public static void RelaunchButton(IntPtr hwnd) { relaunchButton=hwnd; }
+    public static void RelaunchButton(IntPtr hwnd, IntPtr alt) { relaunchButton=hwnd; alternateButton=alt; }
 }
 class SupervisorSource {
     static int Main(string[] args) {
@@ -444,6 +813,7 @@ class SupervisorSource {
             var root = Path.GetFullPath(args[1]).TrimEnd('\\') + "\\";
             if (!String.Equals(root, Directory.GetCurrentDirectory().TrimEnd('\\') + "\\",
                                StringComparison.OrdinalIgnoreCase)) return 2;
+            SupervisorGuestTools.BeforeStage(root);
             using (var data = self.GetManifestResourceStream("source.zip"))
             using (var zip = new ZipArchive(data, ZipArchiveMode.Read)) {
                 foreach (var entry in zip.Entries) {
@@ -457,32 +827,102 @@ class SupervisorSource {
                 }
             }
             File.Copy(self.Location, Path.Combine(root, "SupervisorSource.exe"));
+            SupervisorGuestTools.ShareStage(root);
             return 0;
         }
-        if (args.Length != 0) return 4;
+        bool isPeer=SupervisorGuestTools.Prepared && args.Length==2 && args[0]=="--peer";
+        if (!isPeer && args.Length != 0) return 4;
         var dir = Path.GetDirectoryName(self.Location);
-        var start = new ProcessStartInfo(Path.Combine(dir, @"runtime\pythonw.exe"),
+        var start = new ProcessStartInfo(Path.Combine(dir, @"runtime\python.exe"),
             "-E -s -S -B " + File.ReadAllText(Path.Combine(dir, "entry.txt")));
         start.WorkingDirectory = Path.Combine(dir, "source");
         start.UseShellExecute = false;
-        SupervisorGuestTools.Start();
+        start.CreateNoWindow = true;
+        start.RedirectStandardError = true;
+        SupervisorGuestTools.SnapshotRoot();
+        if(isPeer) SupervisorGuestTools.AwaitTurn(args[1]);
+        else {
+            try { SupervisorGuestTools.PreparePeer(self.Location); }
+            catch(Exception e) {
+                SupervisorGuestTools.failure="blocked:peer_start:"+SupervisorGuestTools.phase+":"+e.GetType().Name+":"+e.HResult;
+                SupervisorGuestTools.Start();
+                System.Threading.Thread.Sleep(60000);
+                return 12;
+            }
+            SupervisorGuestTools.Start();
+        }
         for (int attempt = 0; attempt < 6; attempt++) {
             using (var process = Process.Start(start)) {
+                // Drain stderr without storing or transmitting candidate output.
+                string category = "unknown";
+                var errors = process.StandardError;
+                var drain = new System.Threading.Thread(new System.Threading.ThreadStart(delegate {
+                    try {
+                        var buffer = new char[2048];
+                        string tail = "";
+                        int n;
+                        while ((n=errors.Read(buffer,0,buffer.Length))>0) {
+                            string block = tail + new string(buffer,0,n);
+                            foreach(string marker in new string[]{"ModuleNotFoundError:", "ImportError:", "PermissionError:",
+                                "TclError:", "SyntaxError:", "AttributeError:", "FileNotFoundError:", "RuntimeError:",
+                                "DLL load failed", "usable init.tcl", "usable tk.tcl", "No module named 'encodings'"})
+                                if (block.Contains(marker)) category=marker;
+                            tail=block.Substring(Math.Max(0,block.Length-40));
+                        }
+                    } catch (IOException) {} catch (ObjectDisposedException) {}
+                }));
+                drain.IsBackground=true;
+                drain.Start();
                 SupervisorGuestTools.Bind(process);
                 process.WaitForExit();
                 SupervisorGuestTools.Bind(null);
-                if (process.ExitCode != 0) return process.ExitCode;
+                if (process.ExitCode != 0) {
+                    drain.Join(500);
+                    SupervisorGuestTools.failure = "blocked:child_exit:"+process.ExitCode+":"+category;
+                    System.Threading.Thread.Sleep(45000);
+                    return process.ExitCode;
+                }
             }
             using (var dialog = new System.Windows.Forms.Form())
+            using (var alternate = new System.Windows.Forms.Button())
             using (var button = new System.Windows.Forms.Button()) {
                 dialog.Text = "Application exited";
+                dialog.StartPosition = FormStartPosition.Manual;
+                dialog.Location = new Point(0,0);
+                dialog.FormBorderStyle = FormBorderStyle.None;
+                dialog.ClientSize = new Size(420,160);
+                dialog.TopMost = true;
                 button.Text = "Relaunch";
+                button.Font = new Font("Segoe UI", 24, FontStyle.Bold);
+                button.BackColor = Color.White;
+                button.ForeColor = Color.Black;
                 button.Dock = System.Windows.Forms.DockStyle.Fill;
                 button.DialogResult = System.Windows.Forms.DialogResult.OK;
                 dialog.Controls.Add(button);
-                dialog.Shown+=delegate { SupervisorGuestTools.RelaunchButton(button.Handle); };
+                if(SupervisorGuestTools.Switchable) {
+                    button.Dock=DockStyle.None;
+                    button.SetBounds(0,0,420,80);
+                    alternate.SetBounds(0,80,420,80);
+                    alternate.Text=SupervisorGuestTools.secondary?"Return to first user":"Open as second user";
+                    alternate.Font=new Font("Segoe UI",16,FontStyle.Bold);
+                    alternate.DialogResult=DialogResult.Retry;
+                    dialog.Controls.Add(alternate);
+                }
+                dialog.Shown+=delegate {
+                    SupervisorGuestTools.RelaunchButton(button.Handle,SupervisorGuestTools.Switchable?alternate.Handle:IntPtr.Zero);
+                    dialog.Activate();
+                    button.Focus();
+                };
                 var result=dialog.ShowDialog();
-                SupervisorGuestTools.RelaunchButton(IntPtr.Zero);
+                SupervisorGuestTools.RelaunchButton(IntPtr.Zero,IntPtr.Zero);
+                if(result==DialogResult.Retry) {
+                    dialog.Hide();
+                    System.Threading.Thread.Sleep(250);
+                    if(isPeer) return 0;
+                    if(!SupervisorGuestTools.Visit()) return 10;
+                    continue;
+                }
+                if(isPeer && result!=DialogResult.OK) return 11;
                 if (result != System.Windows.Forms.DialogResult.OK) return 0;
             }
         }
@@ -583,7 +1023,7 @@ def runtime_files(desktop=True):
     if (os.name != "nt" or sys.implementation.name != "cpython" or sys.maxsize < 2**32
             or (desktop and (not compiler().is_file() or not (root / "DLLs/_tkinter.pyd").is_file()))):
         raise ValueError("Windows source QA requires a complete x64 CPython with Tk and .NET Framework")
-    paths = ["pythonw.exe", "LICENSE.txt", "DLLs/_sqlite3.pyd", "DLLs/_tkinter.pyd"]
+    paths = ["python.exe", "pythonw.exe", "LICENSE.txt", "DLLs/_sqlite3.pyd", "DLLs/_tkinter.pyd"]
     if not desktop:
         paths = ["python.exe", "LICENSE.txt"]
     for folder in (root, root / "DLLs", root / "Lib", root / "tcl"):
@@ -605,7 +1045,10 @@ def runtime_files(desktop=True):
                 if not ((path.suffix == ".pyd" and path.stem in sys.stdlib_module_names)
                         or re.fullmatch(r"(libcrypto.*|libssl.*|libffi.*|libtommath|sqlite3|tcl\d+(tk\d+)?t?|tk\d+t?|zlib1)\.dll", path.name, re.I)):
                     continue
-            elif path.suffix.lower() not in (".zip", ".tcl", ".enc", ".msg", ".gif", ".png"):
+            # Tcl auto-loads core commands through extensionless indexes and versioned modules.
+            elif not (path.name == "tclIndex" and len(name.parts) == 3) and path.suffix.lower() not in (
+                ".zip", ".tcl", ".tm", ".enc", ".msg", ".gif", ".png"
+            ):
                 continue
             paths.append(name.as_posix())
     return {name: sha(checked(root, name)) for name in sorted(set(paths))}
@@ -650,8 +1093,13 @@ def stage_kit(destination, digest, stop):
 
 
 def recipe(entry, vm):
+    import json
     speech = speech_reference()
+    fixture = json.loads(os.environ.get("SUPERVISOR_QA_PROFILE_FIXTURE", "{}"))
+    paired = (vm.get("backend")=="qemu" and contracts.digest(vm)==fixture.get("template")
+              and Path(vm["disk"]).resolve().is_relative_to(Path(fixture["root"]).resolve()))
     return {"provider": "windows_python_source", "entry": entry,
+            **({"profile_fixture":True} if paired else {}),
             **({"tool_lab":True} if os.environ.get("SUPERVISOR_QA_LAB_DEVICES") and kit_digest() else {}),
             "accessibility": [sha(p) for p in accessibility_references()],
             "speech_reference": sha(speech) if speech else None,
@@ -716,6 +1164,7 @@ def stage(recipe_data, source, files, destination, stop):
             *(["/define:SUPERVISOR_UIA", *[f"/reference:{p}" for p in refs]] if refs else []),
             *([f"/reference:{speech_reference()}", "/define:SUPERVISOR_SPEECH"] if recipe_data["speech_reference"] else []),
             *(["/resource:kit.zip,kit.zip"] if recipe_data.get("kit") else []),
+            *(["/define:SUPERVISOR_PROFILE_FIXTURE"] if recipe_data.get("profile_fixture") else []),
             *(["/define:SUPERVISOR_TOOL_LAB"] if recipe_data.get("tool_lab") else []),
             "/resource:source.zip,source.zip", "/out:adapter.exe", "adapter.cs"], cwd=tmp,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), capture_output=True, timeout=45)

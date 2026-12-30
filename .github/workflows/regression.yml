@@ -4,6 +4,14 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: Full commit SHA to compare with the selected revision
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   complexity:
@@ -12,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -20,7 +28,9 @@ jobs:
       - name: Install the pinned complexity visitor
         run: "python -m pip install --no-deps --only-binary=:all: --require-hashes -r .github/requirements-complexity.txt"
       - name: Check distributed functions and methods
-        run: python -B .github/complexity.py --base HEAD^
+        run: python -B .github/complexity.py --github
+      - name: Test complexity thresholds and Git comparisons
+        run: python -B .github/test_complexity.py
 
   windows:
     runs-on: windows-latest

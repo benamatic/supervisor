@@ -18,12 +18,20 @@ From a development checkout, run these commands in a disposable Python environme
 
 ```powershell
 python -m pip install --no-deps --only-binary=:all: --require-hashes -r .github/requirements-complexity.txt
-python -B .github/complexity.py --base b2ee74f
+python -B .github/complexity.py --base origin/main
+python -B .github/test_complexity.py
 ```
 
-Omit `--base` if the comparison revision is unavailable. After adding distributed files, regenerate the inventory first. CI uses the first parent as its comparison revision.
+Use Python 3.12 and regenerate the inventory after changing distributed files. The local `--base` option compares the working tree with the named commit. Omitting it requests only the absolute check. A requested comparison that cannot be made fails after reporting the absolute result.
 
-Radon 6.0.1 scores every Python function and method in the release manifest, including async and nested definitions. Each definition counts once. Class aggregates, tests, lab scripts and other languages are outside this metric. The check fails when the unrounded mean exceeds 8 or any score exceeds 30. It reports new definitions above 10 for review. Prefer a single responsibility and keep new functions at 10 or below where practical.
+Radon 6.0.1 scores every function and method in the release manifest, including async and nested definitions. Each definition counts once. Class aggregates, tests, lab scripts and other languages are outside the metric.
+
+- Every definition must score at most 30. A new definition must score at most 10.
+- The mean of 8 is advisory. Removing a trivial wrapper can raise the mean while lowering total complexity.
+- The check matches by file path and qualified name. Moving to another file or scope, or renaming, counts as new. Moving within the same scope does not. For repeated names, identical syntax matches first, occurrence by occurrence. Remaining edits can use the remaining old slots. If additions outnumber those slots, all unmatched occurrences in that group face the new-code limit.
+- The job summary shows changes in function count, adjusted complexity, duplicate groups and Python file count. Growth over 10% prompts review. Adjusted complexity sums each score minus one. Duplicate groups count distinct function bodies with identical Python syntax trees appearing at least twice, ignoring signatures and locations. These signals guide review. They do not measure cognitive complexity or a percentage of duplicated lines.
+
+Actions fetches full history for the complexity job. Pull requests compare the tested checkout with its merge base against the event's base SHA. Pushes use the previous tip, including all commits in a push. A newly created branch with a zero previous SHA uses the merge base with the fetched default branch. For manual runs supply the full comparison commit SHA in `base`. A missing tip, unreachable commit, missing merge base or initial default branch with no predecessor leaves the comparison unavailable and fails the job. Use a manual run with an available reviewed base to compare such a revision.
 
 A low score alone cannot establish correctness. Preserve short-circuit evaluation, early exits, exception handling and the order of evidence and state writes. Check each changed boundary with realistic success and failure cases. See [implementation status](implementation-status.md) for measured results.
 

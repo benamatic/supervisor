@@ -30,9 +30,9 @@ The following source links describe the development checkout. The installed ZIP 
 
 [owner_checks.py](../../supervisor/owner_checks.py) records owner acceptance of final QA gaps. [quick_setup.py](../../supervisor/native_qa/quick_setup.py) coordinates independent setup workers. [qa_activity.py](../../supervisor/qa_activity.py) records QA activity and resolves the per-project Assisted QA preference. [final_qa.py](../../supervisor/final_qa.py) owns final test selection and routing. [readiness.py](../../supervisor/native_qa/readiness.py) owns setup and health checks. [browser_console.py](../../supervisor/native_qa/browser_console.py) owns QEMU console transport and operator handoff. See [Infrastructure and final testing](../infrastructure-042.md).
 
-## 0.4.5 development checks
+## Development checks
 
-The development checkout contains `.github/complexity.py` and `.github/requirements-complexity.txt`. The regression workflow runs the check against Python files in the installer inventory. The [development guide](../development.md#complexity-check) covers measurement and limits. The runtime has no new dependency.
+The development checkout contains `.github/complexity.py`, `.github/test_complexity.py` and `.github/requirements-complexity.txt`. The regression workflow runs the check against Python files in the installer inventory. The [development guide](../development.md#complexity-check) covers measurement and limits. The runtime has no new dependency.
 
 ## Current v2 boundary
 

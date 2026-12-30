@@ -11,12 +11,8 @@ from pathlib import Path
 
 # The installed raw agency CLI and service use the same trusted primitives.
 from supervisor import governance
+from supervisor.observation_evidence import reference as file_ref
 from supervisor.project_contract import read_json, validate_contract, validate_message, contract_sha256, model_schema, model_value
-
-
-def file_ref(path):
-    path = Path(path).resolve(strict=True)
-    return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
 def verified_ref(ref, roots):
@@ -473,8 +469,11 @@ class Runtime:
                 # Accept only a directly piped script with explicit process exit propagation.
                 import shutil
                 line = command.strip().replace(chr(34), "").replace(chr(39), "").casefold()
-                for name in ("node", "python"):
-                    path = shutil.which(name)
+                paths = [(name, shutil.which(name)) for name in ("node", "python")]
+                pinned = engineering_python(self.config, self.binding["department"])
+                if pinned:
+                    paths.append(("python", str(pinned[0])))
+                for name, path in paths:
                     if path and Path(path).is_absolute():
                         line = line.replace(path.casefold().replace(chr(92), chr(92)*2), name).replace(path.casefold(), name)
                 return not (candidate_command and command.count("@'") == command.count("'@") == 1
@@ -739,6 +738,10 @@ class Runtime:
             frames = [self.initial_frame]
         elif schema in ("qa_readout", "qa_live"):
             frames = [self.readout_frame]
+            if schema=="qa_readout" and getattr(self,"point_reference",None):
+                frames.insert(0,self.point_reference)
+            elif schema=="qa_readout" and getattr(self,"detail_frame",None):
+                frames.append(self.detail_frame)
         if frames:
             offset = argv.index("--skip-git-repo-check")
             argv[offset:offset] = [arg for frame in frames for arg in ("--image", frame)]
@@ -781,8 +784,11 @@ class Runtime:
             spec["properties"]["retry"]["properties"]["method_override"] = {"type": "null"}
 
         def prepare_schema(spec):
+            if schema=="qa_interaction":
+                spec["required"].append("local_text_file")
             if schema == "qa_batch":
                 cases = spec["properties"]["cases"]
+                cases["items"]["properties"]["program"]["required"].append("local_text_file")
                 ids = [case["case_id"] for case in assignment["cases"]]
                 cases["minItems"] = cases["maxItems"] = len(ids)
                 cases["items"]["properties"]["case_id"]["enum"] = ids

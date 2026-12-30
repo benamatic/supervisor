@@ -1,5 +1,79 @@
 # Implementation status
 
+## Local trial after simplification
+
+Cycle 31 seven admitted including C8 with explicit identity timeline. C2 false interaction flag skipped two planned reads. 133 closed leases. Verified 27 campaign references and 31 bound point checks. Added strict observation-only eligibility with negative tests for required changes, actions, no steps and incomplete coverage. 24 targeted checks passed.
+
+Cycle 30 C1-C7 admitted, C8 editor transcribed a and s across two independent runs, both retained. Reviewer refused to establish a product defect. Closed 126 leases. Zoom pixel replication, tamper detection and correct two-image ordering included in 23 passing checks.
+
+Cycle 29 closed 117 leases. Six admitted. C4 invalid JSON twice, C8 two distinct hashes recorded but reviewer attributed all sessions to one. Terminal CLI monitoring needed session-only UTF8 for a Unicode arrow. Control 13 initial readiness timeout then 210 read rounds including 70 frames with no malformed JSON. Cause unresolved. Updated incomplete Supervisor guest identity unit fixture after its missing assertion_request error, all 22 focused tests passed.
+
+Cycle 28 closed 108 leases, C1 malformed JSON after two captions, C5 repeated OCR missed a button on five scans, C8 ended at the action limit. C2 C3 C4 C6 C7 accepted. Seventeen targeted Supervisor tests passed, including locator abstention and launcher exclusion, account planning, identical fresh retry and failure retention. Control 12 adapter unchanged.
+
+Cycle 27 fixes in desktop_readings, desktop_tools, qa_batch, final_qa, functional_qa, observation_evidence, windows_source and focused tests. Fourteen checks passed including stale targets, ambiguity, changed readings and network identity. Live adapter matches control 12. Preserved full independent retest.
+
+Cycle 26 preserved. Switched to registered input keys, added current image target check to desktop_readings, desktop_tools, sprint_runtime and functional_qa, changed Windows source diagnostic, catalogue, batch and observation evidence, focused geometry and image tests. Exact adapter matches control 11. Retest same operation only.
+
+Cycle 25 reviewer declined C4 caret transcription, C5 missing space proof and C8 second account input. Scope limited to prepared private image. Updated windows_source and desktop_tools, functional_qa, final_qa, observation_evidence, qa_batch and regression. Adapter hash matches tested fixture. All leases closed at checkpoint before update.
+
+Cycle 24 retained 77 closed leases. C5 repeated five OCR misses after the first invalid save. C8 two trials without confirmed editor focus, reviewer declined to infer a defect. Added qa_batch target review and regression, five focused planning checks passed. Profile export separates failed multi-lease attempts from complete sequences.
+
+Cycle 23 C8 chose a partial single-account test despite profile_switch. C5 OCR could not locate Save in five scans. Updated final_qa capability descriptions and no-oracle handling, qa_batch and focused regression. Four planner tests passed. No changes to runtime provider, OCR thresholds or acceptance.
+
+Private QEMU preparation and controls 01 through 04 recorded separately. Added profile fixture binding and child launcher to final_qa, windows_source, desktop_tools, qa_batch, functional_qa and observation_evidence. Compiled x64 adapter and verified round trip, storage binding, temporal comparisons and both planner corrections.
+
+Cycle 21 preserved 52 closed leases. C7 now passed. C6 reviewer rejected generic close. C2 to C5 failed foreground or plan validation. C8 partial, unknown network. Owner authorized isolated guest preparation only. Adjusted windows_source, desktop_tools, observation_evidence, final_qa, qa_batch, two schemas and interaction template. Adapter compiled, no_future_storage_matches and two batch corrections passed.
+
+Shift cycle 20 had seven partial proofs. Added bounded profile diagnostics in windows_source.py, desktop_tools.py, desktop_readings.py, final_qa.py, functional_qa.py and observation_evidence.py. QA selection uses qa_batch.py, sprint_runtime.py and qa_batch and qa_interaction schemas. Launcher compiled. Focused profile_observation_binding, bound_readout and two batch correction checks passed. No shared image or account change.
+
+Cycle 19 admitted launch and editing. Three same-user relaunch attempts stopped at focus changed. native_qa/windows_source.py and final_qa.py add ordinary dialog activation and startup wait guidance. The guest helper compiled and launch evidence binding regression passed. No storage or account access added.
+
+Cycle 18 obtained five passing visual replays. QA required launch and simultaneous window proof for C1. C6 to C8 missed Relaunch. native_qa/windows_source.py, final_qa.py and functional_qa.py address the launcher and review. The launcher compiled. test_guest_review_identity in test_final_infrastructure.py rejected changed images and deployment mismatches.
+
+Shift cycle 17 measured a blank editor and saved display but one-character OCR targets failed. templates/qa_interaction.txt, desktop_tools.py and qa_batch.py address conflicting guidance and missing exact readings. test_missing_readout_replanned and original expectation preservation in test_qa_batch.py passed.
+
+Shift cycle 16 produced real screen transcriptions but no complete proof. desktop_tools.py, desktop_readings.py, schemas/qa_readout.json, final_qa.py and qa_batch.py address blank editor normalization, repeated values and missing baseline correction. native_qa/windows_source.py changes the launcher dialog. Empty editor, bound readout and batch correction regressions passed and the launcher compiled.
+
+Shift cycle 15 lacked usable targeting. desktop_tools.py, desktop_readings.py, functional_qa.py, final_qa.py, observation_evidence.py and qa_batch.py add per-replay ordinal reads and clarify input labels. test_bound_readout in test_final_infrastructure.py and the batch label regression passed. Guest registration verified, no additional privileges.
+
+Trail cycle 10 admitted 10 of 11 after browser corrections. Four failed reads captured the name and child text together. functional_qa.py adds direct label text checks and a selector diagnostic. test_label_text_node and test_browser_missing_literal in test_final_infrastructure.py passed including rejection of broad selectors, XPath unions, substrings and mismatched readings.
+
+Trail cycles 8 and 9 left four missing pairs. functional_qa.py clarifies the actual browser catalogue and literal diagnostics. test_browser_missing_literal in test_final_infrastructure.py rejected combined labels and required every literal separately.
+
+Cycle 10 measured nine CLI cases in 34 released workers, seven admitted. C1 lacked environment detail and C3 lacked general proof. isolated_worker.py and functional_qa.py expose host context and request independent source corroboration. test_worker_context in test_final_infrastructure.py passed including a changed record.
+
+The isolated CLI selection regression reproduced rejection of terminated lines and passed after adding controlled command observations. Changed functional_qa.py, isolated_worker.py, observation_evidence.py and test_final_infrastructure.py. Original Parcel service resumed on PID 28768.
+
+A Windows desktop batch returned input steps with missing labels. One focused regression verifies a single QA correction, preservation of an unrelated case and rejection of an altered expectation.
+
+The staged Windows CPython 3.13.17 inventory omitted Tcl command indexes and modules. Initializing Tk in a private copy failed on tcl_findLibrary. Including the runtime indexes and modules restored Tk 8.6.15 and msgcat 1.6.1 in the same check. This was an infrastructure check only.
+
+The foreground wait alone did not recover a guest showing only the shell. The Windows adapter retains a short diagnostic window on abnormal exit. A focused test checks that an exit cannot be accepted as readiness.
+
+A Windows source QA planning frame showed only the shell and guest discovery timed out. A focused check covers delayed foreground readiness and cancellation before a planning frame.
+
+A registered static browser was excluded for a zero-external-requests criterion. The focused trace test now recognizes equivalent wording and still rejects incomplete traces, external traffic and unrelated input obligations.
+
+A live Engineering report was rejected twice when the pinned host Python differed from PATH. The focused command event check reproduced the mismatch and passed after recognizing the pinned interpreter. This check does not establish project acceptance.
+
+## Local simplification after v0.4.9
+
+The [distribution check](development.md#complexity-check) compared the local cleanup with `340066a` on Python 3.12.11 and Radon 6.0.1. Both inventories contained the same 179 Python files. Physical lines include comments and blank lines. The 95th percentile uses nearest rank.
+
+| Measure | v0.4.9 | Local cleanup |
+| --- | ---: | ---: |
+| Definitions | 2,971 | 2,889 |
+| A / B / C | 1,493 / 870 / 365 | 1,394 / 877 / 375 |
+| D / E / F | 243 / 0 / 0 | 243 / 0 / 0 |
+| Mean | 7.5651 | 7.7439 |
+| 95th percentile / maximum | 23 / 30 | 23 / 30 |
+| Sum of scores | 22,476 | 22,372 |
+| Sum of scores minus one per definition | 19,505 | 19,483 |
+| Physical lines | 58,440 | 58,089 |
+| Duplicate body groups | 11 | 10 |
+
+Local checks exercised the agency CLI with a paused disposable project and a changed review, dashboard projections, project discovery, planning, worker evidence and provider fixtures. Both versions of the complexity gate passed on this change. A two-commit fixture showed that checking only the final commit missed an earlier new function scoring 11. The updated push comparison rejected it. Hosted Actions, real model calls, live guest execution and upgrade of existing projects were outside this check. Previous QA evidence remains tied to its original candidate and configuration.
+
 ## Hidden Windows Sandbox
 
 The [standalone testing lab](qa-testing-lab.md#hidden-windows-sandbox) completed 50 of 50 tasks on December 29-30, 2026 in campaign `campaign-lrv09jxv`. Build `f91909009717df1ee66905adaaf968e5516e017cf2f1bd7d3ecdf4c4f072e8b1` used the configured Independent QA role on 50 separate guests. All ten scenarios passed in each of five rounds without intervention. The host scorer supported all verdicts. Replay matched 337 QA frames against 1,872 live viewer samples and all 50 retired leases returned HTTP 410. Removing the last event invalidated each of 50 copies. All five drawing cases also rejected an out-of-bounds stroke with recomputed event digests.

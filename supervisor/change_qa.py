@@ -158,8 +158,8 @@ def dependency_inputs(ids, rows):
     return reached, {path for rid in reached for path in rows.get(rid, {}).get("paths", [])}
 
 
-def _changed_paths(before, after):
-    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+def changed_files(a, b):
+    return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
 
 
 def _policy_fallback(force, cfg, rows, required):
@@ -174,13 +174,18 @@ def _policy_fallback(force, cfg, rows, required):
         for r in required
     ):
         fallback = fallback or "incomplete dependency mapping"
-    return fallback
-
-
-def _check_transitive_mapping(row, fallback):
-    if not row.get("complete") or not row.get("paths"):
-        fallback = fallback or "incomplete transitive dependency mapping"
-    return fallback
+    pending = list(required)
+    seen = set()
+    while pending:
+        rid = pending.pop()
+        if rid in seen:
+            continue
+        seen.add(rid)
+        row = rows.get(rid, {})
+        if not row.get("complete") or not row.get("paths"):
+            fallback = fallback or "incomplete transitive dependency mapping"
+        pending.extend(row.get("depends_on", []))
+    return fallback, seen
 
 
 def _check_changed_paths(before, after, changed, explicit, fallback):
@@ -190,12 +195,6 @@ def _check_changed_paths(before, after, changed, explicit, fallback):
         not any(matches(p, s) for row in explicit.values() for s in row.get("paths", [])) for p in changed
     ):
         fallback = fallback or "unmapped changed input"
-    return fallback
-
-
-def _check_configuration(configuration_change, fallback):
-    if configuration_change:
-        fallback = fallback or "project configuration changed"
     return fallback
 
 
@@ -221,25 +220,16 @@ def select(cfg, required, rules, before, after, assigned=(), force=None, *, revi
     """A complete mapping is an operator assertion of a closed dependency boundary."""
     explicit, source = mappings(cfg)
     rows = derived_mappings(cfg, required, rules)
-    changed = _changed_paths(before, after)
+    changed = changed_files(before, after)
     impacted = set(assigned) & required.keys()
     reasons = {r: ["assigned requirement"] for r in impacted}
-    fallback = _policy_fallback(force, cfg, rows, required)
-    pending = list(required)
-    seen = set()
-    while pending:
-        rid = pending.pop()
-        if rid in seen:
-            continue
-        seen.add(rid)
-        row = rows.get(rid, {})
-        fallback = _check_transitive_mapping(row, fallback)
-        pending.extend(row.get("depends_on", []))
+    fallback, seen = _policy_fallback(force, cfg, rows, required)
     fallback = _check_changed_paths(before, after, changed, explicit, fallback)
     configuration_change = any(Path(p).name.lower() in {"pyproject.toml", "setup.cfg", "setup.py", "package.json", "package-lock.json",
                                    "yarn.lock", "pnpm-lock.yaml", "cargo.toml", "cargo.lock", "go.mod", "go.sum",
                                    "requirements.txt", "uv.lock", "tsconfig.json"} for p in changed)
-    fallback = _check_configuration(configuration_change, fallback)
+    if configuration_change:
+        fallback = fallback or "project configuration changed"
 
     def include_direct_impacts(changed, row, impacted, rid, reasons):
         if any(matches(p, s) for p in changed for s in row.get("paths", [])):
@@ -376,9 +366,6 @@ def _wrong_verification_purpose(cfg, worker):
 
 
 def valid_origin(a, root, proof, rule=None, cfg=None, cache=None):
-    def find_origin():
-        return next(r for r in document["results"] if r.get("check_index") == proof["index"])
-
     def matches_candidate(row):
         return (
             all(document.get(k) == proof["candidate"].get(k) for k in ("source_id", "tree_id"))
@@ -405,7 +392,7 @@ def valid_origin(a, root, proof, rule=None, cfg=None, cache=None):
             document = a.load_json(path)
             if cache is not None:
                 cache[key] = (document, files)
-        row = find_origin()
+        row = next(r for r in document["results"] if r.get("check_index") == proof["index"])
         worker = a.load_json(Path(row["worker_record"]))
         expected, recorded_tests = _expected_tests(rule, worker)
         command = _expand_command(rule, cfg)

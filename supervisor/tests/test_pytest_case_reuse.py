@@ -69,3 +69,43 @@ class TrustedPytestProbeIdentity(unittest.TestCase):
         with patch.object(project_runner, "sha", side_effect=lambda p: "probe-b" if p.name == "pytest_case_probe.py" else "unchanged"):
             after = project_runner.check_configuration({})
         self.assertNotEqual(before, after)
+
+    def test_worker_keeps_known_identities_when_phase_evidence_is_missing(self):
+        import os
+        from unittest.mock import patch
+        import project_runner as runner
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            cycle = root / "runs" / "fixture"
+            stage, evidence = cycle / "stage", cycle / "evidence"
+            stage.mkdir(parents=True)
+            evidence.mkdir()
+            stem = "test_commands-0"
+            argv = ["python.exe", "-m", "pytest", "-q"]
+            config = dict(state_dir=str(root), test_commands=[argv], execution_worker={})
+            plan = dict(task_id="example", candidate=dict(source_id="src", tree_id="tree"),
+                        commands={stem: argv}, files={}, configuration_sha256=runner.check_configuration(config))
+            (evidence / "project-qa-plan.json").write_text(json.dumps(plan))
+
+            def worker(actual, *, scratch, log, **kwargs):
+                report = scratch / "supervisor-pytest.xml"
+                self.assertIn("--junitxml=" + str(report), actual)
+                log.write_text("fixture output")
+                report.write_text(
+                    '<testsuite><testcase file="a.py" classname="a" name="test_one"/>'
+                    '<testcase file="b.py" classname="unrelated" name="test_unbound"/>'
+                    '<testcase file="a.py" classname="a" name="test_two"><failure/></testcase></testsuite>')
+                return 1
+
+            env = dict(os.environ, AGENCY_STAGE=str(stage), AGENCY_SOURCE_ID="src",
+                       AGENCY_TREE_ID="tree", AGENCY_TASK_ID="example")
+            with (patch.object(os, "environ", env), patch.object(runner, "runtime", return_value=root),
+                  patch.object(runner, "executable", return_value=Path(sys.executable)),
+                  patch.object(runner.isolated_worker, "run", side_effect=worker)):
+                self.assertEqual(runner._run(config, stem, 30), 0)
+            record = json.loads((evidence / (stem + ".worker.json")).read_bytes())
+            self.assertEqual(record["executed_test_identities"], ["a.py::test_one", "a.py::test_two"])
+            self.assertEqual(record["failed_test_identities"], ["a.py::test_two"])
+            self.assertTrue(record["collection_error"])
+            self.assertEqual(record["attempt"]["outcome"], "inconclusive")

@@ -1,6 +1,7 @@
 """Independent final testing. A guest script has no access to host code or verdicts."""
 import time
 import subprocess
+import re
 from contextlib import nullcontext, ExitStack
 from pathlib import Path
 from supervisor import department_prompts
@@ -9,6 +10,40 @@ from supervisor.desktop_tools import (
 )
 from supervisor.observation_evidence import screens as screens
 from supervisor import functional_qa as qa, governance, qa_activity, project_contract as cc
+
+
+def profile_fixture(root, cfg, contract):
+    """Constrain an explicit per-run Windows fixture to its approved parent."""
+    import json
+    import os
+    from native_qa import readiness, sandbox_setup
+    raw = os.environ.get("SUPERVISOR_QA_PROFILE_FIXTURE")
+    if not raw:
+        return root
+    fixture = json.loads(raw)
+    if (fixture["contract"] != cfg["contract"]["sha256"] or
+            fixture["approval"] != cfg["approval"]["sha256"]):
+        return root
+    child = Path(fixture["root"]).resolve(strict=True)
+    if (child == root or child in root.parents or root in child.parents
+            or {r["target"]["platform"] for r in cc.required_criteria(contract)} != {"windows"}
+            or sandbox_setup.preference(root) == "sandbox" or sandbox_setup.preference(child) == "sandbox"):
+        raise ValueError("Separate Windows QEMU profile fixture required")
+    for key in ("source_root", "state_dir"):
+        other = Path(cfg[key]).resolve()
+        if other.is_relative_to(child) or child.is_relative_to(other):
+            raise ValueError("Profile fixture overlaps a project")
+    parent = readiness.verify(root, "windows")
+    current = readiness.verify(child, "windows")
+    a, b = parent["vm"], current["vm"]
+    chain = b.get("backing_chain", [])
+    if (parent["template"] != fixture["parent"] or current["template"] != fixture["template"]
+            or a["backend"] != "qemu" or not chain or chain[1:] != a.get("backing_chain", [])
+            or chain[0]["path"] != a["disk"] or chain[0]["sha256"] != a["sha256"]
+            or not Path(b["disk"]).resolve(strict=True).is_relative_to(child)
+            or b != dict(a, disk=b["disk"], sha256=b["sha256"], backing_chain=chain)):
+        raise ValueError("Profile fixture does not extend the selected QEMU image")
+    return child
 
 
 def _discover_packages(platforms, regs, artifacts, builds):
@@ -86,6 +121,7 @@ def discover(cfg):
                 return
         from native_qa.setup import registered_capabilities
         from native_qa import sandbox_setup
+        root = profile_fixture(root, cfg, contract)
         regs = registered_capabilities(root)
         if sandbox_setup.preference(root)=="sandbox":
             sandbox = sandbox_setup.registration(root)
@@ -125,10 +161,17 @@ def desktop_context(assignment, scenario, config, rows):
     if (platform not in ("windows","linux") or "native" not in qa._oracle_methods(row)
             or scenario["method"] != "native" or scenario["timeout_seconds"] != 120
             or qa._keys(scenario["criterion_keys"]) != {qa._target_key(row)}
-            or set(scenario) != {"method","criterion_keys","timeout_seconds","steps","oracle_observation_ids"}):
+            or set(scenario)-{"local_text_file"} != {"method","criterion_keys","timeout_seconds","steps","oracle_observation_ids"}):
         raise ValueError("Invalid desktop test binding")
     if any(row["id"] in check["requirements"] for check in native["checks"]):
         raise ValueError("Do not replace registered observations")
+    if "local_text_file" in scenario:
+        from supervisor.desktop_tools import profile_key
+        build=native["builds"][platform]
+        if (platform!="windows" or build.get("provider")!="windows_python_source"
+                or build["deployment"]["config"]["vm"].get("backend")!="qemu"):
+            raise ValueError("Local profile measurements require Windows source QEMU")
+        profile_key(scenario["local_text_file"])
     job = compile_steps(scenario["steps"])
     name = "desktop-"+governance.digest([assignment["assignment_id"],assignment["candidate_manifest_sha256"],scenario])[:32]
     definition = dict(id=name,platform=platform,requirements=[row["id"]],paths=["*"],guest_job=job,ttl=600)
@@ -148,6 +191,10 @@ def source_preview(assignment, runtime, row, prepared=None):
             qa_activity.note(runtime, "launch")
         with (nullcontext(prepared) if prepared else fresh_desktop(assignment, runtime, row)) as (manager, lease, state):
             time.sleep(3)
+            if state.get("guest_tool_port") and "sandbox" not in state:
+                with DesktopTools((manager, lease, state), "windows", runtime.should_stop, guest_tools=True) as tools:
+                    ready = tools.wait_for_window()
+                governance.atomic(runtime.cycle/"evidence"/"preview-readiness.json", {"owned_foreground": ready})
             screen = host_visual.observe(state, 20)
             live = manager.lease(lease)
             if runtime.should_stop() or live["cancelled"] or live["expires"] <= time.time():
@@ -220,7 +267,7 @@ def manual(assignment, runtime, row, scenario, error, prepared=None):
 def preserve_expectations(original, corrected):
     def assertions(steps):
         return [s["value"] for s in steps if s["verb"]=="expect"]
-    expected = [v for v in assertions(original) if v.strip()]
+    expected = assertions(original)
     actual = assertions(corrected)
     if expected and original[-1]["verb"] == "expect":
         if not actual or actual.pop() != expected.pop():
@@ -277,11 +324,67 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                 discovery["tool_diagnostics"] = inventory["checks"]
             if discovery.get("input_transport") == "serial_challenge_verified" and getattr(runtime, "initial_frame", None):
                 packet["tools"]["controls"]["click"] += " Or point:X:Y in native image pixels from top left."
-                packet["tools"]["controls"]["expect"] += " Use label readout for a single unambiguous display value."
+                packet["tools"]["controls"]["expect"] += " Use label readout for a single main display. On a multi-control form use readout:ROLE:N for exact isolated text, ROLE one of caption (field heading), button, editor (editable contents), display (noneditable output), message (feedback). N counts controls of that role from 1 top to bottom then left to right excluding window chrome. Every protected literal requires an exact readout. For requires_change measure distinct values at the SAME readout label across input. A clearly visible blank editor requires readout:editor:N with value the empty string. Always include a separate nonempty assertion. No blank OCR assertions. General OCR cannot establish exact literals."
+                packet["tools"]["controls"]["launch"] = (
+                    "Automatic initial launch. After normal exit wait 2 seconds then use click with label "
+                    "point:1:1 on the fixed borderless Relaunch button at the screen origin and use a wait step before reading the newly opened window. "
+                    "The launcher refuses that point while the candidate is running and checks button ownership "
+                    "and foreground on exit. Do not use OCR for this launcher control.")
+                if build.get("deployment",{}).get("config",{}).get("vm",{}).get("backend")=="qemu":
+                    packet["tools"]["evidence"] = (
+                        "Owned Windows foreground images and exact readouts. With local_text_file each "
+                        "readout also collects per-user disk hashes, Windows account identity, the running "
+                        "child process token and an outbound network isolation measurement. The restricted "
+                        "source launcher records the runtime and entry point with no installer. "
+                        "The internal network probe tests socket access denial under the same account. "
+                        "Use no network command. Measurements are automatic, not assumed successful.")
+                    if discovery.get("profile_switch"):
+                        packet["tools"]["evidence"] += (
+                            " Each user session additionally measures the running QEMU network restrictions, "
+                            "Windows SID firewall scope, MSI event history and machine/user uninstall registrations.")
+                    packet["tools"]["profile_evidence"]=(
+                        "For per-user text storage supply local_text_file using the actual pinned source location "
+                        "relative to LocalAppData in the form Directory/file.txt. One new application directory, "
+                        "ASCII names, no traversal. The guest directly observes absence or SHA256 of up to 64KiB "
+                        "of UTF8 text at every readout and after exit before launcher click. Supervisor matches raw "
+                        "and LF-normalized text against exact readouts. This can verify stored text, unchanged storage "
+                        "and absence without a shell. Use readout assertions at every required state. The guest also "
+                        "measures user identity, token elevation, administrator membership and account isolation sink. "
+                        "Use null when no file observation applies.")
+                    if discovery.get("profile_switch"):
+                        packet["tools"]["controls"]["key"] += (
+                            " For a spaces-only "
+                            "test follow the space keys with key focus ctrl+a then key focus ctrl+c "
+                            "before the action. The space count and any trailing line ending are separately recorded.")
+                        packet["tools"]["controls"]["click"] += (
+                            " With profile evidence, use points from the initial image even after reopening. "
+                            "Supervisor follows the window offset only if the dimensions match. "
+                            "Launcher points remain absolute.")
+                        packet["tools"]["controls"]["launch"] = (
+                            "One Windows disk, two standard users. Initial launch as the first user. "
+                            "After the current program exits click point:1:1 for the SAME user, or click "
+                            "point:1:120 for the OTHER user. Switch out and back exactly once for "
+                            "a two-user check. These launcher clicks automatically wait for verified exit "
+                            "and the new foreground when local_text_file is selected. No wait verbs needed. "
+                            "Each session needs its own exact readout. Never target a launcher while live.")
+                        packet["tools"]["profile_evidence"] += (
+                            " For space-only input with local_text_file, prove actual contents before the "
+                            "action by key focus ctrl+a immediately followed by key focus ctrl+c. This "
+                            "measures the selected space count directly from the current process in the "
+                            "isolated guest. The next exact readout carries the count. Never use a visible "
+                            "empty-string assertion to represent spaces. "
+                            "For a multi-user case use local_text_file and the verified switch control. "
+                            "After normal exit use click point:1:120 to launch as the second standard Windows "
+                            "user on the same disk. After that user exits click point:1:120 to return to the "
+                            "first. One round trip per case. point:1:1 always reopens as the current user. "
+                            "Record exact reads in each session. Launcher clicks wait for normal exit and "
+                            "the new foreground, so omit redundant wait steps around those clicks.")
+                    else:
+                        packet["tools"]["profile_evidence"] += " No user switch."
             runtime._desktop_catalogue = packet["tools"]
             packet["tools"]["guest_ui"] = discovery
             if discovery.get("status")=="available" and "close" in discovery.get("diagnostics",[]):
-                packet["tools"]["controls"]["close"]="Request normal application close. Leave label and value empty. Verify exit, then click Relaunch if needed."
+                packet["tools"]["controls"]["close"]="Request normal application close. Leave label and value empty. Verify exit, then use the launch catalogue if reopening."
             governance.atomic(runtime.cycle/"evidence"/("guest-ui-"+governance.digest(row)[:16]+".json"),discovery)
     elif build.get("provider") == "windows_python_source" and hasattr(runtime, "_desktop_catalogue"):
         packet["tools"] = runtime._desktop_catalogue
@@ -292,8 +395,15 @@ def _noninteractive_coverage(coverage, assisted):
     return coverage == "noninteractive" or (coverage == "unsupported" and not assisted)
 
 
-def _needs_assistance(coverage, original, program):
-    return coverage in ("unsupported", "explore") or not original or not program["requires_interaction"]
+def _can_replay(coverage, steps, program, plan):
+    if not steps:
+        return False
+    if program["requires_interaction"]:
+        return True
+    # A complete startup observation can explicitly decline input. Never
+    # promote an action, unsupported case or missing transition to a read.
+    return (coverage=="complete" and plan.get("requires_change") is False
+            and all(s["verb"]=="expect" and s["label"].startswith("readout:") for s in steps))
 
 
 def run_program(assignment, runtime, row, plan, stack, prepared, program, *, interactive=False):
@@ -307,10 +417,13 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
                     steps=[normalize_step(step) for step in program["steps"]],timeout_seconds=120,
                     oracle_observation_ids=sorted(o["id"] for o in plan.get("required_observations",[])))
     folder = runtime.cycle/"evidence"/("interaction-"+governance.digest(row)[:16])
+    if program.get("local_text_file"):
+        scenario["local_text_file"]=program["local_text_file"]
     original = scenario["steps"]
     error = reason
-    phases = ("script", "fallback") if original and program["requires_interaction"] else ("fallback",)
-    if not interactive and not assisted and _needs_assistance(coverage, original, program):
+    replay=_can_replay(coverage,original,program,plan)
+    phases = ("script", "fallback") if replay else ("fallback",)
+    if not interactive and not assisted and (not replay or coverage in ("unsupported","explore")):
         return unavailable(row, reason)
 
     def prepare_script():
@@ -321,15 +434,12 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
         qa.approved_oracle_selection(assignment, check, [row])
         governance.atomic(folder / (phase + ".json"), scenario)
         owned, prepared = prepared, None
-        from native_qa.host_visual import readout_reader
-        from supervisor.desktop_readings import reader
-        token = readout_reader.set(reader(runtime))
-        try:
-            (measured,) = qa._run_native(
-                assignment, None, runtime, [row], dynamic_scenario=scenario,
-                **({"prepared": owned} if owned else {}))
-        finally:
-            readout_reader.reset(token)
+        if (plan or assignment["test_scope"].get("oracle_ref")) and plan["requires_change"]:
+            from supervisor.desktop_tools import require_readout_change
+            require_readout_change(scenario["steps"])
+        (measured,) = qa._run_native(
+            assignment, None, runtime, [row], dynamic_scenario=scenario,
+            **({"prepared": owned} if owned else {}))
         if measured["status"] == "blocked":
             raise ValueError(measured["observed"])
         if phase == "assisted":
@@ -346,7 +456,12 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
             return unavailable(row, summary)
         return measured
 
+    retry_transport = False
     for phase in phases:
+        if phase == "fallback" and retry_transport:
+            if runtime.operator_stop():
+                raise TimeoutError("Stopped before fresh observation")
+            phase = "repair"
         if phase == "fallback":
             # The operator can change this during a long-running replay.
             if qa_activity.enabled(runtime.config):
@@ -387,6 +502,11 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
                 qa_activity.note(runtime,"assisted_stop",[row],detail=error)
                 error = trigger[:320]+". Assisted QA: "+error
             governance.atomic(folder/(phase+"-error.json"),dict(error=error))
+            # Only a malformed observation transport permits one identical
+            # replay on a fresh guest. No fallback for failed assertions.
+            retry_transport = (phase == "script" and prepared is None
+                               and re.fullmatch(r"Native check blocked: Invalid control character at: "
+                                                r"line [0-9]+ column [0-9]+ [(]char [0-9]+[)]", error))
     return unavailable(row,(reason+" | " if coverage=="partial" else "")+error)
 
 

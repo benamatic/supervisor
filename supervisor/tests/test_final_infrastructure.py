@@ -306,6 +306,8 @@ class InfrastructureTests(unittest.TestCase):
         self.assertEqual(qa._oracle_methods(dict(target=target)), ["browser"])
         plan = dict(required_observations=[dict(description="No external resource requests")])
         self.assertTrue(qa._browser_request_trace(plan))
+        plan = dict(required_observations=[dict(description="Record zero external network requests")])
+        self.assertTrue(qa._browser_request_trace(plan))
         plan["required_observations"].append(dict(description="No unrelated input events"))
         self.assertFalse(qa._browser_request_trace(plan))
         ref = self.root / "trace.json"
@@ -492,7 +494,326 @@ class InfrastructureTests(unittest.TestCase):
                     browser_console.interact(root,request)
             self.assertEqual(qmp.call_count,3)
 
+    def test_profile_observation_binding(self):
+        import hashlib
+        from supervisor.desktop_tools import profile_key
+        from supervisor.observation_evidence import profile_observations
+        for path in ["../x.txt","c:/x.txt","dir/aux.txt","dir/x.exe","foo/bar/x.txt","dir/a.txt:ad"]:
+            with self.assertRaises(ValueError):
+                profile_key(path)
+        label="readout:display:1"
+        scenario=dict(steps=[dict(verb="expect",label=label)],local_text_file="Sample/data.txt")
+        digest=hashlib.sha256(b"result").hexdigest()
+        reading=dict(action=0,lease="one",token="standard",screenshot="frame",user_sha256="a"*64,
+                     storage=digest+":"+digest,account_sink="denied")
+        req=dict(dynamic_desktop=scenario,profile_samples=[reading])
+        receipt=dict(assertion_request=req,actions=[dict(selector="screen:readout")])
+        frames=[dict(actual="result",screenshot_sha256="frame")]
+        self.assertEqual(profile_observations(receipt,dict(lease="one"),frames)[0]["exact_utf8_matches"],[0])
+        with self.assertRaises(ValueError):
+            profile_observations(receipt,dict(lease="two"),frames)
+        frames[0]["screenshot_sha256"]="different"
+        with self.assertRaises(ValueError):
+            profile_observations(receipt,dict(lease="one"),frames)
+
+    def test_no_future_storage_matches(self):
+        import hashlib
+        from supervisor.observation_evidence import profile_observations
+        steps=[dict(verb="click",label="point:1:1"),dict(verb="expect",label="readout:display:1")]
+        digest=hashlib.sha256(b"new").hexdigest()
+        before=dict(action=-1,lease="one",token="exited",screenshot=None,user_sha256="a"*64,
+                    storage=digest+":"+digest,account_sink="none")
+        after=dict(before,action=1,token="standard",screenshot="frame",account_sink="denied")
+        req=dict(dynamic_desktop=dict(steps=steps,local_text_file="Sample/state.txt"),profile_samples=[before,after])
+        receipt=dict(assertion_request=req,actions=[{},dict(selector="screen:readout")])
+        frames=[{},dict(actual="new",screenshot_sha256="frame")]
+        results=profile_observations(receipt,dict(lease="one"),frames)
+        self.assertEqual([r["exact_utf8_matches"] for r in results],[[],[1]])
+
+    def test_profile_round_trip(self):
+        from supervisor.observation_evidence import profile_observations
+        switch=dict(verb="click",label="point:1:120")
+        expect=dict(verb="expect",label="readout:display:1")
+        steps=[expect,switch,expect,switch,expect]
+        samples=[dict(lease="lease",action=-1 if i%2 else i,user_sha256=s*64,
+                      screenshot=None if i%2 else str(i),storage="absent",
+                      account_sink="none" if i%2 else "denied",
+                      token="exited" if i%2 else "standard") for i,s in enumerate("aabba")]
+        req=dict(dynamic_desktop=dict(steps=steps,local_text_file="Example/file.txt"),profile_samples=samples)
+        receipt=dict(assertion_request=req,actions=[{}]*5)
+        frames=[dict(screenshot_sha256=str(i)) for i in range(5)]
+        self.assertEqual(profile_observations(receipt,dict(lease="lease"),frames),[dict(
+            s,exact_utf8_matches=[],lf_matches=[]) for s in samples])
+        for i in range(5):
+            user=samples[i]["user_sha256"]
+            samples[i]["user_sha256"]="a"*64 if user=="b"*64 else "b"*64
+            with self.assertRaises(ValueError):
+                profile_observations(receipt,dict(lease="lease"),frames)
+            samples[i]["user_sha256"]=user
+
+    def test_session_geometry_and_selection(self):
+        from supervisor.desktop_tools import ProfileCapture
+        from supervisor.observation_evidence import profile_observations
+        from unittest.mock import Mock
+        steps=[dict(verb="click",label="point:140:160"),
+               dict(verb="key",label="focus",value="ctrl+a"),
+               dict(verb="key",label="focus",value="ctrl+c"),
+               dict(verb="expect",label="readout:display:1",value="result")]
+        client=Mock(lease={"id":"one"},state={})
+        client._exchange.side_effect=["110 120 410 420","a"*64+" standard denied absent"]
+        capture=ProfileCapture("Demo/state.txt",steps)
+        capture.origin=[60,70,360,370]
+        capture.client=client
+        self.assertEqual(capture.locate(client,"click 140 160"),"click 190 210")
+        capture.space_count=(2,"crlf")
+        capture.sample(3,"frame")
+        req=dict(dynamic_desktop=dict(steps=steps,local_text_file="Demo/state.txt"),profile_samples=capture.records)
+        receipt=dict(assertion_request=req,actions=[{}]*4)
+        args=receipt,dict(lease="one"),[{}, {}, {}, dict(screenshot_sha256="frame")]
+        self.assertEqual(profile_observations(*args)[0]["copied_spaces"],2)
+        steps[1]["value"]="home"
+        with self.assertRaises(ValueError):
+            profile_observations(*args)
+        steps[1]["value"]="ctrl+a"
+        capture.records[0]["window_points"][0]["point"][0]+=1
+        with self.assertRaises(ValueError):
+            profile_observations(*args)
+
+    def test_point_frame_guard(self):
+        from supervisor.desktop_readings import point_pixels
+        def frame(pixels):
+            return b"P6\n24 24\n255\n"+pixels
+        data=bytearray(24*24*3)
+        digest=point_pixels(frame(data),[12,12])
+        data[0]=1
+        self.assertEqual(digest,point_pixels(frame(data),[12,12]))
+        data[(12*24+12)*3]=1
+        self.assertNotEqual(digest,point_pixels(frame(data),[12,12]))
+        with self.assertRaises(ValueError):
+            point_pixels(frame(data),[0,0])
+
+    def test_measured_qemu_network(self):
+        from supervisor.desktop_tools import _network_policy
+        state=dict(pid=4,name="sqa-control",disk="disk",endpoint=dict(port=4321))
+        net="user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:4321-:9443,guestfwd=tcp:10.0.2.100:9444-chardev:isolationsink"
+        argv=["qemu","-name","sqa-control","-device","e1000e,netdev=net0","-chardev","null,id=isolationsink",
+              "-drive","file=disk,if=ide","-netdev",net]
+        self.assertEqual(_network_policy(argv,state)["netdev"],net)
+        for altered in [argv+["-nic","user"],argv+["-netdev",net],argv[:-1]+[net.replace("on","off")],
+                        argv[:-3]+["file=another,if=ide","-netdev",net]]:
+            with self.assertRaises(ValueError):
+                _network_policy(altered,state)
+
+    def test_live_target_binding(self):
+        from supervisor.desktop_readings import _resolve_target
+        control=dict(role="Button",name="Apply",enabled=True,bounds=[10,20,40,30])
+        moved=dict(control,bounds=[50,60,40,30])
+        self.assertEqual(_resolve_target([control],[moved],[20,30],[20,30]),([70,75],moved))
+        for tree in ([],[moved,moved],[dict(moved,enabled=False)],[dict(moved,name="other")]):
+            with self.assertRaises(ValueError):
+                _resolve_target([control],tree,[20,30],[20,30])
+        pane=dict(moved,name="",role="Pane")
+        self.assertEqual(_resolve_target([pane],[pane],[63,64],[63,64]),([63,64],pane))
+
+    def test_guest_review_identity(self):
+        from native_qa import windows_source, contracts
+        from inventory import sha
+        folder=self.root/"native-qa"
+        frames=folder/"visual-evidence"
+        frames.mkdir(parents=True)
+        (self.root/"evidence").mkdir()
+        sample=bytes([80,54,10,49,32,49,10,50,53,53,10,1,2,3])
+        path=frames/"frame"
+        path.write_bytes(sample)
+        digest=sha(path)
+        path=path.rename(frames/(digest+".ppm"))
+        row=dict(screenshot_sha256=digest,screenshot_path=str(path))
+        result=dict(receipt=dict(visual_results=[row],observer_isolation="host_qmp",launch_reused=True))
+        record=folder/"record.json"
+        governance.atomic(record,dict(platform="windows",deployment=dict(artifact_sha256="bound"),
+                                     candidate={},results=[result]))
+        recipe=dict(provider="windows_python_source",adapter=contracts.digest(windows_source.ADAPTER),
+                    runtime_digest="inventory",entry="sample.py")
+        runtime=SimpleNamespace(config=dict(state_dir=str(self.root),native_qa=dict(builds=dict(windows=recipe))),
+                                cycle=self.root)
+        receipt=dict(native_refs=[qa.evidence.reference(record)],assertion_request=dict(
+            dynamic_desktop=dict(steps=[dict(verb="expect",label="readout",value="sample")])))
+        measured={}
+        with patch.object(windows_source.SourceBuilds,"resolve",return_value=dict(artifact_sha256="bound")) as build:
+            qa._desktop_review_context(receipt,runtime,[],measured)
+            self.assertEqual(measured["screenshots"][0]["sha256"],digest)
+            self.assertEqual(measured["source_launch"]["entry"],"sample.py")
+            build.return_value=dict(artifact_sha256="unrelated")
+            with self.assertRaises(ValueError):
+                qa._desktop_review_context(receipt,runtime,[],{})
+            build.return_value=dict(artifact_sha256="bound")
+            path.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                qa._desktop_review_context(receipt,runtime,[],{})
+
+    def test_empty_editor_readout(self):
+        from supervisor.desktop_tools import normalize_step, visual_action, require_readout_change
+        from supervisor.desktop_readings import reader
+        from unittest.mock import Mock
+        blank = dict(verb="expect",label="readout:editor:1",value="")
+        self.assertEqual(normalize_step(blank), blank)
+        self.assertEqual(visual_action(blank),dict(operation="assert",selector="screen:readout",
+                                                   operator="equal",expected=""))
+        require_readout_change([blank,dict(verb="key",label="focus",value="1"),dict(blank,value="1")])
+        with self.assertRaises(ValueError):
+            visual_action(dict(blank,label="readout:button:1"))
+        runtime = Mock()
+        with patch("supervisor.desktop_readings.image_file", return_value="frame"):
+            runtime.invoke.return_value = {"text":None}
+            with self.assertRaises(ValueError):
+                reader(runtime,[blank])({})
+            runtime.invoke.return_value = {"text":""}
+            self.assertEqual(reader(runtime,[blank])({}),"")
+
+    def test_window_zoom(self):
+        from supervisor.sprint_runtime import Runtime
+        from types import SimpleNamespace
+        runtime=SimpleNamespace(readout_frame="full",detail_frame="zoom")
+        args=["--skip-git-repo-check"]
+        Runtime._attach_review_frames(runtime,"qa_readout",args)
+        self.assertEqual(args[:-1],["--image","full","--image","zoom"])
+        runtime.point_reference="original"
+        args=["--skip-git-repo-check"]
+        Runtime._attach_review_frames(runtime,"qa_readout",args)
+        self.assertEqual(args[:-1],["--image","original","--image","full"])
+        from supervisor.desktop_readings import _magnified_window,_detail_view
+        import hashlib
+        raw=b"P6\n3 2\n255\n"+bytes(range(18))
+        rect=[1,0,3,2]
+        self.assertEqual(_magnified_window(raw,rect),b"P6\n8 8\n255\n"+
+            (bytes(range(3,6))*4+bytes(range(6,9))*4)*4+
+            (bytes(range(12,15))*4+bytes(range(15,18))*4)*4)
+        self.assertIsNone(_magnified_window(raw,[-1,0,3,2]))
+        with self.assertRaises(ValueError):
+            _magnified_window(raw[:-1],rect)
+        path=self.root/"tiny.ppm"
+        path.write_bytes(raw)
+        report=dict(screenshot_path=str(path),screenshot_sha256=hashlib.sha256(raw).hexdigest())
+        target=Path(_detail_view(report,rect,self.root))
+        self.assertEqual(path.read_bytes(),raw)
+        target.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            _detail_view(report,rect,self.root)
+        with self.assertRaises(ValueError):
+            _detail_view(dict(report,screenshot_sha256="wrong"),rect,self.root)
+
+    def test_abstention_same_frame(self):
+        from supervisor.desktop_readings import reader
+        from unittest.mock import Mock
+        step=dict(verb="expect",label="readout:display:1",value="hidden goal")
+        with patch("supervisor.desktop_readings.image_file",return_value="bound") as checked:
+            for texts in [(None,"a","a"),(None,"a","b"),(None,None),("b",)]:
+                runtime=Mock()
+                runtime.invoke.side_effect=[dict(text=t) for t in texts]
+                read=reader(runtime,[step])
+                frame=dict(screenshot_sha256="fixed")
+                if texts in [(None,"a","b"),(None,None)]:
+                    with self.assertRaises(ValueError):
+                        read(frame)
+                else:
+                    self.assertEqual(read(frame),texts[-1])
+                self.assertEqual(runtime.invoke.call_count,len(texts))
+                self.assertNotIn("hidden goal",str(runtime.invoke.call_args_list))
+                self.assertTrue(all(call.args==(frame,) for call in checked.call_args_list))
+
+    def test_bound_readout(self):
+        from supervisor.desktop_tools import visual_action, require_readout_change
+        from supervisor.desktop_readings import reader
+        from unittest.mock import Mock
+        one=dict(verb="expect",label="readout:editor:1",value="unseen")
+        two=dict(one,label="readout:button:2",value="different")
+        key=dict(verb="key",label="focus",value="1")
+        self.assertEqual(visual_action(one)["operator"], "equal")
+        with self.assertRaises(ValueError):
+            visual_action(dict(one,label="readout:prompt:2"))
+        with self.assertRaises(ValueError):
+            require_readout_change([one,key,two])
+        require_readout_change([one,key,dict(two,label=one["label"])])
+        runtime=Mock()
+        runtime.invoke.return_value={"text":"observed"}
+        read=reader(runtime,[one,key,two])
+        with patch("supervisor.desktop_readings.image_file", return_value="frame"):
+            self.assertEqual(read({}),"observed")
+            self.assertNotIn("unseen",str(runtime.invoke.call_args))
+            self.assertIn("editor",str(runtime.invoke.call_args))
+            read({})
+            self.assertIn("button",str(runtime.invoke.call_args))
+            with self.assertRaises(ValueError):
+                read({})
+
+    def test_label_text_node(self):
+        plan = dict(literals=["Alpha"], requires_change=False, independent_trace=False)
+        action = dict(operation="assert",selector="xpath=//label[text()[normalize-space(.)='Alpha']]",
+                      operator="equal",expected="Alpha"+chr(10)+"More")
+        scenario = dict(method="browser", criterion_keys=[dict(criterion_id="demo")], actions=[action])
+        qa._behavior_selection(plan, scenario, False)
+        for wrong in [dict(operator="contains"), dict(expected="Alphabet"+chr(10)+"More"),
+                      dict(selector="label"), dict(selector=action["selector"]+" | //*"),
+                      dict(expected="Not Alpha"), dict(selector=action["selector"].replace("Alpha","Beta"))]:
+            with self.assertRaises(ValueError):
+                qa._behavior_selection(plan, dict(scenario,actions=[dict(action,**wrong)]), False)
+
+    def test_browser_missing_literal(self):
+        plan = dict(literals=["Alpha","Beta"], requires_change=False, independent_trace=False)
+        scenario = dict(method="browser", criterion_keys=[dict(criterion_id="demo")],
+                        actions=[dict(operation="assert",selector="label",operator="equal",expected="Alpha Beta")])
+        with self.assertRaisesRegex(ValueError, "demo.*Alpha.*Beta"):
+            qa._behavior_selection(plan, scenario, False)
+        for text in plan["literals"]:
+            scenario["actions"].append(dict(operation="assert",selector="span."+text,operator="equal",expected=text))
+        qa._behavior_selection(plan, scenario, False)
+
+    def test_worker_context(self):
+        env, worker = self.root / "env.json", self.root / "worker.json"
+        governance.atomic(env, dict(python_identity="inventory"))
+        governance.atomic(worker, dict(state="released", job_drained=True,
+                                       command_result=dict(appcontainer_capability_count=0)))
+        row = dict(environment_ref=qa.evidence.reference(env), worker_refs=[qa.evidence.reference(worker)])
+        self.assertEqual(qa._worker_context(row)["appcontainer_capability_counts"], [0])
+        governance.atomic(worker, dict(state="changed"))
+        with self.assertRaises(ValueError):
+            qa._worker_context(row)
+
+    def test_command_transition(self):
+        key = [dict(criterion_id="test")]
+        plan = dict(literals=["alpha"], requires_change=True, independent_trace=False)
+        scenario = dict(method="local_command", criterion_keys=key, steps=[], assertions=[])
+        for i, (arg, value) in enumerate([("a","alpha"),("b","beta"),("a","alpha")]):
+            scenario["steps"].append(dict(id=str(i), cwd=".", argv=["python","example.py",arg]))
+            for source, expected in (("stdout",value+chr(10)), ("exit_code",0)):
+                scenario["assertions"].append(dict(criterion_keys=key, step_id=str(i), source=source,
+                                                   expected=expected, operator="equals"))
+        qa._behavior_selection(plan, scenario, False)
+        for invalid in ("other.py", "example.py"):
+            scenario["steps"][1]["argv"][1] = invalid
+            if invalid == "example.py":
+                scenario["assertions"][2]["expected"] = "alpha"+chr(10)
+            with self.assertRaises(ValueError):
+                qa._behavior_selection(plan, scenario, False)
+        scenario["assertions"][2]["expected"] = "beta"+chr(10)
+        scenario["assertions"].pop()
+        with self.assertRaises(ValueError):
+            qa._behavior_selection(plan, scenario, False)
+
     def test_source_preview_is_not_acceptance(self):
+        from supervisor.desktop_tools import DesktopTools
+        from unittest.mock import Mock
+        tools = Mock()
+        tools.launcher._exchange.side_effect = [TimeoutError(), "waiting", "ready:owned_foreground:1"]
+        with patch("supervisor.desktop_tools.time.sleep"):
+            self.assertTrue(DesktopTools.wait_for_window(tools))
+        self.assertEqual([c.args for c in tools.launcher._exchange.call_args_list], [("collect",)] * 3)
+        tools.launcher._exchange.side_effect = ["blocked:child_exit:1:unknown"]
+        with self.assertRaisesRegex(ValueError, "Guest source launch failed"):
+            DesktopTools.wait_for_window(tools)
+        tools.guard.side_effect = TimeoutError("interrupted")
+        with self.assertRaisesRegex(TimeoutError, "interrupted"):
+            DesktopTools.wait_for_window(tools)
         from native_qa import host_visual
         from contextlib import nullcontext
         runtime = SimpleNamespace(cycle=self.root, should_stop=lambda:False, config={"native_qa":{

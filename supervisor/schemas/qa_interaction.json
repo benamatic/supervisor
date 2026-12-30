@@ -1,6 +1,7 @@
 {
   "type": "object",
   "properties": {
+    "local_text_file": {"anyOf": [{"type":"null"},{"type":"string","maxLength":140}]},
     "requires_interaction": {
       "type": "boolean"
     },
@@ -39,7 +40,7 @@
         ],
         "additionalProperties": false
       },
-      "maxItems": 20
+      "maxItems": 24
     },
     "coverage": {
       "type": "string",

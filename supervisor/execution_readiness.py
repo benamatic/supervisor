@@ -20,10 +20,6 @@ class Observation(NamedTuple):
     evidence: str | None
 
 
-def _required_commands(cfg):
-    return {argv[0] for group in ("validation_commands", "test_commands") for argv in cfg.get(group, [])}
-
-
 def _can_skip_probe(force, qa):
     return not (force or qa.get("scratch_root") or qa.get("system_tools") or qa.get("command_probes"))
 
@@ -35,7 +31,7 @@ def observe(cfg, *, force=False):
         root = project_scratch.root_for(cfg)
         runtime = project_runner.runtime(cfg)
         toolchains = [Path(t["root"]) for t in cfg["execution_worker"].get("toolchains", [])]
-        commands = _required_commands(cfg)
+        commands = {argv[0] for group in ("validation_commands", "test_commands") for argv in cfg.get(group, [])}
         programs = {name: project_runner.executable(runtime, name, toolchains, tools) for name in sorted(commands)}
         read_roots = project_runner.verified_read_roots(cfg, include_suite=False, verifier=verify_inventory)
         for item in cfg.get("locked_dependencies", []):
@@ -121,10 +117,7 @@ for argv in json.loads(sys.argv[1]):
 print('restricted resource probe passed')
 """
 
-    def collect_tool_paths():
-        return [p for root in toolchains for p in (root, root / "bin") if p.is_dir()]
-
-    tool_paths = collect_tool_paths()
+    tool_paths = project_runner.tool_search_paths(toolchains)
 
     def prepare_environment(tool_paths, evidence, scratch):
         command_parents = [program.parent for program in programs.values()]

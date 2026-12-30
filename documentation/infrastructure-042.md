@@ -46,6 +46,14 @@ Windows and Linux can prepare their media and base images together. Installation
 
 ## Windows source QA in 0.4.4
 
+Before desktop batch execution, Independent QA gets one correction for missing input labels. Supervisor retains the original coverage and verifies expected observations before replay. Invalid plans cannot earn credit.
+
+Source staging hashes the Tcl and Tk library indexes and Tcl module files with the interpreter. A Tcl-only import does not establish Tk initialization.
+
+After abnormal Python exit the launcher keeps its diagnostic channel alive for 45 seconds. It drains standard error and reports only an exit code and fixed diagnostic category. These untrusted diagnostics do not establish a product defect or a pass.
+
+Before taking the initial QEMU planning frame, Supervisor polls the candidate-scoped foreground diagnostic for up to 30 seconds plus a pending exchange. This diagnostic and the frame cannot satisfy acceptance criteria.
+
 Final QA can use an approved local Python module or script without an MSI on a verified managed Windows QEMU desktop. A fixed staging helper carries manifest-checked source and a private copy of Supervisor's x64 CPython with Tk and SQLite. It requires .NET Framework on the host. The limited guest account runs the application in a disposable overlay. The golden disk stays unchanged. Explicit provider policies and delivered packages take precedence.
 
 Use a self-contained package with a Python module entry point or a script with adjacent modules. External dependencies, arbitrary launch flags and installers are outside this route. Host screen observations can establish visible behavior only. Missing fixtures, independent traces and unobserved effects remain gaps.
@@ -95,6 +103,48 @@ The progress bar counts processed criterion and target pairs. A completed bar ca
 
 ## Final QA and recovery
 
+Execute authored complete readout-only observations when no input is requested and the approved oracle explicitly requires no transition. Preserve approval checks and require a real guest replay.
+
+For protected profile editor and display transcription provide an additional hash-checked nearest-neighbor window zoom alongside the full original. No expected value, interpolation or substitution for native evidence.
+
+Separate review of account changes uses a chronological digest index and session images alongside the original records. Limit other profile batches to three so every case receives frame space. Log and retry malformed read-only JSON once before any send.
+
+Plan multiple Windows users separately within the existing replay limits. Ask protected visual QA to locate repeated buttons and reconfirm exact faces before pointer input. Preserve a malformed observation and allow one identical independent replay on a clean guest for a JSON control character error.
+
+Preflight uses the native action validator and checks required profile transitions before replay. Refresh UI Automation before and after targeting. Resolve a unique enabled named control by role and name, otherwise validate the planned point against the owned window and fresh image. Check focus when an editable control exposes it. Retry only read-only uncertainty before input. An abstained transcription needs two agreeing independent rereads of the same frame. Profile evidence includes observed QEMU process networking, Windows firewall scope, installer events and uninstall registry digests.
+
+Prepared profile source replays compare the initial planning image and a fresh QEMU frame before a coordinate click inside the application. Independent visual QA must confirm the same visible control. Supervisor rechecks target pixels and window bounds before sending input. Select All and Copy measure ASCII spaces and record any LF or CRLF terminator separately. No inferred control hit is accepted as an outcome.
+
+For the prepared QEMU fixture, profile-aware click points track the owned window offset relative to the original frame with identical dimensions. Each translation is recorded and checked. An explicit Shift Home and Copy in the isolated guest can establish 1 to 32 ASCII spaces. Only a fresh clipboard sequence owned by the foreground child is eligible. Text is never returned. Exact editor and display evidence is still required.
+
+Independent desktop planning flags repeat OCR dependencies within a session and text entry before a focus target. QA chooses the control in the verified initial frame. Every application launch resets the focus check. No automatic pointer substitution or changed oracle.
+
+The Windows capability catalogue describes automatically collected network, process and file evidence and the two launch controls. Independent QA may reconsider a partial script once against verified capabilities. Only an independently returned complete proposal retaining the chosen path and ordered expectations may replace the subset. The same replay and independent review remain mandatory.
+
+For an explicitly authorized isolated QEMU installation, SUPERVISOR_QA_PROFILE_FIXTURE binds a private root to the contract, approval and template hashes of both parent and verified direct child. The parent enrollment, backend and base chain must match. The prepared guest starts a second limited helper before any candidate and consumes the guest-only bootstrap. After normal exit, the lower launcher button can switch to the second user and back once. Receipt validation requires distinct identities, an observed return and a single lease. Selection never changes shared preferences.
+
+Limit file comparisons to present and preceding readings. A bounded connection to the internal isolation sink must return explicit denial to prove account isolation. Windows planning supports 24 steps including at most 19 inputs or waits and retains all ordered assertions during correction.
+
+For Windows source in QEMU, QA may identify one new LocalAppData application directory and a UTF8 text file from the pinned interface. A hash-only diagnostic samples absence or raw and LF-normalized SHA256 alongside exact readouts and before relaunch. Profile samples bind the lease, user fingerprint, frame, candidate token status and same-account TCP isolation sink result. Pre-existing directories, links, multi-linked files, unsupported paths and files over 64 KiB fail closed. This does not confer a second account or prove different-user isolation.
+
+The post-exit launcher requests ordinary activation of its own button on the guest UI thread. It waits briefly for foreground ownership and rechecks process and physical button hit after pointer movement. Failure still prevents input.
+
+For pinned Windows Python source, the launcher runs python.exe without a console and keeps its isolation flags. Independent review receives the verified artifact identity, adapter launch details and bounded guest frames. The fixed post-exit button accepts an owned hit only after exit. Its reserved point 1,1 cannot click a live candidate.
+
+Use focus keys for arbitrary synthetic inputs when OCR cannot reliably identify an editable value. A missing required readout can be corrected in the same single planning correction, before any guest input.
+
+An exact empty editor reading requires a visible control. An unreadable frame still fails. Before input the planner can correct a missing baseline. The Supervisor relaunch dialog has a larger high-contrast button after normal exit.
+
+On verified native frame readers, ordinal control reads transcribe only the requested role and index from an owned foreground screenshot. The transcriber receives no expected text. A required change must include different readings on the same targeted control across input. Visible controls confer no storage or account access.
+
+A label with direct text and a separate child line requires a unique XPath equality on the exact text node and exact complete visible innerText with an identical first line. Compound or partial matches cannot stand in for the literal.
+
+Browser selection identifies missing exact readings by target. The planner distinguishes CSS checked-state predicates from unsupported control prefixes and visible hit tests from hidden-state checks.
+
+Command reviews receive hash-checked AppContainer capability counts and the verified interpreter identity. QA can inspect pinned source for dependencies and general properties alongside mandatory public executions.
+
+For stateless Python commands, a controlled input change uses the same entry point and working directory. Require different nonempty outputs, an identical repeat, exact stream and exit assertions per call, and fresh log measurements bound to released workers. Line terminators remain part of exact stream equality. Stateful effects still need their own readback.
+
 The owner chooses Independent QA at submission. Approval binds that decision. Disabled projects skip independent assurance, feedback checks and final QA. Engineering checkpoints still validate the staged tree, authorized scope and delivery artifacts. With QA enabled, Supervisor checks feedback increments and evaluates outstanding criteria against the integrated candidate.
 
 QA prefers direct checks when possible. An explicit runtime policy takes precedence. For a service-managed intake without one, the selected installation can supply static Chromium and a single delivered Linux AppImage or Windows MSI per target. Automatic MSI handling assumes the installed executable is the package stem plus .exe at the installation root. Other deployments require a compatible recipe. Visibility of a resource does not authorize arbitrary setup by QA.
@@ -116,6 +166,8 @@ Only a contract with QA disabled can reach local `delivered` with checks recorde
 After fixing the testing environment, choose **Retest missing checks** on Independent QA or Supervisor or use `qa-request`. The controller rechecks the same candidate and retains earlier evidence history. A confirmed product defect returns to the owning sprint. Resume normal execution to let Engineering repair it.
 
 ## Browser verification
+
+The static browser recognizes both “no external network requests” and “zero external network requests” as request trace obligations. The same trace checks apply to both.
 
 The registered static browser records cumulative local and external request counts during the scenario. For an approved no-external-requests obligation, QA requires the recorded trace with zero external requests and at least one local request. Input-event obligations still require separate instrumentation. A visible state read alone cannot prove an exact result.
 

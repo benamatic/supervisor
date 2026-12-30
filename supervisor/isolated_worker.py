@@ -601,6 +601,7 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
 
     with measured_container(readonly, scratch, directory_metadata, fixture_root, boundary_dir, metrics) as (sid, record_path, record), open(os.devnull, "rb") as stdin, Path(log).open("xb") as output:
         command_started = time.monotonic()
+        initial_bytes = os.fstat(output.fileno()).st_size
         deadline = started + timeout
         if command_started >= deadline:
             raise TimeoutError("Isolated worker setup exhausted its deadline")
@@ -670,6 +671,8 @@ def run(argv, *, cwd, scratch, readonly, env, log, timeout=1800, directory_metad
             # acceptance until the worker boundary and full proof are verified.
             import hashlib
             record["command_result"] = {"exit_code": code.value, "log": str(log),
+                                        "appcontainer_capability_count": caps.CapabilityCount,
+                                        "initial_bytes": initial_bytes, "final_bytes": os.fstat(output.fileno()).st_size,
                                         "log_sha256": hashlib.sha256(Path(log).read_bytes()).hexdigest(),
                                         "seconds": round(time.monotonic() - command_started, 3)}
             gov.atomic(record_path, record)

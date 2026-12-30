@@ -114,37 +114,23 @@ def workflow_entries(names, excerpts, root_system, add, excluded):
                 consider(command, name, lines, i)
 
 
-def _root_build_system(names):
-    return (
-        "cmake"
-        if "CMakeLists.txt" in names
-        else "autotools"
-        if {"configure.ac", "Makefile.am"} <= names
-        else None
-    )
-
-
-def _configure_cmake(root_system, prerequisites, evidence):
-    if root_system == "cmake":
-        prerequisites.append(
-            {
-                "source": "CMakeLists.txt",
-                "kind": "cmake",
-                "cwd": ".",
-                "target": evidence.get("desktop_target") or evidence.get("target_platform"),
-                "reason": "Configure the root CMake build with its platform toolchain and dependencies before running CTest",
-            }
-        )
-    elif root_system == "autotools":
-        prerequisites.append(
-            {
-                "source": "configure.ac",
-                "kind": "autotools",
-                "cwd": ".",
-                "target": evidence.get("desktop_target") or evidence.get("target_platform"),
-                "reason": "Configure the root Autotools build with its dependencies before running make check",
-            }
-        )
+def _root_build_system(names, prerequisites, evidence):
+    if "CMakeLists.txt" in names:
+        system = "cmake"
+        source = "CMakeLists.txt"
+        reason = "Configure the root CMake build with its platform toolchain and dependencies before running CTest"
+    elif {"configure.ac", "Makefile.am"} <= names:
+        system = "autotools"
+        source = "configure.ac"
+        reason = "Configure the root Autotools build with its dependencies before running make check"
+    else:
+        return None
+    prerequisites.append({
+        "source": source, "kind": system, "cwd": ".",
+        "target": evidence.get("desktop_target") or evidence.get("target_platform"),
+        "reason": reason,
+    })
+    return system
 
 
 def _discover_gradle(names, add):
@@ -218,23 +204,15 @@ def _matching_tests(root_tests, directory):
     ]
 
 
-def _ambiguous_tests(matches, excerpts):
-    return not matches or any(re.search(r"^(?:async )?def test_", excerpts.get(n, ""), re.M) for n in matches)
-
-
-def _check_directory(directory, names, argv):
-    if directory != "." and directory + "/__init__.py" in names:
+def _unittest_command(matches, excerpts, directory, names, parent):
+    # A bare test function needs a framework-specific command. Let planning
+    # bind it instead of letting unittest silently collect zero tests.
+    if not matches or any(re.search(r"^(?:async )?def test_", excerpts.get(n, ""), re.M) for n in matches):
+        return None
+    argv = ["python", "-B", "-m", "unittest", "discover", "-s", directory, "-v"]
+    if directory != "." and (parent / directory / "__init__.py").as_posix() in names:
         argv.extend(["-t", "."])
-
-
-def _python_projects(root_system, names):
-    return (
-        [] if root_system else [n for n in names if P(n).name in ("pyproject.toml", "pytest.ini", "setup.py")]
-    )
-
-
-def _contains_project(parent, manifest, python_manifests):
-    return str(parent) == "." or any(P(n).parent == parent and n < manifest for n in python_manifests)
+    return argv
 
 
 def _local_test_files(names, prefix, python_manifests, parent):
@@ -252,14 +230,6 @@ def _local_test_files(names, prefix, python_manifests, parent):
     ]
 
 
-def _direct_tests(local_tests, parent, directory):
-    return [n for n in local_tests if str(P(n).relative_to(parent).parent) == directory]
-
-
-def _discovered_tests(found):
-    return [r for r in found if r["kind"] == "test"]
-
-
 def discover(evidence):
     names = set(evidence.get("files", []))
     excerpts = evidence.get("excerpts", {})
@@ -269,17 +239,18 @@ def discover(evidence):
     seen_commands = set()
     # CI often builds unrelated release utilities, documentation and web assets.
     # A root build system is stronger evidence of the product's entry point.
-    root_system = _root_build_system(names)
-    _configure_cmake(root_system, prerequisites, evidence)
+    root_system = _root_build_system(names, prerequisites, evidence)
+
     def add(argv, ref, cwd=".", kind="test", platform=None):
         if not argv or cwd.startswith(("/", "\\")) or ".." in P(cwd).parts:
             return
         row = dict(argv=argv, cwd=cwd, kind=kind, ref=ref, platform=platform,
                    source_id=evidence.get("source_id"),
                    target=evidence.get("target_platform") or evidence.get("desktop_target"))
-        def canonical(args):
-            return [args[0], *args[2:]] if len(args) > 2 and args[0] in ("npm", "pnpm", "yarn") and args[1] == "run" else args
-        key = (tuple(canonical(argv)), cwd)
+        canonical = argv
+        if len(argv) > 2 and argv[0] in ("npm", "pnpm", "yarn") and argv[1] == "run":
+            canonical = [argv[0], *argv[2:]]
+        key = (tuple(canonical), cwd)
         if key not in seen_commands:
             seen_commands.add(key)
             found.append(row)
@@ -298,18 +269,18 @@ def discover(evidence):
     _discover_build_files(root_system, root_first, manifests, add)
     package_names = _package_files(manifests, root_system, excerpts, names, root_first)
 
-    def check_script(kind, names, add, name):
-        if scripts.get(kind) and "no test specified" not in str(scripts[kind]):
-            manager = "pnpm" if "pnpm-lock.yaml" in names else "yarn" if "yarn.lock" in names else "npm"
-            add([manager, "run", kind], name, str(P(name).parent), kind)
-
-    for name in package_names:
+    def add_package_scripts(name):
         try:
             scripts = json.loads(excerpts.get(name, "{}")).get("scripts", {})
         except (ValueError, AttributeError):
-            continue
+            return
         for kind in ("test", "build"):
-            check_script(kind, names, add, name)
+            if scripts.get(kind) and "no test specified" not in str(scripts[kind]):
+                manager = "pnpm" if "pnpm-lock.yaml" in names else "yarn" if "yarn.lock" in names else "npm"
+                add([manager, "run", kind], name, str(P(name).parent), kind)
+
+    for name in package_names:
+        add_package_scripts(name)
     # Python helper tests are relevant only for a Python product at the root.
     python_manifest = any(n in names for n in ("pyproject.toml", "setup.py", "setup.cfg", "pytest.ini", "tox.ini"))
     root_tests, python_root = _root_test_files(names, root_system, python_manifest)
@@ -321,20 +292,20 @@ def discover(evidence):
         else:
             for directory in (".", "test", "tests"):
                 matches = _matching_tests(root_tests, directory)
-                # A bare test function needs a framework-specific command; unittest
-                # would silently collect zero tests. Let planning bind that command.
-                if _ambiguous_tests(matches, excerpts):
-                    continue
-                argv = ["python", "-B", "-m", "unittest", "discover", "-s", directory, "-v"]
-                _check_directory(directory, names, argv)
-                add(argv, matches[0])
+                argv = _unittest_command(matches, excerpts, directory, names, P("."))
+                if argv:
+                    add(argv, matches[0])
     # Nested Python products have their own working directory. Avoid treating
     # test files belonging to another nested manifest as tests for this one.
-    python_manifests = _python_projects(root_system, names)
+    python_manifests = [] if root_system else [
+        n for n in names if P(n).name in ("pyproject.toml", "pytest.ini", "setup.py")
+    ]
+    seen_projects = {P(".")}
     for manifest in sorted(python_manifests):
         parent = P(manifest).parent
-        if _contains_project(parent, manifest, python_manifests):
+        if parent in seen_projects:
             continue
+        seen_projects.add(parent)
         prefix = str(parent) + "/"
         local_tests = _local_test_files(names, prefix, python_manifests, parent)
         if not local_tests:
@@ -344,12 +315,9 @@ def discover(evidence):
         else:
             directories = sorted({str(P(n).relative_to(parent).parent) for n in local_tests})
             for directory in directories:
-                matches = _direct_tests(local_tests, parent, directory)
-                if any(re.search(r"^(?:async )?def test_", excerpts.get(n, ""), re.M) for n in matches):
-                    continue
-                argv = ["python", "-B", "-m", "unittest", "discover", "-s", directory, "-v"]
-                if directory != "." and (parent / directory / "__init__.py").as_posix() in names:
-                    argv.extend(["-t", "."])
-                add(argv, manifest, str(parent))
-    tests = _discovered_tests(found)
+                matches = [n for n in local_tests if str(P(n).relative_to(parent).parent) == directory]
+                argv = _unittest_command(matches, excerpts, directory, names, parent)
+                if argv:
+                    add(argv, manifest, str(parent))
+    tests = [r for r in found if r["kind"] == "test"]
     return {"entries": found, "tests": tests, "prerequisites": prerequisites, "excluded": excluded}

@@ -913,18 +913,10 @@ def _lease_is_reusable(diagnostic, check, fixture):
     )
 
 
-def _replace_lease(lease, key, lease_key, reusable):
-    return lease and (key != lease_key or not reusable)
-
-
 def _finalize_results(results, lease, exc):
     for row in results:
         if (row.get("observation") or {}).get("lease") == lease:
             row.update(status="inconclusive", cleanup_error=str(exc)[:1000])
-
-
-def _missing_evidence(row):
-    return row.get("evidence") and not row.get("retained_lease") and not row.get("recovery")
 
 
 def _attach_observation(row, m, purpose, bindings):
@@ -950,10 +942,6 @@ def _finalize_status(row, elapsed, results):
         )
     row["review_seconds"] = elapsed
     row["selected_count"] = sum(r["status"] != "deferred" and not r.get("reused") for r in results)
-
-
-def _count_execution(row, results):
-    row["executed_count"] = sum(bool(r.get("evidence")) and not r.get("reused") for r in results)
 
 
 def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=False, only=None,
@@ -1054,7 +1042,7 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
 
     def summarize_results(elapsed):
         for row in results:
-            if _missing_evidence(row):
+            if row.get("evidence") and not row.get("retained_lease") and not row.get("recovery"):
                 try:
                     _attach_observation(row, m, purpose, bindings)
                 except (OSError, ValueError, KeyError) as exc:
@@ -1063,7 +1051,7 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
             row["available_count"] = len(p["checks"])
             row["applicable_count"] = len(applicable_checks(p, definitions))
             row["reused_count"] = sum(bool(r.get("reused")) for r in results)
-            _count_execution(row, results)
+            row["executed_count"] = sum(bool(r.get("evidence")) and not r.get("reused") for r in results)
 
 
     def acquire_review_lease(check, config, fixture, row):
@@ -1077,7 +1065,7 @@ def run_review(cfg, root, candidate, changed=None, stop=lambda: False, final=Fal
             lease_key = key
             reusable = False
             prepared_lease = None
-        elif _replace_lease(lease, key, lease_key, reusable):
+        elif lease and (key != lease_key or not reusable):
             m.close(lease)
             lease = None
         if lease and not using_prepared:
@@ -1212,10 +1200,6 @@ def _approved_reproductions(p):
     ]
 
 
-def _find_result(rows, check):
-    return next((x for x in rows if check and x["id"] == check["id"]), None)
-
-
 def corroborate(cfg, root, candidate, rows, proposals, source, files, stop):
     """Replay only approved failed checks explicitly identified by independent QA."""
     p = policy(cfg)
@@ -1227,7 +1211,7 @@ def corroborate(cfg, root, candidate, rows, proposals, source, files, stop):
         if not reproduction.startswith("native:"):
             continue
         check = next((x for x in p["checks"] if x["id"] == reproduction[7:]), None)
-        row = _find_result(rows, check)
+        row = next((x for x in rows if check and x["id"] == check["id"]), None)
         if (not check or not row or row.get("status") != "failed" or not row.get("evidence")
                 or set(proposal.get("requirement_ids", [])) != set(check["requirements"])
                 or not proposal.get("files") or any(not any(c.path_matches(f, pattern)
