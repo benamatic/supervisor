@@ -275,8 +275,8 @@ class SupervisorGuestTools : Form {
     }
 #endif
     // The wire carries hashes only. Never open an existing profile directory or follow a link.
-    static string localRoot;
-    static System.Collections.Generic.HashSet<string> initialDirs;
+    static string localRoot, roamingRoot;
+    static System.Collections.Generic.HashSet<string> localDirs, roamingDirs;
     static string Hex(byte[] data) {
         using(var h=System.Security.Cryptography.SHA256.Create())
             return BitConverter.ToString(h.ComputeHash(data)).Replace("-","").ToLowerInvariant();
@@ -364,13 +364,18 @@ class SupervisorGuestTools : Form {
             HistoryStart=File.ReadAllText(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),"stage-monitor"));
             UserStart=Installs(Microsoft.Win32.Registry.CurrentUser);
         }
+        localDirs=Baseline(Environment.SpecialFolder.LocalApplicationData,out localRoot);
+        roamingDirs=Baseline(Environment.SpecialFolder.ApplicationData,out roamingRoot);
+    }
+    static System.Collections.Generic.HashSet<string> Baseline(Environment.SpecialFolder folder,out string root) {
+        root=null;
         try {
-            localRoot=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (!Path.IsPathRooted(localRoot) || (File.GetAttributes(localRoot)&FileAttributes.ReparsePoint)!=0) return;
+            root=Environment.GetFolderPath(folder);
+            if (!Regex.IsMatch(root,@"^[A-Za-z]:\\") || (File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0) return null;
             var baseline=new System.Collections.Generic.HashSet<string>();
-            foreach(string dir in Directory.GetFileSystemEntries(localRoot)) baseline.Add(Identity(Path.GetFileName(dir)));
-            initialDirs=baseline;
-        } catch { initialDirs=null; }
+            foreach(string dir in Directory.GetFileSystemEntries(root)) baseline.Add(Identity(Path.GetFileName(dir)));
+            return baseline;
+        } catch { return null; }
     }
     [StructLayout(LayoutKind.Sequential)]
     struct FileInfoNative {
@@ -380,10 +385,13 @@ class SupervisorGuestTools : Form {
         Microsoft.Win32.SafeHandles.SafeFileHandle handle, out FileInfoNative info);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern uint GetFinalPathNameByHandle(
         Microsoft.Win32.SafeHandles.SafeFileHandle handle, System.Text.StringBuilder path, uint length, uint flags);
-    static string Measure(string directory, string name) {
-        if (initialDirs==null || initialDirs.Contains(directory)) return "unavailable";
+    static string Measure(string directory, string name, bool roaming) {
+        var initialDirs=roaming?roamingDirs:localDirs;
+        string root=roaming?roamingRoot:localRoot;
+        if (initialDirs==null || initialDirs.Contains(directory) ||
+            (File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0) return "unavailable";
         int count=0;
-        foreach(string dir in Directory.GetFileSystemEntries(localRoot)) {
+        foreach(string dir in Directory.GetFileSystemEntries(root)) {
             if (++count>512) return "unavailable";
             if (Identity(Path.GetFileName(dir))!=directory) continue;
             if ((File.GetAttributes(dir)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=FileAttributes.Directory)
@@ -417,8 +425,8 @@ class SupervisorGuestTools : Form {
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     static string ProfileFacts(string query) {
         var fields=query.Split(' ');
-        if(fields.Length!=3 || !Regex.IsMatch(query,@"\Afacts [0-9a-f]{64} [0-9a-f]{64}\z")) return "invalid";
-        string file=Measure(fields[1],fields[2]);
+        if(!Regex.IsMatch(query,@"\Afacts (?:roaming )?[0-9a-f]{64} [0-9a-f]{64}\z")) return "invalid";
+        string file=Measure(fields[fields.Length-2],fields[fields.Length-1],fields.Length==4);
         using(var self=System.Security.Principal.WindowsIdentity.GetCurrent()) {
             string sid=Identity(self.User.Value);
             var app=target;

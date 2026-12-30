@@ -16,13 +16,17 @@ profile_capture = ContextVar("profile_capture",default=None)
 
 def profile_key(name):
     """One simple app-owned text file, never a path on the diagnostic channel."""
+    roaming = isinstance(name, str) and name.startswith("roaming:")
+    if roaming:
+        name = name[len("roaming:"):]
     if not isinstance(name,str) or not re.fullmatch(
             r"[A-Za-z0-9_-][A-Za-z0-9_ -]{0,62}[A-Za-z0-9_-]?/[A-Za-z0-9_-]{1,64}[.]txt",name):
-        raise ValueError("Require one application directory and simple .txt basename under LocalAppData")
+        raise ValueError("Require one application directory and simple .txt basename under LocalAppData or roaming AppData")
     if any(part.endswith(" ") or re.fullmatch(r"(?i:con|nul|prn|aux|lpt[0-9]|com[0-9])",part.split(".")[0])
            for part in name.split("/")):
         raise ValueError("Invalid local text file")
-    return " ".join(hashlib.sha256(s.lower().encode("ascii")).hexdigest() for s in name.split("/"))
+    hashes = " ".join(hashlib.sha256(s.lower().encode("ascii")).hexdigest() for s in name.split("/"))
+    return ("roaming " if roaming else "") + hashes
 
 
 def _network_policy(argv,state):

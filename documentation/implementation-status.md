@@ -1,5 +1,9 @@
 # Implementation status
 
+## Measure both Windows AppData roots and pair source inspection with desktop proof
+
+Development Windows cycle 12 admitted two of ten. Add a separate roaming baseline and restricted hash-only selector, preserve the last assertion during planning, and bind combined Windows source inspections to deployed inputs and measured guest behavior. Three focused regressions passed and the paired adapter compiled.
+
 ## Bind explicit Python module descriptions to measured stdin imports
 
 Development cycle 8 named the module without its extension. Accept the explicit module form with the same pinned stdin and AST checks and request filenames in future reports. Focused positive and unrelated-import regression passed.

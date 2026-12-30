@@ -196,12 +196,52 @@ def discover(cfg):
         return
 
 
+def source_component(row, builds):
+    """Windows source inspection combined with real application startup."""
+    target = row["target"]
+    expected = row.get("expected", "")
+    return bool(target.get("platform") == "windows" and target.get("capability") == "component"
+                and builds.get("windows", {}).get("provider") == "windows_python_source"
+                and re.search(r"\b(?:inspect|review|examine|verify|check)\b", expected, re.I)
+                and re.search(r"(?:\.py\b|\bimports?\b|\bsource\b)", expected, re.I)
+                and re.search(r"\b(?:startup|launch\w*|window|desktop|gui|tkinter)\b", expected, re.I))
+
+
+def component_inputs(candidate, entry):
+    from native_qa.windows_source import sources
+    from supervisor.observation_evidence import reference
+    path = candidate["identity_file"]
+    if reference(path)["sha256"] != candidate["manifest_sha256"]:
+        raise ValueError("Source inspection candidate changed")
+    files = cc.read_json(path)["files"]
+    selected = {name:files[name] for name in sources(entry, files) if name.lower().endswith((".py", ".pyw"))}
+    if not selected:
+        raise ValueError("No deployed Python source to review")
+    return selected
+
+
+def inspection_text(runtime, files):
+    from native_qa.windows_source import checked
+    import hashlib
+    remaining, result = 49152, {}
+    for name, digest in files.items():
+        path = checked(Path(runtime.stage).resolve(strict=True), name)
+        with path.open("rb") as stream:
+            raw = stream.read(remaining + 1)
+        if len(raw) > remaining or hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError("Source inspection exceeded its bound or candidate changed")
+        remaining -= len(raw)
+        result[name] = raw.decode("utf-8-sig")
+    return result
+
+
 def desktop_context(assignment, scenario, config, rows):
     from native_qa import integration
     row, = rows
     platform = row["target"]["platform"]
     native = integration.policy(config)
-    if (platform not in ("windows","linux") or "native" not in qa._oracle_methods(row)
+    inspection = source_component(row, native["builds"])
+    if (platform not in ("windows","linux") or ("native" not in qa._oracle_methods(row) and not inspection)
             or scenario["method"] != "native" or scenario["timeout_seconds"] != 120
             or qa._keys(scenario["criterion_keys"]) != {qa._target_key(row)}
             or set(scenario)-{"local_text_file"} != {"method","criterion_keys","timeout_seconds","steps","oracle_observation_ids"}):
@@ -223,7 +263,10 @@ def desktop_context(assignment, scenario, config, rows):
     effective = dict(config,native_qa=scoped)
     integration.policy(effective)
     integration.check_capability(scoped, definition)
-    return effective, dict(id=name,method="native",platform=platform,requirements=[row["id"]],definition=definition)
+    check = dict(id=name,method="native",platform=platform,requirements=[row["id"]],definition=definition)
+    if inspection:
+        check["inspect_entry"] = native["builds"][platform]["entry"]
+    return effective, check
 
 
 def source_preview(assignment, runtime, row, prepared=None):
@@ -387,7 +430,8 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                             "Windows SID firewall scope, MSI event history and machine/user uninstall registrations.")
                     packet["tools"]["profile_evidence"]=(
                         "For per-user text storage supply local_text_file using the actual pinned source location "
-                        "relative to LocalAppData in the form Directory/file.txt. One new application directory, "
+                        "using Directory/file.txt for LOCALAPPDATA, or roaming:Directory/file.txt for APPDATA. "
+                        "These are distinct locations. Include roaming: only for roaming AppData. One new application directory, "
                         "ASCII names, no traversal. The guest directly observes absence or SHA256 of up to 64KiB "
                         "of UTF8 text at every readout and after exit before launcher click. Supervisor matches raw "
                         "and LF-normalized text against exact readouts. This can verify stored text, unchanged storage "
@@ -560,7 +604,7 @@ def _desktop_target(platform, builds, row, plan, catalogue):
     return (
         platform in ("windows", "linux")
         and platform in builds
-        and "native" in qa._oracle_methods(row)
+        and ("native" in qa._oracle_methods(row) or source_component(row, builds))
         and not plan.get("independent_trace")
         and not any(row["id"] in c["requirements"] for c in catalogue.values())
     )
@@ -645,6 +689,10 @@ def execute(assignment, runtime):
     qa_activity.note(runtime, "discover")
     catalogue = qa._approved_catalogue(runtime.config)
     eligible, missing = qa._available(assignment,runtime,catalogue,plans,builds.get("web"))
+    for row in eligible[:]:
+        if source_component(row, builds) and _desktop_target("windows", builds, row, plans.get(row["id"], {}), catalogue):
+            eligible.remove(row)
+            missing[qa._target_key(row)] = qa._blocked(row, "Requires combined source and desktop observations")
     results = {}
     desktop_rows = []
 

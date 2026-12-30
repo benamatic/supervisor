@@ -495,6 +495,10 @@ def _verify_dynamic_browser(receipt, runtime, environment):
         if not contract["project"].get("qa_policy") or receipt["sprint_id"] is not None:
             raise ValueError("Final desktop observation not authorized")
         config, check = desktop_context(receipt,request["dynamic_desktop"],runtime.config,rows)
+        if check.get("inspect_entry"):
+            from supervisor.final_qa import component_inputs
+            if request.get("component_sources") != component_inputs(receipt["candidate"], check["inspect_entry"]):
+                raise ValueError("Component source binding changed")
         if (request["definition_sha256"] != governance.digest(check["definition"])
                 or receipt["method"] != "native" or environment["platform"] != check["platform"]
                 or receipt["actions"] != check["definition"]["guest_job"]["visual_actions"]):

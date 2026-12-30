@@ -433,6 +433,32 @@ class InfrastructureTests(unittest.TestCase):
         save(get(),False)
         self.assertFalse(qa_activity.enabled(cfg))
 
+    def test_combined_component_review(self):
+        from supervisor.observation_evidence import reference
+        row = dict(id="A", target_key="k", target=dict(platform="windows", capability="component"),
+                   expected="Inspect source imports and startup")
+        builds = {"windows": {"provider":"windows_python_source"}}
+        self.assertTrue(final_qa._desktop_target("windows", builds, row, {}, {}))
+        for plan, registry in [({"independent_trace":True}, {}), ({}, {"test":{"requirements":["A"]}})]:
+            self.assertFalse(final_qa._desktop_target("windows", builds, row, plan, registry))
+        self.assertFalse(final_qa.source_component(dict(row, expected="Check calculation"), builds))
+        self.assertFalse(final_qa.source_component(row, {"windows":{"provider":"other"}}))
+        oracle = dict(schema_version=3, criteria=[dict(criterion_id="A", target_key="k",
+                      expected_sha256=governance.digest(row), required_observations=[dict(id="effect")])])
+        with self.assertRaises(ValueError):
+            qa._matching_plans(oracle, row, dict(method="native"), {})
+        self.assertTrue(qa._matching_plans(oracle, row, dict(method="native"), {}, inspection=True))
+        path = self.root / "main.py"
+        path.write_bytes(b"import sys\n")
+        manifest = self.root / "manifest.json"
+        governance.atomic(manifest, dict(files={"main.py":reference(path)["sha256"]}))
+        files = final_qa.component_inputs(dict(identity_file=str(manifest), manifest_sha256=reference(manifest)["sha256"]), "main.py")
+        runtime = SimpleNamespace(stage=self.root)
+        self.assertEqual(final_qa.inspection_text(runtime, files), {"main.py":"import sys\n"})
+        path.write_bytes(b"import os\n")
+        with self.assertRaises(ValueError):
+            final_qa.inspection_text(runtime, files)
+
     def test_windows_python_source(self):
         from native_qa import windows_source as ws
         self.assertEqual(ws.entrypoint("& 'C:/Python/python.exe' -E -s -S -B -m demo"), "-m demo")
@@ -516,7 +542,9 @@ class InfrastructureTests(unittest.TestCase):
         import hashlib
         from supervisor.desktop_tools import profile_key
         from supervisor.observation_evidence import profile_observations
-        for path in ["../x.txt","c:/x.txt","dir/aux.txt","dir/x.exe","foo/bar/x.txt","dir/a.txt:ad"]:
+        local = profile_key("Example/result.txt")
+        self.assertEqual(profile_key("roaming:Example/result.txt"), "roaming " + local)
+        for path in ["roaming:../x.txt","roaming:dir/aux.txt","roaming:roaming:d/a.txt","../x.txt","c:/x.txt","dir/aux.txt","dir/x.exe","foo/bar/x.txt","dir/a.txt:ad"]:
             with self.assertRaises(ValueError):
                 profile_key(path)
         label="readout:display:1"
