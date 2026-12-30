@@ -56,6 +56,30 @@ class CommandEvidenceTests(unittest.TestCase):
         self.assertFalse(qa._allowed_local(row, "local_command"))
         self.assertFalse(qa._allowed_local(dict(target=dict(platform="windows", capability="native")), "component"))
 
+    def test_local_planning_preserves_obligation_and_error(self):
+        row = dict(id="A", target_key="k", target=dict(platform="any", capability="cli"))
+        plan = dict(criterion_id="A", required_observations=[dict(id="check")])
+        assignment = dict(schema_version=1, project_id="p", assignment_id="a", operation_id="op",
+                          contract_sha256="c"*64, sprint_id=None, candidate_manifest_sha256="d"*64,
+                          criteria=[row])
+        packet = dict(assignment)
+        prompt = qa._include_plan_context({"A": plan}, packet, [row], "")
+        self.assertNotIn("Use browser", prompt)
+        self.assertIn("contrasting input", prompt)
+        spec = cc.read_json(Path(qa.__file__).parent / "schemas/qa_observation_request.json")
+        schema = bind_qa_request_schema(spec, packet, {})["properties"]["observations"]["items"]
+        self.assertIn("oracle_observation_ids", schema["required"])
+        self.assertEqual(schema["properties"]["oracle_observation_ids"]["items"]["enum"], ["check"])
+        request = dict(qa._header(assignment), observations=[])
+        runtime = SimpleNamespace(should_stop=lambda: False, invoke=Mock(return_value=request))
+        errors = [{"error": "unrelated"}]
+        with patch.object(qa, "_validate_selection", side_effect=ValueError("missing exit")):
+            self.assertIsNone(qa._retry_individual_plans(assignment, runtime, prompt, packet, errors=errors))
+        self.assertEqual(runtime.invoke.call_count, 2)
+        self.assertIn("missing exit", runtime.invoke.call_args.args[2])
+        self.assertIn("missing exit", qa._selection_error(errors, ("A", "k")))
+        self.assertIn("unrelated", qa._selection_error(errors, ("B", "k")))
+
     def test_disposable_component_streams(self):
         stage = self.root / "stage"
         stage.mkdir()

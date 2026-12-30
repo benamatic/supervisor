@@ -12,6 +12,10 @@ New local QA commands and component checks use separate stdout and stderr handle
 
 The selection schema offers local methods compatible with the assigned targets. Component-only requests retain the component method when exercising an inventoried public Python script. The controlled input sequence still needs distinct nonempty output, an exact repeat and exit assertions. Independent review checks the source for dependency claims alongside the interpreter identity, worker capabilities and runtime measurements. Isolation alone cannot prove the absence of attempted network requests.
 
+### Independent planning corrections
+
+For dynamic local and browser checks with approved observations, the model request requires observation IDs from the approved set. Supervisor still validates exact per-target coverage. Local-only batches receive command guidance separately from browser interaction guidance. If a corrected batch leaves targets uncovered, QA can replan each missing target and correct that individual plan once before execution. A rejected individual plan retains its own error. No planning attempt earns behavioral credit.
+
 ## 0.4.4
 
 Independent QA is opt-in at submission. Enabled projects use the simplest compatible observer for each obligation, including direct component and command-line checks before desktop automation. Missing capabilities block delivery. Disabled projects skip independent dispatch and record unverified local delivery only after the other gates pass. See [Infrastructure and final testing](../infrastructure-042.md).

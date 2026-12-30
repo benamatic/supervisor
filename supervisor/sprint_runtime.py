@@ -260,6 +260,16 @@ def bind_qa_request_schema(spec, assignment, cfg):
                if any(_allowed_local(row, method) for row in criteria)]
     local_schema["properties"]["method"]["enum"] = methods
     choices = [local_schema] if methods else []
+    # The generic transport also supports unplanned observations. For an approved
+    # plan constrain the model to the supplied IDs before host target validation.
+    plans = assignment.get("approved_plans", [])
+    if plans and all(plan.get("required_observations") for plan in plans):
+        ids = sorted({obs["id"] for plan in plans for obs in plan["required_observations"]})
+        for schema in (local_schema, browser_schema):
+            field = schema["properties"]["oracle_observation_ids"]
+            field["minItems"] = 1
+            field["items"]["enum"] = ids
+            schema["required"].append("oracle_observation_ids")
     browser = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
     browser_methods = [method for method in ("browser", "api") if any(
         row["target"]["platform"] in ("any", "web") and web_capability(row["target"]) in (None, method)

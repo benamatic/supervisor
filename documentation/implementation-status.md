@@ -1,5 +1,9 @@
 # Implementation status
 
+## Bind QA planning to approved observations and retain individual diagnostics
+
+Development CLI cycle 6 admitted five of seven. The remaining plans omitted required IDs or exit checks. Scoped planning and bounded individual correction passed three focused checks. No prior outcomes were rescored.
+
 ## Fresh trial and local command evidence corrections
 
 The December 30 trial on 24cb861c recorded one verified delivery after autonomous browser recovery. CLI QA admitted four of seven targets. Component selection proposed an incompatible method and two commands lacked independent stderr evidence. Windows Engineering stopped before QA when a pinned Python stdin check imported a module without its filename extension. This trial did not exercise automatic two-account selection.
