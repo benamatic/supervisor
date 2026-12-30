@@ -1,7 +1,41 @@
 """Resolve the committed native selection without mutating onboarding history."""
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
+
+
+def profile_registration():
+    """Local operator enrollment, scoped to one checkout and OS identity."""
+    checkout = os.path.normcase(str(Path(__file__).resolve().parents[1]))
+    key = hashlib.sha256(checkout.encode("utf-8")).hexdigest()
+    return Path(os.environ["LOCALAPPDATA"]) / "Supervisor" / "qa-profiles" / key / "windows.json"
+
+
+def enrolled_profiles():
+    if not os.environ.get("LOCALAPPDATA"):
+        return None
+    path = profile_registration()
+    if not path.is_file():
+        return None
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(record, dict) or set(record) != {"root", "parent", "template"}
+            or not isinstance(record["root"], str) or not Path(record["root"]).is_absolute()
+            or any(not isinstance(record[k], str) or not re.fullmatch("[a-f0-9]{64}", record[k])
+                   for k in ("parent", "template"))):
+        raise ValueError("Invalid two-account Windows enrollment")
+    return record
+
+
+def needs_profiles(text):
+    """Routing hint only. Neither source names nor project names select a guest."""
+    return bool(re.search(
+        r"\b(?:(?:second|different|another|two|other|separate|multiple|distinct|each)"
+        r"(?: (?:local|windows|standard|os)){0,3} (?:users?|accounts?|profiles?)"
+        r"|(?:multi|per|cross)[ -]user|switch (?:users|accounts)|user isolation"
+        r"|(?:user|account|profile)s? (?:isolation|[ab]\b.*\b(?:user|account|profile) [ab]))\b",
+        " ".join(text.split()), re.I))
 
 
 def machine_dir(root):

@@ -75,10 +75,8 @@ debug infrastructure, propose patches or issue verdicts."""
     # approved oracle, the same guest capabilities and the same replay limits.
     multi = []
     if common.get("tools", {}).get("guest_ui", {}).get("profile_switch"):
-        multi = [case for case in cases if re.search(
-            r"\b(?:(?:second|different|another|two|other|separate|multiple)(?: windows)? "
-            r"(?:users?|accounts?|profiles?)|multi[- ]?user|switch users)\b",
-            case["criterion"].get("expected", ""), re.I)]
+        from supervisor.native_selection import needs_profiles
+        multi = [case for case in cases if needs_profiles(case["criterion"].get("expected", ""))]
     ordinary = [case for case in cases if case not in multi]
     proposals = []
     for group in ([ordinary] if ordinary else []) + [[case] for case in multi]:

@@ -1095,7 +1095,11 @@ def stage_kit(destination, digest, stop):
 def recipe(entry, vm):
     import json
     speech = speech_reference()
-    fixture = json.loads(os.environ.get("SUPERVISOR_QA_PROFILE_FIXTURE", "{}"))
+    raw = os.environ.get("SUPERVISOR_QA_PROFILE_FIXTURE")
+    fixture = json.loads(raw) if raw else {}
+    if not raw and vm.get("backend") == "qemu" and vm.get("backing_chain"):
+        from supervisor.native_selection import enrolled_profiles
+        fixture = enrolled_profiles() or {}
     paired = (vm.get("backend")=="qemu" and contracts.digest(vm)==fixture.get("template")
               and Path(vm["disk"]).resolve().is_relative_to(Path(fixture["root"]).resolve()))
     return {"provider": "windows_python_source", "entry": entry,

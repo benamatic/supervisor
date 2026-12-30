@@ -9,6 +9,35 @@ from native_qa import guest_jobs, quick_setup, sandbox, sandbox_setup as setup
 from supervisor import final_qa, governance
 
 
+def synthetic(root, provider, expected):
+    from supervisor import project_contract as cc, governance
+    from supervisor.sprint_runtime import file_ref
+    anchor=root/"anchor"
+    intake=anchor/"agency/intakes/unit-test"
+    state=intake/"profile/state"
+    source=root/"neutral"
+    governance.atomic(anchor/"infrastructure/selection.json", dict(root=str(provider)))
+    criterion=dict(id="C1",expected=expected,target=dict(platform="windows",capability="native"))
+    scope=cc.validate_contract(dict(schema_version=2,objective="Neutral Windows routing test",
+        project=dict(name="Fixture",mode="new",current_state="empty",qa_policy="verification_required"),
+        authority=dict(local_execution=True),
+        requirements=[dict(id="R1",outcome="Observe",acceptance=[criterion])]))
+    (intake/"contract.json").parent.mkdir(parents=True, exist_ok=True)
+    (intake/"contract.json").write_bytes(cc.canonical_bytes(scope))
+    governance.atomic(intake/"approval.json",dict(schema_version=1,project_id="test",intake_id=intake.name,
+        contract_sha256=cc.contract_sha256(scope),review_sha256="a"*64,source_root=str(source),
+        source_id=None,context_manifest_sha256="b"*64,approved_at="2026-01-01T00:00:00Z",
+        approved_by="synthetic unit fixture",request_id="fixture"))
+    snapshot=dict(source_id="s",tree_id="t",candidate_id="c",files={"window.py":"c"*64})
+    governance.atomic(state/"snapshot.json",snapshot)
+    identity=dict(source_id="s",tree_id="t",candidate_id="c",identity_file=str(state/"snapshot.json"),
+                  manifest_sha256=file_ref(state/"snapshot.json")["sha256"])
+    candidate=dict(identity=identity,delivery=dict(artifacts=[],entrypoint="python window.py"))
+    governance.atomic(state/"state.json",dict(checkpoint=identity,sprints={"S":dict(retained_candidate=candidate)}))
+    return dict(approval=file_ref(intake/"approval.json"),contract=file_ref(intake/"contract.json"),
+                source_root=str(source),state_dir=str(state),project_id="test")
+
+
 class SandboxProviderTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -60,6 +89,68 @@ class SandboxProviderTests(unittest.TestCase):
             profile=dict(cfg,native_qa={"explicit":True})
             final_qa.discover(profile)
             self.assertEqual(profile["native_qa"],{"explicit":True})
+
+    def test_profile_routing(self):
+        from supervisor import native_selection as selection
+        for cue in ("another Windows user","Two local accounts","per-user notes",
+                    "user A and user B","a second standard Windows user"):
+            self.assertTrue(selection.needs_profiles(cue))
+        for text in ("Open a window","enter two values","edit a user profile"):
+            self.assertFalse(selection.needs_profiles(text))
+        install=self.root/"install"
+        child=self.root/"guest"
+        install.mkdir()
+        child.mkdir()
+        (child/"derived").touch()
+        cfg=synthetic(self.root,install,"Save under two Windows users")
+        contract=final_qa.cc.read_json(cfg["contract"]["path"])
+        a=dict(backend="qemu",disk=str(install/"base"),sha256="a"*64)
+        link=dict(path=a["disk"],sha256=a["sha256"])
+        b=dict(a,disk=str(child/"derived"),sha256="b"*64,backing_chain=[link])
+        record=dict(root=str(child),template="d"*64,parent="c"*64)
+        regs={install:dict(vm=a,template=record["parent"]),
+              child:dict(vm=b,template=record["template"],managed_node=True)}
+        import os
+        with patch.dict(os.environ,SUPERVISOR_QA_PROFILE_FIXTURE=""), \
+             patch.object(selection,"enrolled_profiles",return_value=record), \
+             patch("native_qa.readiness.verify",side_effect=lambda path,key:regs[path]), \
+             patch.object(setup,"preference",return_value="qemu") as preferred:
+            choose=final_qa.profile_fixture
+            self.assertEqual(choose(install,cfg,contract),(child,b))
+            for bad in (dict(cfg,project_id="other"),dict(cfg,source_root=str(child)),
+                        dict(cfg,approval=dict(cfg["approval"],sha256="a"*64))):
+                with self.assertRaises(ValueError):
+                    choose(install,bad,contract)
+            preferred.return_value="sandbox"
+            with self.assertRaises(ValueError):
+                choose(install,cfg,contract)
+            preferred.return_value="qemu"
+            link["sha256"]="c"*64
+            with self.assertRaises(ValueError):
+                choose(install,cfg,contract)
+            link["sha256"]=a["sha256"]
+            with Path(cfg["contract"]["path"]).open("ab") as stream:
+                stream.write(b" ")
+            with self.assertRaises(ValueError):
+                choose(install,cfg,contract)
+            cfg=synthetic(self.root,install,"Open a single window")
+            ordinary=final_qa.cc.read_json(cfg["contract"]["path"])
+            self.assertEqual(choose(install,cfg,ordinary),(install,None))
+
+    def test_profile_enrollment_scope(self):
+        import os
+        from supervisor import native_selection as selection
+        with patch.dict(os.environ,LOCALAPPDATA=str(self.root)):
+            path=selection.profile_registration()
+            self.assertIsNone(selection.enrolled_profiles())
+            entry=dict(root=str(self.root/"guest"),parent="a"*64,template="b"*64)
+            governance.atomic(path,entry)
+            self.assertEqual(selection.enrolled_profiles(),entry)
+            for invalid in (dict(entry,root="relative"),dict(entry,template="stale"),
+                            dict(entry,approval="unexpected")):
+                governance.atomic(path,invalid)
+                with self.assertRaises(ValueError):
+                    selection.enrolled_profiles()
 
     def test_evidence_backend(self):
         from native_qa import contracts

@@ -1,5 +1,13 @@
 # Infrastructure and final testing
 
+## Windows account isolation for source projects
+
+The test service can use an already prepared QEMU child with a second standard user. The one-time local enrollment belongs to the OS user and checkout. `supervisor.native_selection.profile_registration()` resolves its location outside the checkout. The JSON record contains the absolute child `root`, the verified parent template digest in `parent` and the verified child digest in `template`. Never supply these from candidate files. Keep the registered parent, child and their verified backing chain intact. The legacy explicit per-run fixture takes precedence.
+
+During source discovery, only a new Windows-only project with required verification, local execution authority and native acceptance wording indicating multiple accounts or per-user isolation qualifies. Supervisor checks the current receipt, contract, project, intake, source and state paths. It verifies the parent and derived image before staging the companion on a disposable clone. A stale or inconsistent enrollment blocks staging. Without enrollment the ordinary provider remains available. Explicit native policies, Windows Sandbox, package delivery and non-Windows projects retain their normal selection. No host users or VM images are created by discovery.
+
+Account selection is not evidence of isolation. Confirm the actual guest capability, distinct user hashes, observed storage and return to the first user in the independent receipts. The heuristic can miss unusual language. A missing capability or missing measurement must remain visible.
+
 ## Windows testing
 
 **Windows Sandbox** is the initial Windows desktop preference. Select **Setup** to enable it and verify input and screen reading on a disposable desktop. The client runs on a private desktop. A busy Sandbox or failed private launch stops setup without using a visible client. After upgrading from the visible provider, run Setup again to establish a version 2 registration. The host needs Windows 11 24H2 or newer on a supported edition, virtualization, the Microsoft Sandbox client with `wsb`, .NET Framework, and English OCR. Approve Windows elevation if prompted. If the CLI is missing after activation, open Windows Sandbox once to finish Microsoft’s client installation and select **Setup** again.

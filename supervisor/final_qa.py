@@ -12,18 +12,50 @@ from supervisor.observation_evidence import screens as screens
 from supervisor import functional_qa as qa, governance, qa_activity, project_contract as cc
 
 
+def _approved_profiles(cfg, contract):
+    from supervisor.native_selection import enrolled_profiles, needs_profiles
+    project = contract["project"]
+    if (project.get("mode") != "new" or project.get("qa_policy") != "verification_required"
+            or contract["authority"].get("local_execution") is not True):
+        return None
+    rows = cc.required_criteria(contract)
+    if ({r["target"]["platform"] for r in rows} != {"windows"}
+            or not any(r["target"]["capability"] == "native" and needs_profiles(r["expected"]) for r in rows)):
+        return None
+    fixture = enrolled_profiles()
+    if not fixture:
+        return None
+    from hashlib import sha256
+    approval = Path(cfg["approval"]["path"])
+    raw = approval.read_bytes()
+    import json
+    receipt = cc.validate_message("approval_receipt", json.loads(raw))
+    digest = cfg["contract"]["sha256"]
+    if (sha256(raw).hexdigest() != cfg["approval"]["sha256"]
+            or receipt["contract_sha256"] != digest or cc.contract_sha256(contract) != digest
+            or sha256(Path(cfg["contract"]["path"]).read_bytes()).hexdigest() != digest
+            or receipt["project_id"] != cfg["project_id"] or receipt["intake_id"] != approval.parent.name
+            or Path(receipt["source_root"]).resolve() != Path(cfg["source_root"]).resolve()
+            or Path(cfg["state_dir"]).resolve() != (approval.parent/"profile/state").resolve()):
+        raise ValueError("Windows profile selection requires the current approved intake")
+    return fixture
+
+
 def profile_fixture(root, cfg, contract):
-    """Constrain an explicit per-run Windows fixture to its approved parent."""
+    """Use a matching explicit fixture or an enrolled child of this approved provider."""
     import json
     import os
     from native_qa import readiness, sandbox_setup
     raw = os.environ.get("SUPERVISOR_QA_PROFILE_FIXTURE")
-    if not raw:
-        return root
-    fixture = json.loads(raw)
-    if (fixture["contract"] != cfg["contract"]["sha256"] or
-            fixture["approval"] != cfg["approval"]["sha256"]):
-        return root
+    if raw:
+        fixture = json.loads(raw)
+        if (fixture["contract"] != cfg["contract"]["sha256"] or
+                fixture["approval"] != cfg["approval"]["sha256"]):
+            return root, None
+    else:
+        fixture = _approved_profiles(cfg, contract)
+        if not fixture:
+            return root, None
     child = Path(fixture["root"]).resolve(strict=True)
     if (child == root or child in root.parents or root in child.parents
             or {r["target"]["platform"] for r in cc.required_criteria(contract)} != {"windows"}
@@ -43,7 +75,9 @@ def profile_fixture(root, cfg, contract):
             or not Path(b["disk"]).resolve(strict=True).is_relative_to(child)
             or b != dict(a, disk=b["disk"], sha256=b["sha256"], backing_chain=chain)):
         raise ValueError("Profile fixture does not extend the selected QEMU image")
-    return child
+    if not current.get("managed_node"):
+        raise ValueError("Expected a managed Windows profile derivative")
+    return child, b
 
 
 def _discover_packages(platforms, regs, artifacts, builds):
@@ -85,6 +119,7 @@ def discover(cfg):
     from supervisor.native_selection import selection_path
 
     def select_windows_source(windows_source, saved, snapshot_for, builds, regs):
+        nonlocal root
         entries = {
             windows_source.entrypoint(candidate["delivery"].get("entrypoint", ""))
             for sprint in saved["sprints"].values()
@@ -100,7 +135,16 @@ def discover(cfg):
             entry = entries.pop()
             try:
                 windows_source.sources(entry, snapshot_for(saved["checkpoint"])["files"])
-                builds["windows"] = windows_source.recipe(entry, regs["windows"]["vm"])
+                vm = regs["windows"]["vm"]
+                if vm["backend"] == "qemu":
+                    selected, child_vm = profile_fixture(root, cfg, contract)
+                    if child_vm is not None:
+                        paired = windows_source.recipe(entry, child_vm)
+                        if not paired.get("profile_fixture"):
+                            raise ValueError("Companion unavailable for the selected Windows image")
+                        root, builds["windows"] = selected, paired
+                        return
+                builds["windows"] = windows_source.recipe(entry, vm)
             except (ValueError, OSError, KeyError) as exc:
                 cfg["_windows_source_gap"] = str(exc)
 
@@ -121,7 +165,6 @@ def discover(cfg):
                 return
         from native_qa.setup import registered_capabilities
         from native_qa import sandbox_setup
-        root = profile_fixture(root, cfg, contract)
         regs = registered_capabilities(root)
         if sandbox_setup.preference(root)=="sandbox":
             sandbox = sandbox_setup.registration(root)

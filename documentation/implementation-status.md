@@ -1,5 +1,9 @@
 # Implementation status
 
+## Automatic Windows profile selection
+
+The local trial checkout can route new, approved Windows Python source projects to an enrolled two-account QEMU child without operator action after approval. A synthetic routing check exercised ordinary and paired paths. A disposable neutral window verified two distinct standard accounts, input on both, denied socket probes and return to the first account. A fresh three-project campaign remains outstanding.
+
 ## Local trial after simplification
 
 Cycle 31 seven admitted including C8 with explicit identity timeline. C2 false interaction flag skipped two planned reads. 133 closed leases. Verified 27 campaign references and 31 bound point checks. Added strict observation-only eligibility with negative tests for required changes, actions, no steps and incomplete coverage. 24 targeted checks passed.
