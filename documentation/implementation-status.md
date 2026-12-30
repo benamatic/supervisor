@@ -1,5 +1,9 @@
 # Implementation status
 
+## Preserve measured expectations while expanding partial desktop plans
+
+Cycle 14 admitted nine of ten. A partial script omitted two workflow branches. Give the independent planner separate remaining action and reading budgets, and accept expansions only through validation and independent measurement. Three focused tests passed including missing blank and missing relaunch negatives.
+
 ## Budget independent Windows relaunch plans and check for post-launch observations
 
 Cycle 13 admitted eight of ten including distinct storage across A, B and A. One script ended at the launcher and another omitted the required reopen. Separate planning for relaunch cases and use the bounded pre-input correction with the original expectations and action limits. Three focused tests passed.

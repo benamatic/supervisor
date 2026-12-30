@@ -69,6 +69,28 @@ class GroupChecks(TestCase):
         self.assertEqual(result[1], invalid[1]["program"])
         self.assertEqual(result[2], self.cases[2]["program"])
 
+    def test_expansion_preserves_blank_and_relaunch(self):
+        from copy import deepcopy
+        row = dict(self.rows[0], expected="Restore the display after reopening")
+        proposal = deepcopy(self.cases[0])
+        plan = proposal["program"]
+        plan.update(coverage="partial", local_text_file="Example/value.txt")
+        plan["steps"].insert(0, dict(verb="expect", label="readout:editor:1", value=""))
+        revision = deepcopy(proposal)
+        revised = revision["program"]
+        revised["coverage"] = "complete"
+        revised["steps"].extend([dict(verb="close", label="", value=""),
+            dict(verb="click", label="point:1:1", value=""),
+            dict(verb="expect", label="readout:display:1", value="Draft")])
+        packet = dict(tools=dict(guest_ui=dict(profile_switch=True), profile_evidence="present"))
+        for missing in (0, -2, None):
+            attempt = deepcopy(revision)
+            if missing is not None:
+                attempt["program"]["steps"].pop(missing)
+            self.runtime.invoke.side_effect = [dict(cases=[proposal]), dict(cases=[attempt]), dict(cases=[proposal])]
+            result = qa_batch.programs(self.runtime, packet, [(row, {})])
+            self.assertEqual(result[0], plan if missing is not None else revised)
+
     def test_partial_profile_reconsideration(self):
         from copy import deepcopy
         for item in self.cases:
