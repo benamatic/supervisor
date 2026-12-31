@@ -317,10 +317,39 @@ def engineering_python(config, department):
         return None
     entries.extend(p for p in root.glob("*.dll") if p.is_file() and p.resolve() == p
                    and re.fullmatch(r"(python3[0-9]*t?|vcruntime140(_1)?)\.dll", p.name, re.I))
+    # Standard CPython ships the script libraries outside Lib and DLLs.
+    for stem, required in (("tcl", "init.tcl"), ("tk", "tk.tcl")):
+        for folder in (root / "tcl").glob(stem + "[0-9]*"):
+            if (re.fullmatch(stem + r"\d+\.\d+", folder.name)
+                    and (folder / required).is_file() and (folder / required).resolve() == folder / required):
+                entries.append(folder)
     return exe, entries
 
 
-def _pinned_python_import(command, files, description, pinned, output, report):
+_CHECK = re.compile(r'^(?:"[^"\r\n]*\\pwsh\.exe"\s+-Command\s+")?# supervisor-check:(K[1-9]\d{0,3})[ \t]*\r?\n', re.I)
+
+
+def _command_index(events, assignment_id):
+    """Seal terminal engine identities before interpreting any report."""
+    rows = {}
+    labels = set()
+    for line in events.read_text(encoding="utf-8").splitlines():
+        event = json.loads(line)
+        item = event.get("item", {})
+        if event.get("type") != "item.completed" or item.get("type") != "command_execution":
+            continue
+        identifier = item["id"]
+        label = _CHECK.match(item.get("command", ""))
+        label = label[1] if label else None
+        if not identifier or identifier in rows or label and label in labels:
+            raise ValueError("Duplicate Engineering command identity")
+        labels.add(label)
+        rows[identifier] = dict(assignment_id=assignment_id, command_id=label,
+                                event_sha256=governance.digest(event), exit_code=item.get("exit_code"))
+    return rows
+
+
+def _pinned_python_import(command, files, description, pinned, output, report, *, named=False):
     """Recognize a top-level import in a literal stdin or inline check, without executing it."""
     import ast
     if not pinned:
@@ -355,7 +384,7 @@ def _pinned_python_import(command, files, description, pinned, output, report):
     modules = {alias.name for node in body if isinstance(node, ast.Import) for alias in node.names}
     modules.update(node.module for node in body if isinstance(node, ast.ImportFrom) and not node.level)
     names = [name for name in modules if name and name.isidentifier() and files.get(name + ".py")]
-    if stdin and any(re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"(?:\.py|\s+module)\b", description)
+    if (stdin or named) and any(re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"(?:\.py|\s+module)\b", description)
                      for name in names):
         return True
     lines = [" ".join(line.split()) for line in output.splitlines() if line.strip()] if isinstance(output, str) else []
@@ -363,6 +392,12 @@ def _pinned_python_import(command, files, description, pinned, output, report):
     claimed = re.search(r"\bOutput:\s+(.+)", " ".join(report.split()))
     return bool(names and len(" ".join(lines)) >= 16 and claimed
                 and re.fullmatch(measured + r"\.?(?:\s+.*)?", claimed[1]))
+
+
+class PlanningTimeout(TimeoutError):
+    def __init__(self, label, selection):
+        super().__init__(f"QA provider timeout in {label} after worker release")
+        self.selection = selection
 
 
 class ObserverUnavailable(RuntimeError):
@@ -480,6 +515,9 @@ class Runtime:
 
     def measure_engineering_check(self, check, assignment):
         """Seal an actual terminal command event referenced by Engineering."""
+        if assignment["assignment_id"] != self.binding["assignment_id"]:
+            raise ValueError("Stale Engineering assignment")
+        label = check.get("command_id")
         ids = set(re.findall(r"\bitem_\d+\b", check["description"]))
         if len(ids) > 1:
             raise ValueError("Engineering check has conflicting command event identities")
@@ -520,8 +558,8 @@ class Runtime:
         def invalid_command(args, discovery, mentioned, reported):
             return not args or (discovery and not mentioned) or not reported.startswith(args)
 
-        def missing_identifiers(ids, command, candidate_command, static_inspection):
-            if "@'" in command and not ids:
+        def missing_identifiers(command, candidate_command, static_inspection):
+            if "@'" in command:
                 # Accept only a directly piped script with explicit process exit propagation.
                 import shutil
                 line = command.strip().replace(chr(34), "").replace(chr(39), "").casefold()
@@ -534,19 +572,33 @@ class Runtime:
                         line = line.replace(path.casefold().replace(chr(92), chr(92)*2), name).replace(path.casefold(), name)
                 return not (candidate_command and command.count("@'") == command.count("'@") == 1
                             and re.search(r"\n@\s*\|\s*(?:&[ \t]+)?(?:node(?:\.exe)?(?:[ \t]+--input-type=(?:commonjs|module))?|python(?:\.exe)?(?:[ \t]+-[bes])*(?:[ \t]+-)?)[ \t]*(?:;|\r?\n)\s*exit\s+\$lastexitcode$", line))
-            return not ids and not (candidate_command or static_inspection)
+            return not (candidate_command or static_inspection)
 
         for invocation_path in sorted(self.cycle.glob("engineering-*.invocation.json")):
             invocation = read_json(invocation_path)
             if invocation["assignment_id"] != assignment["assignment_id"]:
                 continue
             events = verified_ref(invocation["events"], [self.cycle])
+            index = _command_index(events, assignment["assignment_id"])
+            if "command_index" in invocation or label:
+                if (invocation.get("command_index") != index or invocation.get("exit_code") != 0
+                        or not invocation.get("terminal")
+                        or read_json(verified_ref(invocation["process"], [self.cycle]))["state"] != "released"):
+                    raise ValueError("Invalid Engineering execution index or ownership")
             for line in events.read_text(encoding="utf-8").splitlines():
                 event = json.loads(line)
                 item = event.get("item", {})
                 if (skip_event(event, item)):
                     continue
-                command = item.get("command", "")
+                identity = index[item["id"]]
+                if (label and identity["command_id"] != label
+                        or identity["command_id"] and not label and not ids):
+                    continue
+                code = item["exit_code"]
+                if item.get("status", "completed" if code == 0 else "failed") != ("completed" if code == 0 else "failed"):
+                    continue
+                raw = item.get("command", "")
+                command = _CHECK.sub(lambda m: m[0].split("# supervisor-check:", 1)[0], raw)
                 # cmd.exe can quote the executable inside a quoted /c argument.
                 # Match through the escaped quote while retaining the exact event as proof.
                 lower = command.casefold().replace(chr(92) + '"', '"')
@@ -562,30 +614,38 @@ class Runtime:
                                      and bool(re.search(r"get-content|\bcat\b|\btype\b", lower)))
                 if ids and item["id"] not in ids:
                     continue
+                if re.search(r"(?:;|\n)\s*exit\s+0\b", lower):
+                    continue
                 if parser_files:
                     if ("system.management.automation.language.parser]::parsefile" not in lower
                             or not any(name in lower for name in parser_files)):
                         continue
-                elif reported:
-                    args = python_args(command)
-                    if invalid_command(args, discovery, mentioned, reported):
-                        continue
-                elif missing_identifiers(ids, command, candidate_command, static_inspection):
+                elif reported and invalid_command(python_args(command), discovery, mentioned, reported):
+                    continue
+                elif missing_identifiers(command, candidate_command, static_inspection):
                     if not _pinned_python_import(command, actual["files"], description,
                                                  engineering_python(self.config, self.binding["department"]),
-                                                 item.get("aggregated_output"), check["description"]):
+                                                 item.get("aggregated_output"), check["description"],
+                                                 named=bool(label or ids or code != 0)):
                         continue
                 if (check["result"] == "passed") != (item["exit_code"] == 0):
                     continue
-                commands.append({"event_id": item["id"], "command": command, "exit_code": item["exit_code"],
-                                 "event_sha256": governance.digest(event), "events": invocation["events"]})
+                diagnostic = item.get("aggregated_output") or ""
+                prerequisite = code and "_tkinter.TclError: Can't find a usable init.tcl" in diagnostic
+                if prerequisite and check["result"] != "blocked":
+                    raise ValueError("Unavailable Tcl runtime requires a blocked check")
+                commands.append({**identity, "event_id": item["id"], "command": raw,
+                                 "classification": "runtime_prerequisite" if prerequisite else check["result"],
+                                 "events": invocation["events"]})
 
         def measurement_result(commands, reported, parser_files):
             if not commands:
                 raise ValueError("Engineering check lacks actual matching command event")
+            if len(commands) != 1:
+                raise ValueError("Ambiguous Engineering command identity")
             record = {
-                "assignment_id": assignment["assignment_id"],
-                "observed_commands": commands[-1:] if reported or parser_files else commands,
+                "assignment_id": assignment["assignment_id"], "reported_result": check["result"],
+                "observed_commands": commands,
                 "reported_check_description": check["description"],
                 "scope": "Engineering internal execution; independent QA is required",
             }
@@ -767,6 +827,9 @@ class Runtime:
         if schema == "engineering_roadmap":
             ids = [c["id"] for r in self.contract["requirements"] for c in r["acceptance"]]
             spec["properties"]["units"]["items"]["properties"]["criterion_ids"]["items"]["enum"] = ids
+        if schema == "qa_command_intent":
+            from supervisor import qa_commands
+            return qa_commands.scope(spec, assignment)
         if schema == "qa_observation_request":
             return bind_qa_request_schema(spec, assignment, self.config)
         return spec
@@ -805,7 +868,35 @@ class Runtime:
             offset = argv.index("--skip-git-repo-check")
             argv[offset:offset] = [arg for frame in frames for arg in ("--image", frame)]
 
+    def remaining(self):
+        return self.department_seconds - (time.monotonic() - self.started_monotonic)
+
     def invoke(self, department, schema, prompt, assignment):
+        # Only read-only planning and judgment are repeatable. Never retry input,
+        # live guest reads, an operator stop, or a process of uncertain ownership.
+        if department != "qa" or schema not in (
+                "qa_observation_request", "qa_command_intent", "qa_behavior_review", "qa_batch"):
+            return self._invoke_once(department, schema, prompt, assignment)
+        from supervisor import qa_activity
+        selection = None
+        while True:
+            if self.operator_stop():
+                raise RuntimeError("QA interrupted by operator")
+            if self.remaining() < 15:
+                raise ObserverUnavailable("Insufficient QA time remaining for another agent call")
+            try:
+                return self._invoke_once(department, schema, prompt, assignment,
+                                         bounded=True, previous=selection)
+            except PlanningTimeout as exc:
+                rows = assignment.get("criteria", [])
+                qa_activity.note(self, "provider_timeout", rows, detail=str(exc))
+                if self.operator_stop() or self.remaining() < 60 or getattr(self, "_retried_timeout", False):
+                    raise ObserverUnavailable(str(exc)) from exc
+                self._retried_timeout = True
+                selection = exc.selection
+                qa_activity.note(self, "correction", rows, detail="Retry released read-only QA call once")
+
+    def _invoke_once(self, department, schema, prompt, assignment, *, bounded=False, previous=None):
         import engine_settings, engines
         from runner import run_owned
         if department != self.binding["department"] or schema == "qa_script_repair" or (schema == "qa_assisted" and department != "qa"):
@@ -948,7 +1039,8 @@ class Runtime:
             prompt += ("\nUse the exact pinned runtime path in the assignment where available. "
                        "If a verification attempt is unavailable inside the Engineering sandbox, "
                        "but the implementation and runnable delivery are ready for the independent "
-                       "restricted QA capability, report the limitation as a check not_run. "
+                       "restricted QA capability, report an unattempted check as not_run and an "
+                       "attempted prerequisite failure as blocked, with its command identity. "
                        "Only claim a run when the actual command references the candidate file. "
                        "For inline PowerShell here-strings pipe directly to node or python, "
                        "then exit $LASTEXITCODE. Do not create a product file pretending to be a host verification receipt.")
@@ -964,6 +1056,8 @@ class Runtime:
         errors = self.cycle / (label + ".stderr.log")
         role = "recovery" if schema == "qa_assisted" else department
         selection = engine_settings.resolve(engines.settings_root(self.config), role)
+        if previous is not None and previous != selection:
+            raise ObserverUnavailable("QA provider selection changed during timeout recovery")
         if schema == "qa_assisted":
             self.repair_model = selection["model"]
         if selection["engine"] != "codex":
@@ -1088,6 +1182,8 @@ class Runtime:
                 if (self.cycle / (label + ".process.json")).is_file()
                 else None,
             }
+            if schema == "engineering_result" and code == 0 and measured.get("terminal"):
+                invoked["command_index"] = _command_index(events, self.binding["assignment_id"])
             if constitution is not None:
                 invoked["engineering_constitution"] = constitution
             governance.atomic(self.cycle / (label + ".invocation.json"), invoked)
@@ -1111,12 +1207,27 @@ class Runtime:
                 upper = key.upper()
                 if any(part in upper for part in ("TOKEN", "SECRET", "PASSWORD", "API_KEY", "CREDENTIAL")):
                     role_env.pop(key, None)
+            remaining = self.remaining()
+            if bounded and remaining < 10:
+                raise ObserverUnavailable("Insufficient QA time after preparing agent request")
             code = run_owned(argv, cwd=self.stage, stdin_path=prompt_file,
                              stdout_path=events, stderr_path=errors,
                              env=role_env,
                              should_stop=self.operator_stop,
-                             timeout=max(1, self.department_seconds - (time.monotonic() - self.started_monotonic)),
+                             timeout=min(180, remaining - 5) if bounded else max(1, remaining),
                              process_record=self.cycle / (label + ".process.json"))
+        except TimeoutError as exc:
+            if not bounded or str(exc) != "Owned process timed out":
+                raise
+            path = self.cycle / (label + ".process.json")
+            process = read_json(path)
+            if process.get("state") != "released" or type(process.get("exit_code")) is not int:
+                raise RuntimeError("QA timeout with unresolved process ownership") from exc
+            code = process["exit_code"]
+            governance.atomic(self.cycle / (label + ".timeout.json"), dict(
+                error=str(exc), schema=schema, assignment_id=self.binding["assignment_id"],
+                process=file_ref(path), remaining_seconds=self.remaining()))
+            raise PlanningTimeout(label, selection) from exc
         finally:
             measured = parse_measurement()
 

@@ -476,7 +476,9 @@ class SupervisorGuestTools : Form {
     static Process peer;
     static StreamReader input;
     static StreamWriter output;
-    static volatile bool away;
+    static volatile bool away, parked;
+    static readonly object turn = new object();
+    static readonly System.Threading.AutoResetEvent resume = new System.Threading.AutoResetEvent(false);
     public static bool secondary;
     public static bool Switchable { get { return secondary || peer!=null; } }
     static string Account { get { return Environment.MachineName+"\\"+PeerName; } }
@@ -556,7 +558,18 @@ class SupervisorGuestTools : Form {
         var thread=new System.Threading.Thread(new System.Threading.ThreadStart(delegate {
             while(true) {
                 string command=input.ReadLine();
-                if(command==null || command.Length>512) return;
+                if(command==null || command.Length>520) return;
+                // Only the primary launcher emits turn controls. Guest commands are framed separately.
+                if(command=="turn") { output.WriteLine(parked?"returned":"active"); continue; }
+                if(command=="resume" && parked) {
+                    parked=false;
+                    output.WriteLine("starting");
+                    resume.Set();
+                    continue;
+                }
+                if(!command.StartsWith("call ",StringComparison.Ordinal)) return;
+                if(parked) { output.WriteLine("unavailable between sessions"); continue; }
+                command=command.Substring(5);
                 string reply;
                 try { reply=Run(command); } catch(Exception ex) {reply="unavailable "+ex.GetType().Name;}
                 output.WriteLine(reply.Replace('\r',' ').Replace('\n',' '));
@@ -564,19 +577,40 @@ class SupervisorGuestTools : Form {
         }));
         thread.IsBackground=true; thread.Start();
     }
+    static bool visited;
+    public static bool YieldTurn() {
+        if(!secondary || target!=null) return false;
+        parked=true;
+        return resume.WaitOne(240000);
+    }
     public static bool Visit() {
-        if(peer==null || peer.HasExited) return false;
-        output.WriteLine("start");
-        away=true;
-        if(!peer.WaitForExit(240000) || peer.ExitCode!=0) return false;
-        away=false;
-        peer.Dispose(); peer=null;
-        return true;
+        // Keep the authenticated companion and its original profile baseline.
+        // No second bootstrap, credential or disk. Only switch after normal exit.
+        lock(turn) {
+            if(peer==null || peer.HasExited || target!=null || away) return false;
+            output.WriteLine(visited?"resume":"start");
+            if(visited && input.ReadLine()!="starting") return false;
+            visited=true;
+            away=true;
+        }
+        var elapsed=Stopwatch.StartNew();
+        while(elapsed.ElapsedMilliseconds<240000 && !peer.HasExited) {
+            System.Threading.Thread.Sleep(100);
+            lock(turn) {
+                output.WriteLine("turn");
+                string status=input.ReadLine();
+                if(status=="returned") { away=false; return true; }
+                if(status!="active") return false;
+            }
+        }
+        return false;
     }
     static string Run(string command) {
-        if(away) {
-            output.WriteLine(command);
-            return input.ReadLine() ?? "unavailable peer";
+        lock(turn) {
+            if(away) {
+                output.WriteLine("call "+command);
+                return input.ReadLine() ?? "unavailable peer";
+            }
         }
         if(command=="spaces") return SpaceCount();
         copied=0;copyPending=false;
@@ -926,8 +960,9 @@ class SupervisorSource {
                 if(result==DialogResult.Retry) {
                     dialog.Hide();
                     System.Threading.Thread.Sleep(250);
-                    if(isPeer) return 0;
-                    if(!SupervisorGuestTools.Visit()) return 10;
+                    if(isPeer) {
+                        if(!SupervisorGuestTools.YieldTurn()) return 11;
+                    } else if(!SupervisorGuestTools.Visit()) return 10;
                     continue;
                 }
                 if(isPeer && result!=DialogResult.OK) return 11;

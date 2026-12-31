@@ -1,5 +1,9 @@
 # Supervisor documentation
 
+## Local reliability work
+
+See [intake checks](reference/intake.md), [command and browser evidence](reference/execution.md), [Windows account journeys](infrastructure-042.md) and [focused evidence](implementation-status.md).
+
 ## v0.4.9
 
 Use the [standalone QA Testing Lab](qa-testing-lab.md) for natural-language tasks on hidden Windows guests.

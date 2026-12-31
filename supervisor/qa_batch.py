@@ -25,6 +25,10 @@ def _reopen(case):
 
 
 def _session_gap(case, steps):
+    from supervisor.native_selection import account_switches
+    required = account_switches(case["criterion"].get("expected", ""))
+    if sum(s["verb"] == "click" and s["label"] == "point:1:120" for s in steps) < required:
+        return f" The ordered account journey needs at least {required} measured switches."
     if not _reopen(case):
         return ""
     launches = [i for i,s in enumerate(steps)
@@ -124,12 +128,16 @@ those samples require a real local_text_file target from source and readouts.
 """ if group is ordinary else """
 Plan this account transition independently. In reason, specify each session's
 step count and the total including the return session. Budget backwards from
-the required FINAL exact readouts. Include both switch clicks and every exit,
+the required FINAL exact readouts. Include every required switch and exit,
 field focus, input and read. Keep a separately required current-account reopen
 before a switch distinct from the later return. Budget for each independently.
 For arbitrary input use exactly ONE digit per
 distinct value here, never a pair. Prescribed values take priority. Never
 truncate a plan at a switch. If coverage cannot fit, explicitly report the gap."""
+        if group[0] in multi:
+            from supervisor.native_selection import account_switches
+            count = max(2, account_switches(group[0]["criterion"]["expected"]))
+            extra += f" Include at least {count} switch clicks and {count+1} distinct measured sessions."
         if group[0] in sessions:
             extra = """
 Plan the required reopen independently. FIRST plan a complete 24-step
@@ -352,12 +360,13 @@ def _preflight(program,tools):
         profile_key(program["local_text_file"])
     switches=[i for i,s in enumerate(steps) if s["verb"]=="click" and s["label"]=="point:1:120"]
     if switches:
-        if (len(switches)!=2 or not tools.get("guest_ui",{}).get("profile_switch")
+        if (len(switches)<2 or not tools.get("guest_ui",{}).get("profile_switch")
                 or not program.get("local_text_file")):
-            raise ValueError("Two measured switches require the available profile fixture")
-        a,b=switches
-        if not all(any(s["verb"]=="expect" and s["label"].startswith("readout") for s in part)
-                   for part in (steps[:a],steps[a+1:b],steps[b+1:])):
+            raise ValueError("Require measured account return and the available profile fixture")
+        launches = [i for i,s in enumerate(steps) if s["verb"]=="click" and s["label"] in ("point:1:1","point:1:120")]
+        bounds = [-1, *launches, len(steps)]
+        if not all(any(s["verb"]=="expect" and s["label"].startswith("readout") for s in steps[a+1:b])
+                   for a,b in zip(bounds, bounds[1:])):
             raise ValueError("Missing exact readout in a user session")
 
 
@@ -517,6 +526,10 @@ def execute(assignment, runtime, pairs):
                             raise TimeoutError("Stopped before desktop execution")
                         if packet.get("tools",{}).get("profile_evidence"):
                             _preflight(program,packet["tools"])
+                            if program.get("coverage") == "complete":
+                                gap = _session_gap({"criterion": row}, program["steps"])
+                                if gap:
+                                    raise ValueError(gap)
                         with ExitStack() as case:
                             result = final_qa.run_program(
                                 assignment, runtime, row, plan, case if index else stack,

@@ -463,7 +463,7 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                         packet["tools"]["controls"]["launch"] = (
                             "One Windows disk, two standard users. Initial launch as the first user. "
                             "After the current program exits click point:1:1 for the SAME user, or click "
-                            "point:1:120 for the OTHER user. Switch out and back exactly once for "
+                            "point:1:120 for the OTHER user. Include the full sequence and at least one round trip for "
                             "a two-user check. These launcher clicks automatically wait for verified exit "
                             "and the new foreground when local_text_file is selected. No wait verbs needed. "
                             "Each session needs its own exact readout. Never target a launcher while live.")
@@ -476,7 +476,7 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                             "For a multi-user case use local_text_file and the verified switch control. "
                             "After normal exit use click point:1:120 to launch as the second standard Windows "
                             "user on the same disk. After that user exits click point:1:120 to return to the "
-                            "first. One round trip per case. point:1:1 always reopens as the current user. "
+                            "first. Switch again for every required return to the other user. point:1:1 always reopens as the current user. "
                             "Record exact reads in each session. Launcher clicks wait for normal exit and "
                             "the new foreground, so omit redundant wait steps around those clicks.")
                     else:
@@ -630,7 +630,8 @@ def _ordinary_groups(eligible, catalogue):
         groups = [components, [r for r in eligible if r not in components]]
     # Keep large independent selections within a manageable planning and review context.
     if not catalogue:
-        groups = [part[i:i+12] for part in groups for i in range(0,len(part),12)]
+        size = 4 if any(r["target"]["platform"] == "web" for r in eligible) else 12
+        groups = [part[i:i+size] for part in groups for i in range(0,len(part),size)]
     return groups
 
 
@@ -667,13 +668,21 @@ def _retry_static_gaps(assignment, runtime, eligible, results, catalogue):
         if row["target"]["platform"] != "web" or result.get("status") != "blocked":
             continue
         reason = result["observed"].removeprefix("Testing unavailable: ")
-        if not reason.startswith(("Native check blocked: inconclusive",
+        if not reason.startswith(("Native check blocked: inconclusive at ",
                                   "Independent QA could not establish ", "QA selection remains invalid")):
             continue
         retry.append(row)
         notes[key] = reason[:700]
+    if retry and runtime.config.get("state_dir"):
+        from native_qa import integration
+        policy = integration.policy(runtime.config)
+        root = Path(runtime.config["state_dir"])
+        if policy and (root / "native-qa"/"native.sqlite").exists():
+            manager = integration.manager(root, policy, readonly=True)
+            if any(lease["project"] == policy["project"] for lease in manager.status()["leases"]):
+                raise ValueError("Prior browser lease still owned")
     for group in _ordinary_groups(retry, {}):
-        if not group or runtime.should_stop():
+        if not group or runtime.should_stop() or (hasattr(runtime, "remaining") and runtime.remaining() < 60):
             return
         packet = [dict(id=row["id"],reason=notes[qa._target_key(row)]) for row in group]
         qa_activity.note(runtime,"correction",group,detail="Retesting inconclusive browser checks")

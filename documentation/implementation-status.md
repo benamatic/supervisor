@@ -1,5 +1,11 @@
 # Implementation status
 
+## Local reliability checks before fresh qualification
+
+Focused checks covered stateless command compilation, malformed batches, missing and duplicate identities, wrong exits, trace rejection, controlled AppContainer streams, command index changes, limited planning retry and stale discovery. A neutral Chrome page exercised nested labels, role and label lookup, Tab focus, Space toggle, ambiguity, hidden content and DOM replacement. A disposable copy of the pinned interpreter reproduced an unusable init.tcl with the earlier library set. Including the two bundled script libraries initialized Tcl and Tk 8.6.15. This comparison does not identify every cause of a historical sandbox failure.
+
+Read-only checks identified repeated examples, a missing initial negative control, a four-session journey and a blocked initialization command in previous records. The paired Windows adapter compiled. Synthetic session replay and earlier blank, relaunch and account checks passed. Neither compilation nor replay qualifies a live guest journey. Provider delay causes, arbitrary natural-language coverage, actual project delivery and repeatability remain outside this focused evidence.
+
 ## Route graphical launches to Windows QA and separate independent validation states
 
 New drafts classify window launches by visible behavior and budget each Windows case within guest limits. Check independent starting states before review, preserve required literals and use verified source plus native evidence for matching graphical Python commands. Four focused regressions passed. An in-memory check of the prior contract routed its launch and identified the compound validation case. Fresh scoring follows separately.

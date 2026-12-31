@@ -52,6 +52,7 @@ EVENTS = {
     "plan": "Choosing tests for the approved criteria",
     "correction": "Correcting the proposed checks",
     "rejected": "Plan rejected before execution",
+    "provider_timeout": "QA agent timed out and released its worker",
     "test": "Running checks",
     "browser_retry": "Retrying in a fresh offline browser after a file access error",
     "script": "Running the interaction script in the VM",
@@ -70,6 +71,21 @@ EVENTS = {
 }
 
 
+def classify(event, detail):
+    """Diagnostic labels have no authority over the independent result."""
+    if event == "provider_timeout" or "QA provider timeout" in detail:
+        return "provider_timeout"
+    if "unavailable" in detail.lower() and ("runtime" in detail.lower() or "prerequisite" in detail.lower()):
+        return "runtime_prerequisite"
+    if "locator snapshot" in detail:
+        return "unresolved_locator"
+    if "QA selection remains invalid" in detail or event in ("correction", "rejected"):
+        return "invalid_plan" if event != "correction" else "correction"
+    if "evidence" in detail.lower():
+        return "evidence_gap"
+    return "observer_unavailable"
+
+
 def note(runtime, event, rows=(), *, detail=""):
     if not getattr(runtime, "cycle", None):
         return
@@ -80,6 +96,9 @@ def note(runtime, event, rows=(), *, detail=""):
         item = dict(at=governance.utc(), event=event, keys=[[r["id"], r["target_key"]] for r in rows])
         if detail:
             item["detail"] = detail[:300]
+            if event in ("correction", "rejected", "missing", "provider_timeout"):
+                item["diagnostic"] = detail
+                item["classification"] = classify(event, detail)
         if event == "start":
             item["pid"] = os.getpid()
         with path.open("a", encoding="utf8") as log:
@@ -110,7 +129,7 @@ def _event_message(item, checks):
     code = item["event"]
     label = EVENTS[code]
     detail = text(item.get("detail"), 300)
-    concise = code in ("missing", "plan", "correction", "rejected", "assisted_trigger", "assisted_stop")
+    concise = code in ("provider_timeout", "missing", "plan", "correction", "rejected", "assisted_trigger", "assisted_stop")
     names = []
     for key in item["keys"]:
         row = checks.get(tuple(key))

@@ -533,7 +533,12 @@ Design the canonical project contract. Preserve the original IDs and exact matri
 Give each required platform its own acceptance criterion. Desktop browser means web platform
 with browser capability. Reserve native for actual operating system applications.
 QA records every required result automatically. Avoid duplicate criteria for running
-other checks. Keep scenarios independent with no more than 30 interactions each.
+other checks. Before assigning new IDs, group compatible stateless command examples
+by behavior and target, including each input, output, negative control and exit in
+the same criterion. Avoid redundant umbrella criteria for the same examples.
+Allow at most 32 distinct stateless examples including controls per criterion.
+Keep distinct aggregate obligations, all original IDs and all prescribed values.
+Keep scenarios independent with no more than 30 interactions each.
 For Windows GUI work each criterion gets ONE clean guest script with at most
 24 steps including observations and at most 19 inputs. Count focus clicks,
 individual keys, confirmations, validation feedback, storage checks, session
@@ -931,11 +936,17 @@ def render(raw):
         plan = cc.read_json(ref["path"])
         if plan.get("schema_version") == 3:
             body.append("<h2>Independent acceptance</h2>")
+            if "observation_preflight" in plan:
+                body.append("<p>Observer checks before approval. Availability and limits do not prove behavior.</p><pre>"
+                            + esc(json.dumps(plan["observation_preflight"], indent=2)) + "</pre>")
             for item in plan["criteria"]:
                 due = "Final QA" if contract["project"].get("qa_policy") else item["defer_until"] or ("Final acceptance" if item["checkpoint"] == "final" else item["sprint_id"])
                 body.append("<h3>" + esc(item["criterion_id"]) + " / " + esc(due) + "</h3>")
                 for observation in item["required_observations"]:
                     body.append("<p>" + esc(observation["id"]) + " &mdash; " + esc(observation["description"]) + "</p>")
+                if item.get("initially_absent"):
+                    body.append("<p>Measure absence first, then a positive control for "
+                                + esc(json.dumps(item["initially_absent"])) + "</p>")
                 if item["requires_change"]:
                     body.append("<p>Measure the intended change before and after the action.</p>")
                 if item["independent_trace"]:

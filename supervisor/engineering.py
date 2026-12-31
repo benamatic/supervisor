@@ -337,7 +337,12 @@ def admit_report(assignment, raw_report, runtime):
     for outcome in outcomes:
         for criterion in outcome["acceptance"]:
             criterion_owners.setdefault(criterion["id"], set()).add(outcome["id"])
+    command_ids = set()
     for check in report["checks"]:
+        if "command_id" in check:
+            if check["command_id"] in command_ids or check["result"] == "not_run":
+                raise ValueError("Invalid Engineering command reference")
+            command_ids.add(check["command_id"])
         # A terminal report may cite exact original criterion IDs where the
         # check's references require their owning outcomes. Normalize this
         # unambiguous assignment-local mapping only; raw IDs remain retained.
@@ -350,7 +355,9 @@ def admit_report(assignment, raw_report, runtime):
             check["outcome_ids"] = list(dict.fromkeys(
                 next(iter(criterion_owners[identifier])) for identifier in ids
             ))
-        if check["result"] in ("passed", "failed", "blocked") and not check.get("evidence_ref"):
+        if check["result"] in ("passed", "failed", "blocked"):
+            if check.get("evidence_ref"):
+                _ref(check["evidence_ref"], assignment, runtime)
             receipt = runtime.measure_engineering_check(deepcopy(check), assignment)
             if not receipt:
                 raise ValueError("Executed Engineering check lacks verified event evidence")

@@ -64,7 +64,12 @@ runtime captures its contents and identity.
 For outcome evidence_refs on a candidate, cite actual staged source files
 using forward-slash relative paths and null sha256. Supervisor measures the
 bytes and checks the candidate inventory. These files cannot prove a test ran.
-Run each test command separately and propagate its exit code. Never append
+Run each test command separately and propagate its exit code. Put a unique
+comment # supervisor-check:K1 alone on its first line, then the command
+on the next line. Increment K1, K2, ... per attempt. Return that command_id
+for the exact reported attempt. Use null for a check never executed.
+Keep one check per invocation with all affected outcomes. An executed
+prerequisite failure is blocked with its diagnostic, never a success. Never append
 checkpoint reads or file listings that could mask a failed command.
 Record relevant checks with the actual command, output and observed result
 in the description. For Python import checks identify the exact imported

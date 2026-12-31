@@ -371,6 +371,7 @@ class LauncherClient:
         if capture is not None and command in ("click 1 1", "click 1 120"):
             capture.client=self
             capture.sample(-1,None)
+            capture.focus=None
         if not re.fullmatch(SERIAL_COMMAND, command):
             raise ValueError("Unsupported bounded launcher tool command")
         if self.discovery is None:

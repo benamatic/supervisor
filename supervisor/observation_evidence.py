@@ -83,7 +83,7 @@ def profile_observations(receipt, native, readings):
     name=scenario.get("local_text_file")
     switches = [i for i,step in enumerate(scenario["steps"])
                 if step["verb"]=="click" and step["label"]=="point:1:120"]
-    if switches and (len(switches)!=2 or not name):
+    if switches and (len(switches)<2 or not name):
         raise ValueError("Require a measured return to the first user")
     if not name:
         return []
@@ -140,7 +140,7 @@ def profile_observations(receipt, native, readings):
         user=item["user_sha256"]
         if frame:
             identities.setdefault(session,user)
-        if switches and (identities.get(session)!=user or (session==2 and user!=identities.get(0))
+        if switches and (identities.get(session)!=user or user!=identities.get(session % 2)
                          or (session==1 and user==identities.get(0))):
             raise ValueError("Unverified Windows user transition")
         if (item["lease"]!=native["lease"] or item["action"]!=(index if frame else -1) or item["screenshot"]!=frame
@@ -159,7 +159,7 @@ def profile_observations(receipt, native, readings):
                 if digest==hashes[0]:
                     exact.append(i)
         observations.append(dict(item,exact_utf8_matches=exact,lf_matches=matches))
-    if switches and len(identities)!=3:
+    if switches and len(identities)!=len(switches)+1:
         raise ValueError("Missing Windows session readings")
     return observations
 
@@ -338,6 +338,11 @@ def verify_plan(receipt, contract, runtime):
         from supervisor.final_qa import desktop_context
         _, check = desktop_context(receipt, request["dynamic_desktop"], runtime.config, rows)
         if receipt["status"] == "passed":
+            from supervisor.native_selection import account_switches
+            switches = sum(s["verb"] == "click" and s["label"] == "point:1:120"
+                           for s in request["dynamic_desktop"]["steps"])
+            if switches < account_switches(rows[0]["expected"]):
+                raise ValueError("Missing approved account transition")
             screens(receipt, next(p for p in plan["criteria"] if p["criterion_id"] == rows[0]["id"]))
         binding = qa.approved_oracle_selection(assignment,check,rows)
         if binding.get("oracle_observation_ids") != request["dynamic_desktop"]["oracle_observation_ids"]:

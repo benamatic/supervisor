@@ -37,9 +37,22 @@ def window_launch(text):
                                   r"prints?|console output|headless|without (?:a |any )?window)\b", text))
 
 
+def account_switches(text):
+    """Lower bound from explicit ordered account visits, not a prediction of results."""
+    if not re.search(r"\b(?:users?|accounts?|profiles?)\b", text, re.I):
+        return 0
+    path = []
+    for name in re.findall(r"\b(?:(?i:user|account|profile|as|to)\s+)([AB])\b", text):
+        if not path or name != path[-1]:
+            path.append(name)
+    literal = re.findall(r"\bA(?:\s*[-–→]\s*[AB]){2,}\b", text)
+    visits = max([len(path), *(len(re.findall("[AB]", group)) for group in literal)])
+    return max(2, visits - 1) if visits >= 2 else 0
+
+
 def needs_profiles(text):
     """Routing hint only. Neither source names nor project names select a guest."""
-    return bool(re.search(
+    return bool(account_switches(text) or re.search(
         r"\b(?:(?:second|different|another|two|other|separate|multiple|distinct|each)"
         r"(?: (?:local|windows|standard|os)){0,3} (?:users?|accounts?|profiles?)"
         r"|(?:multi|per|cross)[ -]user|switch (?:users|accounts)|user isolation"

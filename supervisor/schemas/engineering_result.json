@@ -157,6 +157,10 @@
           "limitation": {
             "type": "string",
             "minLength": 1
+          },
+          "command_id": {
+            "type": "string",
+            "pattern": "^K[1-9][0-9]{0,3}$"
           }
         },
         "required": [

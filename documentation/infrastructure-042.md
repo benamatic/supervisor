@@ -1,5 +1,11 @@
 # Infrastructure and final testing
 
+## Repeated Windows account visits
+
+On an eligible paired source lease, keep the original authenticated second launcher available after returning to the first account. Each switch still requires normal exit and launcher selection. The primary and companion serialize turn changes and diagnostic traffic on the original pipe. Each process has a bounded launch loop. No extra credential is created.
+
+Allow repeated alternating visits within 24 total steps and 19 non-observation actions. Require exact readouts in each session. Replay checks the ordered live and exit samples, screenshot bindings, two distinct user hashes and every return to its original identity. Storage hashes, privilege, network and installation readings remain separate observations for independent review. A missing session cannot satisfy an explicitly ordered journey.
+
 ## Windows account isolation for source projects
 
 The test service can use an already prepared QEMU child with a second standard user. The one-time local enrollment belongs to the OS user and checkout. `supervisor.native_selection.profile_registration()` resolves its location outside the checkout. The JSON record contains the absolute child `root`, the verified parent template digest in `parent` and the verified child digest in `template`. Never supply these from candidate files. Keep the registered parent, child and their verified backing chain intact. The legacy explicit per-run fixture takes precedence.

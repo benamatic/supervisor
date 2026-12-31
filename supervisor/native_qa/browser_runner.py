@@ -237,6 +237,45 @@ def pointer_gesture(page, locate, selector):
         page.mouse.up()
 
 
+def resolve_live(page, selector):
+    """Requery an exact identity on the current document, even for a prior hint."""
+    if selector.startswith("role:"):
+        _, role, name = selector.split(":", 2)
+        return page.get_by_role(role, name=name, exact=True)
+    if selector.startswith("label:"):
+        return page.get_by_label(selector[6:], exact=True)
+    if selector.startswith("testid:"):
+        return page.get_by_test_id(selector[7:])
+    return page.locator(selector)
+
+
+def literal_present(page, text):
+    if not text.strip():
+        raise ValueError("Require nonempty literal")
+    locator = page.get_by_text(text, exact=True)
+    count = locator.count()
+    if count > 1:
+        raise ValueError("Ambiguous literal")
+    if not count or not locator.is_visible():
+        return False
+    if locator.inner_text() != text:
+        raise ValueError("Literal differs from rendered text")
+    return True
+
+
+def label_reading(page, action, locator):
+    """Only repair a missing direct label text node, never an input or broad XPath."""
+    import re
+    match = re.fullmatch(r"xpath=//label\[text\(\)\[normalize-space\(\.\)='([^'\r\n]+)'\]\]", action["selector"])
+    if (not match or action["operator"] != "equal" or action["expected"] != match[1]
+            or locator.count() != 0):
+        return locator, None
+    nested = page.locator("label").get_by_text(match[1], exact=True)
+    if nested.count() != 1 or not nested.is_visible() or nested.inner_text() != match[1]:
+        raise ValueError("No unique visible exact nested label")
+    return nested, dict(strategy="nested-label", original_count=0, text=match[1])
+
+
 def locator_diagnostic(target):
     """Describe a failed locator without dispatching input or reading form values."""
     if target is None:
@@ -410,17 +449,8 @@ def serve(offline=None, standalone=False):
 
         def locate(selector):
             nonlocal last_target
-            last_target = resolve(selector)
+            last_target = resolve_live(page, selector)
             return last_target
-
-        def resolve(selector):
-            # role:button:Cancel identifies the accessible role and name.
-            if selector.startswith("role:"):
-                _, role, name = selector.split(":", 2)
-                return page.get_by_role(role, name=name, exact=True)
-            if selector.startswith("testid:"):
-                return page.get_by_test_id(selector[7:])
-            return page.locator(selector)
 
         def click(a):
             nonlocal exported
@@ -449,7 +479,13 @@ def serve(offline=None, standalone=False):
             return result
 
         def assertion(a):
+            nonlocal last_target
             from playwright.sync_api import TimeoutError as BrowserTimeout
+            if offline and a["selector"].startswith("present:"):
+                if a["operator"] != "equal" or a["expected"] not in ("true", "false"):
+                    raise ValueError("Use exact visible text presence")
+                actual = "true" if literal_present(page, a["selector"][8:]) else "false"
+                return dict(actual=actual, passed=actual == a["expected"], actual_complete=True)
             if offline and a["selector"].startswith(CONTROL_READINGS):
                 return control_state(a, locate)
             if offline and a["selector"].startswith("size:"):
@@ -459,6 +495,10 @@ def serve(offline=None, standalone=False):
             if offline and a["selector"].startswith(("pixel:", "grid:", "png:")):
                 return sample_pixel(browser, page, locate, a, exported)
             locator = locate(a["selector"])
+            resolution = None
+            if offline:
+                locator, resolution = label_reading(page, a, locator)
+                last_target = locator
             handle = locator.element_handle(timeout=10000)
             try:
                 page.wait_for_function("""([el, op, expected]) => {
@@ -474,6 +514,12 @@ def serve(offline=None, standalone=False):
                       "not_equal": actual != expected}[a["operator"]]
             result = {"passed": passed, "actual": actual[:16000], "actual_complete": len(actual) <= 16000,
                       "visible": locator.is_visible(), "enabled": locator.is_enabled()}
+            if resolution:
+                if (not result["visible"] or locator.count() != 1
+                        or not locator.evaluate("(el, previous) => el === previous", handle)
+                        or resolve_live(page, a["selector"]).count()):
+                    raise ValueError("Nested label identity changed during observation")
+                result["resolution"] = resolution
             if os.environ.get("SQA_READY_FILE") and result["visible"]:
                 result["bounds"] = locator.bounding_box()
                 result["center_exposed"] = center_exposed(locator)

@@ -1,5 +1,9 @@
 # Repository file reference
 
+## Acceptance planning and command execution
+
+[Acceptance planning](../../supervisor/acceptance_planning.py) checks proposed observer limits and overlapping examples. [Command intents](../../supervisor/schemas/qa_command_intent.json) enter the [stateless compiler](../../supervisor/qa_commands.py). The existing selection, execution and admission code still owns validation and evidence. See [execution](execution.md).
+
 [QA Testing Lab](../qa-testing-lab.md) uses [visual QA](../../supervisor/desktop_readings.py), the [standalone runner](../../tools/qa_testing_lab.py), [viewer](../../tools/qa_lab_viewer.py), [guest fixture](../../tools/qa_lab_guest.py) and [host scorer](../../tools/qa_lab_cases.py).
 
 The [cross-provider lab](../../tools/qa_cross_lab.py) uses [bounded input](../../tools/qa_cross_input.py), the [browser and service driver](../../tools/qa_cross_web.py), [desktop adapters](../../tools/qa_cross_native.py), [host scoring](../../tools/qa_cross_score.py) and [offline replay](../../tools/qa_cross_replay.py). The [web](../../tools/qa_cross.html), [GTK](../../tools/qa_cross_gtk.py) and [WinForms](../../tools/qa_cross_guest.cs) fixtures expose public tasks and synthetic events. [Focused controls](../../tools/test_qa_cross.py) run without live providers.

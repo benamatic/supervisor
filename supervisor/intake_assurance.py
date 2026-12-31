@@ -269,6 +269,12 @@ def prepare(directory, contract, state, fixed, settings_root, *, findings=None, 
         risks.append("authoritative acceptance matrix")
     if package and package["payload"].get("previously_assessed"):
         risks.append("previously reviewed scope")
+    if package and contract["project"].get("qa_policy") == "verification_required":
+        from supervisor import acceptance_planning
+        checks = acceptance_planning.assess(Path(directory).parents[2], contract, bool(state.get("runtime_profile")))
+        package["payload"]["observation_preflight"] = checks
+        if any("gap" in c or "check_overlap_with" in c for c in checks.values()):
+            risks.append("observer limits or overlapping scenarios")
     if not risks and not findings:
         return contract
     digest = scope_digest(contract)
@@ -288,6 +294,15 @@ def prepare(directory, contract, state, fixed, settings_root, *, findings=None, 
             "entries": result["coverage"], "review_sha256": review_id,
             "findings": result["findings"]}, contract, entries)
         oracle = behavior_plan(contract, digest, result, entries)
+        if package and package["payload"].get("observation_preflight"):
+            oracle["observation_preflight"] = package["payload"]["observation_preflight"]
+            rows = {r["id"]: r for r in cc.required_criteria(contract)}
+            for plan in oracle["criteria"]:
+                cid = plan["criterion_id"]
+                if absent := acceptance_planning.initial_absences(rows[cid], plan["literals"]):
+                    plan["initially_absent"] = absent
+                if plan["independent_trace"] and not functional_qa._browser_request_trace(plan):
+                    oracle["observation_preflight"][cid]["trace"] = "Requires independent instrumentation"
     except Revision as revision:
         revision.history["review_sha256"] = review_id
         raise

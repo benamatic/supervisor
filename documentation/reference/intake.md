@@ -1,5 +1,11 @@
 # Intake and planning internals
 
+## Independent observation planning
+
+Before a new verification-required review, Supervisor checks applicable host and selected provider prerequisites without launching a guest. The independent assessor sees possible repeated examples, method gaps, action limits and conservative minimum costs for explicit account journeys. Assessed plans carry these checks in the hashed oracle and the owner review. The checks are advisory about feasibility. They cannot authorize setup, establish runtime availability on a future candidate or remove required work.
+
+Keep compatible stateless examples with their output and exit expectations together. Separate mutually exclusive initial conditions. Preserve authoritative IDs, literal strings and connected journeys. An initially absent browser literal may require an absence reading before input and a later positive reading after a real action. Existing approvals keep their original bytes and policy.
+
 ## 0.4.4
 
 The dashboard counts five stages, including submission and owner approval. The normal agent work is drafting and, for higher-risk work with Independent QA enabled, an independent assessment. Existing projects also need source investigation. A verified investigation can be reused while its inputs match. Only actual contract defects trigger scope corrections. New findings can be defects, decisions, deferred checks or advice. Only tracked findings have resolution or reopening choices. The response schema and admission checks use the same allowed transitions.
