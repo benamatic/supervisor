@@ -1,5 +1,23 @@
 # Execution and evidence
 
+## Unresolved CLI measurements
+
+After matching measurements and a negative independent assessment, QA may propose
+one additional input for that measurement. This applies only to an isolated
+stateless Python CLI series on the disposable worker with verified release, a
+repeated control and no trace, fixture or protected checks. A measured failure
+never takes this route. The planner must confirm stateless use and may decline.
+Literal repeats expand as bounded data before ordinary command validation.
+
+The host keeps the earlier diagnostic, entry point, arguments, controls and
+assertions. It measures a fresh copy with the extra input before the final
+control. Any discrepancy follows normal measured failure handling. Passing
+assertions need a new independent judgment addressing the original objection.
+A second objection cannot initiate another extension. A stop, an unsafe or
+invalid proposal, insufficient time or missing proof leaves the target unresolved.
+The compiler and both selection schemas participate in the QA configuration
+digest. Intent schema generation preserves the criterion-first field order.
+
 ## Shared expectations and supplemental checks
 
 An individual QA replan retains the approved expectations for other criteria

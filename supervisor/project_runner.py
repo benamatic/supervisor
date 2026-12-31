@@ -130,6 +130,7 @@ def check_configuration(config, *, reconciliation_runner_hashes=None):
                     "templates/qa_behavior_review.txt", "templates/qa_gap_review.txt",
                     "desktop_tools.py", "assisted_qa.py", "templates/qa_assisted.txt", "schemas/qa_assisted.json",
                     "schemas/qa_interaction.json", "schemas/qa_walk.json", "templates/functional_qa.txt", "schemas/assignment_binding.json",
+                    "qa_commands.py", "schemas/qa_command_intent.json", "schemas/qa_command_challenge.json",
                     "schemas/functional_qa_assignment.json", "schemas/functional_qa_result.json",
                     "schemas/qa_observation_request.json", "schemas/qa_observation.json")
         qa_identity = {name: ((reconciliation_runner_hashes or {}).get(name)

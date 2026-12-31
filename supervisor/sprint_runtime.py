@@ -899,6 +899,8 @@ class Runtime:
         if schema == "engineering_roadmap":
             ids = [c["id"] for r in self.contract["requirements"] for c in r["acceptance"]]
             spec["properties"]["units"]["items"]["properties"]["criterion_ids"]["items"]["enum"] = ids
+        if schema == "qa_command_challenge":
+            spec["properties"]["measurement_id"] = {"type": "string", "enum": [assignment["measurement_id"]]}
         if schema == "qa_command_intent":
             from supervisor import qa_commands
             return qa_commands.scope(spec, assignment)
@@ -947,7 +949,7 @@ class Runtime:
         # Only read-only planning and judgment are repeatable. Never retry input,
         # live guest reads, an operator stop, or a process of uncertain ownership.
         if department != "qa" or schema not in (
-                "qa_observation_request", "qa_command_intent", "qa_behavior_review", "qa_batch"):
+                "qa_observation_request", "qa_command_intent", "qa_command_challenge", "qa_behavior_review", "qa_batch"):
             return self._invoke_once(department, schema, prompt, assignment)
         from supervisor import qa_activity
         selection = None
@@ -1048,7 +1050,7 @@ class Runtime:
         # Keep operation before expected in constrained browser generation.
         # Otherwise generating operation first rules out every exact assertion.
         governance.atomic(schema_file, transport.schema(model_schema(spec)),
-                          preserve_order=schema == "qa_observation_request")
+                          preserve_order=schema in ("qa_observation_request", "qa_command_intent", "qa_command_challenge"))
         prompt += transport.hint
         prompt_file = self.cycle / (label + ".prompt.txt")
         web = (self.config.get("native_qa") or {}).get("builds", {}).get("web", {})

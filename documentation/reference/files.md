@@ -2,7 +2,7 @@
 
 ## Acceptance planning and command execution
 
-[Acceptance planning](../../supervisor/acceptance_planning.py) checks proposed observer limits and overlapping examples. [Command intents](../../supervisor/schemas/qa_command_intent.json) enter the [stateless compiler](../../supervisor/qa_commands.py). The existing selection, execution and admission code still owns validation and evidence. See [execution](execution.md).
+[Acceptance planning](../../supervisor/acceptance_planning.py) checks proposed observer limits and overlapping examples. [Command intents](../../supervisor/schemas/qa_command_intent.json) and [review follow-ups](../../supervisor/schemas/qa_command_challenge.json) enter the [stateless compiler](../../supervisor/qa_commands.py). The existing selection, execution and admission code still owns validation and evidence. See [execution](execution.md).
 
 [QA Testing Lab](../qa-testing-lab.md) uses [visual QA](../../supervisor/desktop_readings.py), the [standalone runner](../../tools/qa_testing_lab.py), [viewer](../../tools/qa_lab_viewer.py), [guest fixture](../../tools/qa_lab_guest.py) and [host scorer](../../tools/qa_lab_cases.py).
 

@@ -1,0 +1,165 @@
+{
+  "type": "object",
+  "properties": {
+    "measurement_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stateless": {
+      "type": "boolean"
+    },
+    "probe": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "arguments": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "prefix": {
+                        "type": "string",
+                        "maxLength": 512
+                      },
+                      "text": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                      },
+                      "repeat": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8192
+                      },
+                      "suffix": {
+                        "type": "string",
+                        "maxLength": 512
+                      }
+                    },
+                    "required": [
+                      "prefix",
+                      "text",
+                      "repeat",
+                      "suffix"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "maxItems": 30
+            },
+            "stdout": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "prefix": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 512,
+                      "minLength": 1
+                    },
+                    "repeat": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 8192
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "maxLength": 512
+                    }
+                  },
+                  "required": [
+                    "prefix",
+                    "text",
+                    "repeat",
+                    "suffix"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "stderr": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "prefix": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 512,
+                      "minLength": 1
+                    },
+                    "repeat": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 8192
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "maxLength": 512
+                    }
+                  },
+                  "required": [
+                    "prefix",
+                    "text",
+                    "repeat",
+                    "suffix"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "exit_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 125
+            }
+          },
+          "required": [
+            "arguments",
+            "stdout",
+            "stderr",
+            "exit_code"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "measurement_id",
+    "reason",
+    "stateless",
+    "probe"
+  ],
+  "additionalProperties": false
+}

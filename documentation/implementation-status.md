@@ -1,5 +1,15 @@
 # Implementation status
 
+## Independent CLI follow-up
+
+Two fresh submissions on 66912c2 reached an unestablished range claim after
+the specified examples passed. The assessment identified a possible runtime
+limit without measuring a counterexample. A neutral disposable Windows worker
+fixture exercised a new input of 5,120 characters in a controlled series,
+original controls, worker release and re-admission with scripted independent
+decisions. It rejected stale, repeated and over-budget cases. This establishes
+the route, not the outcome of any previous project.
+
 ## Interpreter argument consistency
 
 On 1b7c5f9 a clean CLI run passed with shared expectations present. A separate

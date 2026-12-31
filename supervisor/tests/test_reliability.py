@@ -166,6 +166,75 @@ class Reliability(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "instrumentation"):
                 compile_rows(cases)
 
+    def test_independent_command_challenge(self):
+        from supervisor import functional_qa as qa, qa_commands as commands, qa_python
+        with TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            (root / "evidence").mkdir()
+            stage = root / "stage"
+            stage.mkdir()
+            echo = stage / "length.py"
+            echo.write_text("import sys\nprint(len(sys.argv[1]))\n")
+            rt = SimpleNamespace(config=dict(profile_version=2, state_dir=str(root)), cycle=root,
+                stage=stage, files={echo.name:sr.file_ref(echo)["sha256"]},
+                contract=dict(authority=dict(local_execution=True), project=dict(qa_policy="verification_required")),
+                should_stop=lambda: False, remaining=lambda: 400,
+                verify_evidence=lambda ref: Path(ref["path"]).is_relative_to(root))
+            if not qa_python.available(rt):
+                self.skipTest("Requires the Windows base CPython worker")
+            row = dict(id="A", target_key="k", target=dict(platform="any", capability="cli"),
+                       expected="Reports the number of characters.")
+            plan = dict(criterion_id="A", expected_sha256=governance.digest(row), target_key="k",
+                        required_observations=[dict(id="criterion:A")], literals=[],
+                        requires_change=True, independent_trace=False)
+            path = root / "oracle.json"
+            governance.atomic(path, dict(schema_version=3, criteria=[plan]))
+            task = dict(schema_version=1, assignment_id="a", project_id="p", operation_id="op",
+                        contract_sha256="c"*64, sprint_id=None, candidate_manifest_sha256="d"*64,
+                        candidate=dict(manifest_sha256="d"*64), criteria=[row],
+                        test_scope=dict(oracle_ref=sr.file_ref(path)))
+            case = dict(criterion_id="A", script=echo.name, cwd=".", oracle_observation_ids=["criterion:A"],
+                        calls=[dict(arguments=[v], stdout=str(len(v))+"\n", stderr="", exit_code=0)
+                               for v in ("a","bb")])
+            original = commands.compile_case(row, case, {})
+            proposal = dict(measurement_id="a"*64, stateless=True, reason="Measure a long argument.",
+                probe=dict(arguments=[dict(prefix="", text="a", repeat=5120, suffix="")],
+                           stdout="5120\n", stderr="", exit_code=0))
+            for change in [dict(measurement_id="b"*64), dict(probe=dict(proposal["probe"], arguments=["a"])),
+                           dict(probe=dict(proposal["probe"], arguments=[dict(prefix="",text="xy",repeat=5000,suffix="")]))]:
+                with self.assertRaises(ValueError):
+                    commands.extend_series(original, "a"*64, {**proposal, **change})
+            self.assertIsNone(commands.extend_series(original, "a"*64, dict(proposal, stateless=False)))
+            calls = []
+            def invoke(role, schema, prompt, task):
+                self.assertEqual(role,"qa")
+                calls.append(schema)
+                if schema == "qa_command_challenge":
+                    self.assertIn("more evidence", task["concern"])
+                    return dict(proposal, measurement_id=task["measurement_id"])
+                measurement, = task["measurements"]
+                extra = "prior_concern" in task
+                return dict(judgments=[dict(measurement_id=measurement["measurement_id"],
+                    obligations=[dict(id="criterion:A", established=extra,
+                                      reason="Additional case observed." if extra else "Need more evidence.")])])
+            rt.invoke = invoke
+            try:
+                initial, = qa._measure_scenario(task, original, rt, {}, [row])
+                key = qa._target_key(row)
+                results = {key:initial}
+                qa._judge(task,rt,results,{"A":plan})
+                self.assertEqual(calls,["qa_behavior_review","qa_command_challenge","qa_behavior_review"])
+                self.assertEqual(results[key]["status"],"passed")
+                ref, = results[key]["observations"][0]["evidence_refs"]
+                receipt = qa.evidence.verify_receipt(ref,rt)
+                steps = receipt["assertion_request"]["scenario"]["steps"]
+                self.assertEqual(steps[:2]+steps[-1:],original["steps"])
+                self.assertEqual(len(steps[2]["argv"][2]),5120)
+                self.assertEqual(len(receipt["worker_refs"]),4)
+                self.assertEqual(len(original["steps"]),3)
+            finally:
+                qa_python.release(rt)
+
     def test_timeout_budget(self):
         api = Mock()
         api.snapshot.return_value = {"files": {}}
