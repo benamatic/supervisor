@@ -68,7 +68,9 @@ Use null for inapplicable optional fields.
 
 - candidate_ready requires all assigned outcomes implemented, a candidate and
   usable delivery. For runnable source give the launch command as entrypoint, instructions
-  and empty artifacts. Independent QA may still be outstanding.
+  and empty artifacts. Independent QA may still be outstanding. Supervisor
+  dispatches it after readiness. Do not return in_progress solely to request
+  that independent check. Report any remaining engineering work honestly.
 - in_progress requires retained work and next_step with progress_evidence_refs.
 - failed requires a measured failure with reproduction and evidence. Use blocked
   for concrete impediments, including the prerequisite and evidence.

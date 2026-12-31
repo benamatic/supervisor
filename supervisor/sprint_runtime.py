@@ -459,7 +459,7 @@ def _pinned_python_import(command, files, description, pinned, output, report, *
         match = re.fullmatch(
             r"&[ \t]+" + re.escape("'" + str(pinned[0]) + "'")
             + r'(?:[ \t]+-[EsSB])*[ \t]+-c[ \t]+"(?P<body>[^"$\x60\r\n]+)"'
-              r"[ \t]*;[ \t]*exit[ \t]+\$LASTEXITCODE", text, re.I)
+              r"[ \t]*(?:;|\r?\n)[ \t]*exit[ \t]+\$LASTEXITCODE", text, re.I)
     if not match:
         return False
     try:

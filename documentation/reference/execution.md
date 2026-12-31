@@ -1,5 +1,9 @@
 # Execution and evidence
 
+## Inline interpreter exit boundary
+
+A literal inline import through the pinned Python command can propagate `$LASTEXITCODE` after a semicolon or on the next line. Keep that exit as the last and only following statement. The exit still belongs to the same indexed event. Engineering identifies remaining implementation work separately from independent verification. Supervisor schedules the latter once the candidate is ready.
+
 ## Engineering status and Windows observations
 
 A blocked prerequisite on an individual command stays in the check record. The assignment is blocked when the impediment prevents work. The builder records an unblock action in `blocker.operation_hint`. Only work in progress has a `next_step`. The status validator and final independent decision are unchanged.

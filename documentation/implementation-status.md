@@ -1,5 +1,9 @@
 # Implementation status
 
+## Preserve newline-separated exit propagation
+
+An indexed continuation reported an unavailable runtime. A literal inline Python import propagated the exit on the next line, which the recognizer only supported for stdin. Three focused checks passed for pinned import evidence, event identity and prerequisite classification. Offline receipt replay matched the original blocked runtime event and the separate successful check. No command was rerun or rescored. The default brief also clarifies who schedules independent acceptance.
+
 ## Separate system observations from optional file measurements
 
 Two successive Windows trials lacked system evidence for launch. The second acquired the enrolled QEMU companion and captured full user timelines during persistence tests, but the launch test requested no file and skipped all environment probes. The source adapter now supports a fixed system-only sample. Six focused checks passed for independent system samples, file evidence, account visits, guest identity and relaunch. The x64 adapter compiled with the existing CS0108 warning. Dialog targeting and terminal exit remain dependent on the actual independent program and measurements.

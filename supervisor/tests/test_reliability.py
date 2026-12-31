@@ -542,6 +542,12 @@ class Reliability(unittest.TestCase):
         def matches(command, blocked=True, description="retry"):
             return sr._pinned_python_import(command,{"demo.py":"manifest"},description,
                 (exe,dirs),"","",named=True,tcl_block=blocked)
+        inline = f"""& '{exe}' -E -s -S -B -c "import demo; import tkinter as tk; tk.Tk()" """
+        for sep in (";", "\n", "\r\n"):
+            self.assertTrue(matches(inline + sep + "  exit $LASTEXITCODE", description="demo.py"))
+        for end in ("\nexit 0", "\nexit $LASTEXITCODE; echo ok", "\nother\nexit $LASTEXITCODE",
+                    "exit $LASTEXITCODE", "\nexit $LASTEXITCODE_EXTRA"):
+            self.assertFalse(matches(inline + end, description="demo.py"))
         self.assertTrue(matches(prefix+launch))
         self.assertFalse(matches(prefix+launch,False,"demo.py"))
         self.assertFalse(matches(prefix+launch,True,"other.py"))
