@@ -417,12 +417,23 @@ def _single_here_string(command):
             and re.search(r"(?m)^'@[ \t]*\|", command) is not None)
 
 
-def _pinned_python_import(command, files, description, pinned, output, report, *, named=False):
+def _pinned_python_import(command, files, description, pinned, output, report, *, named=False, tcl_block=False):
     """Recognize a top-level import in a literal stdin or inline check, without executing it."""
     import ast
     if not pinned:
         return False
     text = _powershell_text(command.strip())
+    if tcl_block:
+        # A retried prerequisite probe may explicitly point to the same bundled
+        # libraries. Never normalize arbitrary setup or use this path for success.
+        seen = set()
+        while setting := re.match(r"(?i)^\$env:(TCL|TK)_LIBRARY[ \t]*=[ \t]*'([^'\r\n]+)'[ \t]*\r?\n", text):
+            kind, folder = setting[1].lower(), Path(setting[2])
+            if (kind in seen or folder not in pinned[1] or folder.parent != pinned[0].parent / "tcl"
+                    or not re.fullmatch(kind + r"\d+\.\d+", folder.name)):
+                return False
+            seen.add(kind)
+            text = text[setting.end():]
     match = re.fullmatch(
         r"@'\r?\n(?P<body>.*?)\r?\n'@[ \t]*\|[ \t]*&[ \t]*"
         + re.escape("'" + str(pinned[0]) + "'")
@@ -445,6 +456,8 @@ def _pinned_python_import(command, files, description, pinned, output, report, *
     modules = {alias.name for node in body if isinstance(node, ast.Import) for alias in node.names}
     modules.update(node.module for node in body if isinstance(node, ast.ImportFrom) and not node.level)
     names = [name for name in modules if name and name.isidentifier() and files.get(name + ".py")]
+    if tcl_block and named and len(set(names)) == 1 and not re.search(r"\w+\.py\b", description):
+        return True
     if (stdin or named) and any(re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"(?:\.py|\s+module)\b", description)
                      for name in names):
         return True
@@ -690,6 +703,8 @@ class Runtime:
                     continue
                 if re.search(r"(?:;|\n)\s*exit\s+0\b", lower):
                     continue
+                diagnostic = item.get("aggregated_output") or ""
+                prerequisite = code and "_tkinter.TclError: Can't find a usable init.tcl" in diagnostic
                 if parser_files:
                     if ("system.management.automation.language.parser]::parsefile" not in lower
                             or not any(name in lower for name in parser_files)):
@@ -700,12 +715,11 @@ class Runtime:
                     if not _pinned_python_import(command, actual["files"], description,
                                                  engineering_python(self.config, self.binding["department"]),
                                                  item.get("aggregated_output"), check["description"],
-                                                 named=bool(label or ids or code != 0)):
+                                                 named=bool(label or ids or code != 0),
+                                                 tcl_block=bool(label and prerequisite and check["result"] == "blocked")):
                         continue
                 if (check["result"] == "passed") != (item["exit_code"] == 0):
                     continue
-                diagnostic = item.get("aggregated_output") or ""
-                prerequisite = code and "_tkinter.TclError: Can't find a usable init.tcl" in diagnostic
                 if prerequisite and check["result"] != "blocked":
                     raise ValueError("Unavailable Tcl runtime requires a blocked check")
                 commands.append({**identity, "event_id": item["id"], "command": raw,
@@ -1095,7 +1109,8 @@ class Runtime:
                        "Allocate the 50 action limit across all required behaviors. For visible "
                        "selection, capture screenshots and measure the actual effect separately. "
                        "Avoid guessing unspecified colors or labels. For controls that expose "
-                       "selection state, check the corresponding attribute as well as appearance. "
+                       "selection state, verify state as well as appearance. Each static click also "
+                       "records checked_choices for uniquely named visible native checkboxes and radios. "
                        "exposed: requires a visible target. Pixel and line assertions require equal. "
                        "Do not inspect, install or execute the provider or runtime; submit the bounded browser/API action request directly.")
             assignment = scoped_assignment()
@@ -1104,6 +1119,13 @@ class Runtime:
             prompt += ("\nOffline Python, if needed: & '" + str(python[0]).replace("'", "''")
                        + "' -E -s -S -B followed by the check arguments. Use this interpreter "
                        "instead of PATH. End a dedicated native command with exit $LASTEXITCODE.")
+            if any(row.get("target", {}).get("platform") == "windows"
+                   for outcome in assignment.get("sprint", {}).get("outcomes", [])
+                   for row in outcome.get("acceptance", [])):
+                prompt += (" The restricted Windows shell may read library files but fail Tcl path resolution."
+                           " An unusable init.tcl is a blocked runtime prerequisite. Record the attempt"
+                           " with its command ID and limitation. Do not change the runtime or permissions."
+                           " Independent native QA still owns desktop verification.")
         constitution = None
         if department == "engineering":
             policy = Path(__file__).parent / "templates" / "engineering_constitution.md"

@@ -1,5 +1,24 @@
 # Execution and evidence
 
+## Browser transitions and blocked local prerequisites
+
+The static browser records the checked state of each visible, uniquely named
+native checkbox and radio after navigation and each click. The action timeline
+carries these readings to independent review. Missing or indeterminate entries
+provide no proof. Plan explicit state checks for other controls. Check the
+complete journey and any changes to a value's label. Original action limits,
+literal controls and independent adjudication remain in force. When a required
+literal has a unique initial text location, Supervisor can add a live equality
+assertion within the budget. This excludes required initial absences. For hidden
+content, check visible presence before and after the triggering input.
+
+A tagged blocked check with nonzero exit and the unusable init.tcl diagnostic
+can identify a single inventoried top-level Python import by the command event.
+Optional literal PowerShell TCL_LIBRARY and TK_LIBRARY assignments must name
+the pinned interpreter's existing read grants exactly, once each. The dedicated
+interpreter call must propagate its real exit. This records a prerequisite
+failure only. Never treat it as passing or as native QA.
+
 ## Initial static browser discovery
 
 When planning dynamic browser checks with time available, QA can open the

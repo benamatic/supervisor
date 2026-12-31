@@ -399,8 +399,11 @@ def _behavior_selection(plan, scenario, approved_native):
                        and not any(a["operation"] in ("click", "type") for a in scenario["actions"][:i])
                        and any(a["operation"] in ("click", "type") for a in scenario["actions"][i+1:j])
                        for i,selector,before in effects for j,other,after in effects if i < j):
-                raise ValueError("Measure initial empty text and later exact positive control on the same selector for "
-                                 + json.dumps(literal))
+                raise ValueError("Before any input, assert present:" + literal + " equal false. "
+                    "After the required absence checks, include an allowed action that shows the literal "
+                    "and a separate visible text assertion equal to " + json.dumps(literal)
+                    + ". The positive control is required even for an absence-only criterion. "
+                    "A hidden element may contain text. Do not assume its contents are empty.")
     missing = sorted(set(plan["literals"]) - set(values))
     if missing and scenario["method"] == "browser":
         raise ValueError("Missing separate assert equal readings for " + scenario["criterion_keys"][0]["criterion_id"]
@@ -1063,6 +1066,18 @@ def _static_reads(scenario, packet):
             expanded.append(dict(operation="assert", selector="text=" + json.dumps(text, ensure_ascii=False),
                                  operator="equal", expected=text))
             missing.remove(text)
+    # Use unambiguous initial text locations only to add live assertions. Never
+    # use the diagnostic reading itself or issue an input to reveal a literal.
+    if missing and actions[0]["operation"] == "navigate":
+        path = actions[0]["path"]
+        entry = {"/", "/index.html"}
+        for text in sorted(missing - set(plan.get("initially_absent", []))):
+            selectors = {h["selector"] for page in packet.get("initial_locator_hints", [])
+                         if page["initial_path"] == path or {page["initial_path"], path} <= entry
+                         for h in page["controls"] if h.get("text") == text
+                         and h["selector"].startswith(("#", "css="))}
+            if len(selectors) == 1 and len(expanded) < 50:
+                expanded.insert(1,dict(operation="assert",selector=selectors.pop(),operator="equal",expected=text))
     return dict(scenario, actions=expanded) if len(expanded) <= 50 else scenario
 
 
@@ -2091,7 +2106,10 @@ where measured. A trial checks whether input can reach a control without activat
 On static pages click key: and keys: dispatch browser keyboard events with real focus.
 present: measures existence of one visible exact text match. A false reading alone
 cannot establish the correct output control. Check the subsequent positive control.
-checked: measures the current state of one visible native checkbox or radio input.\nfocused: measures :focus. Use screenshots to assess whether the focus indicator is visible.
+checked: measures the current state of one visible native checkbox or radio input.
+checked_choices maps exact role selectors to individual visible, definite native states
+immediately after that navigation or click. Treat missing names as unmeasured. Verify
+every requested transition and unchanged sibling using the actual readings.\nfocused: measures :focus. Use screenshots to assess whether the focus indicator is visible.
 value: reads a visible numeric, range, color or read-only text input's current value.
 enabled: asserts enabled state on a visible element. exposed: asserts a center hit test.
 center_exposed is a hit test before any trial click scrolls the view. A visible DOM box
@@ -2389,7 +2407,10 @@ with exposed:SELECTOR. Both require a visible element. For a required attempted 
 on a disabled control, assert its label and disabled state, click attempt:50:50:SELECTOR,
 then measure unchanged output. Never issue a normal click on a disabled control.
 Read inputs using value:SELECTOR. Use checked:SELECTOR for native checkboxes and radios.
-Measure changed and unchanged siblings separately. For keyboard use real click actions
+For each navigation and click the observer also records checked_choices for visible
+native choices with unique exact names. Use these readings for changed and unchanged
+siblings. Reserve explicit checked: assertions for controls without a discovered name
+and for important checkpoints. Include the entire journey. For keyboard use real click actions
 key:Tab, key:Shift+Tab, key:Enter, key:Escape, key:Space, key:Backspace, key:Delete,
 key:Home, key:End or key:ArrowLeft/Right/Up/Down. Assert focused:SELECTOR, then
 activate and verify the resulting effect. Use keys:TEXT for 1–32 printable ASCII
@@ -2701,13 +2722,16 @@ unique IDs for changing values. Scope repeated strings to their specific control
 Use the discovered full role selector for each checkbox or radio click and checked: state.
 A role name is not rendered text. Read the visible label or its individual text leaves
 separately. Never derive selector spelling, punctuation or grouping from the brief.
-Independently measure every required state, including each choice after a group change.
+Budget for every requested transition. Avoid redundant assertions covered by checked_choices.
+When a changing value has a separate label that changes its meaning, measure both.
 For unique static text leaves use a quoted selector such as text="Alpha". Every planned
 literal needs a separate exact visible text reading even for a disabled or negative case.
 Plan a permitted positive control as well as the required negative state in that case.
 An absent literal still requires a positive control. Measure initially_absent first,
 before any input. For visible empty text use the same selector again after the change.
-For missing or hidden text use assert present:LITERAL equal false, trigger its allowed
+For hidden text, never assume empty contents. exposed: needs a visible element.
+present: takes literal text, never a selector. Use assert present:LITERAL equal false,
+finish the required negative checks, then in the same scenario trigger its allowed
 appearance, then assert present:LITERAL equal true AND assert the visible output's
 complete text equal LITERAL. For removal, establish the positive state before removal.
 Never import an observation from another scenario.

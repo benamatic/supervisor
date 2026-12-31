@@ -303,6 +303,25 @@ def choice_hints(page):
     return hints
 
 
+def read_choices(page, result):
+    """Supplement static navigation and clicks with live visible native states."""
+    from playwright.sync_api import Error as BrowserError
+    try:
+        names = choice_hints(page)
+        states = {}
+        for name in names:
+            target = resolve_live(page, name)
+            if (target.count() == 1 and target.is_visible()
+                    and target.evaluate("""el => el.tagName === 'INPUT' &&
+                        ['checkbox','radio'].includes(el.type) && !el.indeterminate""", timeout=400)):
+                states[name] = target.is_checked(timeout=400)
+    except BrowserError:
+        return
+    result["checked_choices"] = states
+    if "choice_hints" in result:
+        result["choice_hints"] = names
+
+
 def resolve_live(page, selector):
     """Requery an exact identity on the current document, even for a prior hint."""
     if selector.startswith("role:"):
@@ -553,11 +572,8 @@ def serve(offline=None, standalone=False):
                 result["archive_scan"] = globals().get("archive_scan")
                 if result["passed"]:
                     from playwright.sync_api import Error as BrowserError
-                    try:
-                        result["choice_hints"] = choice_hints(page)
-                    except BrowserError:
-                        # A changing document has no reusable identity. Live checks still run.
-                        result["choice_hints"] = []
+                    result["choice_hints"] = []
+                    read_choices(page, result)
                     try:
                         result["rendered_hints"] = rendered_hints(page)
                     except BrowserError:
@@ -656,6 +672,10 @@ def serve(offline=None, standalone=False):
                 return result
             if op == "click":
                 click(a)
+                if offline:
+                    result = {"passed": True}
+                    read_choices(page, result)
+                    return result
             elif op == "type":
                 locate(a["selector"]).fill(a["text"])
             elif op == "state":

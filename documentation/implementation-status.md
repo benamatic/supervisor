@@ -1,5 +1,20 @@
 # Implementation status
 
+## Selection changes and Tcl diagnostics
+
+On 9fa2505 one full Chrome run passed seven criteria, while a later eight-change
+journey ran out of space to show the final change. Hidden text also produced
+a misleading correction. A neutral managed Chrome fixture verified the
+navigation and click readings against a separate checked-state assertion.
+Focused tests cover ambiguity, absence, stale paths and invalid state types.
+
+A neutral Windows restricted-shell probe read bundled init.tcl in Python
+while Tcl normalized its library path to C:///// and could not open it.
+This is a limitation of the tested Engineering environment. The earlier
+detached-copy check did not exercise that boundary. Replay of four indexed
+terminal checks preserved both nonzero prerequisite results and both
+successful checks. No change to sandbox permissions or guest enrollment.
+
 ## Initial browser discovery
 
 Two runs of 7ea18ae completed command checks but browser selection repeatedly

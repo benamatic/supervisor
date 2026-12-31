@@ -346,6 +346,51 @@ class Reliability(unittest.TestCase):
         self.assertEqual(qa._command_context(runtime,[cli,component]),[])
         self.assertEqual(qa._command_context(runtime,[other]),[])
 
+    def test_browser_choice_trace(self):
+        from supervisor import observation_evidence as evidence, functional_qa as qa
+        role = "role:checkbox:Blue"
+        with TemporaryDirectory() as d:
+            file = Path(d)/"browser.json"
+            events = [dict(sequence=1,scope="local")]
+            nav = dict(operation="navigate",request_counts=dict(local=1,external=0),request_events=events,
+                       routing="same-origin only, other routes aborted, service workers blocked",
+                       checked_choices={role:False})
+            def read(state):
+                governance.atomic(file,dict(results=[nav,dict(nav,operation="click",checked_choices={role:state})]))
+                receipt = dict(native_refs=[sr.file_ref(file)],assertion_request=dict(dynamic_browser=dict(actions=[{},{}])))
+                return evidence.browser_requests(receipt)["after_each_action"]
+            self.assertEqual([a["checked_choices"][role] for a in read(True)],[False,True])
+            with self.assertRaisesRegex(ValueError,"choice"):
+                read("false")
+        key = dict(criterion_id="A",target_key="k")
+        action = dict(operation="click",selector=role)
+        scenario = dict(method="browser",criterion_keys=[key],actions=[dict(operation="navigate",path="/"),action])
+        hints = [dict(selector="#a",text="Blue"),dict(selector="#b",text="Done"),
+                 dict(selector="#c",text="Copy"),dict(selector="#d",text="Copy")]
+        packet = dict(test_scope=dict(static_browser_bound=True),initial_locator_hints=[dict(initial_path="/",controls=hints)],
+                      approved_plans=[dict(key,literals=["Blue","Done","Copy"],initially_absent=["Done"])])
+        result = qa._static_reads(scenario,packet)["actions"]
+        self.assertEqual(result,[scenario["actions"][0],dict(operation="assert",selector="#a",
+                                                             operator="equal",expected="Blue"),action])
+        self.assertEqual(len(qa._static_reads(dict(scenario,actions=[dict(operation="navigate",path="/other"),action]),
+                                              packet)["actions"]),2)
+    def test_pinned_tcl_prerequisite(self):
+        pinned = Path("pinned")
+        exe = pinned/"python.exe"
+        dirs = [pinned/"tcl"/name for name in ("tcl8.6","tk8.6")]
+        launch = f"@'\nimport demo as sample\n'@ | & '{exe}' -E -s -S -B -\nexit $LASTEXITCODE"
+        prefix = f"$env:TCL_LIBRARY = '{dirs[0]}'\n$env:TK_LIBRARY = '{dirs[1]}'\n"
+        def matches(command, blocked=True, description="retry"):
+            return sr._pinned_python_import(command,{"demo.py":"manifest"},description,
+                (exe,dirs),"","",named=True,tcl_block=blocked)
+        self.assertTrue(matches(prefix+launch))
+        self.assertFalse(matches(prefix+launch,False,"demo.py"))
+        self.assertFalse(matches(prefix+launch,True,"other.py"))
+        for invalid in (prefix.replace("8.6","9.9"),prefix+prefix,prefix.replace("TK_LIBRARY","OTHER"),
+                        prefix+"Write-Output ignored\n"):
+            self.assertFalse(matches(invalid+launch))
+        for bad in ("import unrelated","# import demo","if False: import demo"):
+            self.assertFalse(matches(prefix+launch.replace("import demo as sample",bad)))
     def test_static_discovery(self):
         from supervisor import functional_qa as qa
         from native_qa import contracts, integration

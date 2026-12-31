@@ -65,6 +65,13 @@ def browser_requests(receipt):
                              visible=result.get("visible"), enabled=result.get("enabled"),
                              center_exposed=result.get("center_exposed"),sample_count=result.get("sample_count"),
                              click_trial=result.get("clickable")))
+        if "checked_choices" in result:
+            states = result["checked_choices"]
+            if (result["operation"] not in ("navigate", "click") or not isinstance(states, dict)
+                    or len(states) > 24 or any(not k.startswith(("role:checkbox:", "role:radio:"))
+                    or len(k) > 150 or type(v) is not bool for k,v in states.items())):
+                raise ValueError("Invalid browser choice readings")
+            timeline[-1]["checked_choices"] = states
         previous = local
     if not previous:
         raise ValueError("No local navigation was measured")
