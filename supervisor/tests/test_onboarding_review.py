@@ -39,8 +39,8 @@ def agent_review(scope, sources, findings):
     return dict(findings=[{k:v for k,v in f.items() if k not in ("id","target_key")} for f in findings],
                 coverage={f"S{i}":dict(criterion_ids=r["criterion_ids"], justification=r["justification"])
                           for i,r in enumerate(value["coverage"],1)},
-                criteria={f"C{i}":{k:v for k,v in r.items() if k!="criterion_id"}
-                          for i,r in enumerate(value["criteria"],1)})
+                criteria={r["criterion_id"]:{k:v for k,v in r.items() if k!="criterion_id"}
+                          for r in value["criteria"]})
 
 
 class ReviewTests(unittest.TestCase):
@@ -55,6 +55,42 @@ class ReviewTests(unittest.TestCase):
         self.data = dict(independent_qa=True, location=str(self.root / "product"), references=[str(ref)],
                          project_name="Assistant", objective="Build a fresh assistant from these ideas. Reliability first.")
 
+    def test_nonsequential_review_ids(self):
+        scope = intake_draft()
+        scope["project"]["qa_policy"] = "final_with_disclosed_gaps"
+        ids = ["C1", "C11", "C2"]
+        for outcome, cid in zip(scope["requirements"], ids):
+            outcome["acceptance"][0].update(id=cid, expected="Read " + cid)
+        response = agent_review(scope, ["src"], [])
+        response["criteria"]["C11"]["literals"] = ["C11"]
+        with patch.object(intake.adoption, "codex_request", return_value=response) as request:
+            result = qa.prepare_intake(scope, ia.scope_digest(scope),
+                [dict(source_ref_or_request_excerpt="src")], self.control)
+        self.assertEqual(request.call_args.args[1]["criterion_slots"], {k:k for k in ids})
+        self.assertEqual({r["criterion_id"]:r["literals"] for r in result["criteria"]},
+                         {"C1":[], "C11":["C11"], "C2":[]})
+    def test_assumption_correction_requires_link_and_review(self):
+        from supervisor.tests.test_engineering_plan import definition
+        scope = definition()
+        scope["assumptions"] = ["Use an external dependency", "Local delivery"]
+        row = cc.required_criteria(scope)[0]
+        item = finding(row, "defect", "Conflicting assumption", "Correct assumption", "F1")
+        history = ia.Revision([item], scope, False).history
+        schema = cc.read_json(intake.ROOT/"supervisor/schemas/project_contract_v2.json")
+        outcome = deepcopy(scope["requirements"][0])
+        outcome.pop("id")
+        correction = dict(assumption_slot="A1", defect_slot="D1", replacement="No external dependency")
+        response = dict(outcomes={"O1":outcome}, responses={"D1":"Remove external dependency"},
+                        assumption_corrections=[correction])
+        with patch.object(intake.adoption, "codex_request", return_value=response):
+            revised = intake._repair(self.control, schema, dict(payload={}, read_scope={}), history)
+        self.assertEqual(revised["assumptions"], ["No external dependency", "Local delivery"])
+        self.assertEqual(revised["requirements"], scope["requirements"])
+        history["revised_scope_digest"] = ia.scope_digest(revised)
+        result = review(revised, ["req"], [dict(item, status="resolved", reason="Dependency excluded")])
+        with self.assertRaises(ia.InvalidReview):
+            ia.assess(deepcopy(result), revised, dict(history, assumption_changes=[]))
+        ia.assess(result, revised, history)
     def simulate(self, stall=False):
         draft = intake_draft()
         draft["objective"] = "Reliability first, offline planning, speech, microphone controls, persistent history and provider settings"

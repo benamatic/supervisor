@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import re
 import os
 import time
 from types import SimpleNamespace
@@ -51,7 +52,9 @@ in reason, and action. Use defect for missing behavior, decision for an essentia
 Only prior_slots identify tracked findings. A prior contract, owner reply or rejected response
 does not create tracked IDs. Never report a new finding as resolved or reopened. For an
 already covered concern give advice or omit it. Preserve future proof as deferred. Supervisor assigns finding IDs. Complete each source_slot in coverage and each
-criterion_slot in criteria. If blocked by defects or decisions you may return null for those
+criterion_slot in criteria. Bind each entry to the exact supplied ID regardless
+of order. Use the criterion's own expected text and the original request for literals.
+If blocked by defects or decisions you may return null for those
 two sections. Otherwise map each source to the criteria that cover it, with justification.
 Report missing coverage as a defect. Use observation_preflight to check the actual limits,
 overlapping coverage, unsupported instrumentation and missing prerequisites. Count the
@@ -73,7 +76,14 @@ user-prescribed output literals, otherwise []. Do not choose tests or implementa
     behavior = ia.record(**{k: v for k, v in ia.BEHAVIOR["properties"].items() if k != "criterion_id"})
     coverage = ia.record(criterion_ids=dict(ia.array(criterion), minItems=1), justification=ia.TEXT)
     source_slots = {f"S{i}": source for i, source in enumerate(sources, 1)}
-    criterion_slots = {f"C{i}": cid for i, cid in enumerate(by_id, 1)}
+    # A positional C2 slot can refer to C11 in a reordered contract. Keep
+    # conventional IDs as keys and use disjoint slots for arbitrary owner text.
+    criterion_slots = {}
+    for i, cid in enumerate(by_id, 1):
+        key = cid if re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,63}", cid) else f"slot_{i}"
+        while key != cid and (key in by_id or key in criterion_slots):
+            key = "_" + key
+        criterion_slots[key] = cid
     def section(slots, template):
         return {"anyOf": [ia.record(**dict.fromkeys(slots, template)), {"type": "null"}]}
     fields = dict(findings=ia.array(ia.record(**finding)),
@@ -414,6 +424,9 @@ def _behavior_selection(plan, scenario, approved_native):
                          "also reach a permitted positive state in this scenario and assert the entire exact "
                          "text. Preserve all negative checks and use the same selector for before/after changes.")
     if not values or missing:
+        if scenario["method"] == "native":
+            raise ValueError("Require exact desktop readouts for all protected literals. Missing: "
+                             + json.dumps(missing))
         if scenario["method"] in ("local_command", "component"):
             raise ValueError("Require exact behavioral output including all prescribed literals. "
                              "Assert nonempty stdout or file content with equals. Exit alone cannot prove behavior.")
@@ -1966,7 +1979,7 @@ def _desktop_review_context(receipt, runtime, frames, measured):
     if facts:
         measured["profile_observations"]=facts
         measured["account_timeline"]=_account_timeline(facts)
-        measured["session_boundaries"]=_session_boundaries(facts)
+        measured["session_boundaries"]=_session_boundaries(facts, receipt["actions"], results)
     indices={0,len(results)-1}
     if facts and _separate_sessions(facts):
         sessions=[[]]
@@ -2021,14 +2034,28 @@ def _separate_sessions(facts):
     return any(f["action"] == -1 for f in facts) or len({f["user_sha256"] for f in facts}) > 1
 
 
-def _session_boundaries(facts):
-    """Index only observed exit samples, without inferring a successful relaunch."""
-    return [dict(exit_sample=i, token=f["token"], exit_storage=f["storage"],
-                 following_sample=i+1 if i+1 < len(facts) else None,
-                 following_action=facts[i+1]["action"] if i+1 < len(facts) else None)
-            for i,f in enumerate(facts) if f["action"] == -1]
-
-
+def _session_boundaries(facts, actions=None, readings=None):
+    """Link observed exits to the reserved launcher inputs, never infer restoration."""
+    boundaries = [dict(exit_sample=i, token=f["token"], exit_storage=f["storage"],
+                       following_sample=i+1 if i+1 < len(facts) else None,
+                       following_action=facts[i+1]["action"] if i+1 < len(facts) else None)
+                  for i,f in enumerate(facts) if f["action"] == -1]
+    if actions is None:
+        return boundaries
+    targets = {"point:1:1": "same_user", "point:1:120": "other_user"}
+    clicks = [(i,a) for i,a in enumerate(actions)
+              if a["operation"] == "click" and a.get("selector") in targets]
+    if len(clicks) != len(boundaries) or len(actions) != len(readings):
+        raise ValueError("Missing Windows launcher evidence")
+    for boundary, (index, action) in zip(boundaries, clicks):
+        reading = readings[index]
+        if (not reading.get("passed") or reading.get("action_sha256") != governance.digest(action)
+                or reading.get("input_backend") != "guest_launcher" or reading.get("tool_reply") != "sent"):
+            raise ValueError("Unbound Windows launcher input")
+        boundary["launcher"] = dict(action=index, target=targets[action["selector"]],
+            selector=action["selector"], action_sha256=reading["action_sha256"],
+            input_backend=reading["input_backend"], tool_reply=reading["tool_reply"])
+    return boundaries
 def _review_groups(pending):
     """Reserve the full six-frame allowance for each multi-session measurement."""
     batch={}
@@ -2219,6 +2246,11 @@ separately. Request traces concern resource loading, not unrelated input instrum
                     if measured.get("account_timeline"):
                         prompt += (" Read session_boundaries as sample indices, not a verdict. Verify the exit "
                                    "token, intervening launcher action and following process readings directly. "
+                                   "launcher binds an actual guest input reply to its action hash. The pinned "
+                                   "launcher rejects reserved clicks on a live app. After exit it verifies its "
+                                   "own foreground button at point:1:1 (same user) or point:1:120 (other user) "
+                                   "before sending the click. Sent alone proves no relaunch. Check the next "
+                                   "owned-window sample, standard token, user, storage and exact UI readings. "
                                    "Account identity may stay constant across sessions. Distinguish session numbers "
                                    "from account labels. Cite the sample indices for each claimed exit and return. "
                                    "Compare account_timeline, indexed from profile_observations, to the "

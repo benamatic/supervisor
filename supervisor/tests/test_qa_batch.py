@@ -28,6 +28,25 @@ class GroupChecks(TestCase):
                 dict(verb="click",label="Open",value=""),dict(verb="expect",label="",value=r["id"])]))
             for i,r in enumerate(self.rows)]
 
+    def test_restart_scope_and_visits(self):
+        from supervisor.native_selection import account_switches
+        row = dict(expected="Refresh in place without reopening.")
+        self.assertFalse(qa_batch._reopen(dict(criterion=row)))
+        row["expected"] += " Then reopen and check the restored state."
+        self.assertTrue(qa_batch._reopen(dict(criterion=row)))
+        self.assertEqual(account_switches("As user A, then user B, reopen separately as A and B"), 3)
+    def test_bound_launcher_click(self):
+        action = dict(operation="click", selector="point:1:1")
+        reading = dict(passed=True, input_backend="guest_launcher", tool_reply="sent",
+                       action_sha256=qa.governance.digest(action))
+        facts = [dict(action=-1, token="one", storage=[]), dict(action=4)]
+        boundary, = qa._session_boundaries(facts, [action], [reading])
+        self.assertEqual(boundary["launcher"]["target"], "same_user")
+        self.assertEqual(boundary["following_sample"], 1)
+        with self.assertRaises(ValueError):
+            qa._session_boundaries(facts, [dict(action, selector="point:1:120")], [reading])
+        with self.assertRaises(ValueError):
+            qa._session_boundaries(facts, [action], [dict(reading, tool_reply="refused")])
     def test_missing_relaunch_replanned_before_guest_input(self):
         from copy import deepcopy
         self.rows[0]["expected"] = "After reopening, restore the previous view"

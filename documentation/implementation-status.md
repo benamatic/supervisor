@@ -1,5 +1,9 @@
 # Implementation status
 
+## Review identifiers and Windows session checks
+
+Nine focused checks passed for reordered criterion IDs, preapproval assumption correction and review, desktop plan correction, account visits and launcher integrity. Replaying eight distinct launcher actions from existing Windows records confirmed the exit and input associations. This replay establishes no new acceptance decision. No guest or provider changes.
+
 ## Browser gesture isolation
 
 The shared provider protocol is a Windows enrollment input. Adding a browser

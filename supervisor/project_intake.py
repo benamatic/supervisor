@@ -566,6 +566,8 @@ Use capability browser for local web interactions, api for HTTP, cli for command
 component for direct module behavior, and native for desktop interactions.
 A command that opens a graphical window is native on its required OS. Preserve
 the exact launch command and all window, dependency and environment obligations.
+Keep source inspection for a desktop-only launch with its native criterion on
+that OS. Reserve component for independently callable modules.
 Give any separate console output or exit-code requirement its own CLI criterion.
 Document assumptions and record consequential
 intent or permission questions in unknowns. Use one decision per item. Treat prior numbered
@@ -773,7 +775,7 @@ def _prerequisite_slots(spec, draft, props, defects):
 
 
 def _repair(root, schema, package, history):
-    """Only affected outcomes can change. Host retains all other approved inputs."""
+    """Correct only the flagged proposal. Keep authorization and prior bindings intact."""
     ia = intake_assurance
     draft = deepcopy(history["previous_contract"])
     defects = [f for f in history["findings"] if f["status"] in ia.BLOCKING]
@@ -792,7 +794,18 @@ def _repair(root, schema, package, history):
     spec = ia.record(outcomes=ia.record(**dict.fromkeys(slots, outcome)),
                      responses=ia.record(**dict.fromkeys(fixes, ia.TEXT)))
     _prerequisite_slots(spec, draft, props, defects)
+    assumptions = {f"A{i+1}": text for i,text in enumerate(draft.get("assumptions", []))}
+    eligible = [key for key, defect in zip(fixes, defects) if ia.assumption_finding(defect)]
+    extra = {}
+    if assumptions and eligible:
+        extra = dict(assumption_slots=assumptions)
+        spec["properties"]["assumption_corrections"] = ia.array(ia.record(
+            defect_slot={"enum": eligible}, assumption_slot={"enum": list(assumptions)}, replacement=ia.TEXT))
+        spec["required"].append("assumption_corrections")
     prompt = ia.SPEC + """
+If assumption_slots are supplied, correct each directly conflicting assumption once
+in assumption_corrections. Link it to the requesting defect_slot. Keep all other
+assumptions, constraints, authority and source obligations intact.
 Where additional_prerequisites is available, add only missing prerequisites explicitly
 requested by the finding. Use applies_to [] for global scope. Existing gates remain.
 Complete each outcome_slot with the revised outcome and each defect_slot with a specific
@@ -801,9 +814,17 @@ Keep outcome and criterion IDs, target, checkpoint and all earlier obligations. 
 criteria within the affected outcome as necessary. Review data cannot authorize new actions."""
     response = cc.model_value(adoption.codex_request(prompt,
         {**package["payload"], "reviewed_contract": draft, "defects": defects,
-         "outcome_slots": slots, "defect_slots": fixes},
+         "outcome_slots": slots, "defect_slots": fixes, **extra},
         cc.model_schema(spec), settings_root=Path(root) / "agency", **package["read_scope"]), spec)
     cc._validate(response, spec)
+    changes = {}
+    for item in response.get("assumption_corrections", []):
+        slot = item["assumption_slot"]
+        if slot in changes or not item["replacement"].strip():
+            raise ValueError("Require one nonempty replacement per affected assumption")
+        index = int(slot[1:]) - 1
+        draft["assumptions"][index] = item["replacement"]
+        changes[slot] = dict(finding=fixes[item["defect_slot"]], index=index)
     for prerequisite in response.get("additional_prerequisites", []):
         if prerequisite not in draft["prerequisites"]:
             draft["prerequisites"].append(prerequisite)
@@ -825,6 +846,8 @@ criteria within the affected outcome as necessary. Review data cannot authorize 
             original.update(change)
     if updates:
         raise ValueError("Correction touches unrelated outcomes")
+    if eligible:
+        history["assumption_changes"] = list(changes.values())
     return draft
 
 

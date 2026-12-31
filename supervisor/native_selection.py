@@ -45,6 +45,9 @@ def account_switches(text):
     references = re.compile(
         r"\b(?i:user|account|profile|as|to)\s+([AB])\b"
         r"|\b(?i:(one|first|second)(?:\s+(?:fresh|local|windows|standard|os)){0,3}\s+(?:user|account|profile))\b")
+    # "Reopen as A and B" expresses two visits, including the final session.
+    text = re.sub(r"\b((?i:as|user|account|profile)\s+[AB])\s+(?i:and)\s+([AB])\b",
+                  r"\1 and as \2", text)
     for letter, ordinal in references.findall(text):
         name = letter or ("B" if ordinal.lower() == "second" else "A")
         if not path or name != path[-1]:

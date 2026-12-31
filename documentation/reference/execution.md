@@ -1,5 +1,11 @@
 # Execution and evidence
 
+## Native session evidence
+
+Plan all prescribed readouts and the final state before optional interactions. Check the complete program for missing literals, session visits and required visible transitions before guest input. Keep repeated observations through correction. Whitespace alone cannot be measured as visible text. A negated restart does not require another session. Ordered returns to both accounts count as separate visits.
+
+The reviewer can check each sampled exit alongside the corresponding reserved launcher input, its action digest, delivery reply and next sample index. Missing or mismatched launcher evidence blocks that link. A sent input by itself proves neither relaunch nor restoration. The independent decision also needs the subsequent owned window, profile, storage and visible state where required.
+
 ## Launch, command and display handoffs
 
 The Engineering event index also recognizes the unique check marker at the

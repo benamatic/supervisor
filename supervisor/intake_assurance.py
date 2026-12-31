@@ -171,6 +171,8 @@ def allowed_statuses(previous=None):
     return [previous, "reopened"]
 
 
+def assumption_finding(finding):
+    return bool(re.search(r"\bassumptions?\b", finding["reason"] + " " + finding["action"], re.I))
 def _summarize_defects(findings, questions, contract, previous, unchanged):
     defects = [f for f in findings if f["status"] in BLOCKING]
     if questions and not defects:
@@ -208,6 +210,14 @@ def assess(result, contract, history):
     current = outcomes(contract)
     def unchanged(cid, finding=None):
         oid = rows[cid]["outcome_id"]
+        if finding and assumption_finding(finding):
+            old = history["previous_contract"].get("assumptions", [])
+            new = contract.get("assumptions", [])
+            for change in history.get("assumption_changes", []):
+                index = change["index"]
+                if (change["finding"] == finding["id"] and 0 <= index < len(old) == len(new)
+                        and old[index] != new[index]):
+                    return False
         if finding and not re.search(r"prerequisite|applies_to", finding["action"] + " " + finding["reason"], re.I):
             return before.get(oid) == current[oid]
         def relevant(scope):

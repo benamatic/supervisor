@@ -1,5 +1,9 @@
 # Intake and planning internals
 
+## Independent review of reordered criteria and assumptions
+
+Use the contract ID for each simple criterion key, regardless of order. For IDs requiring a separate wire key, use a distinct alias with an explicit map back to the owner ID. Coverage, dispositions and literal checks use the original IDs. An assumption cited by a blocking finding can be corrected before approval. The correction must identify its finding and existing assumption slot. The same finding still needs a new independent disposition on the revised scope and an explanation of the actual change. The owner reviews the resulting contract in full. A desktop launch and associated source checks belong to the native OS target.
+
 ## Scope and handoff
 
 For a specific request, preserve its requirements and necessary controls.
