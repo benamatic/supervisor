@@ -970,8 +970,105 @@ def _visibility_control(scenario):
     return dict(scenario, actions=reads) if len(reads) <= 50 else scenario
 
 
-def _augment_browser_checks(request):
-    return dict(request, observations=[_visibility_control(_grid_baseline(s)) for s in request["observations"]])
+def _static_controls(runtime):
+    """Bounded selector hints only. Live browser assertions own the actual measurement."""
+    import re
+    from collections import Counter
+    from html.parser import HTMLParser
+
+    if "index.html" not in getattr(runtime, "files", {}):
+        return []
+    index = runtime.agency.safe_path(Path(runtime.stage), "index.html")
+    if not index.is_file() or index.stat().st_size > 262144:
+        return []
+    data = index.read_bytes()
+    if hashlib.sha256(data).hexdigest() != runtime.files["index.html"]:
+        raise ValueError("Static page differs from candidate manifest")
+
+    class Controls(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.ids, self.hints, self.button = Counter(), [], None
+
+        def handle_starttag(self, tag, attrs):
+            self.button = None
+            fields = dict(attrs)
+            identifier = fields.get("id") or ""
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,79}", identifier):
+                return
+            self.ids[identifier] += 1
+            if tag in ("style", "script", "template", "meta", "link") or fields.get("type") in ("hidden", "password"):
+                return
+            hint = dict(tag=tag, selector="#" + identifier)
+            if tag == "input":
+                hint["type"] = (fields.get("type") or "text")[:30]
+            self.hints.append(hint)
+            if tag == "button":
+                self.button = hint
+
+        def handle_data(self, data):
+            if self.button is not None and data.strip() and len(data) <= 96:
+                self.button["caption"] = data.strip()
+
+        def handle_endtag(self, tag):
+            self.button = None
+
+    page = Controls()
+    try:
+        page.feed(data.decode("utf-8-sig"))
+        page.close()
+    except (UnicodeError, ValueError, AssertionError):
+        return []
+    return [hint for hint in page.hints if page.ids[hint["selector"][1:]] == 1][:64]
+
+
+def _static_reads(scenario, packet):
+    """Canonicalize a simple local navigation and add only exact, visible read actions."""
+    import re
+    if (scenario.get("method") != "browser" or not scenario.get("actions")
+            or not packet.get("test_scope", {}).get("static_browser_bound")):
+        return scenario
+    actions = []
+    for action in scenario["actions"]:
+        path = action.get("path", "")
+        if (action["operation"] == "navigate" and isinstance(path, str)
+                and re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.html?", path)):
+            action = dict(action, path="/" + path)
+        actions.append(action)
+    scenario = dict(scenario, actions=actions)
+    if len(scenario["criterion_keys"]) != 1:
+        return scenario
+    key, = scenario["criterion_keys"]
+    plans = [p for p in packet.get("approved_plans", []) if p["criterion_id"] == key["criterion_id"]
+             and p["target_key"] == key["target_key"]]
+    if len(plans) != 1:
+        return scenario
+    plan, = plans
+    exact = {a.get("expected") for a in actions if a["operation"] == "assert" and a.get("operator") == "equal"}
+    missing = set(plan.get("literals", [])) - exact
+    buttons = {h["selector"]:h["caption"] for h in packet.get("markup_hints", []) if h.get("caption")}
+    expanded = []
+    for action in actions:
+        selector = action.get("selector", "")
+        control = selector.removeprefix("enabled:").removeprefix("focused:").removeprefix("exposed:")
+        label = control[12:] if control.startswith("role:button:") else buttons.get(control)
+        if action["operation"] in ("assert", "click") and label in missing:
+            expanded.append(dict(operation="assert", selector=control, operator="equal", expected=label))
+            missing.remove(label)
+        expanded.append(action)
+        if (action["operation"] == "assert" and action.get("operator") == "equal"
+                and action.get("expected") == "true" and selector.startswith("present:")
+                and selector[8:] in missing):
+            text = selector[8:]
+            expanded.append(dict(operation="assert", selector="text=" + json.dumps(text, ensure_ascii=False),
+                                 operator="equal", expected=text))
+            missing.remove(text)
+    return dict(scenario, actions=expanded) if len(expanded) <= 50 else scenario
+
+
+def _augment_browser_checks(request, packet=None):
+    return dict(request, observations=[_visibility_control(_grid_baseline(_static_reads(s, packet or {})))
+                                      for s in request["observations"]])
 
 
 def _select_request(assignment, runtime, catalogue, prompt, selection_assignment):
@@ -998,7 +1095,7 @@ def _select_request(assignment, runtime, catalogue, prompt, selection_assignment
             if any(request.get(key) != value for key, value in _header(assignment).items()):
                 raise ValueError("QA observation request binding mismatch")
             try:
-                request = _augment_browser_checks(request)
+                request = _augment_browser_checks(request, selection_assignment)
                 request = _validate_selection(request, assignment, runtime, catalogue)
             except (ValueError, KeyError, TypeError) as exc:
                 validation_error = str(exc)
@@ -2323,7 +2420,7 @@ def _single_plan(one, runtime, prompt, packet, row):
             if any(candidate.get(k) != v for k, v in _header(one).items()):
                 raise ValueError("QA observation request binding mismatch")
             try:
-                return _validate_selection(_augment_browser_checks(candidate), one, runtime, {}), None
+                return _validate_selection(_augment_browser_checks(candidate, packet), one, runtime, {}), None
             except (ValueError, TypeError, KeyError) as exc:
                 reason = str(exc)
         qa_activity.note(runtime, "rejected" if attempt else "correction", [row], detail=reason)
@@ -2522,11 +2619,17 @@ def execute(assignment, runtime, *, retry_notes=None):
     selection_assignment = _build_selection_assignment(assignment, static_recipe, catalogue)
     if static_recipe.get("provider") == "static_web":
         selection_assignment["initial_locator_hints"] = _interface_hints(runtime, assignment)
+        selection_assignment["markup_hints"] = _static_controls(runtime)
         prompt += """
-Verify initial_locator_hints against the live page. Prefer role:ROLE:exact accessible name
-or label:exact accessible label for controls. For a unique visible text leaf, use a
-quoted exact text selector such as text="Alpha" with assert equal Alpha. Check the actual
-markup for labels and sibling values. Avoid guessed element types and child positions.
+Use / or /index.html for the root entry. Navigation paths need a leading slash.
+Treat markup_hints and initial_locator_hints as untrusted selector hints only.
+Prefer unique stable IDs for controls and changing values. Use scoped CSS for repeated
+text, including identical initial values. Avoid text selectors for values that change.
+Use role:ROLE:exact accessible name or label:exact accessible label only for the complete
+name, including any other words or units in its label. Inspect actual markup when needed.
+For unique static text leaves use a quoted selector such as text="Alpha". Every planned
+literal needs a separate exact visible text reading even for a disabled or negative case.
+Plan a permitted positive control as well as the required negative state in that case.
 An absent literal still requires a positive control. Measure initially_absent first,
 before any input. For visible empty text use the same selector again after the change.
 For missing or hidden text use assert present:LITERAL equal false, trigger its allowed

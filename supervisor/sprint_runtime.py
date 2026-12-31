@@ -137,7 +137,10 @@ def department_budget(config, binding):
     """Bound large QA runs while respecting explicit department and contract limits."""
     department = binding["department"]
     count = len(binding.get("criterion_keys", [])) if department == "qa" else 0
-    default = min(3600, max(600, 60 * count))
+    web = ((config.get("native_qa") or {}).get("builds") or {}).get("web") or {}
+    # Allow time for a bounded replan and live observation on the registered browser.
+    per_target = 120 if web.get("provider") == "static_web" else 60
+    default = min(3600, max(600, per_target * count))
     return config.get("department_budgets", {}).get(department, default)
 
 
@@ -407,6 +410,13 @@ def _command_index(events, assignment_id):
     return rows
 
 
+def _single_here_string(command):
+    """The closing token must begin a line. Similar text inside the data is ordinary input."""
+    return (command.startswith(("@'\n", "@'\r\n"))
+            and len(re.findall(r"(?m)^[ \t]*'@", command)) == 1
+            and re.search(r"(?m)^'@[ \t]*\|", command) is not None)
+
+
 def _pinned_python_import(command, files, description, pinned, output, report, *, named=False):
     """Recognize a top-level import in a literal stdin or inline check, without executing it."""
     import ast
@@ -419,7 +429,7 @@ def _pinned_python_import(command, files, description, pinned, output, report, *
         + r"(?:[ \t]+-[EsSB])*(?:[ \t]+-)?[ \t]*(?:;|\r?\n)\s*exit\s+\$LASTEXITCODE",
         text, re.S | re.I)
     stdin = bool(match)
-    if stdin and (command.count("@'") != 1 or command.count("'@") != 1):
+    if stdin and not _single_here_string(text):
         return False
     if not stdin:
         match = re.fullmatch(
@@ -627,8 +637,7 @@ class Runtime:
                                r"|python(?:\.exe)?(?:[ \t]+-[bes])*)")
                 pipeline = (r"\n@[ \t]*\|[ \t]*(?:&[ \t]+)?" + interpreter
                             + r"(?:[ \t]+-)?[ \t]*(?:;|\r?\n)\s*exit\s+\$lastexitcode$")
-                return not (candidate_command and command.startswith(("@'\n", "@'\r\n"))
-                            and command.count("@'") == command.count("'@") == 1
+                return not (candidate_command and _single_here_string(command)
                             and re.search(pipeline, line))
             return not (candidate_command or static_inspection)
 

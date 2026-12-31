@@ -229,8 +229,12 @@ class InfrastructureTests(unittest.TestCase):
         from supervisor.sprint_runtime import department_budget
         criteria = [dict(id=i,target=dict(platform="web")) for i in range(27)]
         grouped = final_qa._ordinary_groups(criteria,{})
-        self.assertEqual([len(g) for g in grouped],[12,12,3])
+        self.assertEqual([len(g) for g in grouped],[4,4,4,4,4,4,3])
         self.assertEqual(sum(grouped,[]),criteria)
+        local = [dict(r,target=dict(platform="any",capability="cli")) for r in criteria]
+        ordinary = final_qa._ordinary_groups(local,{})
+        self.assertEqual([len(g) for g in ordinary],[12,12,3])
+        self.assertEqual(sum(ordinary,[]),local)
         self.assertEqual(final_qa._ordinary_groups(criteria,{"pinned":{}}), [criteria])
         binding = dict(department="qa",criterion_keys=criteria)
         self.assertEqual(department_budget({},binding),1620)

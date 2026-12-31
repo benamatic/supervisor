@@ -1,5 +1,18 @@
 # Implementation status
 
+## Browser context and stdin evidence
+
+On 5247f56 the CLI passed twice. The first browser attempt exhausted its
+planning time with path, control and proof gaps. The second stopped before
+QA. A punctuation sequence inside a script looked like an extra delimiter.
+Both tagged Engineering events matched in the corrected metadata fixture.
+Of 32 recorded web scenarios, 17 failed native action validation before
+local path normalization and zero afterward. This comparison did not
+execute the scenarios. Tests check IDs, stale markup, absolute paths,
+control assertions, ordering, release, command boundaries and time limits.
+The batching test now checks both the four-target web limit introduced
+in 8f162ed and the 12-target general limit.
+
 ## Independent CLI follow-up
 
 Two fresh submissions on 66912c2 reached an unestablished range claim after

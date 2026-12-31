@@ -115,7 +115,7 @@ Run all eligible checks before routing results. Keep a unique, independently val
 
 ## Longer runs and retests
 
-Ordinary unpinned assignments group up to 12 criteria at a time and collect the results for a single Supervisor decision. The default QA budget allows 60 seconds per criterion target with a 600-second minimum and a 3,600-second maximum. Explicit department and project limits still apply.
+Unpinned web selection groups at most four criteria. Other ordinary groups allow up to 12. Supervisor collects the results for a single decision. The static browser budget allows 120 seconds per target for planning, live observation and bounded correction. The general default allows 60 seconds per target and the Windows guest allowance is 300 seconds per target. The minimum is 600 seconds and the maximum is 3,600 seconds. Explicit department and project limits still apply.
 
 For final static retests, group previously passed checks separately from cases needing a plan. This preserves new planning capacity while still running all assigned checks. For an unchanged approved candidate with matching evidence, independent QA can repeat a previously successful static browser script. It validates the script, runs the browser again and requests a fresh judgment. Earlier verdicts do not establish the new result. Missing or incompatible scripts go through planning.
 

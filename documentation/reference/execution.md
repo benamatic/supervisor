@@ -1,5 +1,19 @@
 # Execution and evidence
 
+## Browser planning and command boundaries
+
+Static planning includes bounded, untrusted markup hints from the
+manifest-matched entry file. Duplicate IDs are excluded. The browser always
+resolves selectors live. Simple local HTML navigation names acquire a leading
+slash before ordinary path validation. A protected button caption associated
+with a selected control, or planned visible presence of an exact literal,
+can supply an additional exact text assertion. No input or expected effect
+is replaced. The 50-action limit still applies.
+
+For Engineering stdin checks only the start of a line can terminate the
+PowerShell here-string. Quoted punctuation inside a script is data. A second
+delimiter, a different interpreter or a masked exit cannot identify a check.
+
 ## Unresolved CLI measurements
 
 After matching measurements and a negative independent assessment, QA may propose

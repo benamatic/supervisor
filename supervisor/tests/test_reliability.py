@@ -286,6 +286,54 @@ class Reliability(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ev.profile_observations(receipt,dict(lease="L"),frames)
 
+    def test_here_string_boundary(self):
+        command = "@'\nconst text = '@rule';\n'@ | node -\nexit $LASTEXITCODE"
+        self.assertTrue(sr._single_here_string(command))
+        for bad in ("if ($false) {\n" + command, command + "\n'@ | node",
+                    command.replace("\n'@ |", "\n  '@ |"), command.replace("\n'@ |", "\n@ |")):
+            self.assertFalse(sr._single_here_string(bad))
+
+    def test_static_context(self):
+        from supervisor import functional_qa as qa
+        from native_qa import contracts
+        with TemporaryDirectory() as d:
+            index = Path(d) / "index.html"
+            index.write_text('<button id="go">Send</button><input id="x" type="checkbox">'
+                             '<b id="dup">1</b><b id="dup">1</b><input id="private" type="password">')
+            runtime = SimpleNamespace(agency=SimpleNamespace(safe_path=lambda root, name: root / name),
+                                      stage=Path(d),files={"index.html": sr.file_ref(index)["sha256"]})
+            hints = qa._static_controls(runtime)
+            self.assertEqual(hints,[dict(tag="button",selector="#go",caption="Send"),
+                                    dict(tag="input",selector="#x",type="checkbox")])
+            runtime.files["index.html"] = "0"*64
+            with self.assertRaises(ValueError):
+                qa._static_controls(runtime)
+        key = dict(criterion_id="A",target_key="t")
+        packet = dict(test_scope=dict(static_browser_bound=True), markup_hints=hints,
+                      approved_plans=[dict(key,literals=["Send","Done"])])
+        start = dict(operation="navigate",path="index.html")
+        enabled = dict(operation="assert",selector="enabled:#go",operator="equal",expected="true")
+        click = dict(operation="click",selector="#go")
+        visible = dict(enabled,selector="present:Done")
+        scenario = dict(criterion_keys=[key],method="browser",actions=[start,enabled,click,visible])
+        augmented = qa._static_reads(scenario, packet)
+        a = augmented["actions"]
+        self.assertEqual(a,[dict(start,path="/index.html"),dict(enabled,selector="#go",expected="Send"),
+                            enabled,click,visible,dict(enabled,selector='text="Done"',expected="Done")])
+        contracts.plan("web",a)
+        self.assertEqual(qa._static_reads(augmented,packet),augmented)
+        self.assertEqual(qa._static_reads(scenario,{}),scenario)
+        self.assertEqual(len(qa._static_reads(dict(scenario,actions=[start,click]+[visible]*48),
+                                              packet)["actions"]),50)
+        for path in ("../other.html","//other/index.html","https://other/index.html","%2f%2fother.html"):
+            raw = dict(scenario,actions=[dict(start,path=path),click])
+            with self.assertRaises(ValueError):
+                contracts.plan("web",qa._static_reads(raw,packet)["actions"])
+        cfg = dict(native_qa=dict(builds=dict(web=dict(provider="static_web"))))
+        binding = dict(department="qa",criterion_keys=[{}]*9)
+        self.assertEqual(sr.department_budget(cfg,binding),1080)
+        self.assertEqual(sr.department_budget(dict(cfg,department_budgets={"qa":120}),binding),120)
+
     def test_discovery(self):
         from supervisor import functional_qa as qa, acceptance_planning as ap
         row = dict(id="x", expected="Fresh opening, no Confirmed message appears.",
