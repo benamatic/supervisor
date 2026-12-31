@@ -74,6 +74,15 @@ class Reliability(unittest.TestCase):
                 row, = cc.read_json(ref["path"])["observed_commands"]
                 self.assertEqual((row["event_id"], row["classification"]), ("item_2", "runtime_prerequisite"))
                 self.assertTrue(rt.measure_engineering_check(dict(check, command_id="K1", result="passed"), binding))
+                implied = dict(check, command_id="K1", result="passed", description="Checked behavior")
+                self.assertTrue(rt.measure_engineering_check(implied,binding))
+                for conflict in ("Checked other.py", "Output: unobserved"):
+                    with self.assertRaises(ValueError):
+                        rt.measure_engineering_check(dict(implied,description=conflict),binding)
+                for bad in ("import unrelated", "raise SystemExit(0); import example", "if False: import example"):
+                    cmd = event(1,0)["item"]["command"].split("\n",1)[1].replace("import example",bad)
+                    self.assertFalse(sr._pinned_python_import(cmd,api.snapshot.return_value["files"],
+                        "checked behavior",(exe,[]),"","",named=True,tagged=True))
                 # Runner renders adjacent quoted argv fragments, including a shell call block.
                 for wrapped in (False, True):
                     body = ("# supervisor-check:K1\n@'\nimport example\nassert 2 \"'!'\"= 1\n"

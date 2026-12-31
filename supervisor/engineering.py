@@ -348,6 +348,23 @@ def _capture_report(report, runtime, assignment, raw_report):
     return {"result": report, "raw_result": raw_report, "candidate": candidate}
 
 
+def _retain_failed_checks(report, assignment):
+    """One continuation for conflicting readiness. Keep every failed receipt."""
+    if (report["status"] != "candidate_ready" or not report.get("candidate")
+            or not report.get("delivery") or assignment["instruction"]["action"] not in ("implement", "repair")
+            or "next_step" in report or any(x["status"] != "implemented" for x in report["outcomes"])):
+        return
+    failed = [c for c in report["checks"] if c["result"] == "failed"]
+    if not failed or not all(c.get("command_id") and c.get("evidence_ref") for c in failed):
+        return
+    labels = ", ".join(c["command_id"] for c in failed)
+    report["status"] = "in_progress"
+    report["next_step"] = dict(
+        description=f"Readiness withheld for failed checks {labels}. Inspect the prior measured result, "
+                    "resolve the cause and verify the affected behavior on the retained work. "
+                    "Report fresh checks for this assignment. Preserve earlier failures in the history.",
+        progress_evidence_refs=[deepcopy(c["evidence_ref"]) for c in failed])
+
 def admit_report(assignment, raw_report, runtime):
     """Revalidate a persisted terminal response against its original claimed stage."""
     project_contract.validate_message("engineering_assignment", assignment)
@@ -391,6 +408,7 @@ def admit_report(assignment, raw_report, runtime):
                 raise ValueError("Executed Engineering check lacks verified event evidence")
             _ref(receipt, assignment, runtime)
             check["evidence_ref"] = receipt
+    _retain_failed_checks(report, assignment)
     validate_result(assignment, report, runtime)
     return _capture_report(report, runtime, assignment, raw_report)
 
@@ -404,7 +422,7 @@ def execute(assignment, runtime):
         prompt += "\n" + _prepare_build(assignment, runtime, team)
     raw_report = runtime.invoke("engineering", "engineering_result", prompt, assignment)
     outcome = admit_report(assignment, raw_report, runtime)
-    if team and raw_report["status"] == "candidate_ready":
+    if team and outcome["result"]["status"] == "candidate_ready":
         findings = _review_build(assignment, runtime, team, raw_report)
         if findings:
             outcome.update(review=[n["note"] for n in findings], review_role=findings[-1]["role"])

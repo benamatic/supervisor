@@ -202,6 +202,49 @@ class PlanningTests(unittest.TestCase):
                     loop._settle_promotion(None, trial, "first", candidate, {})
                 self.assertTrue(all(row["status"] == "pending" for row in trial["criteria"].values()))
 
+    def test_failed_check_retained_once(self):
+        import json
+        from supervisor import governance, sprint_runtime as sr
+        def invoke(runtime, role, schema, prompt, task):
+            if schema == "engineering_roadmap":
+                return proposal()
+            header = {k:task[k] for k in ("schema_version","assignment_id","project_id",
+                      "operation_id","contract_sha256","candidate_manifest_sha256","sprint_id")}
+            source = runtime.stage/"main.py"
+            if task["instruction"]["action"] == "implement":
+                source.write_text("print('Hello')")
+            else:
+                self.assertEqual(source.read_text(), "print('Hello')")
+                self.assertEqual(task["instruction"]["action"],"continue")
+            events = runtime.cycle/"events.jsonl"
+            events.write_text(json.dumps(dict(type="item.completed", item=dict(type="command_execution",
+                id="item_1",command="# supervisor-check:K1\npython main.py",exit_code=1))))
+            process = runtime.cycle/"process.json"
+            governance.atomic(process,dict(state="released"))
+            governance.atomic(runtime.cycle/"engineering-1.invocation.json",dict(terminal=True,
+                assignment_id=task["assignment_id"],events=sr.file_ref(events),process=sr.file_ref(process),
+                command_index=sr._command_index(events,task["assignment_id"]),exit_code=0))
+            return dict(**header,status="candidate_ready",summary="Greeting",
+                candidate=dict(workspace_ref=task["workspace"]["workspace_ref"]),
+                delivery=dict(target="local",instructions="python main.py",entrypoint="main.py",artifacts=[]),
+                outcomes=[dict(id="R1",status="implemented",summary="Greeting",evidence_refs=[])],
+                checks=[dict(command_id="K1",description="Run main.py",result="failed",outcome_ids=["R1"])])
+        with TemporaryDirectory() as temp, patch.object(loop.Runtime,"invoke",invoke):
+            profile = self.approve(Path(temp).resolve())
+            state = loop.run(profile,resume=True,cycles=2)
+            pending = state["pending_operation"]
+            self.assertEqual(pending["kind"],"engineering",state.get("blocker"))
+            self.assertIsNone(state["blocker"])
+            self.assertEqual(pending["instruction"]["action"],"continue")
+            last = pending["instruction"]["prior_attempts"][-1]
+            self.assertEqual(last["result_ref"],state["last_result"])
+            result = cc.read_json(last["result_ref"]["path"])
+            self.assertEqual(result["status"],"in_progress")
+            self.assertEqual(result["checks"][0]["result"],"failed")
+            self.assertEqual(result["checks"][0]["evidence_ref"],last["next_step"]["progress_evidence_refs"][0])
+            self.assertFalse(list(Path(profile["source_root"]).iterdir()))
+            state = loop.run(profile,resume=True,cycles=1)
+            self.assertEqual(state["blocker"]["reason"],"Failed implementation check prevents ready candidate")
     def test_feedback_checkpoint(self):
         self.exercise(False, feedback=True)
 

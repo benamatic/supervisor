@@ -1,5 +1,11 @@
 # Execution and evidence
 
+## Conflicting Engineering readiness
+
+A tagged command with a validated terminal event may identify one candidate file through the leading imports of an anchored, pinned Python invocation. This path requires a unique candidate import and no conflicting filename, module or explicit output claim. Assignment, event index, exit code and process release checks still apply.
+
+A ready report that also records a failed check cannot enter review, promotion or QA. On implement or repair, verified work with a complete delivery and measured tagged failures can instead continue as work in progress. Supervisor keeps the raw report, failed receipts and retained candidate. An ordinary continue instruction includes the previous result reference and the remaining check. Steering can still escalate or hold work. A repeated readiness conflict on continue blocks. The new assignment must provide its own evidence.
+
 ## Preserving a desktop script during correction
 
 If only the visible transition is missing and one editor is initially blank, the last pre-input review can request just a reversible edit from independent QA. The host checks the exact target, typed digits, changed value, selection and deletion, and restored blank readout. It inserts the block after initial observations and revalidates the complete original script within the same step and action limits. It rejects submission actions, altered storage targets and incomplete restorations. The guest must still measure the entire sequence. A result on a separate display after a click calls for renewed focus review before typing.

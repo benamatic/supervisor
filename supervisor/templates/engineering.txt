@@ -43,9 +43,12 @@ output and exit to the check. Never invent event IDs, hashes or receipt paths.
 A passed check requires exit zero. To check expected error exits use an
 assertion script that verifies the actual status and output and fails on any
 mismatch. Let it complete normally on success. A literal exit 0 is rejected.
-Report failed checks as failed, attempted prerequisite failures as blocked
-with diagnostics, and unattempted checks as
-not_run with null command_id and a limitation. Tool discovery is context.
+Report every failed check as failed, even after a corrected test succeeds.
+A failure prevents candidate_ready on this assignment. For retained work
+with a corrected harness use in_progress and identify the remaining check.
+Report attempted prerequisite failures as blocked with diagnostics, and
+unattempted checks as not_run with null command_id and a limitation.
+Tool discovery is context.
 A separate runtime version check needs no outcome IDs and a scope limitation.
 At least one check must address the assigned outcomes.
 Prefer runnable checks when available. Ordinary file reads are context.

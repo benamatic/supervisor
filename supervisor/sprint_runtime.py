@@ -427,7 +427,7 @@ def _single_here_string(command):
             and re.search(r"(?m)^'@[ \t]*\|", command) is not None)
 
 
-def _pinned_python_import(command, files, description, pinned, output, report, *, named=False, tcl_block=False):
+def _pinned_python_import(command, files, description, pinned, output, report, *, named=False, tcl_block=False, tagged=False):
     """Recognize a top-level import in a literal stdin or inline check, without executing it."""
     import ast
     if not pinned:
@@ -466,6 +466,20 @@ def _pinned_python_import(command, files, description, pinned, output, report, *
     modules = {alias.name for node in body if isinstance(node, ast.Import) for alias in node.names}
     modules.update(node.module for node in body if isinstance(node, ast.ImportFrom) and not node.level)
     names = [name for name in modules if name and name.isidentifier() and files.get(name + ".py")]
+    if (tagged and len(set(names)) == 1
+            and not re.search(r"\b(?:[\w.-]+\.py|[\w.-]+\s+module|output:)", description)):
+        # A unique sealed event and a single candidate import identify
+        # the file without a second declaration in free text. Only use
+        # the leading import block. A later import may be unreachable.
+        for node in body:
+            if isinstance(node, ast.Import):
+                if any(alias.name == names[0] for alias in node.names):
+                    return True
+            elif isinstance(node, ast.ImportFrom):
+                if not node.level and node.module == names[0]:
+                    return True
+            else:
+                break
     if tcl_block and named and len(set(names)) == 1 and not re.search(r"\w+\.py\b", description):
         return True
     if (stdin or named) and any(re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"(?:\.py|\s+module)\b", description)
@@ -725,7 +739,7 @@ class Runtime:
                     if not _pinned_python_import(command, actual["files"], description,
                                                  engineering_python(self.config, self.binding["department"]),
                                                  item.get("aggregated_output"), check["description"],
-                                                 named=bool(label or ids or code != 0),
+                                                 named=bool(label or ids or code != 0), tagged=bool(label),
                                                  tcl_block=bool(label and prerequisite and check["result"] == "blocked")):
                         continue
                 if (check["result"] == "passed") != (item["exit_code"] == 0):

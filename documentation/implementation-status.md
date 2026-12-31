@@ -1,5 +1,9 @@
 # Implementation status
 
+## Report conflicts and command provenance
+
+Five previous command events replayed as pass, blocked runtime prerequisite, failure, pass and source inspection. Focused checks covered tagged, ambiguous or mismatched import claims and ordinary dispatch. A disposable coordinator fixture retained the reported failure and candidate for a single continuation, then rejected a second conflicting readiness report. No prior product was resumed or measured again.
+
 ## Corrections before independent execution
 
 Six focused tests cover desktop insertion, retained expectations, editor focus, guest program limits and browser request traces. Replay of two prior rejected programs preserved all steps and compiled with the independent edit fragment in 18 and 19 steps. The earlier lost-focus proposal raised a review request. The missed browser exclusion now routes to request capture. These checks used existing records and synthetic inputs only.
