@@ -554,6 +554,8 @@ isolation separate IDs unless the request links them in one continuous journey.
 Each starts with no user data. Describe setup through the UI in the same
 criterion before using any prior value. Include every required launch and final
 observation. Distinguish in-place changes from explicitly required restarts.
+Keep required exit and closure checks. Leave routine teardown to the guest
+manager instead of appending cleanup actions to unrelated criteria.
 Never omit behavior to fit an observation limit. Respect operator constraints. The host binds context and source.
 Use propose_local_work to REQUEST local development only AFTER exact owner approval.
 Use owner_requested_plan_only only for an explicit operator restriction against execution.

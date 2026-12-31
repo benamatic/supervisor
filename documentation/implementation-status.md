@@ -1,5 +1,8 @@
 # Implementation status
 
+## Paired Windows closure
+Five timed-out single-use targets and three unrelated desktop predictions recurred in sealed Windows evidence. All four captured terminal screens showed the actual launcher. A neutral client check now requires a bound process exit and launcher observation together. Earlier scores remain intact. Three stored coordinate proposals compile after field normalization with their expectations preserved. Eight focused checks passed. These results cover Supervisor behavior only.
+
 ## Desktop setup and planning cleanup
 A sealed Windows planning replay identified two assumed initial values and two missing prior launches, including one in an admitted case. The new check detects all four in those plans. Earlier verdicts remain unchanged. Shared correction dispatch and simpler planning instructions remove duplicate branches. Eight focused cases cover the session, target and correction boundaries. These checks do not qualify a live product.
 

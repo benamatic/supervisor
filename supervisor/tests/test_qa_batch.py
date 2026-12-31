@@ -40,13 +40,13 @@ class GroupChecks(TestCase):
         reading = dict(passed=True, input_backend="guest_launcher", tool_reply="sent",
                        action_sha256=qa.governance.digest(action))
         facts = [dict(action=-1, token="one", storage=[]), dict(action=4)]
-        boundary, = qa._session_boundaries(facts, [action], [reading])
+        boundary, = qa.evidence.session_boundaries(facts, [action], [reading])
         self.assertEqual(boundary["launcher"]["target"], "same_user")
         self.assertEqual(boundary["following_sample"], 1)
         with self.assertRaises(ValueError):
-            qa._session_boundaries(facts, [dict(action, selector="point:1:120")], [reading])
+            qa.evidence.session_boundaries(facts, [dict(action, selector="point:1:120")], [reading])
         with self.assertRaises(ValueError):
-            qa._session_boundaries(facts, [action], [dict(reading, tool_reply="refused")])
+            qa.evidence.session_boundaries(facts, [action], [dict(reading, tool_reply="refused")])
     def test_missing_relaunch_replanned_before_guest_input(self):
         from copy import deepcopy
         self.rows[0]["expected"] = "After reopening, restore the previous view"
@@ -233,7 +233,7 @@ class GroupChecks(TestCase):
         self.runtime.invoke.side_effect=[dict(text="75,90"),dict(text=None),dict(text="1,120")]
         steps=[dict(verb="click",label=s,value="") for s in ("Go","Stop","Next")*2]
         steps.append(dict(verb="expect",label="readout:button:1",value="Go"))
-        qa_batch._bind_repeated_buttons(self.runtime,[dict(steps=steps,local_text_file="Example/sample")])
+        qa_batch._bind_buttons(self.runtime,[dict(steps=steps,local_text_file="Example/sample")])
         self.assertEqual(self.runtime.button_bindings,{(75,90):"Go"})
         self.assertEqual([s["label"] for s in steps[:-1]],["point:75:90","Stop","Next"]*2)
         self.assertEqual(steps[-1]["value"],"Go")
@@ -257,9 +257,9 @@ class GroupChecks(TestCase):
         facts = same[2]["assertion_request"]["profile_samples"]
         facts[1].update(action=-1, token="exited")
         self.assertEqual([set(g) for g in qa._review_groups({1:entry("A"),2:same})],[{2},{1}])
-        self.assertEqual(qa._session_boundaries(facts), [dict(exit_sample=1, token="exited",
+        self.assertEqual(qa.evidence.session_boundaries(facts), [dict(exit_sample=1, token="exited",
             exit_storage="absent", following_sample=2, following_action=2)])
-        self.assertIsNone(qa._session_boundaries(facts[:2])[0]["following_sample"])
+        self.assertIsNone(qa.evidence.session_boundaries(facts[:2])[0]["following_sample"])
         samples[-1]["user_sha256"]="C"
         self.assertEqual(qa._account_timeline(samples)[-1]["account"],"account-3")
 

@@ -1,5 +1,8 @@
 # Intake and planning internals
 
+## Teardown
+Ask for the requested exit behavior, including closure and restart observations where required. Resource cleanup is the guest manager's job. Adding a new teardown action after every scenario can conflict with the required final observation.
+
 ## Desktop starting state
 The proposed criterion should describe how its own fresh session establishes any required prior data through the application. Keep explicit restarts separate from in-place effects. Budget setup alongside observations before approval. Existing reviewed obligations and IDs remain authoritative.
 

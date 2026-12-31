@@ -95,10 +95,24 @@ def _running_network(client):
         release(parts)
 
 
+def terminal_exit(steps):
+    """The paired launcher shows its own screen only after the last application click."""
+    indices = [i for i, s in enumerate(steps) if s["verb"] == "expect" and s["label"] == "launcher"]
+    if not indices:
+        return None
+    if (indices != [len(steps)-1] or len(steps) < 3 or steps[-1]["value"] != "Relaunch"
+            or steps[-2]["verb"] != "click" or steps[-2]["label"] in ("point:1:1", "point:1:120")
+            or not any(s["verb"] == "expect" and s["label"].startswith("readout:") for s in steps[:-2])):
+        raise ValueError("Use launcher only as the final Relaunch assertion immediately after the exit button")
+    return len(steps)-2
+
+
 class ProfileCapture:
     def __init__(self, name, steps=(), runtime=None):
         self.runtime=runtime
         self.clicks=iter((i,s["label"]) for i,s in enumerate(steps) if s["verb"]=="click")
+        self.exit_at = terminal_exit(steps)
+        self.click_index = None
         self.origin=None
         self.points=[]
         self.key = profile_key(name) if name is not None else 'system'
@@ -110,7 +124,7 @@ class ProfileCapture:
 
     def locate(self,client,command):
         self.focus=None
-        index,label=next(self.clicks,(None,None))
+        self.click_index,label=next(self.clicks,(None,None))
         if not label or not label.startswith("point:") or label in ("point:1:1","point:1:120"):
             return command
         x,y=map(int,label.split(":")[1:])
@@ -132,7 +146,7 @@ class ProfileCapture:
         pos=[left+x-a,top+y-b]
         if min(pos)<0 or pos in ([1,1],[1,120]):
             raise ValueError("Point outside the desktop")
-        binding=dict(action=index,origin=self.origin,window=rect,point=pos)
+        binding=dict(action=self.click_index,origin=self.origin,window=rect,point=pos)
         if self.runtime is not None:
             from supervisor.desktop_readings import resolve_point
             self.focus=resolve_point(self.runtime,client,binding,[x,y])
@@ -211,6 +225,9 @@ def catalogue(build, platform=None):
 
 
 def normalize_step(step):
+    if (step["verb"] == "click" and not step["label"]
+            and re.fullmatch(r"point:[0-9]{1,4}:[0-9]{1,4}", step["value"])):
+        return dict(step, label=step["value"], value="")
     # Older models put a single visible expectation in the selector field.
     if (step["verb"] == "expect" and not step["value"].strip()
             and not step["label"].startswith("readout:")):
@@ -220,6 +237,7 @@ def normalize_step(step):
 
 def compile_steps(steps):
     from native_qa import guest_jobs
+    terminal_exit(steps)
     actions = [visual_action(step) for step in steps]
     if not actions or actions[-1]["operation"] != "assert":
         raise ValueError("End with an observable expectation")
@@ -402,6 +420,10 @@ class LauncherClient:
             if re.fullmatch(r"(?:[1-9]|[12][0-9]|3[0-2]) (?:none|lf|crlf)",raw):
                 count,terminator=raw.split()
                 capture.space_count=(int(count),terminator)
+        if (reply == "sent" and capture is not None and command.startswith("click ")
+                and capture.exit_at is not None and capture.click_index == capture.exit_at):
+            capture.client = self
+            capture.sample(-1, None)
         if reply=="sent" and command in ("click 1 1","click 1 120") and capture is not None:
             deadline=time.monotonic()+12
             while not self.diagnostic("collect").startswith("ready:owned_foreground:"):

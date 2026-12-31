@@ -1,5 +1,9 @@
 # Infrastructure and final testing
 
+## Final exit on the paired Windows guest
+Where the approved scenario ends with the application's own exit button, use a click followed by a final expect with label `launcher` and value `Relaunch`. Supervisor samples process exit and storage directly after the sent click, then checks the existing visible launcher. The receipt must bind the actual click, exit token, account, lease and final screen. This is evidence of closure only. A required restart still needs a real launcher click and a new owned session.
+The planner normalizes a point supplied in the click value only when the label is empty and the entire value is a valid point. Named fixed buttons on the paired guest can use a visually located center for single and repeated uses alike. Confirm the face and geometry again before input. A missing or ambiguous locator grants no acceptance.
+
 ## Start conditions on disposable desktops
 Each case establishes its own required application state from the first clean launch. An explicit launch with saved data needs a setup session, an action and exact readings on either side of the same-user launch. A separately requested reopen still requires a later launch and observation. These are structural checks only. Independent QA must establish the actual stored values, identity, actions, order and effects from receipts.
 A single case lookup handles bounded planning corrections before input. Repeated buttons and the last named click before a launch may use a measured fixed center. The existing fresh-frame control and exact face checks still apply. No additional execution attempt or approval is granted.

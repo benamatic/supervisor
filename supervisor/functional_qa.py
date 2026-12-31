@@ -1993,7 +1993,7 @@ def _desktop_review_context(receipt, runtime, frames, measured):
     if facts:
         measured["profile_observations"]=facts
         measured["account_timeline"]=_account_timeline(facts)
-        measured["session_boundaries"]=_session_boundaries(facts, receipt["actions"], results)
+        measured["session_boundaries"]=evidence.session_boundaries(facts, receipt["actions"], results)
     indices={0,len(results)-1}
     if facts and _separate_sessions(facts):
         sessions=[[]]
@@ -2048,28 +2048,6 @@ def _separate_sessions(facts):
     return any(f["action"] == -1 for f in facts) or len({f["user_sha256"] for f in facts}) > 1
 
 
-def _session_boundaries(facts, actions=None, readings=None):
-    """Link observed exits to the reserved launcher inputs, never infer restoration."""
-    boundaries = [dict(exit_sample=i, token=f["token"], exit_storage=f["storage"],
-                       following_sample=i+1 if i+1 < len(facts) else None,
-                       following_action=facts[i+1]["action"] if i+1 < len(facts) else None)
-                  for i,f in enumerate(facts) if f["action"] == -1]
-    if actions is None:
-        return boundaries
-    targets = {"point:1:1": "same_user", "point:1:120": "other_user"}
-    clicks = [(i,a) for i,a in enumerate(actions)
-              if a["operation"] == "click" and a.get("selector") in targets]
-    if len(clicks) != len(boundaries) or len(actions) != len(readings):
-        raise ValueError("Missing Windows launcher evidence")
-    for boundary, (index, action) in zip(boundaries, clicks):
-        reading = readings[index]
-        if (not reading.get("passed") or reading.get("action_sha256") != governance.digest(action)
-                or reading.get("input_backend") != "guest_launcher" or reading.get("tool_reply") != "sent"):
-            raise ValueError("Unbound Windows launcher input")
-        boundary["launcher"] = dict(action=index, target=targets[action["selector"]],
-            selector=action["selector"], action_sha256=reading["action_sha256"],
-            input_backend=reading["input_backend"], tool_reply=reading["tool_reply"])
-    return boundaries
 def _review_groups(pending):
     """Reserve the full six-frame allowance for each multi-session measurement."""
     batch={}
@@ -2263,6 +2241,8 @@ separately. Request traces concern resource loading, not unrelated input instrum
                     if measured.get("account_timeline"):
                         prompt += (" Read session_boundaries as sample indices, not a verdict. Verify the exit "
                                    "token, intervening launcher action and following process readings directly. "
+                                   "A final target exit binds the application's closing click, measured exited token "
+                                   "and visible Relaunch screen. It has no following process and proves no restart. "
                                    "launcher binds an actual guest input reply to its action hash. The pinned "
                                    "launcher rejects reserved clicks on a live app. After exit it verifies its "
                                    "own foreground button at point:1:1 (same user) or point:1:120 (other user) "

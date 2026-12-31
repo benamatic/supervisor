@@ -464,33 +464,25 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                         "measures user identity, token elevation, administrator membership and account isolation sink. "
                         "Use null when no file observation applies.")
                     if discovery.get("profile_switch"):
-                        packet["tools"]["controls"]["key"] += (
-                            " For a spaces-only "
-                            "test follow the space keys with key focus ctrl+a then key focus ctrl+c "
-                            "before the action. The space count and any trailing line ending are separately recorded.")
-                        packet["tools"]["controls"]["click"] += (
-                            " With profile evidence, use points from the initial image even after reopening. "
-                            "Supervisor follows the window offset only if the dimensions match. "
+                        controls = packet["tools"]["controls"]
+                        controls["key"] += (
+                            " To prove spaces only, follow the space keys with key focus ctrl+a then key "
+                            "focus ctrl+c before submission. With local_text_file the next exact readout "
+                            "includes the selected space count and any trailing line ending. Never substitute "
+                            "a blank editor assertion for spaces.")
+                        controls["click"] += (
+                            " Use point:X:Y in label with empty value. Use initial image coordinates even "
+                            "after reopening. Supervisor follows a window offset only with unchanged dimensions. "
                             "Launcher points remain absolute.")
-                        packet["tools"]["controls"]["launch"] = (
-                            "One Windows disk, two standard users. Initial launch as the first user. "
-                            "After the current program exits click point:1:1 for the SAME user, or click "
-                            "point:1:120 for the OTHER user. Include the full sequence and at least one round trip for "
-                            "a two-user check. These launcher clicks automatically wait for verified exit "
-                            "and the new foreground when local_text_file is selected. No wait verbs needed. "
-                            "Each session needs its own exact readout. Never target a launcher while live.")
-                        packet["tools"]["profile_evidence"] += (
-                            " For space-only input with local_text_file, prove actual contents before the "
-                            "action by key focus ctrl+a immediately followed by key focus ctrl+c. This "
-                            "measures the selected space count directly from the current process in the "
-                            "isolated guest. The next exact readout carries the count. Never use a visible "
-                            "empty-string assertion to represent spaces. "
-                            "For a multi-user case use local_text_file and the verified switch control. "
-                            "After normal exit use click point:1:120 to launch as the second standard Windows "
-                            "user on the same disk. After that user exits click point:1:120 to return to the "
-                            "first. Switch again for every required return to the other user. point:1:1 always reopens as the current user. "
-                            "Record exact reads in each session. Launcher clicks wait for normal exit and "
-                            "the new foreground, so omit redundant wait steps around those clicks.")
+                        controls["launch"] = (
+                            "One clean disk, two standard users. The first user starts automatically. "
+                            "After exit, to reopen click point:1:1 for the SAME user or point:1:120 "
+                            "to SWITCH. The launcher waits for verified exit and new foreground. "
+                            "Never click it while live. For a two-user check include local_text_file, "
+                            "a full round trip and all required returns. Use exact readouts in every session. "
+                            "For required FINAL exit without reopening, click the application's exit button "
+                            "and immediately end with verb expect, label launcher, value Relaunch. "
+                            "This checks the process exit and visible launcher. Never guess desktop text.")
                     else:
                         packet["tools"]["profile_evidence"] += " No user switch."
             runtime._desktop_catalogue = packet["tools"]

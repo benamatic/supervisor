@@ -341,10 +341,63 @@ class Reliability(unittest.TestCase):
                      "Start with a saved draft. Edit without reopening."):
             self.assertFalse(qa_batch._session_gap(dict(criterion=dict(expected=text)), [read]))
         rt = Mock(should_stop=lambda:False, operator_stop=lambda:False, initial_frame="preview")
-        rt.invoke.return_value = dict(text="70,80")
-        qa_batch._bind_repeated_buttons(rt, [dict(steps=session, local_text_file="Example/draft.txt")])
-        self.assertEqual(rt.button_bindings, {(70,80):"Finish"})
-        self.assertEqual([s["label"] for s in session if s["verb"]=="click"], ["Store","point:70:80","point:1:1"])
+        rt.invoke.side_effect = [dict(text="40,50"),dict(text="70,80")]
+        qa_batch._bind_buttons(rt, [dict(steps=session, local_text_file="Example/draft.txt")])
+        self.assertEqual(rt.button_bindings, {(40,50):"Store", (70,80):"Finish"})
+        self.assertEqual([s["label"] for s in session if s["verb"]=="click"], ["point:40:50","point:70:80","point:1:1"])
+    def test_terminal_guest_exit(self):
+        from supervisor import desktop_tools as dt, observation_evidence as ev, qa_batch
+        ready = dict(verb="expect", label="readout:display:1", value="Ready")
+        click = dict(verb="click", label="Finish", value="")
+        final = dict(verb="expect", label="launcher", value="Relaunch")
+        steps = [ready, click, final]
+        program = dict(steps=steps, local_text_file="Example/draft.txt")
+        qa_batch._preflight(program, dict(guest_ui=dict(profile_switch=True)))
+        with self.assertRaises(ValueError):
+            qa_batch._preflight(program, dict(guest_ui={}))
+        for malformed in ([ready, final], [ready, click, final, ready], [ready, dict(click,label="point:1:1"), final],
+                          [ready, click, dict(final,value="Desktop")]):
+            with self.assertRaises(ValueError):
+                dt.compile_steps(malformed)
+        user = "a"*64
+        client = dt.LauncherClient(None, dict(id="one"), {})
+        client.discovery = dict(status="available", profile_switch=True, tools=["click"])
+        client._exchange = Mock(side_effect=[user+" standard denied absent", "sent", user+" exited none absent"])
+        capture = dt.ProfileCapture(program["local_text_file"], steps)
+        capture.client = client
+        token = dt.profile_capture.set(capture)
+        try:
+            capture.sample(0, "frame")
+            self.assertEqual(client.call("click 20 25"), "sent")
+        finally:
+            dt.profile_capture.reset(token)
+        self.assertEqual([s["token"] for s in capture.records],["standard","exited"])
+        actions = [dt.visual_action(x) for x in steps]
+        frames = [dict(passed=True, action_sha256=governance.digest(a), screenshot_sha256="frame") for a in actions]
+        frames[1].update(input_backend="guest_launcher",tool_reply="sent")
+        frames[2]["actual"] = "Relaunch Open as second user"
+        req = dict(dynamic_desktop=program, profile_samples=capture.records)
+        receipt = dict(assertion_request=req, actions=actions)
+        def verify(samples, clicks):
+            req["profile_samples"] = samples
+            facts = ev.profile_observations(receipt, dict(lease="one"), clicks)
+            return ev.session_boundaries(facts,actions,clicks)
+        boundary, = verify(capture.records, frames)
+        self.assertEqual(boundary["launcher"]["target"],"exit")
+        for samples, readings in [(capture.records[:1],frames),
+                ([capture.records[0],dict(capture.records[1],token="standard")],frames),
+                (capture.records,frames[:2]+[dict(frames[2],actual="Desktop")]),
+                (capture.records,[frames[0],dict(frames[1],tool_reply="refused"),frames[2]])]:
+            with self.assertRaises(ValueError):
+                verify(samples, readings)
+    def test_coordinate_slot(self):
+        from supervisor import qa_batch
+        original = dict(verb="click",label="",value="point:110:160")
+        steps = [original,dict(original, label="Other"),dict(original,value="unbound")]
+        row = dict(case_id="step",program=dict(steps=steps))
+        self.assertEqual(qa_batch._proposal([row],"step")["steps"],
+                         [dict(original,label=original["value"],value="")]+steps[1:])
+        self.assertIsNone(qa_batch._proposal([row,row],"step"))
     def test_sessions(self):
         from supervisor import observation_evidence as ev, qa_batch, native_selection as ns
         expected="As user A, save. Switch to user B and save. Return to A and then reopen as B."

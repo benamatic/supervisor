@@ -117,11 +117,45 @@ def browser_requests(receipt):
                 events=ordered, after_each_action=timeline)
 
 
+def session_boundaries(facts, actions=None, readings=None):
+    """Bind observed exits to launcher inputs or a final confirmed closure."""
+    boundaries = [dict(exit_sample=i, token=f["token"], exit_storage=f["storage"],
+                       following_sample=i+1 if i+1 < len(facts) else None,
+                       following_action=facts[i+1]["action"] if i+1 < len(facts) else None)
+                  for i,f in enumerate(facts) if f["action"] == -1]
+    if actions is None:
+        return boundaries
+    targets = {"point:1:1": "same_user", "point:1:120": "other_user"}
+    clicks = [(i,a) for i,a in enumerate(actions)
+              if a["operation"] == "click" and a.get("selector") in targets]
+    if boundaries and boundaries[-1]["following_sample"] is None:
+        # A closing click has no subsequent process. Require the native exit
+        # sample as well as the exact requested launcher screen assertion.
+        final = dict(operation="assert", selector="screen", operator="contains", expected="Relaunch")
+        if (len(actions) < 3 or len(actions) != len(readings) or actions[-1] != final
+                or actions[-2]["operation"] != "click" or actions[-2].get("selector") in targets
+                or boundaries[-1]["token"] != "exited" or facts[-1].get("account_sink") != "none"
+                or not readings[-1].get("passed") or "Relaunch" not in readings[-1].get("actual", "")
+                or readings[-1].get("action_sha256") != governance.digest(final)):
+            raise ValueError("Unbound final exit observation")
+        clicks.append((len(actions)-2, actions[-2]))
+    if len(clicks) != len(boundaries) or len(actions) != len(readings):
+        raise ValueError("Missing Windows launcher evidence")
+    for boundary, (index, action) in zip(boundaries, clicks):
+        reading = readings[index]
+        if (not reading.get("passed") or reading.get("action_sha256") != governance.digest(action)
+                or reading.get("input_backend") != "guest_launcher" or reading.get("tool_reply") != "sent"):
+            raise ValueError("Unbound Windows launcher input")
+        boundary["launcher"] = dict(action=index, target=targets.get(action["selector"], "exit"),
+            selector=action["selector"], action_sha256=reading["action_sha256"],
+            input_backend=reading["input_backend"], tool_reply=reading["tool_reply"])
+    return boundaries
 def profile_observations(receipt, native, readings):
     """Reopen the measurements bound to each actual frame and pre-relaunch event."""
-    from supervisor.desktop_tools import profile_key
+    from supervisor.desktop_tools import profile_key, terminal_exit
     request=receipt["assertion_request"]
     scenario=request["dynamic_desktop"]
+    closing = terminal_exit(scenario["steps"])
     name=scenario.get("local_text_file")
     switches = [i for i,step in enumerate(scenario["steps"])
                 if step["verb"]=="click" and step["label"]=="point:1:120"]
@@ -130,7 +164,7 @@ def profile_observations(receipt, native, readings):
     facts=request.get("profile_samples",[])
     if name:
         profile_key(name)
-    elif not facts:
+    elif not facts and closing is None:
         return []
     for item in facts:
         if name and item.get("storage") == "unmeasured":
@@ -143,6 +177,8 @@ def profile_observations(receipt, native, readings):
             order.append((i,readings[i]["screenshot_sha256"]))
         if step["verb"]=="click" and step["label"] in ("point:1:1","point:1:120"):
             order.append((i,None))
+    if closing is not None:
+        order.append((closing+1, None))
     if (not order or len(order)!=len(facts) or len({item["user_sha256"] for item in facts})!=(2 if switches else 1)
             or not any(frame for _,frame in order)):
         raise ValueError("Incomplete guest profile sequence")
@@ -209,6 +245,8 @@ def profile_observations(receipt, native, readings):
         observations.append(dict(item,exact_utf8_matches=exact,lf_matches=matches))
     if switches and len(identities)!=len(switches)+1:
         raise ValueError("Missing Windows session readings")
+    if closing is not None:
+        session_boundaries(observations, receipt["actions"], readings)
     return observations
 
 
