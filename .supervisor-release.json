@@ -1,5 +1,5 @@
 {
-  "version": "4c58bfc8c3b4fc60cbde8e04f69bb2f9e79af5fa28c3be2e6a4806c7f4ab73d1",
+  "version": "1326cbcea1c0f86867eee0c266253b76a11f7947eb7d7a87c3238b0688dfe59b",
   "files": {
     "AGENTS.md": "2983baebfc4e8cc7d5d0a7133219c9f2190b5f65605d56387ea52ebd914ce69a",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -13,7 +13,7 @@
     "documentation/core-continuity.md": "1cf38258be620cc9a632afb322a6a20f5770e3546973568056419dd614f891e8",
     "documentation/development.md": "6bafd66d0f6bfdbf72a7b20c14bc705cd8f41d1c28cf85d3afc5958a1c4be7a9",
     "documentation/getting-started.md": "0d50bbd9878850a5aa58244b5d5945dcfac8697f8d7e05af63110840b7632e18",
-    "documentation/implementation-status.md": "5a727ccd9d441dc25d810952b50aa8f177bf0b360315253156da4f71f7c15b6c",
+    "documentation/implementation-status.md": "00e702c8be0738aa1102942697b56717df76a1d7652548c4714c24deead1dc74",
     "documentation/infrastructure-042.md": "efb0231195b36f64185375a6420d0610eae9b62858d912b4f6d0775e453f43f5",
     "documentation/native-qa.md": "005347f706cf537fcef614be048dc44dc49e5bdea93350147c1f6761ad8a53ca",
     "documentation/operations.md": "154bf61df7a59039bdab71d6d3d179bcd78abbaa64ad7e84bbc2c70b495a55f9",
@@ -37,7 +37,7 @@
     "documentation/reference/dashboard.md": "58c230ea601456b15d1145176fb5e652c17f5715ee88e766fc1b77f4cc8fb08e",
     "documentation/reference/engines.md": "474466ff1b26583b5eb8810c33d1ef68c1cb3d4a688f365cb4c5bf778ad5ab7e",
     "documentation/reference/examples.md": "6002021480b89d3a370f31ccd2285182f1c24e3c03b8a90cc3341880802e4072",
-    "documentation/reference/execution.md": "c5f68e3742caa01eeef7d569e2fe4418693e1c732a154c52b2fa28b6148e8670",
+    "documentation/reference/execution.md": "b68efab8eb2d1be121ee74617a4489eea18b3b5c0d04b27b2e6361fbe7d543cf",
     "documentation/reference/files.md": "1ac3796f63ea59af99ab4d8d1f6b0cfb9bd65a7449207ec3cb4dab25626f8dbc",
     "documentation/reference/intake.md": "a4b1ec9234102073a516c9c53185e66c7b495089dc3156c2eb1eaaec0345eddf",
     "documentation/reference/modules.md": "b684b5f88a2f0063690a72186a283dec8abf7cfd43f46f569fd2550b34bdac5c",
@@ -266,7 +266,7 @@
     "supervisor/schemas/task-contract.schema.json": "9655fe61877b9ebcea35d1095f7d50e0d2eb7b8f348121c17144dd7241eaf6fe",
     "supervisor/service_web.py": "1325467968c5214e640438fde6b4b1512af6d23edc02f947af66fd89e447d87a",
     "supervisor/sprint_loop.py": "1c894dc5625a43337869339d7263f05a2ed0ade9c512463a9cc3ee3468b064e1",
-    "supervisor/sprint_runtime.py": "534bbedbdee698e9eea9b3f73bdd516d166406d44b68f4e833429e97aec16934",
+    "supervisor/sprint_runtime.py": "ed49480884b4bb62d451dbb89c452ab417680615fc4b0b542d691e9bb95d09a9",
     "supervisor/sprint_state.py": "80e5710faca7fff11a3f6abfdca0f2cd28a5065372c9d6c742faa1706f708f00",
     "supervisor/sprint_steering.py": "8f24c81b942b7c97ce31af3e04518b5e43e84e3a886f934ebbe0d5148664ad2e",
     "supervisor/staged_candidate.py": "67615c3b4c233babcd40ef9489ed3527ac00253e5ca46c1a32048338d92c85cc",

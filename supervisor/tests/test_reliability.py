@@ -76,7 +76,13 @@ class Reliability(unittest.TestCase):
                 self.assertTrue(rt.measure_engineering_check(dict(check, command_id="K1", result="passed"), binding))
                 implied = dict(check, command_id="K1", result="passed", description="Checked behavior")
                 self.assertTrue(rt.measure_engineering_check(implied,binding))
-                for conflict in ("Checked other.py", "Output: unobserved"):
+                generic = dict(implied, description="Checked behavior through the candidate module.")
+                self.assertTrue(rt.measure_engineering_check(generic,binding))
+                with patch.dict(api.snapshot.return_value["files"], {"candidate.py":"e"*64}):
+                    with self.assertRaises(ValueError):
+                        rt.measure_engineering_check(generic,binding)
+                for conflict in ("Checked other.py", "Output: unobserved", "Checked other module",
+                                 "Checked the candidate module other.py", "Checked the candidate module. Output: no"):
                     with self.assertRaises(ValueError):
                         rt.measure_engineering_check(dict(implied,description=conflict),binding)
                 for bad in ("import unrelated", "raise SystemExit(0); import example", "if False: import example"):

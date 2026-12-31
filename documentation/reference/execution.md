@@ -24,7 +24,7 @@ A missing command marker on a reported source read requires a unique direct file
 
 ## Conflicting Engineering readiness
 
-A tagged command with a validated terminal event may identify one candidate file through the leading imports of an anchored, pinned Python invocation. This path requires a unique candidate import and no conflicting filename, module or explicit output claim. Assignment, event index, exit code and process release checks still apply.
+A tagged command with a validated terminal event may identify one candidate file through the leading imports of an anchored, pinned Python invocation. This path requires a unique candidate import and no conflicting filename, module or explicit output claim. The phrase “the candidate module” from the Engineering brief describes the assigned code. If the inventory includes a file named `candidate.py`, that reference needs to agree with the actual import. Assignment, event index, exit code and process release checks still apply.
 
 A ready report that also records a failed check cannot enter review, promotion or QA. On implement or repair, verified work with a complete delivery and measured tagged failures can instead continue as work in progress. Supervisor keeps the raw report, failed receipts and retained candidate. An ordinary continue instruction includes the previous result reference and the remaining check. Steering can still escalate or hold work. A repeated readiness conflict on continue blocks. The new assignment must provide its own evidence.
 

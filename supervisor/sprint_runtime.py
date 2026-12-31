@@ -466,24 +466,28 @@ def _pinned_python_import(command, files, description, pinned, output, report, *
         body = ast.parse(match["body"]).body
     except (SyntaxError, ValueError, RecursionError):
         return False
-    modules = {alias.name for node in body if isinstance(node, ast.Import) for alias in node.names}
-    modules.update(node.module for node in body if isinstance(node, ast.ImportFrom) and not node.level)
-    names = [name for name in modules if name and name.isidentifier() and files.get(name + ".py")]
-    if (tagged and len(set(names)) == 1
-            and not re.search(r"\b(?:[\w.-]+\.py|[\w.-]+\s+module|output:)", description)):
-        # A unique sealed event and a single candidate import identify
-        # the file without a second declaration in free text. Only use
-        # the leading import block. A later import may be unreachable.
-        for node in body:
-            if isinstance(node, ast.Import):
-                if any(alias.name == names[0] for alias in node.names):
-                    return True
-            elif isinstance(node, ast.ImportFrom):
-                if not node.level and node.module == names[0]:
-                    return True
-            else:
-                break
-    if tcl_block and named and len(set(names)) == 1 and not re.search(r"\w+\.py\b", description):
+    names = set()
+    leading = True
+    leading_imports = set()
+    for node in body:
+        if isinstance(node, ast.Import):
+            imports = {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imports = {node.module} if not node.level else set()
+        else:
+            leading = False
+            continue
+        names.update(imports)
+        if leading:
+            leading_imports.update(imports)
+    names = {name for name in names if name and name.isidentifier() and files.get(name + ".py")}
+    # The Engineering brief calls the assigned code "the candidate module".
+    # This is generic only when no such file could be the intended reference.
+    claims = description if "candidate.py" in files else re.sub(r"\bthe candidate module\b", "", description)
+    if (tagged and len(names) == 1 and names <= leading_imports
+            and not re.search(r"\b(?:[\w.-]+\.py|[\w.-]+\s+module|output:)", claims)):
+        return True
+    if tcl_block and named and len(names) == 1 and not re.search(r"\w+\.py\b", description):
         return True
     if (stdin or named) and any(re.search(r"(?<![\w./])" + re.escape(name.casefold()) + r"(?:\.py|\s+module)\b", description)
                      for name in names):
