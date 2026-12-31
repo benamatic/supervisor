@@ -1,5 +1,15 @@
 # Execution and evidence
 
+## Passive reads and keyboard focus
+
+Text assertions retain real text, visibility, bounds, font, enabled state
+and the center hit test. They never simulate a click, scroll or set focus.
+Independent QA must activate controls and measure effects for real.
+A focused: assertion includes the active element's tag and ID. The visible:
+observer requires exactly one attached element and reports whether it is
+displayed. Use present: for exact text presence. An obscured or empty box
+alone cannot establish a missing message.
+
 ## Browser transitions and blocked local prerequisites
 
 The static browser records the checked state of each visible, uniquely named

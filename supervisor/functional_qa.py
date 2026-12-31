@@ -1660,7 +1660,7 @@ def _remember_interface(runtime, assignment, actions, ref):
                 or not reading["actual"] or len(reading["actual"]) > 96):
             continue
         selector = action["selector"]
-        if selector.startswith(("checked:", "focused:", "enabled:", "exposed:", "value:")):
+        if selector.startswith(("checked:", "focused:", "enabled:", "exposed:", "visible:", "value:")):
             selector = selector.split(":", 1)[1]
             text = None
         else:
@@ -2101,8 +2101,8 @@ the observer uses loopback origin semantics (/ maps to /index.html), not file: U
 Its route filter is installed before
 page creation and remains active through the final action, aborting nonlocal traffic.
 events is the ordered browser request stream. after_each_action gives cumulative counts
-at each zero-based action index and the locator visibility, enabled and trial click checks
-where measured. A trial checks whether input can reach a control without activating it.
+at each zero-based action index and measured visibility, enabled state and center hit
+tests. Text reads do not click. For activation require the actual input and effect.
 On static pages click key: and keys: dispatch browser keyboard events with real focus.
 present: measures existence of one visible exact text match. A false reading alone
 cannot establish the correct output control. Check the subsequent positive control.
@@ -2112,7 +2112,9 @@ immediately after that navigation or click. Treat missing names as unmeasured. V
 every requested transition and unchanged sibling using the actual readings.\nfocused: measures :focus. Use screenshots to assess whether the focus indicator is visible.
 value: reads a visible numeric, range, color or read-only text input's current value.
 enabled: asserts enabled state on a visible element. exposed: asserts a center hit test.
-center_exposed is a hit test before any trial click scrolls the view. A visible DOM box
+visible: tests display of a single attached element, even when hidden. It cannot
+establish text absence in an empty or unrelated container. active_element reports the
+tag and id at a focused: assertion. Check focus styling separately. A visible DOM box
 can still be behind another element or off screen. Verify visible status, clipping and
 overlap against screenshots. Do not infer readability from a text read alone.
 On a static page, click fixture: selects a synthetic red-left, blue-right 32x32 PNG,
@@ -2729,7 +2731,9 @@ literal needs a separate exact visible text reading even for a disabled or negat
 Plan a permitted positive control as well as the required negative state in that case.
 An absent literal still requires a positive control. Measure initially_absent first,
 before any input. For visible empty text use the same selector again after the change.
-For hidden text, never assume empty contents. exposed: needs a visible element.
+For text absence use present: with exact text. For a hidden but attached element
+use visible:SELECTOR equal false and verify it becomes visible when required.
+Never use exposed: to check absence. It tests hit targeting on a visible box only.
 present: takes literal text, never a selector. Use assert present:LITERAL equal false,
 finish the required negative checks, then in the same scenario trigger its allowed
 appearance, then assert present:LITERAL equal true AND assert the visible output's

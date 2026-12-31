@@ -64,7 +64,7 @@ def browser_requests(receipt):
                              bounds=result.get("bounds"), viewport=result.get("viewport"), font=result.get("font"),
                              visible=result.get("visible"), enabled=result.get("enabled"),
                              center_exposed=result.get("center_exposed"),sample_count=result.get("sample_count"),
-                             click_trial=result.get("clickable")))
+                             active_element=result.get("active_element"),click_trial=result.get("clickable")))
         if "checked_choices" in result:
             states = result["checked_choices"]
             if (result["operation"] not in ("navigate", "click") or not isinstance(states, dict)
@@ -239,7 +239,8 @@ def browser_failure_trials(receipt):
         if reference(ref["path"]) != ref:
             raise ValueError("Changed browser failure evidence")
         results = read_json(ref["path"])["results"]
-        failures = [dict(index=i,assertion=r["assertion"],actual=str(r.get("actual"))[:500])
+        failures = [dict(index=i,assertion=r["assertion"],actual=str(r.get("actual"))[:500],
+                         **({"active_element":r["active_element"]} if "active_element" in r else {}))
                     for i,r in enumerate(results) if r.get("passed") is False and "assertion" in r]
         if not failures:
             raise ValueError("Browser trial lacks measured contradiction")

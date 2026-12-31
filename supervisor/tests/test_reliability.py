@@ -346,6 +346,30 @@ class Reliability(unittest.TestCase):
         self.assertEqual(qa._command_context(runtime,[cli,component]),[])
         self.assertEqual(qa._command_context(runtime,[other]),[])
 
+    def test_passive_browser_reads(self):
+        from native_qa.browser_runner import text_geometry, control_state
+        locator = Mock()
+        locator.evaluate.side_effect = [True,"12px"]
+        self.assertTrue(text_geometry(locator,{"width":800})["center_exposed"])
+        self.assertEqual([call[0] for call in locator.method_calls],["bounding_box","evaluate","evaluate"])
+        locate = lambda selector:locator
+        action = dict(selector="visible:#info",operator="equal",expected="false")
+        locator.is_visible.return_value = False
+        for count in (0,2):
+            locator.count.return_value = count
+            with self.assertRaises(ValueError):
+                control_state(action,locate)
+        locator.count.return_value = 1
+        hidden = control_state(action,locate)
+        self.assertTrue(hidden["passed"])
+        self.assertFalse(hidden["visible"] or hidden["center_exposed"])
+        locator.evaluate.side_effect = [False,True,dict(tag="button",id="another")]
+        focus = control_state(dict(action,selector="focused:#field",expected="true"),locate)
+        self.assertFalse(focus["passed"])
+        self.assertEqual(focus["active_element"]["id"],"another")
+        locator.focus.assert_not_called()
+        locator.click.assert_not_called()
+
     def test_browser_choice_trace(self):
         from supervisor import observation_evidence as evidence, functional_qa as qa
         role = "role:checkbox:Blue"

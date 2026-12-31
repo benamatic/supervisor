@@ -1,5 +1,15 @@
 # Implementation status
 
+## Keyboard observation
+
+On 5dc1f4c two independent static runs stopped solely on the assumed first
+Tab destination. A neutral Chrome fixture passed with Tab immediately
+after navigation and failed when ordinary text reads intervened. Removing
+automatic trial clicks from those reads restored the same Tab destination.
+The extended fixture also observed a hidden attached element, active input
+and a Space toggle. Six focused checks covered passive reads, keyboard
+bounds, diagnostic identity, choice states and corroboration.
+
 ## Selection changes and Tcl diagnostics
 
 On 9fa2505 one full Chrome run passed seven criteria, while a later eight-change

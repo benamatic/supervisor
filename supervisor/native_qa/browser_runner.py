@@ -412,7 +412,7 @@ def keyboard_input(page, selector):
             page.keyboard.type(char)
 
 
-CONTROL_READINGS = ("value:", "enabled:", "exposed:", "focused:", "checked:")
+CONTROL_READINGS = ("visible:", "value:", "enabled:", "exposed:", "focused:", "checked:")
 
 
 def state_reading(selector, locate, offline):
@@ -429,6 +429,10 @@ def state_reading(selector, locate, offline):
 def control_reading(instruction, locate):
     mode, selector = instruction.split(":",1)
     target = locate(selector)
+    if mode == "visible":
+        if target.count() != 1:
+            raise ValueError("Expected one attached element for visibility")
+        return target, "true" if target.is_visible() else "false"
     target.wait_for(state="visible", timeout=3000)
     if mode == "checked":
         if not target.evaluate("""el => el.tagName === 'INPUT' &&
@@ -454,8 +458,21 @@ def control_state(action, locate):
     if action["operator"] != "equal" or (not action["selector"].startswith("value:")
                                           and action["expected"] not in ("true","false")):
         raise ValueError("Expected exact control state")
-    return dict(passed=actual == action["expected"],actual=actual,actual_complete=True,
-                visible=True,enabled=target.is_enabled(),center_exposed=center_exposed(target))
+    visible = not action["selector"].startswith("visible:") or actual == "true"
+    result = dict(passed=actual == action["expected"],actual=actual,actual_complete=True,
+                  visible=visible,enabled=target.is_enabled(),center_exposed=visible and center_exposed(target))
+    if action["selector"].startswith("focused:"):
+        result["active_element"] = target.evaluate("""el => {
+            const active = el.ownerDocument.activeElement;
+            return active ? {tag:active.localName.slice(0,24),id:active.id.slice(0,80)} : null;
+        }""")
+    return result
+
+
+def text_geometry(locator, viewport):
+    """Passive measurements only. A click trial changes the next Tab destination."""
+    return dict(bounds=locator.bounding_box(), center_exposed=center_exposed(locator),
+                viewport=viewport, font=locator.evaluate("(el) => getComputedStyle(el).fontSize")[:20])
 
 
 def center_exposed(locator):
@@ -623,17 +640,7 @@ def serve(offline=None, standalone=False):
                     raise ValueError("Nested label identity changed during observation")
                 result["resolution"] = resolution
             if os.environ.get("SQA_READY_FILE") and result["visible"]:
-                result["bounds"] = locator.bounding_box()
-                result["center_exposed"] = center_exposed(locator)
-                result["viewport"] = page.viewport_size
-                result["font"] = locator.evaluate("(el) => getComputedStyle(el).fontSize")[:20]
-                if not result["enabled"]:
-                    return result
-                try:
-                    locator.click(trial=True, timeout=800)
-                    result["clickable"] = True
-                except BrowserTimeout:
-                    result["clickable"] = False
+                result.update(text_geometry(locator, page.viewport_size))
             return result
 
         def perform(a):
