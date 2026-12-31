@@ -390,6 +390,40 @@ class Reliability(unittest.TestCase):
                 (capture.records,[frames[0],dict(frames[1],tool_reply="refused"),frames[2]])]:
             with self.assertRaises(ValueError):
                 verify(samples, readings)
+    def test_exit_before_restart(self):
+        from supervisor import desktop_tools as dt, observation_evidence as ev, qa_batch
+        read = dict(verb="expect", label="readout:editor:1", value="4")
+        click = dict(verb="click", label="Finish", value="")
+        end = dict(verb="expect", label="launcher", value="Relaunch")
+        launch = dict(click, label="point:1:1")
+        steps = [read, click, end, launch, read, click, end]
+        script = dict(steps=steps, local_text_file="Example/draft.txt")
+        tools = dict(guest_ui=dict(profile_switch=True))
+        qa_batch._preflight(script, tools)
+        self.assertEqual(dt.launcher_readings(steps), {2,6})
+        self.assertIsNone(dt.ProfileCapture(None, steps[:5]).exit_at)
+        self.assertEqual(dt.ProfileCapture(None, steps).exit_at, 5)
+        for bad in (steps[:3]+[read], steps[:4]+[click,end], [read, launch, end]):
+            with self.assertRaises(ValueError):
+                qa_batch._preflight(dict(script,steps=bad), tools)
+        actions = [dt.visual_action(s) for s in steps]
+        frames = [dict(passed=True, action_sha256=governance.digest(a), screenshot_sha256=str(i),
+                       actual=steps[i]["value"], input_backend="guest_launcher", tool_reply="sent")
+                  for i,a in enumerate(actions)]
+        facts = [dict(action=i, screenshot=str(i) if i>=0 else None, user_sha256="a"*64,
+                      lease="one", storage="absent", token="standard" if i>=0 else "exited",
+                      account_sink="denied" if i>=0 else "none") for i in (0,-1,4,-1)]
+        request = dict(dynamic_desktop=script, profile_samples=facts)
+        receipt = dict(assertion_request=request, actions=actions)
+        verified = ev.profile_observations(receipt, dict(lease="one"), frames)
+        self.assertEqual([x["launcher"]["target"] for x in ev.session_boundaries(verified, actions, frames)],
+                         ["same_user","exit"])
+        for i, change in [(1,dict(tool_reply="refused")), (2,dict(actual="Other")),
+                          (3,dict(action_sha256="changed")), (6,dict(passed=False))]:
+            bad = list(frames)
+            bad[i] = dict(frames[i],**change)
+            with self.assertRaises(ValueError):
+                ev.profile_observations(receipt, dict(lease="one"), bad)
     def test_coordinate_slot(self):
         from supervisor import qa_batch
         original = dict(verb="click",label="",value="point:110:160")

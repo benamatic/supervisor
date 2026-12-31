@@ -1,5 +1,8 @@
 # Infrastructure and final testing
 
+## Launcher readings before restart
+The paired guest accepts the same launcher assertion between a closing click and the next reserved launcher click. Keep the screen observation, the measured process exit before the restart and the actual launch response. A new session needs its own live readout. If a launcher observation ends the entire script, capture the exit after the closing click. A visible button on its own proves neither exit nor relaunch.
+
 ## Final exit on the paired Windows guest
 Where the approved scenario ends with the application's own exit button, use a click followed by a final expect with label `launcher` and value `Relaunch`. Supervisor samples process exit and storage directly after the sent click, then checks the existing visible launcher. The receipt must bind the actual click, exit token, account, lease and final screen. This is evidence of closure only. A required restart still needs a real launcher click and a new owned session.
 The planner normalizes a point supplied in the click value only when the label is empty and the entire value is a valid point. Named fixed buttons on the paired guest can use a visually located center for single and repeated uses alike. Confirm the face and geometry again before input. A missing or ambiguous locator grants no acceptance.

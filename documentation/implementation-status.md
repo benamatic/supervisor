@@ -1,5 +1,8 @@
 # Implementation status
 
+## Session observation placement
+Five focused checks cover optional intermediate launcher readings and final exits, including rejection of changed frames or input replies. Thirteen stored proposals with intermediate observations from two campaigns validate with their original steps. Ten earlier admitted Windows sample sequences still verify. This replay leaves the original verdicts unchanged.
+
 ## Static interaction planning
 A sealed diagnostic replay compiled three distinct nested label assertions with complete rendered text. The old ambiguous click stayed blocked. Six focused checks and a neutral browser fixture covered exact text and ambiguity, the dispatch boundary and delayed enabling. These checks supply no product evidence.
 

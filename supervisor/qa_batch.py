@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from supervisor import department_prompts, functional_qa as qa, governance, project_contract, qa_activity
+from supervisor.desktop_tools import is_launcher
 
 MAX_CASES = 8
 ERRORS = (ValueError, OSError, RuntimeError, KeyError, TypeError)
@@ -34,10 +35,6 @@ def _saved_launch(case):
     return bool(re.match(rf"launch with {data}|(?:start|begin) with {data}[^.;,]+[.;,] (?:then )?launch\b", text, re.I))
 
 
-def _launcher(step):
-    return step["verb"] == "click" and step["label"] in ("point:1:1", "point:1:120")
-
-
 def _readouts(steps):
     return {s["value"] for s in steps if s["verb"] == "expect" and s["label"].startswith("readout")}
 
@@ -50,7 +47,7 @@ def _sessions(steps, launches):
 def _session_gap(case, steps):
     from supervisor.native_selection import account_switches
     required = account_switches(case["criterion"].get("expected", ""))
-    launches = [i for i, step in enumerate(steps) if _launcher(step)]
+    launches = [i for i, step in enumerate(steps) if is_launcher(step)]
     if sum(steps[i]["label"] == "point:1:120" for i in launches) < required:
         return f" The ordered account journey needs at least {required} measured switches."
     if _saved_launch(case):
@@ -114,8 +111,10 @@ focus keys throughout, never type a placeholder. Prefer two digits for
 unconstrained short single-session inputs. Use one digit per distinct value
 on longer journeys. Never shorten a prescribed value. For a spaces-only
 test use one space where unrestricted and the offered selection probe.
-Sent keys alone cannot prove contents. Whitespace is invalid as an expect
-value. Only a visibly blank editor permits an empty expected string.
+To measure spaces use the selection probe and the next visible outcome.
+Never ask for a visual space count or a whitespace expect. If requires_change
+also needs a visible edit, include a reversible change before that test.
+Only a visibly blank editor permits an empty expected string.
 
 Consult tools.evidence and profile_evidence. For file-backed checks identify
 the exact local_text_file from pinned source. Use roaming:Directory/file.txt
@@ -230,7 +229,7 @@ def _insert_edit(original, proposal, slot):
         raise ValueError("Invalid edit length")
     click, *keys, changed, select, clear, restored = steps
     if (click["verb"] != "click" or not re.fullmatch(r"point:[1-9][0-9]*:[1-9][0-9]*", click["label"])
-            or _launcher(click) or click["value"]
+            or is_launcher(click) or click["value"]
             or not all(k["verb"] == "key" and k["label"] == "focus" for k in [*keys,select,clear])
             or any(not re.fullmatch("[0-9]", k["value"]) for k in keys)
             or (select["value"], clear["value"]) != ("ctrl+a","backspace")
@@ -383,7 +382,7 @@ def _target_review(steps):
     typed = False
     for n,step in enumerate(steps,1):
         verb,label=step["verb"],step["label"]
-        if _launcher(step):
+        if is_launcher(step):
             targeted=False
             typed = False
             labels.clear()
@@ -406,23 +405,23 @@ def _target_review(steps):
 
 
 def _preflight(program,tools):
-    from supervisor.desktop_tools import compile_steps, profile_key, terminal_exit
+    from supervisor.desktop_tools import compile_steps, profile_key, launcher_readings
     steps=program["steps"]
     if not steps:
         return
-    if terminal_exit(steps) is not None and not tools.get("guest_ui", {}).get("profile_switch"):
-        raise ValueError("Final launcher observation requires the paired guest")
+    screens = launcher_readings(steps)
+    if screens and not tools.get("guest_ui", {}).get("profile_switch"):
+        raise ValueError("Launcher observation requires the paired guest")
     compile_steps(steps)
     if program.get("local_text_file"):
         profile_key(program["local_text_file"])
-    launches = [i for i, step in enumerate(steps) if _launcher(step)]
+    launches = [i for i, step in enumerate(steps) if is_launcher(step)]
     switches = sum(steps[i]["label"] == "point:1:120" for i in launches)
-    if switches:
-        if (switches < 2 or not tools.get("guest_ui",{}).get("profile_switch")
-                or not program.get("local_text_file")):
-            raise ValueError("Require measured account return and the available profile fixture")
-        if not all(_readouts(session) for session in _sessions(steps, launches)):
-            raise ValueError("Missing exact readout in a user session")
+    if switches and (switches < 2 or not tools.get("guest_ui", {}).get("profile_switch")
+                     or not program.get("local_text_file")):
+        raise ValueError("Require measured account return and the available profile fixture")
+    if (switches or screens) and not all(_readouts(session) for session in _sessions(steps, launches)):
+        raise ValueError("Missing exact readout in a user session")
 
 
 def _retry_missing_labels(runtime, common, cases, selected, prompt):
@@ -446,7 +445,7 @@ def _retry_missing_labels(runtime, common, cases, selected, prompt):
                             missing.append(j)
             closed = False
             for number, step in enumerate(steps, 1):
-                if _launcher(step):
+                if is_launcher(step):
                     closed = False
                 elif step["verb"] == "close" or (step["verb"] == "click" and step["label"].casefold() == "exit"):
                     closed = True

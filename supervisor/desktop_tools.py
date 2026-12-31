@@ -95,23 +95,34 @@ def _running_network(client):
         release(parts)
 
 
-def terminal_exit(steps):
-    """The paired launcher shows its own screen only after the last application click."""
-    indices = [i for i, s in enumerate(steps) if s["verb"] == "expect" and s["label"] == "launcher"]
-    if not indices:
-        return None
-    if (indices != [len(steps)-1] or len(steps) < 3 or steps[-1]["value"] != "Relaunch"
-            or steps[-2]["verb"] != "click" or steps[-2]["label"] in ("point:1:1", "point:1:120")
-            or not any(s["verb"] == "expect" and s["label"].startswith("readout:") for s in steps[:-2])):
-        raise ValueError("Use launcher only as the final Relaunch assertion immediately after the exit button")
-    return len(steps)-2
+def is_launcher(step):
+    return step["verb"] == "click" and step["label"] in ("point:1:1", "point:1:120")
+
+
+def launcher_readings(steps):
+    """A launcher screen may end a session or the whole script."""
+    readings = set()
+    start = 0
+    for i, step in enumerate(steps):
+        if is_launcher(step):
+            start = i+1
+        if step["verb"] != "expect" or step["label"] != "launcher":
+            continue
+        if (i <= start or step["value"] != "Relaunch" or steps[i-1]["verb"] != "click"
+                or not any(s["verb"] == "expect" and s["label"].startswith("readout:") for s in steps[start:i-1])
+                or i+1 < len(steps) and not is_launcher(steps[i+1])):
+            raise ValueError("Expect Relaunch after the exit click, immediately before a launcher click or at the end")
+        readings.add(i)
+    return readings
 
 
 class ProfileCapture:
     def __init__(self, name, steps=(), runtime=None):
         self.runtime=runtime
         self.clicks=iter((i,s["label"]) for i,s in enumerate(steps) if s["verb"]=="click")
-        self.exit_at = terminal_exit(steps)
+        # Before a restart the launcher already samples exit. Only a final
+        # closure needs a sample immediately after the application's click.
+        self.exit_at = len(steps)-2 if len(steps)-1 in launcher_readings(steps) else None
         self.click_index = None
         self.origin=None
         self.points=[]
@@ -237,7 +248,7 @@ def normalize_step(step):
 
 def compile_steps(steps):
     from native_qa import guest_jobs
-    terminal_exit(steps)
+    launcher_readings(steps)
     actions = [visual_action(step) for step in steps]
     if not actions or actions[-1]["operation"] != "assert":
         raise ValueError("End with an observable expectation")

@@ -480,9 +480,10 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                             "to SWITCH. The launcher waits for verified exit and new foreground. "
                             "Never click it while live. For a two-user check include local_text_file, "
                             "a full round trip and all required returns. Use exact readouts in every session. "
-                            "For required FINAL exit without reopening, click the application's exit button "
-                            "and immediately end with verb expect, label launcher, value Relaunch. "
-                            "This checks the process exit and visible launcher. Never guess desktop text.")
+                            "If ending with exit, click the application exit button then expect with label "
+                            "launcher and value Relaunch. This checks the process exit and visible launcher. "
+                            "Before a restart, the launcher click already checks process exit. A separate "
+                            "launcher reading there is optional. Never guess unrelated desktop text.")
                     else:
                         packet["tools"]["profile_evidence"] += " No user switch."
             runtime._desktop_catalogue = packet["tools"]
