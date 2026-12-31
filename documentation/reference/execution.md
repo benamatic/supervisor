@@ -1,5 +1,9 @@
 # Execution and evidence
 
+## Passive browser control measurements
+
+Static navigation and click receipts may include enabled states for up to twelve visible native buttons. The observer resolves the exact accessible name and checks that the unique live element still matches the observed control. The reviewer receives the measured booleans with that action. An absent entry proves nothing. The observer does not move focus or send another click. A required activation, disabled attempt, change of state or visible output still needs its own evidence. The 50-action limit stays in effect.
+
 ## Source-only receipts
 
 A missing command marker on a reported source read requires a unique direct file read with the exact candidate-relative path in the report or an explicit event ID. For a wrapped PowerShell read, Supervisor decodes the displayed argument only after checking the terminal index and process release. The original event remains the receipt. Pipelines, ambiguous reads, execution claims and missing scope limitations cannot establish a source-only receipt.

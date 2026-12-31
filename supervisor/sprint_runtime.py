@@ -1143,7 +1143,8 @@ class Runtime:
                        "selection, capture screenshots and measure the actual effect separately. "
                        "Avoid guessing unspecified colors or labels. For controls that expose "
                        "selection state, verify state as well as appearance. Each static click also "
-                       "records checked_choices for uniquely named visible native checkboxes and radios. "
+                       "records checked_choices for uniquely named visible native checkboxes and radios "
+                       "and enabled_buttons for uniquely named visible native buttons. "
                        "exposed: requires a visible target. Pixel and line assertions require equal. "
                        "Do not inspect, install or execute the provider or runtime; submit the bounded browser/API action request directly.")
             assignment = scoped_assignment()

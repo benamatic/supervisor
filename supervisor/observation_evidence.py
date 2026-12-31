@@ -93,6 +93,13 @@ def browser_requests(receipt):
                 state_complete=result.get("output_complete") is True and len(output) <= 500)
         if result.get("operation") == "click" and result.get("displayed_text"):
             timeline[-1]["displayed_text"] = result["displayed_text"][:12]
+        if "enabled_buttons" in result:
+            buttons = result["enabled_buttons"]
+            if (result.get("operation") not in ("navigate", "click") or not isinstance(buttons, dict)
+                    or len(buttons) > 12 or any(not isinstance(k,str) or not k.startswith("role:button:")
+                    or not k[12:].strip() or len(k) > 132 or type(v) is not bool for k,v in buttons.items())):
+                raise ValueError("Invalid browser button readings")
+            timeline[-1]["enabled_buttons"] = buttons
         if "checked_choices" in result:
             states = result["checked_choices"]
             if (result["operation"] not in ("navigate", "click") or not isinstance(states, dict)

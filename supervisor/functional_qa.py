@@ -1671,6 +1671,11 @@ def _remember_interface(runtime, assignment, actions, ref):
             hint = dict(selector=selector, text=None)
             if len(hints) < 40 and hint not in hints:
                 hints.append(hint)
+        for selector in list(native["results"][0].get("enabled_buttons", {}))[:12]:
+            if isinstance(selector, str) and selector.startswith("role:button:") and len(selector) <= 132:
+                hint = dict(selector=selector, text=None)
+                if len(hints) < 40 and hint not in hints:
+                    hints.append(hint)
         for hint in native["results"][0].get("rendered_hints", [])[:40]:
             if (isinstance(hint, dict) and set(hint) == {"selector", "text"}
                     and isinstance(hint["selector"], str) and 0 < len(hint["selector"]) <= 155
@@ -2169,6 +2174,9 @@ On static pages click key: and keys: dispatch browser keyboard events with real 
 present: measures existence of one visible exact text match. A false reading alone
 cannot establish the correct output control. Check the subsequent positive control.
 checked: measures the current state of one visible native checkbox or radio input.
+enabled_buttons maps exact role selectors to the actual enabled state of each
+uniquely named visible native button after navigation and each click. A missing
+key is unmeasured. Check every relevant step. Enabled alone proves no activation.
 checked_choices maps exact role selectors to individual visible, definite native states
 immediately after that navigation or click. Treat missing names as unmeasured. Verify
 every requested transition and unchanged sibling using the actual readings.\nfocused: measures :focus. Use screenshots to assess whether the focus indicator is visible.
@@ -2483,8 +2491,12 @@ on a disabled control, assert its label and disabled state, click attempt:50:50:
 then measure unchanged output. Never issue a normal click on a disabled control.
 Read inputs using value:SELECTOR. Use checked:SELECTOR for native checkboxes and radios.
 For each navigation and click the observer also records checked_choices for visible
-native choices with unique exact names. Use these readings for changed and unchanged
-siblings. Reserve explicit checked: assertions for controls without a discovered name
+native choices and enabled_buttons for visible native buttons with unique exact names.
+Use these readings for changed and unchanged siblings and continuous enabled-state
+checks at each step. For long workflows with discovered controls, reserve the action
+budget for all transitions and exact effects before repeating state assertions.
+Keep explicit enabled: checks at boundaries and before disabled activation attempts.
+Reserve explicit checked: assertions for controls without a discovered name
 and for important checkpoints. Include the entire journey. For keyboard use real click actions
 key:Tab, key:Shift+Tab, key:Enter, key:Escape, key:Space, key:Backspace, key:Delete,
 key:Home, key:End or key:ArrowLeft/Right/Up/Down. Assert focused:SELECTOR, then

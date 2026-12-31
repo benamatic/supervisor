@@ -512,6 +512,13 @@ class Reliability(unittest.TestCase):
                 receipt = dict(native_refs=[sr.file_ref(file)],assertion_request=dict(dynamic_browser=dict(actions=[{},{}])))
                 return evidence.browser_requests(receipt)["after_each_action"]
             self.assertEqual([a["checked_choices"][role] for a in read(True)],[False,True])
+            nav["enabled_buttons"] = {"role:button:Apply":False}
+            self.assertIs(read(True)[1]["enabled_buttons"]["role:button:Apply"],False)
+            for bad in ({role:True}, {"role:button:":True}, {"role:button:Apply":"false"}):
+                nav["enabled_buttons"] = bad
+                with self.assertRaisesRegex(ValueError,"button"):
+                    read(True)
+            del nav["enabled_buttons"]
             with self.assertRaisesRegex(ValueError,"choice"):
                 read("false")
         key = dict(criterion_id="A",target_key="k")

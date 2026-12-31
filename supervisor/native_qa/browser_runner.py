@@ -312,9 +312,38 @@ def choice_hints(page):
     return hints
 
 
+def _enabled_buttons(page):
+    """Read native buttons by unique accessible name, without focusing or clicking."""
+    states = {}
+    buttons = page.locator('button,input[type="button"],input[type="submit"],input[type="reset"]')
+    for i in range(min(12, buttons.count())):
+        handle = buttons.nth(i).element_handle(timeout=400)
+        try:
+            names = handle.evaluate("""el => [el.getAttribute("aria-label"),
+                el.tagName === "BUTTON" ? el.innerText : el.value]""")
+            for text in names:
+                name = " ".join((text or "").split())
+                if not name or len(name) > 120:
+                    continue
+                selector = "role:button:" + name
+                target = resolve_live(page, selector)
+                if target.count() != 1 or not handle.is_visible():
+                    continue
+                value = handle.is_enabled()
+                if target.evaluate("(el, previous) => el === previous", handle, timeout=400):
+                    states[selector] = value
+                    break
+        finally:
+            handle.dispose()
+    return states
+
 def read_choices(page, result):
     """Supplement static navigation and clicks with live visible native states."""
     from playwright.sync_api import Error as BrowserError
+    try:
+        result["enabled_buttons"] = _enabled_buttons(page)
+    except BrowserError:
+        pass
     try:
         names = choice_hints(page)
         states = {}

@@ -1,5 +1,9 @@
 # Implementation status
 
+## Native button observations
+
+A disposable Chrome fixture measured enabled, disabled and enabled on three successive views with matching checkbox state. It excluded hidden or duplicate controls, rechecked an accessible name after document replacement and preserved keyboard focus. A focused receipt test rejected invalid selector keys and string values. No previous trial was rescored.
+
 ## Wrapped source reads
 
 Two focused receipt checks covered tagged and untagged reads, ambiguity, path mismatch, scope and command index integrity. An existing four-check record replayed with two successful commands, a blocked runtime probe and a distinct source-only receipt. No prior submission was resumed.
