@@ -1,5 +1,8 @@
 # Implementation status
 
+## Review of scenario costs
+A connected three-session plan remained partial at 24 steps with its last closure missing. The draft and both review paths now share one Windows budget. A read-only preflight of the previous eleven criteria distinguished account costs from the full budget. Focused checks covered three-pass intake, mixed capabilities, account budgeting, restart planning and command path rejection. A prompt regression expecting backward budgeting was restored without changing the test. Full feasibility and execution remain subject to independent review.
+
 ## Final action after a live readout
 The terminal action check identified one omitted final exit across twelve recorded Windows plans and corrections. Five focused checks cover the added pair, refusal of altered or dropped observations, capacity, restarts, repeated readings, measured closure and launcher input binding. The earlier run retains ten admissions and one unresolved criterion.
 

@@ -233,7 +233,8 @@ class Reliability(unittest.TestCase):
             for changes in (dict(oracle_observation_ids=[]), dict(oracle_observation_ids=["criterion:second"]),
                             dict(oracle_observation_ids=["criterion:first"]*2), dict(calls=[control,control]),
                             dict(calls=[control,dict(bad,exit_code=0)]), dict(calls=[control,dict(bad,stdout="no")]),
-                            dict(calls=[control,dict(bad,exit_code=True)]), dict(script="../sample.py")):
+                            dict(calls=[control,dict(bad,exit_code=True)]), dict(script="../sample.py"),
+                            dict(cwd=str(Path(d).resolve())), dict(cwd="..")):
                 with self.assertRaises(ValueError):
                     compile_rows([dict(cases[0], **changes),cases[1]])
             with self.assertRaises(ValueError):

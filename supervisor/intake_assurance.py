@@ -101,6 +101,15 @@ For a criteria contract, applies_to accepts requirement IDs, individual criterio
 [] for project-wide scope. A reference to a requirement covers its acceptance criteria.
 Check the current draft against source instructions, not the preferences of a previous review.
 Define now each journey, outcome, exact target, success control, failure and measurable invariant.
+Each Windows desktop criterion starts clean. Budget the entire journey before approval.
+The guest has 24 steps including at most 19 inputs. Count a step for each focus click,
+key, action and separate visible reading, including setup and verification of typed values.
+Reserve two steps per restart for closing and launching plus the required restored readings.
+Reserve two for a required final closure. Guest teardown is automatic. Avoid adding teardown
+to unrelated criteria. Split independent state changes and their restart checks into
+separate criteria before combining scenarios would exceed the budget. Each must include
+its own setup and required returns. Keep every explicitly connected sequence intact.
+Report any unavoidable capacity gap. Never drop a behavior, control or original ID.
 A no-op must fail. Distinguish externally observable results from explicit event-level obligations.
 For ordinary controls, keyboard entry or clicks followed by visible results, independent_trace is
 false. True means the request specifically requires an independent stream of events, e.g. proving

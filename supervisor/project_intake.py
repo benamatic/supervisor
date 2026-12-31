@@ -542,20 +542,10 @@ Keep scenarios independent with no more than 30 interactions each. For a browser
 count every navigation, key, click, state read, screenshot and assertion toward the
 50-action limit. Split independent sets of examples before approval when their
 checks would exceed it. Keep each required transition and its controls together.
-For Windows GUI work each criterion gets ONE clean guest script with at most
-24 steps including observations and at most 19 inputs. Count focus clicks,
-individual keys, confirmations, validation feedback, storage checks, session
-changes and final readouts. Give different initial data states separate IDs.
-When checking multiple invalid inputs under both fresh and populated conditions,
-use a separate criterion for EACH starting condition and input class. Repeat
-the required feedback and state invariants in each. Keep each required journey
-end to end. Give independent same-account restart scenarios and cross-account
-isolation separate IDs unless the request links them in one continuous journey.
-Each starts with no user data. Describe setup through the UI in the same
-criterion before using any prior value. Include every required launch and final
-observation. Distinguish in-place changes from explicitly required restarts.
-Keep required exit and closure checks. Leave routine teardown to the guest
-manager instead of appending cleanup actions to unrelated criteria.
+For Windows validation keep each independent starting state and input class
+in a separate criterion with its own feedback and data invariants. Distinguish
+in-place changes, same-account restarts and account isolation. Preserve every
+required transition, including any that must share a continuous session.
 Never omit behavior to fit an observation limit. Respect operator constraints. The host binds context and source.
 Use propose_local_work to REQUEST local development only AFTER exact owner approval.
 Use owner_requested_plan_only only for an explicit operator restriction against execution.

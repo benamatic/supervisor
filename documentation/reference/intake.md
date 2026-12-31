@@ -1,5 +1,8 @@
 # Intake and planning internals
 
+## Windows action budgets
+The draft, amendment and independent assessment use one description of the guest limits. Account steps with the initial reading are only the floor for visiting those accounts. Budget setup inputs, action and state readings, restarts and explicit closure too. Independent changes can have separate clean runs with their own setup. Explicitly linked sequences remain connected, even when the resulting check has to report a gap. Verified enrollment describes eligible observation tools. It supplies no evidence of a successful launch or behavior.
+
 ## Teardown
 Ask for the requested exit behavior, including closure and restart observations where required. Resource cleanup is the guest manager's job. Adding a new teardown action after every scenario can conflict with the required final observation.
 

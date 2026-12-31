@@ -56,10 +56,9 @@ criterion_slot in criteria. Bind each entry to the exact supplied ID regardless
 of order. Use the criterion's own expected text and the original request for literals.
 If blocked by defects or decisions you may return null for those
 two sections. Otherwise map each source to the criteria that cover it, with justification.
-Report missing coverage as a defect. Use observation_preflight to check the actual limits,
-overlapping coverage, unsupported instrumentation and missing prerequisites. Count the
-actions and readings for connected journeys before approval. Preserve all IDs and obligations.
-Identify redundant examples separately from distinct controls. For Windows desktop acceptance check that
+Report missing coverage as a defect. Check observation_preflight for actual limits,
+overlap, unsupported instrumentation and prerequisites. Apply the full journey budget
+to each desktop criterion. The switch count covers account changes alone. Verify
 each independent initial state and invalid input class retains its expected
 feedback and data invariants. Compare independent_desktop_branches, if supplied,
 against all resulting criteria. Report omitted cases or untestable combinations

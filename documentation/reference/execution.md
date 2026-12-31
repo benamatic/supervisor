@@ -1,5 +1,8 @@
 # Execution and evidence
 
+## Command intent paths
+Independent QA specifies the working directory relative to the candidate root, using a single dot for that root. The script is an inventoried Python file relative to the working directory. Absolute paths, traversal and embedded program text are invalid.
+
 ## Required closure after a restart
 For an explicit final exit on a paired desktop, the existing pre-input correction can ask independent QA to append the missing closing click and launcher observation. The original live script must remain identical through its last assertion, including the storage target. The new pair must fit the same action limits. The observer must still measure the click, process exit and launcher screen. An omitted action, earlier exit or later cleanup cannot prove final closure.
 

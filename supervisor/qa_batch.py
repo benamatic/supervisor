@@ -146,11 +146,10 @@ measurements. No separate action is needed."""
         plan_group(ordinary)
     for case in sessions + multi:
         extra = """
-Plan every session. Count backwards from the final exact readings. Include
-session subtotals and total in reason. Keep distinct required reopenings and
-account returns. A file hash cannot substitute for visible restoration.
-Use ONE digit per arbitrary value from the start where allowed. The 14-step
-partial budget does not restrict a complete 24-step plan."""
+Budget backwards from the final observation, including any required closure.
+Include session subtotals and total in reason. Keep every required restart
+and account return. Verify visible restoration in each relevant session.
+The 14-step partial budget does not restrict a complete 24-step plan."""
         if case in multi:
             count = max(2, account_switches(case["criterion"]["expected"]))
             extra += f" Include at least {count} switch clicks and {count+1} distinct measured sessions."

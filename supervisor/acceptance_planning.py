@@ -26,7 +26,7 @@ def limits(row):
     if target["platform"] == "windows" and target.get("capability") in ("native", "desktop"):
         count = ns.account_switches(row["expected"])
         # Each change needs an exit and launch, each session at least one read.
-        return dict(steps=24, inputs=19, switches=count, minimum_steps=3*count+1)
+        return dict(steps=24, inputs=19, switches=count, account_steps_including_initial_read=3*count+1)
     if target["platform"] == "web" or target.get("capability") == "browser":
         return dict(actions=50)
     if target.get("capability") in ("local", "local_command", "cli", "component"):
@@ -65,7 +65,12 @@ def observer(root, kind):
                         or paired["template"] != fixture["template"]
                         or not windows_source.recipe("", paired["vm"]).get("profile_fixture")):
                     return "Two-account companion unavailable"
-            return "Verified Windows registration" + (" and paired enrollment" if kind == "paired" else "")
+            if kind == "paired":
+                return ("Verified Windows registration and paired enrollment. Eligible Python source supports "
+                        "native launch, control input, exact screen readings, process exit, relaunch, two accounts "
+                        "and supported per-user text file probes. QA checks source separately. Actual launch, "
+                        "target availability and every effect still need independent evidence.")
+            return "Verified Windows registration"
     except (KeyError, TypeError, OSError, ValueError, RuntimeError) as exc:
         return f"Unverified {kind} prerequisite ({type(exc).__name__})"
     return "Requires a matching reviewed observer"
@@ -97,7 +102,7 @@ def assess(root, contract, explicit=False):
             item["check_overlap_with"] = overlaps[row["id"]]
         if not methods:
             item["gap"] = "No automatic method for target"
-        if cost.get("minimum_steps", 0) > cost.get("steps", 0):
+        if cost.get("account_steps_including_initial_read", 0) > cost.get("steps", 0):
             item["gap"] = "Connected journey exceeds the guest step limit"
         assessment[row["id"]] = item
     return assessment
