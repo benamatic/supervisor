@@ -1,5 +1,14 @@
 # Implementation status
 
+## Owner approval and Engineering checks
+
+A second fresh run stopped before QA. A single-quoted runner argument hid a
+check ID and the builder treated a completed approval as pending. Parsing the
+recorded event now finds the ID and identifies a direct source read without
+running it. Focused tests exercised host approval digests in default and
+feedback dispatch, the source-only receipt and rejected mismatches, pinned
+execution, command binding and discovery. These checks confer no project passes.
+
 ## Default flow audit and focused evidence
 
 A clean rerun of 8f162ed reproduced two command matching failures. A call block

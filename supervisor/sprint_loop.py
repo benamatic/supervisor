@@ -381,6 +381,12 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
 
     def resolve_adapter(context, sprint, engineering):
         native_config = cfg.get("native_qa") or {}
+        # profile_inputs and _validate_approval bound this claim to the exact owner receipt.
+        context["environment"]["local_approval"] = {
+            "status": "approved", "receipt_sha256": state["approval_ref"]["sha256"],
+            "contract_sha256": binding["contract_sha256"],
+            "local_execution": contract["authority"]["local_execution"],
+        }
         context["environment"]["configured_qa"] = {
             "local_worker": bool(cfg.get("execution_worker")),
             "build_platforms": sorted(native_config.get("builds", {})),

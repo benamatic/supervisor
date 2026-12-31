@@ -76,6 +76,42 @@ class Reliability(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     rt.measure_engineering_check(check, binding)
 
+    def test_source_inspection(self):
+        with TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            (root / "evidence").mkdir()
+            events, process = root / "events.jsonl", root / "process.json"
+            governance.atomic(process, dict(state="released"))
+            api = Mock()
+            api.snapshot.return_value = {"files": {"lib/example.py": "d"*64}}
+            binding = dict(department="engineering", assignment_id="a")
+            rt = sr.Runtime(api, {}, root, root, {}, {}, binding, lambda: False)
+            check = dict(result="passed", description="Inspect lib/example.py", command_id="K1",
+                         limitation="Source inspection only.")
+
+            def observe(body, **overrides):
+                cmd = r'"C:\\Tools\\pwsh.exe" -Command ' + "'# supervisor-check:K1\n" + body + "'"
+                item = dict(type="command_execution", id="item_1", command=cmd, exit_code=0)
+                events.write_text(json.dumps(dict(type="item.completed", item=item)), encoding="utf8")
+                record = dict(assignment_id="a", events=sr.file_ref(events), process=sr.file_ref(process),
+                              exit_code=0, terminal=True, command_index=sr._command_index(events, "a"))
+                governance.atomic(root / "engineering-1.invocation.json", record)
+                ref = rt.measure_engineering_check({**check, **overrides}, binding)
+                return cc.read_json(ref["path"])
+
+            read = "Get-Content -LiteralPath lib/example.py"
+            receipt = observe(read)
+            command, = receipt["observed_commands"]
+            self.assertEqual(command["classification"], "source_inspection")
+            self.assertIn("source inspection only", receipt["scope"])
+            self.assertEqual(command["command_id"], "K1")
+            for bad in ("cat other/example.py", read + "; exit 0", read + " | Out-Null"):
+                with self.assertRaises(ValueError):
+                    observe(bad)
+            for bad in (dict(limitation=None), dict(command_id="K2"), dict(description="Ran lib/example.py")):
+                with self.assertRaises(ValueError):
+                    observe(read, **bad)
+
     def test_command_plan(self):
         from supervisor import qa_commands as commands
         rows = [dict(id=k, target=dict(platform="any", capability="cli"), target_key="k",

@@ -213,6 +213,9 @@ class PlanningTests(unittest.TestCase):
                     return dict(condition_met=False, note="Skip architecture")
                 return dict(condition_met=task["sprint"]["id"] == "first", note="Greeting needs repair")
             self.assertEqual(schema, "engineering_result")
+            self.assertEqual(task["environment"]["local_approval"], dict(
+                status="approved", receipt_sha256=profile["approval"]["sha256"],
+                contract_sha256=profile["contract"]["sha256"], local_execution=True))
             unit = task["sprint"]
             expected = "hello" if unit["id"] == "first" else "exit"
             self.assertEqual([c["id"] for c in unit["outcomes"][0]["acceptance"]], [expected])

@@ -132,7 +132,7 @@ def execute(assignment, runtime):
     notes, _ = engineering_flow.run_stage(runtime, team, "research", assignment)
     step = next(s for s in team["workflow"] if s["phase"] == "plan")
     prompt = role_prompt(team, step) + """
-Plan only. Do not change files or run implementation. Return ordered units using short unique
+The host verified owner approval for this contract. Plan only. Do not change files or run implementation. Return ordered units using short unique
 work IDs distinct from requirement and criterion IDs. Assign every approved criterion ID exactly
 once. Only reference earlier units as dependencies. Keep related criteria together when useful,
 split large requirements by criterion, and use one unit for simple work. Each goal describes

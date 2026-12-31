@@ -8,6 +8,13 @@ remain available by verified reference. Supervisor creates command receipts
 after matching recorded events. The worker response schema omits the optional
 host check receipt. Canonical validation and retained evidence checks still apply.
 
+After exact approval validation the builder receives the host's local execution
+flag and both the receipt and contract digests. Initial approval conditions are
+satisfied. Other constraints and prerequisites stay in force. Planning remains
+read-only. A single direct candidate read with an explicit static or source
+inspection limitation gets a source-only receipt. It cannot establish runtime
+behavior or acceptance.
+
 Decode the engine's displayed three-argument PowerShell invocation as quoted
 data. Check the unique marker at the start of the script or its single call
 block. Require exit propagation on call blocks. Recognize direct pinned Python

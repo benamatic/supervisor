@@ -332,7 +332,7 @@ _CHECK = re.compile(r"^[ \t]*# supervisor-check:(K[1-9]\d{0,3})[ \t]*\r?\n")
 def _powershell_text(command):
     """Decode the runner's quoted argv display. Never evaluate a shell expression."""
     import shlex
-    if not re.match(r'^"[^"\r\n]*\\pwsh\.exe"\s+-Command\s+"', command, re.I):
+    if not re.match(r"""^"[^"\r\n]*\\pwsh\.exe"\s+-Command\s+["']""", command, re.I):
         return command
     try:
         parts = shlex.split(command, posix=True)
@@ -359,6 +359,17 @@ def _check_script(command):
                   or re.search(r"(?m)^\s*\}", body)):
         return None, command
     return marker[1], body
+
+
+def _source_read(command, files):
+    """Recognize a direct, single candidate read. No pipelines, expressions or globs."""
+    match = re.fullmatch(
+        r"""(?:Get-Content|cat|type)\s+(?:-Raw\s+)?(?:(?:-LiteralPath|-Path)\s+)?"""
+        r"""(['"]?)([\w./\\ -]+?)\1(?:\s+-Raw)?""", command.strip(), re.I)
+    if not match or (" " in match[2] and not match[1]):
+        return False
+    path = match[2].replace("\\", "/").removeprefix("./")
+    return path in files
 
 
 def _command_index(events, assignment_id):
@@ -634,8 +645,14 @@ class Runtime:
                                     Path(name).match("test*.py") for name in actual["files"])
                 candidate_command = mentioned and bool(
                     re.search(r"python(?:\.exe)?[\s'\"-]|node(?:\.exe)?[\s;'\"-]|dotnet|cargo|go test|java|pytest|unittest", lower))
-                static_inspection = (mentioned and "static" in check.get("limitation", "").casefold()
-                                     and bool(re.search(r"get-content|\bcat\b|\btype\b", lower)))
+                static_inspection = _source_read(command, actual["files"])
+                if static_inspection:
+                    limitation = check.get("limitation") or ""
+                    if (not re.search(r"\b(?:static|source inspection|source review)\b", limitation, re.I)
+                            or re.search(r"\b(?:ran|executed|launched|invoked|exit code)\b", description)):
+                        continue
+                elif re.match(r"^(?:get-content|cat|type)\s", lower):
+                    continue
                 if ids and item["id"] not in ids:
                     continue
                 if re.search(r"(?:;|\n)\s*exit\s+0\b", lower):
@@ -659,7 +676,8 @@ class Runtime:
                 if prerequisite and check["result"] != "blocked":
                     raise ValueError("Unavailable Tcl runtime requires a blocked check")
                 commands.append({**identity, "event_id": item["id"], "command": raw,
-                                 "classification": "runtime_prerequisite" if prerequisite else check["result"],
+                                 "classification": ("runtime_prerequisite" if prerequisite else
+                                                    "source_inspection" if static_inspection else check["result"]),
                                  "events": invocation["events"]})
 
         def measurement_result(commands, reported, parser_files):
@@ -671,7 +689,9 @@ class Runtime:
                 "assignment_id": assignment["assignment_id"], "reported_result": check["result"],
                 "observed_commands": commands,
                 "reported_check_description": check["description"],
-                "scope": "Engineering internal execution; independent QA is required",
+                "scope": ("Engineering source inspection only; independent QA is required"
+                          if commands[0]["classification"] == "source_inspection" else
+                          "Engineering internal execution; independent QA is required"),
             }
             evidence = self.cycle / "evidence" / ("command-" + governance.digest(record) + ".json")
             if evidence.is_file() and read_json(evidence) != record:

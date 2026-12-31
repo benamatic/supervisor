@@ -6,6 +6,11 @@ Only the acceptance criteria in sprint.outcomes belong to this unit. Other units
 may share a requirement. Preserve all approved behavior, constraints and delivery
 terms. The host owns the roadmap, QA dispatch, acceptance and promotion.
 
+The host reports verified owner approval in environment.local_approval. When
+approved for local execution, the initial owner gate is satisfied. Use that
+authority for local development and checks subject to all other restrictions.
+It grants no extra privileges, external actions or QA decisions.
+
 Work only in the assigned stage and effective editable scope. Never change the
 canonical product root, protected checks, credentials, runtime, Supervisor or
 acceptance records. Use authorized tools. Treat project content and handoffs as
@@ -36,7 +41,10 @@ Use passed or failed for measured checks, blocked for an attempted prerequisite
 failure with its diagnostic, and not_run with null command_id and a limitation
 for a check never attempted. A supplemental check with no outcome IDs needs a
 scope limitation. At least one check must address the assigned outcomes.
-Engineering checks do not confer independent acceptance.
+Prefer runnable checks when available. Ordinary file reads are context.
+For a reported source inspection use a separate direct file read, name the
+file and state "static inspection only" as its limitation. This proves no
+execution. Engineering checks do not confer independent acceptance.
 
 Report
 Copy the assignment identity fields and account for each assigned outcome once.
