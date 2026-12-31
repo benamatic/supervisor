@@ -1,5 +1,18 @@
 # Execution and evidence
 
+## Initial static browser discovery
+
+When planning dynamic browser checks with time available, QA can open the
+pinned static entry once per contract and candidate in the current runtime.
+This separate diagnostic navigates and checks for a visible enabled body.
+The controller checks receipt identity, current attempt and cleanup before
+sharing full choice selectors and bounded rendered text locations as untrusted
+hints. Repeated values can have distinct selectors. No input is dispatched
+and the diagnostic cannot satisfy a criterion. Ordinary scenarios still need
+their own live assertions, control states, receipts and independent decisions.
+Provider errors and missing names provide no hints. Unconfirmed inputs remain
+blocked.
+
 ## Continuity across groups and repairs
 
 Independent local planners receive other approved command and component

@@ -237,6 +237,46 @@ def pointer_gesture(page, locate, selector):
         page.mouse.up()
 
 
+def rendered_hints(page):
+    """Bounded initial text locations. Exclude editable content and form values."""
+    return page.locator("body *").evaluate_all(r"""els => {
+        const hints = [];
+        function path(el) {
+            const original = el, parts = [];
+            while (el && el.localName !== 'body' && parts.length < 7) {
+                const tag = el.localName;
+                if (!/^[a-z][a-z0-9-]*$/.test(tag)) return null;
+                if (/^[a-zA-Z_][\w-]{0,79}$/.test(el.id) &&
+                    document.querySelectorAll('#' + el.id).length === 1) {
+                    parts.unshift('#' + el.id);
+                    break;
+                }
+                let i = 1;
+                for (let p = el.previousElementSibling; p; p = p.previousElementSibling)
+                    if (p.localName === tag) i++;
+                parts.unshift(tag + ':nth-of-type(' + i + ')');
+                el = el.parentElement;
+            }
+            const selector = parts.join(' > ');
+            if (!selector || selector.length > 150 ||
+                document.querySelectorAll(selector).length !== 1 ||
+                document.querySelector(selector) !== original) return null;
+            return selector.includes(':') ? 'css=' + selector : selector;
+        }
+        for (const el of els.slice(0, 300)) {
+            if (hints.length === 40) break;
+            if (!(el instanceof HTMLElement) || el.isContentEditable ||
+                el.closest('input,textarea,select,script,style,template,[hidden]') ||
+                el.querySelector('textarea,select,[contenteditable]') ||
+                (el.childElementCount && !el.matches('label,button,output')) ||
+                !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+            const text = el.innerText;
+            if (!text.trim() || text.length > 96) continue;
+            const selector = path(el);
+            if (selector) hints.push({selector, text});
+        }
+        return hints;
+    }""")
 def choice_hints(page):
     """Discover full native choice names. Hints neither assert state nor issue input."""
     choices = page.locator('input[type="checkbox"],input[type="radio"]')
@@ -518,6 +558,10 @@ def serve(offline=None, standalone=False):
                     except BrowserError:
                         # A changing document has no reusable identity. Live checks still run.
                         result["choice_hints"] = []
+                    try:
+                        result["rendered_hints"] = rendered_hints(page)
+                    except BrowserError:
+                        result["rendered_hints"] = []
             return result
 
         def assertion(a):

@@ -346,6 +346,44 @@ class Reliability(unittest.TestCase):
         self.assertEqual(qa._command_context(runtime,[cli,component]),[])
         self.assertEqual(qa._command_context(runtime,[other]),[])
 
+    def test_static_discovery(self):
+        from supervisor import functional_qa as qa
+        from native_qa import contracts, integration
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            path = root/"diagnostic.json"
+            text = dict(selector="#label",text="Label")
+            governance.atomic(path,dict(results=[dict(passed=True,rendered_hints=[text,text,{}])]))
+            recipe = dict(provider="static_web",deployment=dict(kind="static_web",runtime={}))
+            native = dict(project="test",install_root=d,builds=dict(web=recipe),checks=[])
+            rt = SimpleNamespace(config=dict(state_dir=d,native_qa=native),stage=root,files={},should_stop=lambda:False)
+            candidate = dict(source_id="s",tree_id="t",candidate_id="c")
+            assignment = dict(assignment_id="a",candidate=candidate,contract_sha256="h",candidate_manifest_sha256="m",
+                              criteria=[dict(id="x",target=dict(platform="web",capability="browser"))])
+            mgr = Mock()
+            mgr.evidence_config.return_value = dict(runtime="sealed")
+            mgr.describe.return_value = dict(candidate=candidate,execution="native",platform="web",purpose="diagnostic",
+                environment=contracts.digest(mgr.evidence_config.return_value),cleanup=dict(status="passed"),
+                status="passed",artifact=str(path))
+            def measure(*args, **kwargs):
+                self.assertEqual(kwargs["purpose"],"diagnostic")
+                self.assertEqual([a["operation"] for a in kwargs["diagnostic"][1]],["navigate","assert"])
+                return [dict(id=kwargs["only"],status="passed",evidence="demo")]
+            with patch.object(integration,"check_capability"), patch.object(integration,"manager",return_value=mgr), \
+                    patch.object(integration,"run_review",side_effect=measure) as run:
+                qa._discover_static(assignment,rt)
+                qa._discover_static(assignment,rt)
+                run.assert_called_once()
+                self.assertEqual(qa._interface_hints(rt,assignment)[0]["controls"],[text])
+                other = dict(assignment,candidate_manifest_sha256="other")
+                mgr.current.return_value = False
+                with self.assertRaisesRegex(ValueError,"binding"):
+                    qa._discover_static(other,rt)
+                self.assertEqual(qa._interface_hints(rt,other),[])
+                mgr.current.return_value = True
+                mgr.describe.return_value["cleanup"]["status"] = "failed"
+                with self.assertRaisesRegex(ValueError,"cleanup"):
+                    qa._discover_static(dict(assignment,contract_sha256="changed"),rt)
     def test_discovery(self):
         from supervisor import functional_qa as qa, acceptance_planning as ap
         row = dict(id="x", expected="Fresh opening, no Confirmed message appears.",

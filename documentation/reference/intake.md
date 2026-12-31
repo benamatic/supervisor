@@ -1,5 +1,12 @@
 # Intake and planning internals
 
+## Output literals
+
+The assessor distinguishes delivered filenames, launch commands and input
+examples from prescribed visible output. Keep invocation and input behavior
+in the acceptance requirements. A value explicitly required in output is
+still an exact literal. This affects new drafts only.
+
 ## Review corrections and opening state
 
 On a literal mismatch the assessor receives the criterion ID, a bounded excerpt

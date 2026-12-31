@@ -108,6 +108,9 @@ Use literals only for exact output strings quoted or specified verbatim in the O
 request and also present in the criterion. Use [] for generated examples, inferred results,
 calculated arithmetic answers and model-chosen wording. These must still be tested against the
 criterion. Do not copy sample outputs from the draft into literals unless the user prescribed them.
+A filename, command, argument or input is an instruction for the check. Include it as an
+output literal only when the user explicitly requires the program to display or emit it.
+Preserve the invocation, delivered files and input requirements in the behavior to verify.
 For overlapping revocation require both timely responses and ordered dispatch correlated with target,
 consent and zero transient unauthorized input. Observe actual responses and event streams in QA.
 Separate absent microphone and absent runtime failures with working typed controls. Specify complete

@@ -1,5 +1,16 @@
 # Implementation status
 
+## Initial browser discovery
+
+Two runs of 7ea18ae completed command checks but browser selection repeatedly
+guessed the wrong full checkbox name before any successful scenario supplied
+the actual one. A separate neutral diagnostic through the managed Chrome
+provider resolved a nested label, distinguished equal text in two locations,
+closed its lease and failed verification as acceptance evidence as intended.
+Focused regressions cover stale discovery, failed cleanup, literal protection,
+scope, static selection and retry boundaries. The assessor now distinguishes
+launch paths from explicitly prescribed output before approval.
+
 ## Repair, command groups and live names
 
 On 0bd53df a separate component group lost a CLI convention. The first
