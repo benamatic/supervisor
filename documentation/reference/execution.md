@@ -1,5 +1,28 @@
 # Execution and evidence
 
+## Launch, command and display handoffs
+
+The Engineering event index also recognizes the unique check marker at the
+start of a literal Python stdin program piped directly to the interpreter
+with exit propagation. Retain the complete command for candidate, result
+and interpreter checks. The assignment, terminal event and digest still bind.
+For stateless independent comparisons, repeat the complete initial control
+including the same standard error assertion.
+
+Automatic Windows source discovery can resolve a bare Python script when
+it is an exact declared delivery target. Apply the existing command grammar,
+current identity, source inventory and local authorization checks. Reject an
+ambiguous entry. Account visits can be expressed with first and second users
+or by letter. The minimum session count applies to planning and verification.
+The real account and storage evidence must still establish the journey.
+
+Browser scenarios can request a viewport width from 320 through 1920 CSS
+pixels after navigation. Each resize consumes an action. The observer records
+the viewport and client and scroll widths on successful page readings. Check
+horizontal overflow against those readings. Use screenshots and actual
+interactions at the required sizes to establish readability and usability.
+A resize alone confers no pass and simulates no mobile device.
+
 ## Browser review sequence
 
 For a successful static scenario the reviewer receives each requested action

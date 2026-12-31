@@ -42,7 +42,11 @@ def account_switches(text):
     if not re.search(r"\b(?:users?|accounts?|profiles?)\b", text, re.I):
         return 0
     path = []
-    for name in re.findall(r"\b(?:(?i:user|account|profile|as|to)\s+)([AB])\b", text):
+    references = re.compile(
+        r"\b(?i:user|account|profile|as|to)\s+([AB])\b"
+        r"|\b(?i:(one|first|second)(?:\s+(?:fresh|local|windows|standard|os)){0,3}\s+(?:user|account|profile))\b")
+    for letter, ordinal in references.findall(text):
+        name = letter or ("B" if ordinal.lower() == "second" else "A")
         if not path or name != path[-1]:
             path.append(name)
     literal = re.findall(r"\bA(?:\s*[-–→]\s*[AB]){2,}\b", text)
@@ -54,7 +58,7 @@ def needs_profiles(text):
     """Routing hint only. Neither source names nor project names select a guest."""
     return bool(account_switches(text) or re.search(
         r"\b(?:(?:second|different|another|two|other|separate|multiple|distinct|each)"
-        r"(?: (?:local|windows|standard|os)){0,3} (?:users?|accounts?|profiles?)"
+        r"(?: (?:fresh|local|windows|standard|os)){0,3} (?:users?|accounts?|profiles?)"
         r"|(?:multi|per|cross)[ -]user|switch (?:users|accounts)|user isolation"
         r"|(?:user|account|profile)s? (?:isolation|[ab]\b.*\b(?:user|account|profile) [ab]))\b",
         " ".join(text.split()), re.I))

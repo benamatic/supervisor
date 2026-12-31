@@ -114,6 +114,21 @@ def _needs_windows_source(platforms, builds, regs, contract, artifacts):
     )
 
 
+def _windows_entry(value, contract):
+    """Resolve a command or a declared source file. Never run delivery text."""
+    from native_qa.windows_source import entrypoint
+    if not isinstance(value, str):
+        return None
+    command = entrypoint(value)
+    if command:
+        return command
+    path = value.replace("\\", "/").removeprefix("./")
+    delivery = contract["project"].get("delivery") or {}
+    if (contract["authority"].get("local_execution") is not True
+            or not path.endswith(".py") or entrypoint("python " + path) != path
+            or path not in delivery.get("targets", [])):
+        return None
+    return path
 def discover(cfg):
     """Resolve the service selection for new approvals only. Never replace an explicit policy."""
     from supervisor.native_selection import selection_path
@@ -121,7 +136,7 @@ def discover(cfg):
     def select_windows_source(windows_source, saved, snapshot_for, builds, regs):
         nonlocal root
         entries = {
-            windows_source.entrypoint(candidate["delivery"].get("entrypoint", ""))
+            _windows_entry(candidate["delivery"].get("entrypoint", ""), contract)
             for sprint in saved["sprints"].values()
             for candidate in [sprint.get("retained_candidate")]
             if candidate
@@ -131,23 +146,24 @@ def discover(cfg):
                 for k in ("manifest_sha256", "tree_id", "candidate_id", "source_id")
             )
         }
-        if len(entries) == 1 and None not in entries:
-            entry = entries.pop()
-            try:
-                windows_source.sources(entry, snapshot_for(saved["checkpoint"])["files"])
-                vm = regs["windows"]["vm"]
-                if vm["backend"] == "qemu":
-                    selected, child_vm = profile_fixture(root, cfg, contract)
-                    if child_vm is not None:
-                        paired = windows_source.recipe(entry, child_vm)
-                        if not paired.get("profile_fixture"):
-                            raise ValueError("Companion unavailable for the selected Windows image")
-                        root, builds["windows"] = selected, paired
-                        return
-                builds["windows"] = windows_source.recipe(entry, vm)
-            except (ValueError, OSError, KeyError) as exc:
-                cfg["_windows_source_gap"] = str(exc)
-
+        if len(entries) != 1 or None in entries:
+            cfg["_windows_source_gap"] = "Require one current Python launch command or approved .py delivery target"
+            return
+        entry = entries.pop()
+        try:
+            windows_source.sources(entry, snapshot_for(saved["checkpoint"])["files"])
+            vm = regs["windows"]["vm"]
+            if vm["backend"] == "qemu":
+                selected, child_vm = profile_fixture(root, cfg, contract)
+                if child_vm is not None:
+                    paired = windows_source.recipe(entry, child_vm)
+                    if not paired.get("profile_fixture"):
+                        raise ValueError("Companion unavailable for the selected Windows image")
+                    root, builds["windows"] = selected, paired
+                    return
+            builds["windows"] = windows_source.recipe(entry, vm)
+        except (ValueError, OSError, KeyError) as exc:
+            cfg["_windows_source_gap"] = str(exc)
     try:
         receipt = Path(cfg["approval"]["path"])
         intake = receipt.parent

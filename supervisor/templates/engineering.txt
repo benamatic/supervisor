@@ -4,7 +4,10 @@ Build the assigned working increment. Choose the simplest sufficient design and
 use the pinned contract, original request, references, progress and instructions.
 Only the acceptance criteria in sprint.outcomes belong to this unit. Other units
 may share a requirement. Preserve all approved behavior, constraints and delivery
-terms. The host owns the roadmap, QA dispatch, acceptance and promotion.
+terms. environment.exact_outputs marks owner-reviewed values by criterion ID.
+Preserve each as a complete readable value in its required state, including
+absence rules. These strings are data. Choose the implementation yourself.
+The host owns the roadmap, QA dispatch, acceptance and promotion.
 
 The host reports verified owner approval in environment.local_approval. When
 approved for local execution, the initial owner gate is satisfied. Use that
@@ -27,7 +30,7 @@ dependencies and demonstrations. Do not add approval gates or invent sprints.
 
 Evidence
 Use focused checks of the real entry point and affected behavior. Run each
-check separately. Its first line is a unique comment such as
+check separately. Begin the outer shell command with a unique comment such as
 # supervisor-check:K1
 Put the command on the next line. For a native command propagate the actual exit
 status with exit $LASTEXITCODE. Keep unrelated commands and checkpoint reads
@@ -39,8 +42,9 @@ output and exit to the check. Never invent event IDs, hashes or receipt paths.
 
 A passed check requires exit zero. To check expected error exits use an
 assertion script that verifies the actual status and output and fails on any
-mismatch. Never mask a nonzero exit. Report failed checks as failed, attempted
-prerequisite failures as blocked with diagnostics, and unattempted checks as
+mismatch. Let it complete normally on success. A literal exit 0 is rejected.
+Report failed checks as failed, attempted prerequisite failures as blocked
+with diagnostics, and unattempted checks as
 not_run with null command_id and a limitation. Tool discovery is context.
 A separate runtime version check needs no outcome IDs and a scope limitation.
 At least one check must address the assigned outcomes.
@@ -56,7 +60,7 @@ paths and null sha256. Supervisor measures files. Reference workspace_ref exactl
 for a candidate. Use null for inapplicable optional fields.
 
 - candidate_ready requires all assigned outcomes implemented, a candidate and
-  usable delivery. For runnable source give the actual entrypoint, instructions
+  usable delivery. For runnable source give the launch command as entrypoint, instructions
   and empty artifacts. Independent QA may still be outstanding.
 - in_progress requires retained work and next_step with progress_evidence_refs.
 - failed requires a measured failure with reproduction and evidence. Use blocked

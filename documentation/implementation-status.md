@@ -1,5 +1,22 @@
 # Implementation status
 
+## Default delivery and browser scope
+
+Repeated submissions on ae0e55a exposed two distinct gaps. An approved public
+literal could lack a marker in the build assignment. A requested narrow layout
+could receive only desktop measurements. The host now carries unit-specific
+public output values and supports bounded browser width changes. A neutral
+managed Chrome run measured 508 CSS pixels of document width inside 375,
+then 900 inside 900. The diagnostic remained ineligible for acceptance.
+
+Offline replay bound two previously missed stdin event IDs to the original
+hashes. A retained Windows delivery filename now resolves against its approved
+target. Its four ordered account visits require three switches. Focused fixtures
+covered modified assurance records, scope separation, entry and session guards,
+changed widths, command identities and dispatch through default final QA.
+The archived failures remain unchanged. These checks do not qualify a guest
+session or a different engineering method.
+
 ## Browser measurement handoff
 
 On d8fecf3 a state read returned text in output while the review timeline

@@ -1,5 +1,19 @@
 # Intake and planning internals
 
+## Scope and handoff
+
+For a specific request, preserve its requirements and necessary controls.
+Leave discretionary implementation choices with Engineering. Open-ended
+requests still need a coherent inferred product. Budget every browser action,
+including individual keys and readings, within each 50-action scenario.
+Partition independent sets before approval while preserving connected paths.
+
+The default build assignment marks exact public outputs already in its own
+criteria and owner review. The host verifies the sealed assurance scope and
+target bindings first. Only the relevant criterion IDs and literal values
+cross this boundary. The reviewed values describe behavior in context,
+including required absence. QA owns test selection, observations and decisions.
+
 ## Output literals
 
 The assessor distinguishes delivered filenames, launch commands and input

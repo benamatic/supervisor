@@ -44,11 +44,12 @@ def browser_requests(receipt):
     if len(refs) != 1 or reference(refs[0]["path"]) != refs[0]:
         raise ValueError("Browser request evidence changed")
     results = read_json(refs[0]["path"])["results"]
-    if len(results) != len(receipt["assertion_request"]["dynamic_browser"]["actions"]):
+    actions = receipt["assertion_request"]["dynamic_browser"]["actions"]
+    if len(results) != len(actions):
         raise ValueError("Browser request trace is incomplete")
     previous = 0
     ordered, timeline = [], []
-    for result in results:
+    for action, result in zip(actions, results):
         counts = result.get("request_counts") or {}
         local, external = counts.get("local"), counts.get("external")
         if type(local) is not int or type(external) is not int or local < previous or external != 0:
@@ -65,6 +66,16 @@ def browser_requests(receipt):
                              visible=result.get("visible"), enabled=result.get("enabled"),
                              center_exposed=result.get("center_exposed"),sample_count=result.get("sample_count"),
                              active_element=result.get("active_element"),click_trial=result.get("clickable")))
+        if "layout" in result:
+            layout = result["layout"]
+            if (not isinstance(layout, dict) or set(layout) != {"client", "scroll"}
+                    or any(type(n) is not int or n < 0 for n in layout.values())):
+                raise ValueError("Invalid browser layout readings")
+            timeline[-1]["layout"] = layout
+        if action.get("operation") == "viewport" and result.get("passed"):
+            if (result.get("operation") != "viewport" or not result.get("layout")
+                    or (result.get("viewport") or {}).get("width") != action["width"]):
+                raise ValueError("Browser viewport measurement mismatch")
         if result.get("operation") == "state" and "output" in result:
             output = result["output"]
             if not isinstance(output, str):

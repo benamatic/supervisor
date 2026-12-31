@@ -87,8 +87,10 @@ def validate_coverage(record, contract, entries):
 
 
 SPEC = """Supervisor intake specification 0.4.9
-Infer a coherent, substantial first product from the request, reference ideas and priorities.
-Preserve useful inferred functionality. Document ordinary assumptions without asking for a feature checklist.
+For an open-ended request infer a coherent first product from the references and priorities.
+For a specific brief preserve its scope, every explicit behavior and necessary failure control.
+Keep discretionary design choices with Engineering. Do not turn optional enhancements, extra
+platforms or illustrative design choices into separate requirements. Document assumptions.
 Never infer permission for external or destructive effects. Clarify only material intent or authority.
 Review a PROPOSAL. local_execution=true and editable_paths describe the local work requested at
 final approval. They grant nothing now. Do not ask for owner approval inside intake, or flag the
@@ -335,8 +337,8 @@ def verify(contract):
                 raise ValueError("Intake assurance evidence changed")
     if assurance.get("oracle_ref"):
         from supervisor import functional_qa
-        functional_qa.validate_intake_oracle(contract, scope_digest(contract),
-                                             cc.read_json(assurance["oracle_ref"]["path"]))
+        return functional_qa.validate_intake_oracle(
+            contract, scope_digest(contract), cc.read_json(assurance["oracle_ref"]["path"]))
 
 
 def behavior_plan(contract, digest, result, entries):

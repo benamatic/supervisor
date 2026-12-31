@@ -674,6 +674,12 @@ def serve(offline=None, standalone=False):
                 if op == "http":
                     return {"passed": 200 <= result["status"] < 300, **result}
                 return {"passed": True, **result}
+            if op == "viewport":
+                width = a["width"]
+                if type(width) is not int or not 320 <= width <= 1920:
+                    raise ValueError("Invalid browser viewport width")
+                page.set_viewport_size(dict(page.viewport_size, width=width))
+                return {"passed": page.viewport_size["width"] == width}
             if op == "navigate":
                 exported = None
                 return navigate(a["path"])
@@ -776,6 +782,14 @@ def serve(offline=None, standalone=False):
                     else:
                         result = perform(json.loads(self.rfile.read(length)))
                         if os.environ.get("SQA_READY_FILE"):
+                            if result.get("passed") and page.url != "about:blank":
+                                # Read live page dimensions after layout. Never infer fit from a requested width.
+                                if page.viewport_size is not None:
+                                    result["viewport"] = page.viewport_size
+                                result["layout"] = page.evaluate("""() => ({
+                                    client: document.documentElement.clientWidth,
+                                    scroll: (document.scrollingElement || document.documentElement).scrollWidth
+                                })""")
                             result["request_counts"] = dict(network)
                             result["request_events"] = list(request_events)
                             result["offline_assets"] = bool(offline)

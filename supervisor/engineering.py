@@ -16,6 +16,21 @@ _RESULT_FIELDS = (
 )
 
 
+def _public_outputs(contract, outcomes):
+    """Project only the owner's reviewed exact output strings for this unit."""
+    from supervisor import intake_assurance
+    plan = intake_assurance.verify(contract)
+    if not plan or plan.get("schema_version") != 3:
+        return {}
+    scoped = {c["id"]: c["expected"] for row in outcomes for c in row["acceptance"]}
+    result = {}
+    for item in plan["criteria"]:
+        key = item["criterion_id"]
+        if key in scoped and item["literals"]:
+            if any(value not in scoped[key] for value in item["literals"]):
+                raise ValueError("Output literal outside approved criterion")
+            result[key] = list(item["literals"])
+    return result
 def make_assignment(contract, binding, binding_ref, context):
     """Select the original sprint within the approved, host-bound workspace."""
     contract = project_contract.validate_contract(contract)
@@ -83,6 +98,8 @@ def make_assignment(contract, binding, binding_ref, context):
             scope = {sprint["id"]} | {o["id"] for o in sprint["outcomes"]}
             scope.update(c["id"] for o in sprint["outcomes"] for c in o["acceptance"])
             environment["delivery"] = deepcopy(contract["project"].get("delivery", {}))
+            if outputs := _public_outputs(contract, sprint["outcomes"]):
+                environment["exact_outputs"] = outputs
             environment["assumptions"] = list(contract.get("assumptions", []))
             environment["review_prerequisites"] = [
                 deepcopy(p) for p in contract.get("prerequisites", [])

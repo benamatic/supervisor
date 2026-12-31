@@ -352,7 +352,17 @@ def _check_script(command):
     block = re.fullmatch(r"&[ \t]*\{[ \t]*\r?\n(.*)\r?\n[ \t]*\}", text, re.S)
     if block:
         text = block[1]
-    marker = _CHECK.match(text.lstrip("\r\n"))
+    text = text.lstrip("\r\n")
+    marker = _CHECK.match(text)
+    if not marker and not block and _single_here_string(text):
+        # A literal Python stdin program may put its ID on its own first line.
+        # Keep the entire pipeline for the same interpreter and candidate checks.
+        nested = _CHECK.match(text.split("\n", 1)[1])
+        if nested and re.search(r"(?im)^'@[ \t]*\|[ \t]*&[ \t]+'[^'\r\n]*[\\/]python\.exe'"
+                                r"(?:[ \t]+-[EsSB])*(?:[ \t]+-)?[ \t]*(?:;|\r?\n)\s*exit\s+\$LASTEXITCODE\Z", text):
+            if re.search(r"(?m)^[ \t]*# supervisor-check:", nested.string[nested.end():]):
+                raise ValueError("Ambiguous Engineering check marker")
+            return nested[1], text
     if not marker:
         return None, command
     body = marker.string[marker.end():].strip()

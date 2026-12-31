@@ -10,6 +10,42 @@ from supervisor import governance, project_contract as cc, sprint_runtime as sr
 
 
 class Reliability(unittest.TestCase):
+    def test_visible_output_scope(self):
+        from supervisor import engineering, intake_assurance as intake
+        from supervisor.tests.test_engineering_plan import definition
+        from supervisor.tests.test_onboarding_review import review
+        scope = definition()
+        result = review(scope, [], [])
+        result["criteria"][0]["literals"] = ["Hello"]
+        plan = intake.behavior_plan(scope, intake.scope_digest(scope), result,
+                                    [dict(kind="request", description="Hello")])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "oracle.json"
+            governance.atomic(path, plan)
+            coverage = Path(tmp) / "coverage.json"
+            governance.atomic(coverage, dict(entries=result["coverage"]))
+            scope["project"]["assurance"] = dict(oracle_ref=sr.file_ref(path),coverage_ref=sr.file_ref(coverage),
+                                                   risk_factors=["dependent or delayed acceptance"])
+            self.assertEqual(engineering._public_outputs(scope, scope["requirements"]), {"hello":["Hello"]})
+            self.assertEqual(engineering._public_outputs(scope, [dict(acceptance=[dict(
+                id="exit", expected="Exit successfully")])]), {})
+            governance.atomic(path, dict(plan,criteria=[]))
+            with self.assertRaisesRegex(ValueError,"changed"):
+                engineering._public_outputs(scope, scope["requirements"])
+    def test_source_target(self):
+        from supervisor.final_qa import _windows_entry
+        from native_qa.windows_source import sources
+        scope = dict(project=dict(delivery=dict(targets=["src/demo.py"])),authority=dict(local_execution=True))
+        for spelling in ("python src/demo.py", "src/demo.py", r".\src\demo.py"):
+            self.assertEqual(_windows_entry(spelling,scope), "src/demo.py")
+        self.assertIsNone(_windows_entry("other.py",scope))
+        with self.assertRaisesRegex(ValueError,"absent"):
+            sources(_windows_entry("src/demo.py",scope),{"other.py":"a"*64})
+        for text in ("../demo.py", "C:/src/demo.py", "demo.py;exit", "demo.py --arg", "demo"):
+            scope["project"]["delivery"]["targets"].append(text)
+            self.assertIsNone(_windows_entry(text,scope))
+        scope["authority"]["local_execution"] = False
+        self.assertIsNone(_windows_entry("src/demo.py",scope))
     def test_command_index(self):
         with TemporaryDirectory() as d:
             root = Path(d).resolve()
@@ -56,6 +92,13 @@ class Reliability(unittest.TestCase):
                     self.assertEqual(receipt["command"], item["item"]["command"])
                     events.write_bytes(old)
                     governance.atomic(invocation, record)
+                inner = "@'\n# supervisor-check:K1\nimport example\n'@ | & '" + str(exe) + "' -B -\nexit $LASTEXITCODE"
+                self.assertEqual(sr._check_script(inner), ("K1",inner))
+                for bad in (inner.replace("exit $LASTEXITCODE","exit 0"), inner.replace("python.exe","echo.exe"),
+                            inner.replace("# supervisor", "pass\n# supervisor"), "echo " + inner):
+                    self.assertIsNone(sr._check_script(bad)[0])
+                with self.assertRaises(ValueError):
+                    sr._check_script(inner.replace("import", "# supervisor-check:K2\nimport"))
                 for invalid in ("Write-Output skip\n", "if ($false) {\n", "function hidden {\n"):
                     self.assertIsNone(sr._check_script(invalid + "# supervisor-check:K1\nrun\n}")[0])
                 with self.assertRaises(ValueError):
@@ -264,6 +307,12 @@ class Reliability(unittest.TestCase):
         from supervisor import observation_evidence as ev, qa_batch, native_selection as ns
         expected="As user A, save. Switch to user B and save. Return to A and then reopen as B."
         self.assertEqual(ns.account_switches(expected),3)
+        ordinal = ("With one user signed in, switch to a second fresh Windows user. "
+                   "Return to the first user. Open as the second user.")
+        self.assertEqual(ns.account_switches(ordinal),3)
+        self.assertTrue(ns.needs_profiles("another fresh Windows account"))
+        self.assertFalse(ns.needs_profiles("one user performs a second edit"))
+        self.assertEqual(ns.account_switches("Open the first file and second file as one user."),0)
         read = dict(verb="expect",label="readout:display:1",value="entry")
         switch = dict(verb="click",label="point:1:120",value="")
         steps = [read,switch,read,switch,read,switch,read]
@@ -404,6 +453,30 @@ class Reliability(unittest.TestCase):
         locator.focus.assert_not_called()
         locator.click.assert_not_called()
 
+    def test_viewport(self):
+        from native_qa import contracts
+        from supervisor import observation_evidence as evidence
+        step = dict(operation="viewport",width=390)
+        self.assertEqual(contracts.action("web",step),step)
+        for width in (-1,319,1921,True,"375"):
+            with self.assertRaises(ValueError):
+                contracts.action("web",dict(step,width=width))
+        with self.assertRaises(ValueError):
+            contracts.action("windows",step)
+        with TemporaryDirectory() as d:
+            file = Path(d)/"report.json"
+            result = dict(operation="viewport", passed=True, viewport=dict(width=390,height=720),
+                          layout=dict(client=390,scroll=490), request_counts=dict(local=1,external=0),
+                          request_events=[dict(sequence=1,scope="local")],
+                          routing="same-origin only, other routes aborted, service workers blocked")
+            governance.atomic(file, dict(results=[result]))
+            receipt = dict(native_refs=[sr.file_ref(file)],
+                           assertion_request=dict(dynamic_browser=dict(actions=[step])))
+            row, = evidence.browser_requests(receipt)["after_each_action"]
+            self.assertEqual(row["layout"],{"client":390,"scroll":490})
+            step["width"] = 800
+            with self.assertRaisesRegex(ValueError,"viewport"):
+                evidence.browser_requests(receipt)
     def test_browser_choice_trace(self):
         from supervisor import observation_evidence as evidence, functional_qa as qa
         role = "role:checkbox:Blue"

@@ -538,7 +538,10 @@ by behavior and target, including each input, output, negative control and exit 
 the same criterion. Avoid redundant umbrella criteria for the same examples.
 Allow at most 32 distinct stateless examples including controls per criterion.
 Keep distinct aggregate obligations, all original IDs and all prescribed values.
-Keep scenarios independent with no more than 30 interactions each.
+Keep scenarios independent with no more than 30 interactions each. For a browser
+count every navigation, key, click, state read, screenshot and assertion toward the
+50-action limit. Split independent sets of examples before approval when their
+checks would exceed it. Keep each required transition and its controls together.
 For Windows GUI work each criterion gets ONE clean guest script with at most
 24 steps including observations and at most 19 inputs. Count focus clicks,
 individual keys, confirmations, validation feedback, storage checks, session
