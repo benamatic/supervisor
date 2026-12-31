@@ -1,5 +1,8 @@
 # Execution and evidence
 
+## Required closure after a restart
+For an explicit final exit on a paired desktop, the existing pre-input correction can ask independent QA to append the missing closing click and launcher observation. The original live script must remain identical through its last assertion, including the storage target. The new pair must fit the same action limits. The observer must still measure the click, process exit and launcher screen. An omitted action, earlier exit or later cleanup cannot prove final closure.
+
 ## Engineering and independent observers
 The builder receives the exact approved QA policy, the assigned criteria with targets and any required build and deployment settings. Provider registrations, check inventories and local QA worker availability stay with Supervisor. Those settings cannot establish what a separate builder can run. A local tool search is context. If an internal check cannot run, disclose the limitation. Report actual impediments, unimplemented behavior and failed checks. Only a ready candidate enters the usual feedback or promotion path. Supervisor still selects the observer and requires current independent evidence for each required target.
 

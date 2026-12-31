@@ -1,5 +1,8 @@
 # Implementation status
 
+## Final action after a live readout
+The terminal action check identified one omitted final exit across twelve recorded Windows plans and corrections. Five focused checks cover the added pair, refusal of altered or dropped observations, capacity, restarts, repeated readings, measured closure and launcher input binding. The earlier run retains ten admissions and one unresolved criterion.
+
 ## Observer ownership
 Removed the registry summary and unused provider list from the Engineering handoff. An earlier continuation was spent looking for QA tools in the build environment. Four focused checks verified policy projection, the final and feedback dispatch paths, disabled QA handling and retention of a failed Engineering check. A successful search command remains insufficient as evidence of candidate behavior.
 

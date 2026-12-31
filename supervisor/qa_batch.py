@@ -257,6 +257,13 @@ def _corrections(runtime, common, pending, detail, prompt):
             yield index, case, plan
 
 
+def _missing_final_exit(case, steps):
+    """Ask QA to finish an explicit last action, only when two more steps fit."""
+    return (len(steps) <= 22 and sum(s["verb"] != "expect" for s in steps) <= 18
+            and steps[-1]["label"].startswith("readout:")
+            and bool(re.search(r"(?:^|[.;]\s+|,\s+then\s+)(?:(?:click|select|press)\s+)?(?:exit|quit)"
+                               r"(?:\s+closes the (?:window|application)| and (?:verify|confirm) closure)?[.]?\s*$",
+                               case["criterion"].get("expected", ""), re.I)))
 def _complete_transitions(runtime, common, cases, selected, prompt):
     """One pre-input review for a still missing mandatory control transition."""
     from supervisor import final_qa
@@ -268,7 +275,7 @@ def _complete_transitions(runtime, common, cases, selected, prompt):
     for i, (case, program) in enumerate(zip(cases, selected, strict=True)):
         change = case["behavior"].get("requires_change")
         steps = program["steps"]
-        gap, slot = "", None
+        gap, slot, append_exit = "", None, False
         if program["coverage"] == "complete" and steps:
             try:
                 _preflight(program, tools)
@@ -286,16 +293,22 @@ def _complete_transitions(runtime, common, cases, selected, prompt):
                         slot = _edit_slot(program, steps)
                     gap += " " + str(exc)
             if not gap:
-                continue
+                if not tools.get("guest_ui", {}).get("profile_switch") or not _missing_final_exit(case, steps):
+                    continue
+                append_exit = True
+                gap = "Missing final exit after the last live readout."
         elif steps or not change or not case.get("combined_inspection"):
             continue
         readings = [s for s in steps if s["verb"] == "expect"]
         pending[case["case_id"]] = (i, dict(case, previous_program=program, validation_gap=gap,
-            edit_slot=slot, required_readings=readings,
-            final_reading=readings[-1] if readings and steps[-1]["verb"] == "expect" else None))
+            edit_slot=slot, append_exit=append_exit, required_readings=readings,
+            final_reading=steps[-1] if not append_exit and steps and steps[-1]["verb"] == "expect" else None))
     for index, case, plan in _corrections(runtime, common, pending,
             "Required desktop observations still missing before execution", prompt + """
-For null edit_slot return the entire corrected script.
+For null edit_slot return the entire corrected script. When append_exit is
+true, preserve the previous script exactly and append ONLY the required
+closing click and launcher expectation from controls.launch. If uncertain,
+report the gap.
 Resolve validation_gap before any guest input. Reserve every prescribed exact
 readout, all required actions, and the final state within the step limit.
 For requires_change, use a real interaction with distinct visible readings on
@@ -325,7 +338,14 @@ submit or assume persistence. Only editor readouts allow empty expectations.
                 plan = _insert_edit(original, plan, case["edit_slot"])
             steps = plan["steps"]
             _preflight(plan, tools)
-            final_qa.preserve_expectations(original["steps"], steps)
+            live = steps
+            if case["append_exit"]:
+                # Preflight validates the closing click and launcher pair separately.
+                live = steps[:-2]
+                if (live != original["steps"] or steps[-1]["label"] != "launcher"
+                        or plan.get("local_text_file") != original.get("local_text_file")):
+                    continue
+            final_qa.preserve_expectations(original["steps"], live)
             if case["behavior"].get("requires_change"):
                 require_readout_change(steps)
             if _session_gap(case, steps):

@@ -358,6 +358,33 @@ class Reliability(unittest.TestCase):
         qa_batch._bind_buttons(rt, [dict(steps=session, local_text_file="Example/draft.txt")])
         self.assertEqual(rt.button_bindings, {(40,50):"Store", (70,80):"Finish"})
         self.assertEqual([s["label"] for s in session if s["verb"]=="click"], ["point:40:50","point:70:80","point:1:1"])
+    def test_missing_final_exit(self):
+        from supervisor import qa_batch as qb
+        read = dict(verb="expect", label="readout:editor:1", value="")
+        click = dict(verb="click", label="Quit", value="")
+        end = dict(verb="expect", label="launcher", value="Relaunch")
+        launch = dict(click, label="point:1:1")
+        steps = [read, click, end, launch, read]
+        case = dict(case_id="x", criterion=dict(id="a", expected="Reopen and verify. Exit closes the window."),
+                    behavior={})
+        for text in ("Reopen and verify.", "Do not exit.", "Confirm no exit.", "Read Exit."):
+            self.assertFalse(qb._missing_final_exit(dict(criterion=dict(expected=text)), steps))
+        self.assertFalse(qb._missing_final_exit(case, steps+[click,end]))
+        self.assertFalse(qb._missing_final_exit(case, [read]*23))
+        self.assertFalse(qb._missing_final_exit(case, [click]*19+[read]))
+        script = dict(coverage="complete",requires_interaction=True,reason="test",steps=steps)
+        packet = dict(tools=dict(guest_ui=dict(profile_switch=True), profile_evidence="present"))
+        with TemporaryDirectory() as d:
+            rt = SimpleNamespace(cycle=Path(d),should_stop=lambda:False,operator_stop=lambda:False,invoke=Mock())
+            (rt.cycle/"evidence").mkdir()
+            for tail, accepted in [(steps+[click,end],True), (steps[:-1]+[click,end],False),
+                    (steps+[launch,end],False), (steps+[click,read],False),
+                    (steps[:-1]+[dict(read,value="5"),click,end],False)]:
+                selected = [script]
+                rt.invoke.return_value = dict(cases=[dict(case_id="x",program=dict(script,steps=tail))])
+                qb._complete_transitions(rt, packet, [case], selected, "")
+                self.assertTrue(rt.invoke.call_args.args[-1]["cases"][0]["append_exit"])
+                self.assertEqual(selected[0]["steps"], tail if accepted else steps)
     def test_terminal_guest_exit(self):
         from supervisor import desktop_tools as dt, observation_evidence as ev, qa_batch
         ready = dict(verb="expect", label="readout:display:1", value="Ready")

@@ -1,5 +1,5 @@
 {
-  "version": "3bcbbc07a3a16a185dfad79f100ff27f02735d624cb09ad79212ee14715a5106",
+  "version": "8ebafb3e52c168727a90c13b332e440b721c7859b01474bc2a98fec09d18c874",
   "files": {
     "AGENTS.md": "2983baebfc4e8cc7d5d0a7133219c9f2190b5f65605d56387ea52ebd914ce69a",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -13,7 +13,7 @@
     "documentation/core-continuity.md": "1cf38258be620cc9a632afb322a6a20f5770e3546973568056419dd614f891e8",
     "documentation/development.md": "6bafd66d0f6bfdbf72a7b20c14bc705cd8f41d1c28cf85d3afc5958a1c4be7a9",
     "documentation/getting-started.md": "0d50bbd9878850a5aa58244b5d5945dcfac8697f8d7e05af63110840b7632e18",
-    "documentation/implementation-status.md": "afd3efddd2409751836acb24ca067d34c0b250d234e14bb9a1d73b44cd09de11",
+    "documentation/implementation-status.md": "6a0a419d8f4c37be3c405d58fbbf6f767be26685c8bfd36bb9512f3bd22370a2",
     "documentation/infrastructure-042.md": "efb0231195b36f64185375a6420d0610eae9b62858d912b4f6d0775e453f43f5",
     "documentation/native-qa.md": "005347f706cf537fcef614be048dc44dc49e5bdea93350147c1f6761ad8a53ca",
     "documentation/operations.md": "154bf61df7a59039bdab71d6d3d179bcd78abbaa64ad7e84bbc2c70b495a55f9",
@@ -37,7 +37,7 @@
     "documentation/reference/dashboard.md": "58c230ea601456b15d1145176fb5e652c17f5715ee88e766fc1b77f4cc8fb08e",
     "documentation/reference/engines.md": "474466ff1b26583b5eb8810c33d1ef68c1cb3d4a688f365cb4c5bf778ad5ab7e",
     "documentation/reference/examples.md": "6002021480b89d3a370f31ccd2285182f1c24e3c03b8a90cc3341880802e4072",
-    "documentation/reference/execution.md": "0f4a81e6e31cc393690cd9b2ee65a9346a3f6241e479c7f5df31a490162ff993",
+    "documentation/reference/execution.md": "1b992c2f1d16540feff98ee779c606c7031f02aac38f355e5013e2650dbd6d64",
     "documentation/reference/files.md": "1ac3796f63ea59af99ab4d8d1f6b0cfb9bd65a7449207ec3cb4dab25626f8dbc",
     "documentation/reference/intake.md": "a4b1ec9234102073a516c9c53185e66c7b495089dc3156c2eb1eaaec0345eddf",
     "documentation/reference/modules.md": "b684b5f88a2f0063690a72186a283dec8abf7cfd43f46f569fd2550b34bdac5c",
@@ -216,7 +216,7 @@
     "supervisor/protected_rebind.py": "0c28d69b6a88417f5783544669b07ef1d521ac58d9b238eed71104fdf345b3e9",
     "supervisor/pytest_case_probe.py": "c030cc124c15cfbac0e12d595897d6cb370733887dd00c1a92734bc72053266a",
     "supervisor/qa_activity.py": "126767c7981df723ec6d765a24b013baed6c1294be0d32b5f3a7b3fc9d1346fa",
-    "supervisor/qa_batch.py": "6959129669332058634a1b781104da2dd3e1c0e62db8d21042c3d5f336f8224e",
+    "supervisor/qa_batch.py": "65bbc8fe27afb289837b116da1f35247bdd31c797c8f70be8eac2dc11fce75f0",
     "supervisor/qa_commands.py": "679927b1145e1dfd6dd5747067f06f9e35c64a556cdac34190cb34a5f5a6a9b8",
     "supervisor/qa_coverage.py": "fc35748eae6f04bae9c8d8fc4a8937813a3fc595cc19578f993e8ccccbc0e044",
     "supervisor/qa_oversight.py": "bd94e0bec191b9d8c11666296561c9c32b17729e203217aca2d6d8ede7ee6c72",
