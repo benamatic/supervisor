@@ -38,6 +38,14 @@ def verify_receipt(ref, runtime):
     return receipt
 
 
+def viewport_width(action):
+    """A browser viewport gesture never dispatches input to a product control."""
+    if action.get("operation") != "click" or not action["selector"].startswith("viewport:"):
+        return None
+    width = action["selector"][9:]
+    if not width.isascii() or not width.isdecimal() or not 320 <= int(width) <= 1920:
+        raise ValueError("Invalid browser viewport width")
+    return int(width)
 def browser_requests(receipt):
     """Recheck the registered observer's cumulative counts for every browser action."""
     refs = receipt["native_refs"]
@@ -72,10 +80,11 @@ def browser_requests(receipt):
                     or any(type(n) is not int or n < 0 for n in layout.values())):
                 raise ValueError("Invalid browser layout readings")
             timeline[-1]["layout"] = layout
-        if action.get("operation") == "viewport" and result.get("passed"):
-            if (result.get("operation") != "viewport" or not result.get("layout")
-                    or (result.get("viewport") or {}).get("width") != action["width"]):
+        if (width := viewport_width(action)) and result.get("passed"):
+            if (result.get("operation") != "click" or not result.get("layout")
+                    or result.get("viewport_width") != width or (result.get("viewport") or {}).get("width") != width):
                 raise ValueError("Browser viewport measurement mismatch")
+            timeline[-1]["viewport_width"] = width
         if result.get("operation") == "state" and "output" in result:
             output = result["output"]
             if not isinstance(output, str):

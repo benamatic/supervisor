@@ -17,7 +17,10 @@ or by letter. The minimum session count applies to planning and verification.
 The real account and storage evidence must still establish the journey.
 
 Browser scenarios can request a viewport width from 320 through 1920 CSS
-pixels after navigation. Each resize consumes an action. The observer records
+pixels after navigation. The static adapter accepts a viewport:WIDTH gesture
+through its existing click selector channel, like keyboard input. It dispatches
+no page click. It cannot satisfy a required positive input for an absence check.
+Each resize consumes an action. The observer records
 the viewport and client and scroll widths on successful page readings. Check
 horizontal overflow against those readings. Use screenshots and actual
 interactions at the required sizes to establish readability and usability.

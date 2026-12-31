@@ -674,12 +674,6 @@ def serve(offline=None, standalone=False):
                 if op == "http":
                     return {"passed": 200 <= result["status"] < 300, **result}
                 return {"passed": True, **result}
-            if op == "viewport":
-                width = a["width"]
-                if type(width) is not int or not 320 <= width <= 1920:
-                    raise ValueError("Invalid browser viewport width")
-                page.set_viewport_size(dict(page.viewport_size, width=width))
-                return {"passed": page.viewport_size["width"] == width}
             if op == "navigate":
                 exported = None
                 return navigate(a["path"])
@@ -701,6 +695,13 @@ def serve(offline=None, standalone=False):
                     result.update(body=body[:16000], body_complete=len(body) <= 16000)
                 return result
             if op == "click":
+                if offline and a["selector"].startswith("viewport:"):
+                    width = a["selector"][9:]
+                    if not width.isascii() or not width.isdecimal() or not 320 <= int(width) <= 1920:
+                        raise ValueError("Invalid browser viewport width")
+                    page.set_viewport_size(dict(page.viewport_size, width=int(width)))
+                    return {"passed": page.viewport_size["width"] == int(width),
+                            "viewport_width": int(width)}
                 before = displayed_text(page) if offline else {}
                 click(a)
                 if offline:

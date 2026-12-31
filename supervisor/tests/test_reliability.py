@@ -456,16 +456,15 @@ class Reliability(unittest.TestCase):
     def test_viewport(self):
         from native_qa import contracts
         from supervisor import observation_evidence as evidence
-        step = dict(operation="viewport",width=390)
-        self.assertEqual(contracts.action("web",step),step)
-        for width in (-1,319,1921,True,"375"):
+        step = dict(operation="click",selector="viewport:390")
+        self.assertEqual(evidence.viewport_width(contracts.action("web",step)),390)
+        self.assertIsNone(evidence.viewport_width(dict(operation="click",selector="#send")))
+        for width in ("-1","319","1921","True","375.5"):
             with self.assertRaises(ValueError):
-                contracts.action("web",dict(step,width=width))
-        with self.assertRaises(ValueError):
-            contracts.action("windows",step)
+                evidence.viewport_width(dict(step,selector="viewport:" + width))
         with TemporaryDirectory() as d:
             file = Path(d)/"report.json"
-            result = dict(operation="viewport", passed=True, viewport=dict(width=390,height=720),
+            result = dict(operation="click", passed=True, viewport_width=390, viewport=dict(width=390,height=720),
                           layout=dict(client=390,scroll=490), request_counts=dict(local=1,external=0),
                           request_events=[dict(sequence=1,scope="local")],
                           routing="same-origin only, other routes aborted, service workers blocked")
@@ -474,7 +473,7 @@ class Reliability(unittest.TestCase):
                            assertion_request=dict(dynamic_browser=dict(actions=[step])))
             row, = evidence.browser_requests(receipt)["after_each_action"]
             self.assertEqual(row["layout"],{"client":390,"scroll":490})
-            step["width"] = 800
+            step["selector"] = "viewport:800"
             with self.assertRaisesRegex(ValueError,"viewport"):
                 evidence.browser_requests(receipt)
     def test_browser_choice_trace(self):
@@ -614,7 +613,8 @@ class Reliability(unittest.TestCase):
         self.assertEqual(ready["actions"], [empty,show,dict(empty,expected="true"),positive])
         self.assertEqual(qa._visibility_control(ready), ready)
         qa._behavior_selection(plan, ready, False)
-        for actions in ([empty,show], [empty,positive], [positive,show,empty]):
+        resize = dict(operation="click",selector="viewport:375")
+        for actions in ([empty,show], [empty,positive], [positive,show,empty], [empty,resize,positive]):
             with self.assertRaises(ValueError):
                 qa._behavior_selection(plan,qa._visibility_control(dict(scenario, actions=actions)),False)
         full = dict(scenario, actions=[empty]*48+[show,positive])

@@ -403,25 +403,6 @@
                       "type": "object",
                       "properties": {
                         "operation": {
-                          "const": "viewport",
-                          "type": "string"
-                        },
-                        "width": {
-                          "type": "integer",
-                          "minimum": 320,
-                          "maximum": 1920
-                        }
-                      },
-                      "required": [
-                        "operation",
-                        "width"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "operation": {
                           "const": "navigate",
                           "type": "string"
                         },

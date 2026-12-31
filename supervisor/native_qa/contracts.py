@@ -8,7 +8,7 @@ PLATFORMS = ("windows", "linux", "web", "android", "ios")
 OPERATIONS = {
     "windows": {"app_close", "wait", "launch", "windows", "elements", "click", "double_click", "right_click", "move", "key", "drag", "type", "scroll", "state", "screenshot", "logs", "assert"},
     "linux": {"wait", "launch", "windows", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
-    "web": {"navigate", "viewport", "click", "type", "state", "screenshot", "logs", "assert", "http", "http_assert", "http_parallel_assert", "health", "restart", "reset", "authenticate"},
+    "web": {"navigate", "click", "type", "state", "screenshot", "logs", "assert", "http", "http_assert", "http_parallel_assert", "health", "restart", "reset", "authenticate"},
     "android": {"launch", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
     "ios": {"launch", "elements", "click", "type", "scroll", "state", "screenshot", "logs", "assert"},
 }
@@ -135,10 +135,7 @@ def _check_fields(fields, value):
         v = value[key]
         if key == "basic_auth":
             continue
-        if key == "width":
-            if type(v) is not int or not 320 <= v <= 1920:
-                raise ValueError("Require a browser viewport width of 320 to 1920 CSS pixels")
-        elif key == "expected_status":
+        if key == "expected_status":
             if type(v) is not int or not 100 <= v <= 599:
                 raise ValueError("Invalid expected HTTP status")
         elif not isinstance(v, str) or len(v) > 4096 or "\x00" in v:
@@ -223,7 +220,7 @@ def action(platform, value):
         "drag": {"selector", "destination"},
         "type": {"selector", "text"},
         "state": {"selector"}, "screenshot": set(), "logs": set(),
-        "assert": {"selector", "operator", "expected"}, "navigate": {"path"}, "viewport": {"width"},
+        "assert": {"selector", "operator", "expected"}, "navigate": {"path"},
         "http": {"path", "method"}, "http_assert": {"path", "expected_status"},
         "http_parallel_assert": {"requests"},
         "health": {"service"}, "restart": {"service"}, "reset": set(), "authenticate": {"username", "password"},

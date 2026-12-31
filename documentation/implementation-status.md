@@ -1,5 +1,14 @@
 # Implementation status
 
+## Browser gesture isolation
+
+The shared provider protocol is a Windows enrollment input. Adding a browser
+operation to it on 1be2529 stopped both enrolled Windows preflight checks.
+The static browser adapter now handles viewport gestures within its existing
+selector channel. The shared protocol and registration checks are unchanged.
+Both original Windows templates verified again. The neutral browser fixture
+retained the 375 and 900 pixel readings and released its leases.
+
 ## Default delivery and browser scope
 
 Repeated submissions on ae0e55a exposed two distinct gaps. An approved public
