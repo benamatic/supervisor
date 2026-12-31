@@ -46,8 +46,10 @@ mismatch. Let it complete normally on success. A literal exit 0 is rejected.
 Report every failed check as failed, even after a corrected test succeeds.
 A failure prevents candidate_ready on this assignment. For retained work
 with a corrected harness use in_progress and identify the remaining check.
-Report attempted prerequisite failures as blocked with diagnostics, and
-unattempted checks as not_run with null command_id and a limitation.
+Report an attempted check with a missing prerequisite as checks[].result
+blocked with diagnostics. This describes that check. Use assignment status
+blocked only when an impediment prevents assigned work. Unattempted checks
+use not_run with null command_id and a limitation.
 Tool discovery is context.
 A separate runtime version check needs no outcome IDs and a scope limitation.
 At least one check must address the assigned outcomes.
@@ -60,7 +62,9 @@ Report
 Copy the assignment identity fields and account for each assigned outcome once.
 Use outcome IDs in outcome_ids. For source evidence use forward-slash relative
 paths and null sha256. Supervisor measures files. Reference workspace_ref exactly
-for a candidate. Use null for inapplicable optional fields.
+for a candidate. Use next_step only for in_progress, failure only for failed,
+and blocker only for blocked. Put any unblock action in blocker.operation_hint.
+Use null for inapplicable optional fields.
 
 - candidate_ready requires all assigned outcomes implemented, a candidate and
   usable delivery. For runnable source give the launch command as entrypoint, instructions

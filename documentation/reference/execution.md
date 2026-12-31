@@ -1,5 +1,11 @@
 # Execution and evidence
 
+## Engineering status and Windows observations
+
+A blocked prerequisite on an individual command stays in the check record. The assignment is blocked when the impediment prevents work. The builder records an unblock action in `blocker.operation_hint`. Only work in progress has a `next_step`. The status validator and final independent decision are unchanged.
+
+Intake budgets each independent desktop journey with its own setup. Separate same-account restarts from unrelated account isolation before approval. Preserve required connected journeys. The registered QEMU companion also provides system and selection measurements within a single account. See [Windows selection](../infrastructure-042.md).
+
 ## Passive browser control measurements
 
 Static navigation and click receipts may include enabled states for up to twelve visible native buttons. The observer resolves the exact accessible name and checks that the unique live element still matches the observed control. The reviewer receives the measured booleans with that action. An absent entry proves nothing. The observer does not move focus or send another click. A required activation, disabled attempt, change of state or visible output still needs its own evidence. The 50-action limit stays in effect.

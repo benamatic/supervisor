@@ -1,5 +1,11 @@
 # Implementation status
 
+## Select Windows observations independently of account switches
+
+Two successive single-account proposals bypassed companion diagnostics. One stopped in Engineering with a blocked command and conflicting report fields. The next reached eleven successful guest scripts and eight independent admissions. One lacked system baselines and two lacked a measured space selection. The shared capability check now flags those three criteria in the recorded contract with zero required switches. Earlier explicit account journeys still select the companion. No enrollment or guest was modified.
+
+Focused checks covered single-user preflight and receipt binding, ordinary and paired selection, session continuity, pinned runtime prerequisites and the default path from approval to independent QA. The first single-user test exposed premature validation outside the eligible scope. Restoring the early scope guard resolved it. The intake and status instructions address prior ambiguous handoffs. Their effect on generated proposals needs fresh runs.
+
 ## Native button observations
 
 A disposable Chrome fixture measured enabled, disabled and enabled on three successive views with matching checkbox state. It excluded hidden or duplicate controls, rechecked an accessible name after document replacement and preserved keyboard focus. A focused receipt test rejected invalid selector keys and string values. No previous trial was rescored.

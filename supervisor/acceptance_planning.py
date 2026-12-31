@@ -75,6 +75,7 @@ def assess(root, contract, explicit=False):
     from supervisor.functional_qa import _oracle_methods
     rows = cc.required_criteria(contract)
     overlaps = coverage(rows)
+    paired = not explicit and ns.needs_companion(contract, rows)
     capabilities, assessment = {}, {}
     for row in rows:
         methods = _oracle_methods(row)
@@ -84,7 +85,7 @@ def assess(root, contract, explicit=False):
         elif "browser" in methods or "api" in methods:
             kind = "static_web"
         elif "native" in methods and row["target"]["platform"] == "windows":
-            kind = "paired" if ns.needs_profiles(row["expected"]) else "windows"
+            kind = "paired" if paired else "windows"
         elif "local_command" in methods or "component" in methods:
             kind = "local"
         else:

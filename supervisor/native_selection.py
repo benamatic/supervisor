@@ -67,6 +67,34 @@ def needs_profiles(text):
         " ".join(text.split()), re.I))
 
 
+def needs_companion(contract, rows=None):
+    """Match the guest to observation capabilities, separately from account journeys."""
+    project = contract["project"]
+    if (project.get("mode") != "new" or project.get("qa_policy") != "verification_required"
+            or contract["authority"].get("local_execution") is not True):
+        return False
+    if rows is None:
+        from supervisor.project_contract import required_criteria
+        rows = required_criteria(contract)
+    if {r["target"]["platform"] for r in rows} != {"windows"}:
+        return False
+    # Only the enrolled companion can report a measured space count, guest
+    # firewall/network state and installation baselines. These are also
+    # useful in one session. They do not imply any requested user switches.
+    for row in rows:
+        if row["target"].get("capability") != "native":
+            continue
+        text = " ".join(row["expected"].split())
+        if needs_profiles(text) or re.search(
+                r"\b(?:(?:spaces?|white[ -]?space)[ -]only|only (?:ascii )?(?:spaces?|white[ -]?space)"
+                r"|(?:one|two|three|several|multiple|\d+) (?:ascii )?spaces"
+                r"|offline|firewall|uninstall (?:keys|registrations)|installer events"
+                r"|(?:no|without|requires? no|does not require)\b[^.!?\n]{0,96}"
+                r"\b(?:network(?:ing)?|install(?:ing|er|ation)?|internet))\b", text, re.I):
+            return True
+    return False
+
+
 def machine_dir(root):
     """Share resources between local control anchors, never between OS identities."""
     root = Path(root).resolve()

@@ -13,14 +13,8 @@ from supervisor import functional_qa as qa, governance, qa_activity, project_con
 
 
 def _approved_profiles(cfg, contract):
-    from supervisor.native_selection import enrolled_profiles, needs_profiles
-    project = contract["project"]
-    if (project.get("mode") != "new" or project.get("qa_policy") != "verification_required"
-            or contract["authority"].get("local_execution") is not True):
-        return None
-    rows = cc.required_criteria(contract)
-    if ({r["target"]["platform"] for r in rows} != {"windows"}
-            or not any(r["target"]["capability"] == "native" and needs_profiles(r["expected"]) for r in rows)):
+    from supervisor.native_selection import enrolled_profiles, needs_companion
+    if not needs_companion(contract):
         return None
     fixture = enrolled_profiles()
     if not fixture:

@@ -548,8 +548,10 @@ individual keys, confirmations, validation feedback, storage checks, session
 changes and final readouts. Give different initial data states separate IDs.
 When checking multiple invalid inputs under both fresh and populated conditions,
 use a separate criterion for EACH starting condition and input class. Repeat
-the required feedback and state invariants in each. Preserve connected journeys
-such as cross-account isolation, replacement and restoration end to end.
+the required feedback and state invariants in each. Keep each required journey
+end to end. Give independent same-account restart scenarios and cross-account
+isolation separate IDs unless the request links them in one continuous journey.
+Each starts clean and must include its own setup, transitions and final reads.
 Never omit behavior to fit an observation limit. Respect operator constraints. The host binds context and source.
 Use propose_local_work to REQUEST local development only AFTER exact owner approval.
 Use owner_requested_plan_only only for an explicit operator restriction against execution.

@@ -137,6 +137,37 @@ class SandboxProviderTests(unittest.TestCase):
             ordinary=final_qa.cc.read_json(cfg["contract"]["path"])
             self.assertEqual(choose(install,cfg,ordinary),(install,None))
 
+    def test_single_user_diagnostics(self):
+        from supervisor import acceptance_planning as planning, native_selection as selection
+        for cue in ("Input containing only spaces", "Submit a spaces-only field",
+                    "Launch without network access, installation or elevation",
+                    "No installer is needed", "Run offline as one user"):
+            with self.subTest(cue=cue):
+                cfg=synthetic(self.root,self.root/"install",cue)
+                contract=final_qa.cc.read_json(cfg["contract"]["path"])
+                self.assertFalse(selection.needs_profiles(cue))
+                with patch.object(planning,"observer",side_effect=lambda root,kind:kind):
+                    row=planning.assess(self.root,contract)["C1"]
+                    self.assertEqual(row["observer"],"paired")
+                    self.assertEqual(row["limits"]["switches"],0)
+                    self.assertEqual(planning.assess(self.root,contract,True)["C1"]["observer"],"explicit")
+                with patch.object(selection,"enrolled_profiles",return_value={"root":"fixture"}):
+                    choose=final_qa._approved_profiles
+                    self.assertEqual(choose(cfg,contract),{"root":"fixture"})
+                    with self.assertRaises(ValueError):
+                        choose(dict(cfg,project_id="changed"),contract)
+                    for k,v in (("mode","existing"),("qa_policy","disabled")):
+                        self.assertIsNone(choose(cfg,dict(contract,project=dict(contract["project"],**{k:v}))))
+                    self.assertIsNone(choose(cfg,dict(contract,authority=dict(local_execution=False))))
+                with patch.object(selection,"enrolled_profiles",return_value=None):
+                    self.assertIsNone(final_qa._approved_profiles(cfg,contract))
+        native=dict(expected="Verify offline launch",target=dict(platform="windows",capability="native"))
+        other=dict(native,target=dict(platform="linux",capability="native"))
+        self.assertFalse(selection.needs_companion(contract,[native,other]))
+        self.assertFalse(selection.needs_companion(contract,[dict(native,target=dict(platform="windows",capability="cli"))]))
+        for text in ("Open a window", "Select a workspace", "Check free disk space", "Check network settings"):
+            self.assertFalse(selection.needs_companion(contract,[dict(native,expected=text)]))
+
     def test_profile_enrollment_scope(self):
         import os
         from supervisor import native_selection as selection
