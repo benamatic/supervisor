@@ -369,6 +369,19 @@ def _command_transition(scenario):
                 for args, text, _, _ in readings[1:-1]))
 
 
+def _label_selector(name):
+    # Match exactly one direct or nested text node within the same label.
+    return f"xpath=//label[count(.//text()[normalize-space(.)='{name}'])=1]"
+
+
+def _label_literal(selector, text):
+    if isinstance(text, str):
+        first, _, rest = text.partition("\n")
+        if (first.strip() and first == first.strip() and rest.strip() and "'" not in first
+                and selector in (_label_selector(first), f"xpath=//label[text()[normalize-space(.)='{first}']]")):
+            return first
+
+
 def _behavior_selection(plan, scenario, approved_native):
     """Check measurable constraints. The separate QA judgment assesses their meaning."""
     _validate_scenario_scope(scenario, approved_native, plan)
@@ -397,16 +410,8 @@ def _behavior_selection(plan, scenario, approved_native):
         values.extend(_text_lf(v).removesuffix(chr(10)) for _, src, v in effects
                       if src[0] == "stdout" and isinstance(v, str) and v.strip())
     if scenario["method"] == "browser":
-        # A direct DOM text node is not an element Playwright can read alone.
-        # Demand both XPath equality on that node and exact whole rendered text.
-        for _, selector, text in effects:
-            if not isinstance(text, str) or chr(10) not in text:
-                continue
-            first, rest = text.split(chr(10), 1)
-            if (first.strip() and first == first.strip() and rest.strip() and "'" not in first
-                    and selector == f"xpath=//label[text()[normalize-space(.)='{first}']]"):
-                values.append(first)
-    if scenario["method"] == "browser":
+        # Require both exact node identity and equality of the whole rendered label.
+        values.extend(value for _, selector, text in effects if (value := _label_literal(selector, text)))
         def product_input(action):
             return action["operation"] in ("click", "type") and not evidence.viewport_width(action)
         for literal in plan.get("initially_absent", []):
@@ -1070,6 +1075,8 @@ def _static_reads(scenario, packet):
         return scenario
     plan, = plans
     exact = {a.get("expected") for a in actions if a["operation"] == "assert" and a.get("operator") == "equal"}
+    exact.update(_label_literal(a["selector"], a["expected"]) for a in actions
+                 if a["operation"] == "assert" and a.get("operator") == "equal")
     missing = set(plan.get("literals", [])) - exact
     buttons = {h["selector"]:h["caption"] for h in packet.get("markup_hints", []) if h.get("caption")}
     expanded = []
@@ -1093,13 +1100,19 @@ def _static_reads(scenario, packet):
     if missing and actions[0]["operation"] == "navigate":
         path = actions[0]["path"]
         entry = {"/", "/index.html"}
+        locations = {(h["selector"], h["text"]) for page in packet.get("initial_locator_hints", [])
+                     if page["initial_path"] == path or {page["initial_path"], path} <= entry
+                     for h in page["controls"] if h.get("text") and h["selector"].startswith(("#", "css="))}
         for text in sorted(missing - set(plan.get("initially_absent", []))):
-            selectors = {h["selector"] for page in packet.get("initial_locator_hints", [])
-                         if page["initial_path"] == path or {page["initial_path"], path} <= entry
-                         for h in page["controls"] if h.get("text") == text
-                         and h["selector"].startswith(("#", "css="))}
-            if len(selectors) == 1 and len(expanded) < 50:
-                expanded.insert(1,dict(operation="assert",selector=selectors.pop(),operator="equal",expected=text))
+            matches = [(sel, value) for sel, value in locations if value == text]
+            if not matches:
+                matches = [(sel, value) for sel, value in locations
+                           if re.search(r"(?:^css=| > )label:nth-of-type\(\d+\)$", sel)
+                           and _label_literal(_label_selector(text), value) == text]
+            if len(matches) == 1 and len(expanded) < 50:
+                selector, value = matches[0]
+                expanded.insert(1, dict(operation="assert", selector=selector if value == text else _label_selector(text),
+                                        operator="equal", expected=value))
     return dict(scenario, actions=expanded) if len(expanded) <= 50 else scenario
 
 
@@ -1641,10 +1654,14 @@ def _native_reason(report, diagnostic):
     details = report.get("observation", {}).get("diagnostics") or {}
     action = details.get("last_action") or {}
     if isinstance(action,dict) and action.get("selector"):
+        capture = details.get("runtime")
         if action.get("operation") in ("click", "type"):
+            if (report["status"] == "inconclusive" and action["operation"] == "click"
+                    and isinstance(capture, dict) and capture.get("withheld_disabled_click") == action["selector"]):
+                return ("inconclusive at " + str(action["selector"])[:160]
+                        + " | Disabled. No click sent. Plan the positive control in a permitted state.")
             return "Unconfirmed browser input at " + str(action["selector"])[:160]
         reason = str(report["status"]) + " at " + str(action["selector"])[:160]
-        capture = details.get("runtime")
         if isinstance(capture, dict) and capture.get("locator"):
             reason += " | Untrusted locator snapshot " + governance.canonical(capture["locator"]).decode()[:470]
         return reason
@@ -2455,14 +2472,11 @@ For behavioral plans choose tests now using the implemented interface. One scena
 Use every required observation ID in oracle_observation_ids. Use exact complete stdout or
 file equals, DOM equal or HTTP equal body. Preserve prescribed literals. For state changes,
 read the same source before and after the operation. Test independent controls and failures.
-For browser checks, except for direct text nodes below, each entry of approved_plans literals must be the entire expected
-string of its own assert equal. Select a nested visible element for a label inside
-a larger group. When a label has a direct text node and a separate rendered line of
-child text, use exactly xpath=//label[text()[normalize-space(.)='Alpha']] with
-operator equal and complete innerText, first line exactly Alpha then newline and
-all remaining text. Substitute the actual literal for Alpha in BOTH places. XPath
-must match the direct text node uniquely. No substring matching. CSS flex children
-can render on separate lines. Measure associated values separately.
+For browser checks use a separate assert equal per prescribed literal. Choose the
+smallest visible text element. For a multi-line label whose first line is a single
+text node Alpha, use xpath=//label[count(.//text()[normalize-space(.)='Alpha'])=1]
+equal to its COMPLETE rendered text including line breaks. Use the actual literal
+in both places. Measure associated values separately. No substring matching.
 Preserve every negative control and pair it with a successful control. Never expect
 a prohibited effect in its forbidden state. For each requires_change scenario, assert
 two different exact values with the same selector before and after a real interaction.
@@ -2806,11 +2820,11 @@ an unspecified caption as an exact requirement. Assert each required effect and
 every prescribed literal separately. Clicks also record bounded visible text changes.
 For a requirement covering every combination, exercise each required action in
 every relevant combination. Budget for all actions before adding redundant reads.
-For unique static text leaves use a quoted selector such as text="Alpha". Every planned
-literal needs a separate exact visible text reading even for a disabled or negative case.
-Plan a permitted positive control as well as the required negative state in that case.
-An absent literal still requires a positive control. Measure initially_absent first,
-before any input. For visible empty text use the same selector again after the change.
+Use text="Alpha" only for a unique element whose entire rendered text is Alpha.
+For initially_absent, verify the required absence before input. Exercise the
+positive control while its trigger is enabled. Do this before unrelated changes
+can disable it, or restore an eligible state after the required negative checks.
+For visible empty text use the same selector again after the change.
 For text absence use present: with exact text. For a hidden but attached element
 use visible:SELECTOR equal false and verify it becomes visible when required.
 Never use exposed: to check absence. It tests hit targeting on a visible box only.

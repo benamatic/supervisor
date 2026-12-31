@@ -1,5 +1,9 @@
 # Execution and evidence
 
+## Multi-line labels and withheld browser clicks
+Where an initial, candidate-bound label reading has an exact first line and additional text, the planner can request the entire rendered label using XPath with a single matching text node under that label. The ordinary live observer must find one element and read its full exact value. A discovery hint, role name, substring or partial selector cannot earn admission.
+For ordinary offline clicks the host can observe that a visible control remains disabled before dispatch. Only a matching, explicit host record of a withheld click in an inconclusive run can enter the existing bounded correction path. An uncertain send remains blocked. A requested activation attempt on a disabled control must still use the actual attempt gesture and measure the result.
+
 ## Inline interpreter exit boundary
 
 A literal inline import through the pinned Python command can propagate `$LASTEXITCODE` after a semicolon or on the next line. Keep that exit as the last and only following statement. The exit still belongs to the same indexed event. Engineering identifies remaining implementation work separately from independent verification. Supervisor schedules the latter once the candidate is ready.

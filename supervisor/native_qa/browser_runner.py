@@ -408,6 +408,18 @@ def label_reading(page, action, locator):
     return nested, dict(strategy="nested-label", original_count=0, text=match[1])
 
 
+def disabled_before_click(target):
+    """Preserve time for delayed enabling. No trial click, scroll or focus change."""
+    if target.count() != 1 or not target.is_visible() or not target.is_disabled():
+        return False
+    from playwright.sync_api import expect
+    try:
+        expect(target).to_be_enabled(timeout=10000)
+    except AssertionError:
+        return target.count() == 1 and target.is_visible() and target.is_disabled()
+    return False
+
+
 def locator_diagnostic(target):
     """Describe a failed locator without dispatching input or reading form values."""
     if target is None:
@@ -602,7 +614,7 @@ def serve(offline=None, standalone=False):
         context, page = new_context()
         active_auth = exported = None
 
-        last_target = None
+        last_target = withheld = None
 
         def locate(selector):
             nonlocal last_target
@@ -610,7 +622,7 @@ def serve(offline=None, standalone=False):
             return last_target
 
         def click(a):
-            nonlocal exported
+            nonlocal exported, withheld
             selector = a["selector"]
             if offline and selector.startswith(("key:", "keys:")):
                 keyboard_input(page, selector)
@@ -624,7 +636,11 @@ def serve(offline=None, standalone=False):
             elif offline and selector.startswith("download:"):
                 exported = capture_export(page, locate(selector[9:]))
             else:
-                locate(selector).click()
+                target = locate(selector)
+                if offline and disabled_before_click(target):
+                    withheld = selector
+                    raise ValueError("Ordinary click withheld before dispatch on disabled control")
+                target.click()
 
         def navigate(path):
             if direct_url and path not in ("/", "/index.html"):
@@ -690,8 +706,8 @@ def serve(offline=None, standalone=False):
             return result
 
         def perform(a):
-            nonlocal context, page, active_auth, exported, last_target
-            last_target = None
+            nonlocal context, page, active_auth, exported, last_target, withheld
+            last_target = withheld = None
             op = a["operation"]
             if op == "authenticate":
                 context.close()
@@ -807,6 +823,8 @@ def serve(offline=None, standalone=False):
                                   "text": page.locator("body").inner_text(timeout=1500)[:8000]}
                         if offline and last_target is not None:
                             result["locator"] = locator_diagnostic(last_target)
+                            if withheld is not None:
+                                result["withheld_disabled_click"] = withheld
                     elif self.path != "/action" or not 0 < length <= 16384:
                         raise ValueError("Invalid request")
                     else:

@@ -1,5 +1,8 @@
 # Implementation status
 
+## Static interaction planning
+A sealed diagnostic replay compiled three distinct nested label assertions with complete rendered text. The old ambiguous click stayed blocked. Six focused checks and a neutral browser fixture covered exact text and ambiguity, the dispatch boundary and delayed enabling. These checks supply no product evidence.
+
 ## Paired Windows closure
 Five timed-out single-use targets and three unrelated desktop predictions recurred in sealed Windows evidence. All four captured terminal screens showed the actual launcher. A neutral client check now requires a bound process exit and launcher observation together. Earlier scores remain intact. Three stored coordinate proposals compile after field normalization with their expectations preserved. Eight focused checks passed. These results cover Supervisor behavior only.
 

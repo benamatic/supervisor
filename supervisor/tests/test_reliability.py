@@ -756,6 +756,39 @@ class Reliability(unittest.TestCase):
             plan = ia.behavior_plan({}, "x", result, entries)
             self.assertEqual(plan["criteria"][0]["literals"], ["Done"])
 
+    def test_multiline_label(self):
+        from supervisor import functional_qa as qa
+        key = dict(criterion_id="A",target_key="k")
+        plan = dict(key, literals=["Music"], requires_change=False, independent_trace=False)
+        hint = dict(selector="css=#p > label:nth-of-type(1)", text="Music\n2 files")
+        page = dict(initial_path="/",controls=[hint])
+        packet = dict(test_scope=dict(static_browser_bound=True),approved_plans=[plan],initial_locator_hints=[page])
+        scenario = dict(method="browser",criterion_keys=[key],actions=[dict(operation="navigate",path="/")])
+        result = qa._static_reads(scenario,packet)
+        self.assertEqual(qa._static_reads(result,packet),result)
+        qa._behavior_selection(plan,result,False)
+        check = result["actions"][1]
+        self.assertEqual(check["expected"],hint["text"])
+        for wrong in [dict(operator="contains"),dict(expected="Musical\n2 files"),
+                      dict(selector=check["selector"]+" | //*"),dict(selector=hint["selector"])]:
+            with self.assertRaises(ValueError):
+                qa._behavior_selection(plan,dict(result,actions=[dict(check,**wrong)]),False)
+        page["controls"].append(dict(hint,selector="css=#p > label:nth-of-type(2)"))
+        self.assertEqual(qa._static_reads(scenario,packet),scenario)
+    def test_withheld_click(self):
+        from supervisor import functional_qa as qa
+        action = dict(operation="click",selector="#play")
+        capture = dict(locator=dict(count=1,matches=[dict(enabled=False)]))
+        report = dict(status="inconclusive",observation=dict(diagnostics=dict(last_action=action,runtime=capture)))
+        for marker in (None,"#pause","#play"):
+            capture["withheld_disabled_click"] = marker
+            reason = qa._native_reason(report,"")
+            self.assertEqual(reason.startswith("inconclusive at "), marker=="#play")
+        action["operation"] = "type"
+        self.assertIn("Unconfirmed",qa._native_reason(report,""))
+        action["operation"] = "click"
+        report["status"] = "failed"
+        self.assertIn("Unconfirmed",qa._native_reason(report,""))
     def test_css_label_pseudoclass_is_not_an_accessible_name(self):
         from supervisor.native_qa import browser_runner as browser
         page = Mock()
