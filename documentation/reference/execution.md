@@ -1,5 +1,9 @@
 # Execution and evidence
 
+## Negative browser controls and document crops
+A negative exact presence query for an output named in the criterion and prescribed on the same approved target also requires a positive reading in the same scenario. This applies when the assessment listed that output under a related criterion. The related plan supplies only the spelling. A different scenario cannot supply evidence.
+A vertically clipped text assertion on an offline page can provide a bounded document crop alongside the original geometry. No scrolling, clicking or focus operation is requested. The host records the action index, actual clip dimensions and hash. Repeated identical images are suppressed. Explicit screenshots take priority within the existing six-frame review allowance. A document image establishes neither viewport fit nor reachability. Independent QA still evaluates the required interactions and readings.
+
 ## Command intent paths
 Independent QA specifies the working directory relative to the candidate root, using a single dot for that root. The script is an inventoried Python file relative to the working directory. Absolute paths, traversal and embedded program text are invalid.
 

@@ -207,6 +207,17 @@ class InfrastructureTests(unittest.TestCase):
         frames = []
         self.assertEqual(qa._review_frames(receipt,rt,frames)[0]["image_number"],1)
         self.assertEqual(frames,[str(path)])
+        image = path.read_bytes()
+        path.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            qa._review_frames(receipt,rt,[])
+        path.write_bytes(image)
+        clip = dict(x=0,y=740,width=1280,height=138)
+        governance.atomic(record,dict(results=[dict(artifact=artifact,document_clip=clip)]))
+        request["dynamic_browser"]["actions"] = [dict(operation="assert")]
+        receipt["native_refs"] = [file_ref(record)]
+        self.assertEqual(qa._review_frames(receipt,rt,[],reserved=6),[])
+        self.assertEqual(qa._review_frames(receipt,rt,[])[0]["document_clip"],clip)
         path.write_bytes(b"changed")
         with self.assertRaises(ValueError):
             qa._review_frames(receipt,rt,[])

@@ -779,6 +779,19 @@ class Reliability(unittest.TestCase):
             self.assertEqual(len(same["controls"]),2)
             self.assertFalse(qa._interface_hints(rt,dict(assignment,contract_sha256="other")))
 
+    def test_related_presence_control(self):
+        from supervisor import functional_qa as qa
+        plan = dict(literals=[], requires_change=False, independent_trace=False)
+        blank = dict(operation="assert", selector="present:Sent", operator="equal", expected="false")
+        click = dict(operation="click", selector="#confirm")
+        show = dict(operation="assert", selector="#status", operator="equal", expected="Sent")
+        scenario = dict(method="browser",actions=[click,blank],criterion_keys=[dict(criterion_id="a",target_key="k")])
+        for tail in ([], [dict(blank,expected="true")], [click,show]):
+            with self.assertRaisesRegex(ValueError,"positive state"):
+                qa._behavior_selection(plan,dict(scenario,actions=[click,blank]+tail),False,related_outputs=["Sent"])
+        qa._behavior_selection(plan,scenario,False,related_outputs=["Other"])
+        updated = qa._visibility_control(dict(scenario,actions=[click,blank,click,show]))
+        qa._behavior_selection(plan,updated,False,related_outputs=["Sent"])
     def test_initial_absence_with_positive_control(self):
         from supervisor import functional_qa as qa, acceptance_planning as ap
         row = dict(expected="Open the page. All items start off and Done is absent.",

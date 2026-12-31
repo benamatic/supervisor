@@ -533,6 +533,25 @@ def text_geometry(locator, viewport):
                 viewport=viewport, font=locator.evaluate("(el) => getComputedStyle(el).fontSize")[:20])
 
 
+def document_capture(page, reading, seen):
+    """Supplement vertically clipped text with bounded pixels, without scrolling or focus."""
+    box, view = reading["bounds"], reading["viewport"]
+    if (not box or len(seen) >= 6 or not reading["passed"] or not reading["actual"]
+            or 0 <= box["y"] and box["y"] + box["height"] <= view["height"]):
+        return
+    # Clip in document coordinates. Never request an unbounded full-page image.
+    y = int(page.evaluate("window.scrollY") + box["y"])
+    if not 0 <= y <= 100000:
+        return
+    clip = dict(x=0, y=max(0, y-160), width=view["width"], height=view["height"])
+    data = page.screenshot(full_page=True, clip=clip, scale="css", timeout=3000)
+    import hashlib, struct
+    digest = hashlib.sha256(data).digest()
+    if digest not in seen:
+        # Chromium trims the capture at the edge of the rendered document.
+        clip["width"], clip["height"] = struct.unpack(">II", data[16:24])
+        seen.add(digest)
+        reading.update(document_clip=clip, png_base64=base64.b64encode(data).decode())
 def center_exposed(locator):
     return locator.evaluate("""el => {
         const b = el.getBoundingClientRect();
@@ -659,6 +678,7 @@ def serve(offline=None, standalone=False):
                         result["rendered_hints"] = []
             return result
 
+        document_frames = set()
         def assertion(a):
             nonlocal last_target
             from playwright.sync_api import TimeoutError as BrowserTimeout
@@ -703,6 +723,8 @@ def serve(offline=None, standalone=False):
                 result["resolution"] = resolution
             if os.environ.get("SQA_READY_FILE") and result["visible"]:
                 result.update(text_geometry(locator, page.viewport_size))
+                if offline:
+                    document_capture(page, result, document_frames)
             return result
 
         def perform(a):
@@ -812,6 +834,7 @@ def serve(offline=None, standalone=False):
                     elif self.path == "/reset":
                         context.close()
                         console.clear()
+                        document_frames.clear()
                         exported = None
                         network.update(local=0, external=0)
                         request_events.clear()

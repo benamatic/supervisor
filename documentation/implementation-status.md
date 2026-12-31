@@ -1,5 +1,8 @@
 # Implementation status
 
+## Offscreen observations
+Five focused checks and a neutral Chrome fixture verified exact positive controls, passive reads, attachment limits and hash checks. A read at y=845 preserved keyboard focus and vertical position. The observer attached a 1280 by 228 document crop and the separate requested 1280 by 720 viewport. Replaying 70 sealed observation records through plan validation flagged the two records for the same unresolved criterion. Earlier judgments and observations remain unchanged.
+
 ## Review of scenario costs
 A connected three-session plan remained partial at 24 steps with its last closure missing. The draft and both review paths now share one Windows budget. A read-only preflight of the previous eleven criteria distinguished account costs from the full budget. Focused checks covered three-pass intake, mixed capabilities, account budgeting, restart planning and command path rejection. A prompt regression expecting backward budgeting was restored without changing the test. Full feasibility and execution remain subject to independent review.
 
