@@ -1,5 +1,15 @@
 # Implementation status
 
+## Browser measurement handoff
+
+On d8fecf3 a state read returned text in output while the review timeline
+supplied an empty actual field. Two more checks stopped on a guessed caption
+and a center hit test unrelated to the required text. Replaying 19 archived
+successful observation records preserved action order and supplied the missing
+output without inventing visibility. A neutral managed Chrome run captured
+a changed caption and separately verified the state read and visibility.
+Six focused checks included reordered data, truncation and failure handling.
+
 ## Keyboard observation
 
 On 5dc1f4c two independent static runs stopped solely on the assumed first

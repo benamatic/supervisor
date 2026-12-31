@@ -2074,6 +2074,23 @@ def _judge(assignment, runtime, results, plans):
         _judge_group(assignment,runtime,results,plans,group)
 
 
+def _pair_browser_readings(measured):
+    """Present each requested action with its own live readings. Keep the sealed inputs intact."""
+    trace = measured["browser_request_counts"]
+    readings = trace["after_each_action"]
+    request = measured["request"]
+    scenario = request["dynamic_browser"]
+    actions = measured["actions"]
+    if (actions != scenario["actions"] or len(actions) != len(readings)
+            or any(row["action_index"] != i for i,row in enumerate(readings))):
+        raise ValueError("Browser action and measurement order mismatch")
+    measured["actions"] = [dict(action=action, measured={k:v for k,v in row.items() if v is not None
+        and (k != "actual" or action["operation"] == "assert" or v != "")})
+        for action,row in zip(actions,readings)]
+    measured["browser_request_counts"] = {k:v for k,v in trace.items() if k != "after_each_action"}
+    measured["request"] = dict(request,dynamic_browser={k:v for k,v in scenario.items() if k != "actions"})
+
+
 def _judge_group(assignment,runtime,results,plans,pending, *, prior_concern=None):
     prompt = department_prompts.for_call(runtime, "qa_behavior_review")
     if prior_concern:
@@ -2100,9 +2117,14 @@ throughout the scenario, using only archived resources, never a host path. Other
 the observer uses loopback origin semantics (/ maps to /index.html), not file: URLs.
 Its route filter is installed before
 page creation and remains active through the final action, aborting nonlocal traffic.
-events is the ordered browser request stream. after_each_action gives cumulative counts
-at each zero-based action index and measured visibility, enabled state and center hit
-tests. Text reads do not click. For activation require the actual input and effect.
+events is the ordered browser request stream. For successful static measurements,
+each actions entry pairs the requested action with measured results at the same index.
+Read actual for assertions and state_output for supplemental reads. Check state_complete
+and visible before claiming full visible state text. displayed_text lists bounded DOM
+text changes observed around that click. A missing reading cannot prove absence.
+Verify visible labels, units, control states and every transition. Interpret only
+unprescribed wording by meaning. Require all exact prescribed outputs and controls.
+Text reads do not click. For activation require the actual input and effect.
 On static pages click key: and keys: dispatch browser keyboard events with real focus.
 present: measures existence of one visible exact text match. A false reading alone
 cannot establish the correct output control. Check the subsequent positive control.
@@ -2153,6 +2175,8 @@ separately. Request traces concern resource loading, not unrelated input instrum
                     a["operation"] == "navigate" for a in request["dynamic_browser"]["actions"]))):
             try:
                 measured["browser_request_counts"] = evidence.browser_requests(receipt)
+                if static and receipt["method"] == "browser":
+                    _pair_browser_readings(measured)
                 measured["screenshots"] = _review_frames(receipt, runtime, frames)
             except (ValueError, KeyError, OSError, IndexError, TypeError) as exc:
                 results[_target_key(row)] = _blocked(row, str(exc))
@@ -2681,9 +2705,8 @@ Keep working selectors for the same controls when adding missing readings. Confi
 selector against the live screen first. Recheck the original criteria with accurate selectors
 and measurements. Do not adopt observed failures as expectations. Preserve the required
 behavior, avoid narrowing scope, and use real before and after measurements.
-For a previously obscured status or failed hit test, explicitly assert exposed: on
-each required status label with expected true on the initial view before any other
-actions. Do not substitute a hit on its container. For a disabled button suspected
+Use exposed: only for a required hit test. For visibility use visible: on the exact
+element. For absence of a message use present: with the actual literal. For a disabled button suspected
 after selection, assert enabled: immediately after a verified interaction. Scope
 selectors matching multiple controls by parent section or exact accessible name."""
         selection_assignment["prior_diagnostics"] = retry_notes
@@ -2726,6 +2749,11 @@ A role name is not rendered text. Read the visible label or its individual text 
 separately. Never derive selector spelling, punctuation or grouping from the brief.
 Budget for every requested transition. Avoid redundant assertions covered by checked_choices.
 When a changing value has a separate label that changes its meaning, measure both.
+Use a state read for additional visible wording the contract leaves open. Never guess
+an unspecified caption as an exact requirement. Assert each required effect and
+every prescribed literal separately. Clicks also record bounded visible text changes.
+For a requirement covering every combination, exercise each required action in
+every relevant combination. Budget for all actions before adding redundant reads.
 For unique static text leaves use a quoted selector such as text="Alpha". Every planned
 literal needs a separate exact visible text reading even for a disabled or negative case.
 Plan a permitted positive control as well as the required negative state in that case.

@@ -346,6 +346,40 @@ class Reliability(unittest.TestCase):
         self.assertEqual(qa._command_context(runtime,[cli,component]),[])
         self.assertEqual(qa._command_context(runtime,[other]),[])
 
+    def test_state_timeline(self):
+        from supervisor import observation_evidence as evidence, functional_qa as qa
+        with TemporaryDirectory() as d:
+            file = Path(d)/"browser.json"
+            events = [dict(sequence=1,scope="local")]
+            common = dict(request_counts=dict(local=1,external=0),request_events=events,
+                          routing="same-origin only, other routes aborted, service workers blocked")
+            actions = [dict(operation="navigate",path="/"),dict(operation="click",selector="#send"),
+                       dict(operation="state",selector="#info")]
+            changed = [dict(selector="#info",before="Draft",after="Sent")]
+            results = [dict(common,operation="navigate"), dict(common,operation="click",displayed_text=changed),
+                       dict(common,operation="state",visible=True,output="Sent",output_complete=True)]
+            request = dict(dynamic_browser=dict(actions=actions))
+            def load():
+                governance.atomic(file,dict(results=results))
+                receipt = dict(native_refs=[sr.file_ref(file)],assertion_request=request)
+                return dict(actions=actions,request=request,browser_request_counts=evidence.browser_requests(receipt))
+            supplied = load()
+            qa._pair_browser_readings(supplied)
+            self.assertEqual([x["action"] for x in supplied["actions"]],actions)
+            self.assertIs(request["dynamic_browser"]["actions"],actions)
+            self.assertEqual(supplied["actions"][1]["measured"]["displayed_text"],changed)
+            row = supplied["actions"][2]["measured"]
+            self.assertTrue(row["visible"] and row["state_complete"])
+            self.assertEqual(row["state_output"],"Sent")
+            self.assertNotIn("actual",row)
+            results[-1]["output"] = "x"*501
+            old = load()
+            self.assertFalse(old["browser_request_counts"]["after_each_action"][2]["state_complete"])
+            old["browser_request_counts"]["after_each_action"].reverse()
+            with self.assertRaisesRegex(ValueError,"order"):
+                qa._pair_browser_readings(old)
+            with self.assertRaisesRegex(ValueError,"order"):
+                qa._pair_browser_readings(dict(load(),actions=actions[::-1]))
     def test_passive_browser_reads(self):
         from native_qa.browser_runner import text_geometry, control_state
         locator = Mock()

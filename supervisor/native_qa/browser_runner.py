@@ -277,6 +277,15 @@ def rendered_hints(page):
         }
         return hints;
     }""")
+def displayed_text(page):
+    """Optional bounded DOM readings around a click. Never assume absence from a miss."""
+    from playwright.sync_api import Error as BrowserError
+    try:
+        return {row["selector"]:row["text"] for row in rendered_hints(page)}
+    except BrowserError:
+        return {}
+
+
 def choice_hints(page):
     """Discover full native choice names. Hints neither assert state nor issue input."""
     choices = page.locator('input[type="checkbox"],input[type="radio"]')
@@ -423,7 +432,15 @@ def state_reading(selector, locate, offline):
     if offline and selector.startswith(("line:", "pixel:", "grid:", "png:", "size:", "stroke:", "point:",
                                         "attempt:", "fixture:", "invalid:", "download:", "key:", "keys:")):
         return dict(passed=False, output="No DOM text for this observer operation")
-    return {"passed": True, "output": locate(selector).inner_text()[:16000]}
+    target = locate(selector)
+    if offline:
+        node = target.element_handle()
+        output = node.inner_text()
+        if target.count() != 1 or not target.evaluate("(el, previous) => el === previous", node):
+            raise ValueError("Browser state target changed")
+        return dict(passed=True, output=output[:16000], output_complete=len(output) <= 16000,
+                    visible=node.is_visible())
+    return {"passed": True, "output": target.inner_text()[:16000]}
 
 
 def control_reading(instruction, locate):
@@ -678,10 +695,14 @@ def serve(offline=None, standalone=False):
                     result.update(body=body[:16000], body_complete=len(body) <= 16000)
                 return result
             if op == "click":
+                before = displayed_text(page) if offline else {}
                 click(a)
                 if offline:
                     result = {"passed": True}
                     read_choices(page, result)
+                    after = displayed_text(page)
+                    result["displayed_text"] = [dict(selector=k, before=before.get(k), after=v)
+                        for k,v in after.items() if before.get(k) != v][:12]
                     return result
             elif op == "type":
                 locate(a["selector"]).fill(a["text"])

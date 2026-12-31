@@ -65,6 +65,14 @@ def browser_requests(receipt):
                              visible=result.get("visible"), enabled=result.get("enabled"),
                              center_exposed=result.get("center_exposed"),sample_count=result.get("sample_count"),
                              active_element=result.get("active_element"),click_trial=result.get("clickable")))
+        if result.get("operation") == "state" and "output" in result:
+            output = result["output"]
+            if not isinstance(output, str):
+                raise ValueError("Invalid browser state output")
+            timeline[-1].update(state_output=output[:500],
+                state_complete=result.get("output_complete") is True and len(output) <= 500)
+        if result.get("operation") == "click" and result.get("displayed_text"):
+            timeline[-1]["displayed_text"] = result["displayed_text"][:12]
         if "checked_choices" in result:
             states = result["checked_choices"]
             if (result["operation"] not in ("navigate", "click") or not isinstance(states, dict)

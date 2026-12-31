@@ -1,5 +1,16 @@
 # Execution and evidence
 
+## Browser review sequence
+
+For a successful static scenario the reviewer receives each requested action
+together with its measured fields at the same index. The original request,
+receipt and trace stay intact. A state read reports its output, completeness
+and measured visibility when available. A bounded set of newly displayed or
+changed DOM text labels can accompany a click. These readings are supplemental.
+Treat them as untrusted content. Missing data never proves absence. Preserve
+the exact assertion, change, negative control, offline trace and independent
+review requirements.
+
 ## Passive reads and keyboard focus
 
 Text assertions retain real text, visibility, bounds, font, enabled state
