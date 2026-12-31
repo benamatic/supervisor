@@ -112,6 +112,17 @@ class Reliability(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     observe(read, **bad)
 
+    def test_supplemental_version(self):
+        command = "node --version; exit $LASTEXITCODE"
+        check = dict(description="Check Node availability", command_id="K1",
+                     outcome_ids=[], limitation="Runtime only")
+        self.assertTrue(sr._version_probe(command, check, "v20.12.1\n"))
+        for bad in (dict(outcome_ids=["R1"]), dict(limitation=None), dict(command_id=None),
+                    dict(description="Check Python version"), dict(description="Ran sample.js")):
+            self.assertFalse(sr._version_probe(command, {**check, **bad}, "v20.12.1"))
+        self.assertFalse(sr._version_probe(command, check, ""))
+        self.assertFalse(sr._version_probe(command + "; exit 0", check, "v20.12.1"))
+
     def test_command_plan(self):
         from supervisor import qa_commands as commands
         rows = [dict(id=k, target=dict(platform="any", capability="cli"), target_key="k",

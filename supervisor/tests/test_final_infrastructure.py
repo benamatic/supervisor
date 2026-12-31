@@ -351,7 +351,10 @@ class InfrastructureTests(unittest.TestCase):
 
     def test_partial_selection_retries_only_missing(self):
         from unittest.mock import Mock
-        rows = [dict(id=letter,target_key="web") for letter in "ABC"]
+        rows = [dict(id=letter, target_key="web", target={"capability":"browser"},
+                     expected="Use shared label" if letter == "A" else "Reset")
+                for letter in "ABC"]
+        rows[2]["target"] = {"capability":"api"}
         assignment = dict(schema_version=1,project_id="project",assignment_id="assignment",
             operation_id="op",contract_sha256="a"*64,sprint_id=None,candidate_manifest_sha256="b"*64,
             criteria=rows,test_scope={},delivery={})
@@ -362,7 +365,10 @@ class InfrastructureTests(unittest.TestCase):
         with patch.object(qa,"_validate_selection",side_effect=lambda req,*args:req):
             result = qa._retry_individual_plans(assignment,runtime,"",assignment,request("A","C"))
         self.assertEqual(runtime.invoke.call_count,1)
-        self.assertEqual(runtime.invoke.call_args.args[-1]["criteria"],[rows[1]])
+        packet = runtime.invoke.call_args.args[-1]
+        self.assertEqual(packet["criteria"], [rows[1]])
+        self.assertEqual(packet["related_expectations"], ["Use shared label"])
+        self.assertNotIn("related_expectations", assignment)
         self.assertEqual(result,request("A","C","B"))
 
     def test_qa_activity(self):

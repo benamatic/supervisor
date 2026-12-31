@@ -37,10 +37,13 @@ affected outcome IDs, a concise description of the check and the measured result
 Name the candidate file for import checks. Supervisor binds the actual command,
 output and exit to the check. Never invent event IDs, hashes or receipt paths.
 
-Use passed or failed for measured checks, blocked for an attempted prerequisite
-failure with its diagnostic, and not_run with null command_id and a limitation
-for a check never attempted. A supplemental check with no outcome IDs needs a
-scope limitation. At least one check must address the assigned outcomes.
+A passed check requires exit zero. To check expected error exits use an
+assertion script that verifies the actual status and output and fails on any
+mismatch. Never mask a nonzero exit. Report failed checks as failed, attempted
+prerequisite failures as blocked with diagnostics, and unattempted checks as
+not_run with null command_id and a limitation. Tool discovery is context.
+A separate runtime version check needs no outcome IDs and a scope limitation.
+At least one check must address the assigned outcomes.
 Prefer runnable checks when available. Ordinary file reads are context.
 For a reported source inspection use a separate direct file read, name the
 file and state "static inspection only" as its limitation. This proves no

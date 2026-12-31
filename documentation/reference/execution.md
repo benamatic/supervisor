@@ -1,5 +1,18 @@
 # Execution and evidence
 
+## Shared expectations and supplemental checks
+
+An individual QA replan retains the approved expectations for other criteria
+on the same assigned interface as context. Its selectable criterion, target
+and required observations remain isolated. The static browser capability
+description distinguishes allowed assets from observed request attempts.
+Request counts and independent evidence remain mandatory for a trace.
+
+Engineering may record a marked version probe as supplemental only with
+an explicit limitation, empty outcome list, matching tool and version output.
+A check reported as passed still needs a zero exit. A negative test can use
+an assertion script to verify the actual nonzero status and output.
+
 ## Default handoffs and command parsing
 
 The default builder receives the approved delivery, assumptions and applicable

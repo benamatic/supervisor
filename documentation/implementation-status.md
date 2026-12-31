@@ -1,5 +1,16 @@
 # Implementation status
 
+## Isolated replanning and supplemental runtime evidence
+
+Two clean submissions on bdc347f exposed loss of shared output conventions in
+individual QA prompts. One produced mismatched expectations. The other
+completed. In a later Engineering assignment a supplemental version command
+could not bind to a candidate path. Replaying the two tagged events against
+a fixture distinguished version discovery from the script check. Focused
+checks covered isolated criteria with same-interface context, malformed and
+valid command plans, measured request counts, version restrictions and
+command receipt binding. A fixture cannot establish browser or guest success.
+
 ## Owner approval and Engineering checks
 
 A second fresh run stopped before QA. A single-quoted runner argument hid a

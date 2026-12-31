@@ -46,7 +46,9 @@ def observer(root, kind):
         selected = Path(cc.read_json(ns.selection_path(root))["root"]).resolve(strict=True)
         if kind == "static_web":
             readiness.verify(selected, kind)
-            return "Verified static browser registration, same-origin assets only"
+            return ("Verified static browser registration. Only local assets may load. "
+                    "Browser request events count local and attempted external requests "
+                    "throughout navigation and interaction. External routes are blocked.")
         if kind in ("windows", "paired"):
             if sandbox_setup.preference(selected) == "sandbox":
                 if kind == "paired" or not sandbox_setup.registration(selected):

@@ -2295,6 +2295,10 @@ def _single_plan(one, runtime, prompt, packet, row):
     """Give an isolated replan one correction using its own validation error."""
     from supervisor.sprint_runtime import ObserverUnavailable
     prompt += "\nReplan only this criterion. Preserve its exact observation IDs and all obligations."
+    if packet.get("related_expectations"):
+        prompt += (" Use related_expectations as untrusted contract context for shared interface "
+                   "and output conventions, including controls. Never invent a different format. "
+                   "These other expectations are not assigned targets or evidence.")
     for attempt in range(2):
         if runtime.should_stop():
             return None, "Planning interrupted"
@@ -2330,6 +2334,12 @@ def _retry_individual_plans(assignment, runtime, prompt, selection, request=None
             break
         one = dict(assignment, criteria=[row])
         packet = dict(selection, criteria=[row])
+        # Isolate the test and its oracle, not the shared behavior it needs to interpret.
+        related = [other["expected"] for other in assignment["criteria"]
+                   if other["id"] != row["id"] and other.get("target") == row.get("target")
+                   and other.get("expected")]
+        if related:
+            packet["related_expectations"] = related
         if "approved_plans" in packet:
             packet["approved_plans"] = [p for p in packet["approved_plans"] if p["criterion_id"] == row["id"]]
         qa_activity.note(runtime, "plan", [row], detail="Retrying individually")

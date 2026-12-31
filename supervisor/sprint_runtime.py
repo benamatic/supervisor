@@ -361,6 +361,22 @@ def _check_script(command):
     return marker[1], body
 
 
+def _version_probe(command, check, output):
+    """Allow an explicitly supplemental version check, never a candidate measurement."""
+    if check.get("outcome_ids") != [] or not check.get("limitation") or not check.get("command_id"):
+        return False
+    match = re.fullmatch(
+        r"(node|python|dotnet|cargo|java)(?:\.exe)?[ \t]+--version[ \t]*(?:;|\r?\n)\s*exit\s+\$LASTEXITCODE",
+        command, re.I)
+    if not match or not isinstance(output, str):
+        return False
+    name = match[1].casefold()
+    description = check["description"].casefold()
+    return (bool(re.search(r"\b" + name + r"\b", description))
+            and bool(re.search(r"\b(?:version|availability|available)\b", description))
+            and bool(re.search(r"\bv?\d+\.\d+", output)))
+
+
 def _source_read(command, files):
     """Recognize a direct, single candidate read. No pipelines, expressions or globs."""
     match = re.fullmatch(
@@ -645,6 +661,7 @@ class Runtime:
                                     Path(name).match("test*.py") for name in actual["files"])
                 candidate_command = mentioned and bool(
                     re.search(r"python(?:\.exe)?[\s'\"-]|node(?:\.exe)?[\s;'\"-]|dotnet|cargo|go test|java|pytest|unittest", lower))
+                probe = _version_probe(command, check, item.get("aggregated_output"))
                 static_inspection = _source_read(command, actual["files"])
                 if static_inspection:
                     limitation = check.get("limitation") or ""
@@ -663,7 +680,7 @@ class Runtime:
                         continue
                 elif reported and invalid_command(python_args(command), discovery, mentioned, reported):
                     continue
-                elif missing_identifiers(command, candidate_command, static_inspection):
+                elif not probe and missing_identifiers(command, candidate_command, static_inspection):
                     if not _pinned_python_import(command, actual["files"], description,
                                                  engineering_python(self.config, self.binding["department"]),
                                                  item.get("aggregated_output"), check["description"],
@@ -677,6 +694,7 @@ class Runtime:
                     raise ValueError("Unavailable Tcl runtime requires a blocked check")
                 commands.append({**identity, "event_id": item["id"], "command": raw,
                                  "classification": ("runtime_prerequisite" if prerequisite else
+                                                    "runtime_version" if probe else
                                                     "source_inspection" if static_inspection else check["result"]),
                                  "events": invocation["events"]})
 
@@ -689,9 +707,10 @@ class Runtime:
                 "assignment_id": assignment["assignment_id"], "reported_result": check["result"],
                 "observed_commands": commands,
                 "reported_check_description": check["description"],
-                "scope": ("Engineering source inspection only; independent QA is required"
-                          if commands[0]["classification"] == "source_inspection" else
-                          "Engineering internal execution; independent QA is required"),
+                "scope": {
+                    "source_inspection": "Engineering source inspection only; independent QA is required",
+                    "runtime_version": "Runtime version only; no candidate behavior measured",
+                }.get(commands[0]["classification"], "Engineering internal execution; independent QA is required"),
             }
             evidence = self.cycle / "evidence" / ("command-" + governance.digest(record) + ".json")
             if evidence.is_file() and read_json(evidence) != record:
