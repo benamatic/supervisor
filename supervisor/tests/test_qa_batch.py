@@ -80,6 +80,35 @@ class GroupChecks(TestCase):
         qa_batch._complete_transitions(self.runtime, packet, [dict(case, combined_inspection=True)], selected, "")
         self.assertEqual(selected[0]["steps"], [title]+change+[title])
 
+    def test_only_reversible_insert_preserves_workflow(self):
+        def key(k):
+            return dict(verb="key",label="focus",value=k)
+        click = dict(verb="click",label="point:60:60",value="")
+        empty = dict(verb="expect",label="readout:editor:1",value="")
+        title = dict(verb="expect",label="readout:display:1",value="Idle")
+        baseline = [title, empty, dict(click,label="Check"), title, empty, title]
+        edit = [click,key("3"),dict(empty,value="3"),key("ctrl+a"),key("backspace"),empty]
+        original = dict(steps=baseline,requires_interaction=True,coverage="complete",
+                        reason="Validate",local_text_file="Example/data.txt")
+        packet = dict(untrusted_initial_screen="fixture",tools=dict(profile_evidence="present"))
+        case = dict(case_id="x",criterion=self.rows[0],behavior=dict(requires_change=True,literals=["Idle"]))
+        for block in [edit, edit[:-1], edit[:1]+[key("space")]+edit[2:],
+                      edit[:-1]+[title], [dict(click,label="point:1:1")]+edit[1:],
+                      edit[:3]+[dict(click,label="Apply")]+edit[4:]]:
+            selected = [original]
+            self.runtime.invoke.return_value = dict(cases=[dict(case_id="x",program=dict(original,steps=block))])
+            qa_batch._complete_transitions(self.runtime,packet,[case],selected,"")
+            self.assertEqual(selected[0]["steps"],baseline[:2]+edit+baseline[2:] if block==edit else baseline)
+        self.assertIsNone(qa_batch._edit_slot(original,baseline+[title]*13))
+        self.assertIsNone(qa_batch._edit_slot(original,[dict(empty,label="readout:message:1"),click,title]))
+    def test_focus_after_button(self):
+        click = dict(verb="click",label="point:60:60",value="")
+        key = dict(verb="key",label="focus",value="3")
+        result = dict(verb="expect",label="readout:display:1",value="3")
+        steps = [click,key,dict(click,label="Apply"),result]
+        change = [dict(key,value="ctrl+a"),key]
+        self.assertEqual(list(qa_batch._target_review(steps+change)),[5,6])
+        self.assertEqual(list(qa_batch._target_review(steps+[click]+change)),[])
     def test_missing_readout_replanned(self):
         from copy import deepcopy
         revision = deepcopy(self.cases[:1])

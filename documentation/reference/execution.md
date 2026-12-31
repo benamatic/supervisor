@@ -1,5 +1,11 @@
 # Execution and evidence
 
+## Preserving a desktop script during correction
+
+If only the visible transition is missing and one editor is initially blank, the last pre-input review can request just a reversible edit from independent QA. The host checks the exact target, typed digits, changed value, selection and deletion, and restored blank readout. It inserts the block after initial observations and revalidates the complete original script within the same step and action limits. It rejects submission actions, altered storage targets and incomplete restorations. The guest must still measure the entire sequence. A result on a separate display after a click calls for renewed focus review before typing.
+
+Browser request capture also recognizes a coordinated exclusion of installation, server and external requests. A requirement for a separate input or transient event trace still needs its own observer. Request evidence remains mandatory.
+
 ## Native session evidence
 
 Plan all prescribed readouts and the final state before optional interactions. Check the complete program for missing literals, session visits and required visible transitions before guest input. Keep repeated observations through correction. Whitespace alone cannot be measured as visible text. A negated restart does not require another session. Ordered returns to both accounts count as separate visits.

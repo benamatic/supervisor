@@ -330,6 +330,13 @@ class InfrastructureTests(unittest.TestCase):
         self.assertTrue(qa._browser_request_trace(plan))
         plan = dict(required_observations=[dict(description="Record zero external network requests")])
         self.assertTrue(qa._browser_request_trace(plan))
+        for description, accepted in [
+                ("Works without installation, server or external requests.", True),
+                ("Runs without any external network requests.", True),
+                ("Without setup. Allow external requests.", False),
+                ("No external requests and no transient input events.", False)]:
+            self.assertEqual(qa._browser_request_trace(
+                dict(required_observations=[dict(description=description)])), accepted)
         plan["required_observations"].append(dict(description="No unrelated input events"))
         self.assertFalse(qa._browser_request_trace(plan))
         ref = self.root / "trace.json"

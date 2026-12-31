@@ -1,5 +1,9 @@
 # Implementation status
 
+## Corrections before independent execution
+
+Six focused tests cover desktop insertion, retained expectations, editor focus, guest program limits and browser request traces. Replay of two prior rejected programs preserved all steps and compiled with the independent edit fragment in 18 and 19 steps. The earlier lost-focus proposal raised a review request. The missed browser exclusion now routes to request capture. These checks used existing records and synthetic inputs only.
+
 ## Review identifiers and Windows session checks
 
 Nine focused checks passed for reordered criterion IDs, preapproval assumption correction and review, desktop plan correction, account visits and launcher integrity. Replaying eight distinct launcher actions from existing Windows records confirmed the exit and input associations. This replay establishes no new acceptance decision. No guest or provider changes.

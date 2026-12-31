@@ -248,7 +248,11 @@ def _browser_request_trace(plan):
     """Only a browser resource-request trace, never a desktop or input-event trace."""
     import re
     descriptions = " ".join(item["description"] for item in plan.get("required_observations", ())).lower()
-    return bool(re.search(r"\b(?:no|zero) external (?:resource |network |http )?requests\b", descriptions)
+    # A coordinated exclusion can put setup requirements between the
+    # negation and the request type. Do not cross into another obligation.
+    absent = (r"\b(?:no|zero|without)(?:\s+(?:an? |any )?(?:installation|setup|server|install)"
+              r"(?:,|,?\s+(?:or|and)))*\s+(?:any )?external (?:resource |network |http )?requests\b")
+    return bool(re.search(absent, descriptions)
                 and not re.search(r"\b(event[s]?|unrelated|duplicate|transient|dispatch|keystrokes?)\b", descriptions))
 
 
