@@ -141,10 +141,13 @@ class Reliability(unittest.TestCase):
             check = dict(result="passed", description="Inspect lib/example.py", command_id="K1",
                          limitation="Source inspection only.")
 
-            def observe(body, **overrides):
+            def observe(body, *, tagged=True, copies=1, **overrides):
                 cmd = r'"C:\\Tools\\pwsh.exe" -Command ' + "'# supervisor-check:K1\n" + body + "'"
+                if not tagged:
+                    cmd = cmd.replace("# supervisor-check:K1\n", "")
                 item = dict(type="command_execution", id="item_1", command=cmd, exit_code=0)
-                events.write_text(json.dumps(dict(type="item.completed", item=item)), encoding="utf8")
+                events.write_text("\n".join(json.dumps(dict(type="item.completed",
+                    item=dict(item, id=f"item_{i}"))) for i in range(copies)), encoding="utf8")
                 record = dict(assignment_id="a", events=sr.file_ref(events), process=sr.file_ref(process),
                               exit_code=0, terminal=True, command_index=sr._command_index(events, "a"))
                 governance.atomic(root / "engineering-1.invocation.json", record)
@@ -157,6 +160,16 @@ class Reliability(unittest.TestCase):
             self.assertEqual(command["classification"], "source_inspection")
             self.assertIn("source inspection only", receipt["scope"])
             self.assertEqual(command["command_id"], "K1")
+            untagged = dict(tagged=False,command_id=None)
+            event, = observe(read, **untagged)["observed_commands"]
+            self.assertEqual(event["classification"], "source_inspection")
+            self.assertIn("pwsh.exe",event["command"])
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                observe(read, **untagged, copies=2)
+            for invalid in [dict(description="Read other/example.py"),dict(description="Ran lib/example.py"),
+                            dict(limitation=None)]:
+                with self.assertRaises(ValueError):
+                    observe(read, **untagged, **invalid)
             for bad in ("cat other/example.py", read + "; exit 0", read + " | Out-Null"):
                 with self.assertRaises(ValueError):
                     observe(bad)

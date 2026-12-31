@@ -1,5 +1,9 @@
 # Implementation status
 
+## Wrapped source reads
+
+Two focused receipt checks covered tagged and untagged reads, ambiguity, path mismatch, scope and command index integrity. An existing four-check record replayed with two successful commands, a blocked runtime probe and a distinct source-only receipt. No prior submission was resumed.
+
 ## Report conflicts and command provenance
 
 Five previous command events replayed as pass, blocked runtime prerequisite, failure, pass and source inspection. Focused checks covered tagged, ambiguous or mismatched import claims and ordinary dispatch. A disposable coordinator fixture retained the reported failure and candidate for a single continuation, then rejected a second conflicting readiness report. No prior product was resumed or measured again.

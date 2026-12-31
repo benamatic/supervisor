@@ -390,7 +390,7 @@ def _version_probe(command, check, output):
             and bool(re.search(r"\bv?\d+\.\d+", output)))
 
 
-def _source_read(command, files):
+def _source_read(command, files, *, description=None):
     """Recognize a direct, single candidate read. No pipelines, expressions or globs."""
     match = re.fullmatch(
         r"""(?:Get-Content|cat|type)\s+(?:-Raw\s+)?(?:(?:-LiteralPath|-Path)\s+)?"""
@@ -398,6 +398,9 @@ def _source_read(command, files):
     if not match or (" " in match[2] and not match[1]):
         return False
     path = match[2].replace("\\", "/").removeprefix("./")
+    if description is not None and not re.search(
+            r"(?<![\w./-])" + re.escape(path.casefold()) + r"(?![\w/-]|\.\w)", description):
+        return False
     return path in files
 
 
@@ -715,13 +718,19 @@ class Runtime:
                 candidate_command = mentioned and bool(
                     re.search(r"python(?:\.exe)?[\s'\"-]|node(?:\.exe)?[\s;'\"-]|dotnet|cargo|go test|java|pytest|unittest", lower))
                 probe = _version_probe(command, check, item.get("aggregated_output"))
-                static_inspection = _source_read(command, actual["files"])
+                # Without a tag _check_script retains the runner display.
+                # Decode a single command only for the static-read grammar.
+                inspection = command if label or identity["command_id"] else _powershell_text(command.strip())
+                static_inspection = _source_read(inspection, actual["files"],
+                    description=description if not label and not ids else None)
+                if static_inspection and inspection != command and "command_index" not in invocation:
+                    continue
                 if static_inspection:
                     limitation = check.get("limitation") or ""
                     if (not re.search(r"\b(?:static|source inspection|source review)\b", limitation, re.I)
                             or re.search(r"\b(?:ran|executed|launched|invoked|exit code)\b", description)):
                         continue
-                elif re.match(r"^(?:get-content|cat|type)\s", lower):
+                elif re.match(r"^(?:get-content|cat|type)\s", inspection, re.I):
                     continue
                 if ids and item["id"] not in ids:
                     continue
