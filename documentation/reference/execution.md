@@ -30,8 +30,9 @@ behavior or acceptance.
 
 Decode the engine's displayed three-argument PowerShell invocation as quoted
 data. Check the unique marker at the start of the script or its single call
-block. Require exit propagation on call blocks. Recognize direct pinned Python
-stdin imports with or without the explicit dash. Keep the original event bytes
+block. Require exit propagation on call blocks. Accept a single optional stdin
+dash on direct Node and Python pipelines. Require the recognized executable,
+bounded interpreter flags and actual exit propagation. Keep the original event bytes
 and digest for admission. Parsing never executes logged commands.
 
 The stock observation instructions are scoped to local, static browser or

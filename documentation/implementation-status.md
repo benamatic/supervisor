@@ -1,5 +1,13 @@
 # Implementation status
 
+## Interpreter argument consistency
+
+On 1b7c5f9 a clean CLI run passed with shared expectations present. A separate
+browser project stopped before QA when Node used an explicit stdin dash.
+The recorded Node and Python events both matched in a metadata-only fixture
+after the change. Focused checks also rejected a different Node path, extra
+arguments, duplicate dashes and masked status. No old verdict was changed.
+
 ## Isolated replanning and supplemental runtime evidence
 
 Two clean submissions on bdc347f exposed loss of shared output conventions in

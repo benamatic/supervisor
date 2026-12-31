@@ -621,8 +621,15 @@ class Runtime:
                 for name, path in paths:
                     if path and Path(path).is_absolute():
                         line = line.replace(path.casefold().replace(chr(92), chr(92)*2), name).replace(path.casefold(), name)
-                return not (candidate_command and command.count("@'") == command.count("'@") == 1
-                            and re.search(r"\n@\s*\|\s*(?:&[ \t]+)?(?:node(?:\.exe)?(?:[ \t]+--input-type=(?:commonjs|module))?|python(?:\.exe)?(?:[ \t]+-[bes])*(?:[ \t]+-)?)[ \t]*(?:;|\r?\n)\s*exit\s+\$lastexitcode$", line))
+                # Both runtimes accept stdin implicitly or as a single dash.
+                # Keep the complete interpreter, arguments and exit boundary anchored.
+                interpreter = (r"(?:node(?:\.exe)?(?:[ \t]+--input-type=(?:commonjs|module))?"
+                               r"|python(?:\.exe)?(?:[ \t]+-[bes])*)")
+                pipeline = (r"\n@[ \t]*\|[ \t]*(?:&[ \t]+)?" + interpreter
+                            + r"(?:[ \t]+-)?[ \t]*(?:;|\r?\n)\s*exit\s+\$lastexitcode$")
+                return not (candidate_command and command.startswith(("@'\n", "@'\r\n"))
+                            and command.count("@'") == command.count("'@") == 1
+                            and re.search(pipeline, line))
             return not (candidate_command or static_inspection)
 
         for invocation_path in sorted(self.cycle.glob("engineering-*.invocation.json")):

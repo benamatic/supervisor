@@ -181,6 +181,21 @@ class ReferenceTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             runtime.measure_engineering_check(check, binding)
+            node = Path("C:/Test Runtime/node.exe")
+            with patch("shutil.which", side_effect=lambda name: str(node) if name == "node" else None):
+                for exe, flags, allowed in ((node, "-", True), (node, "--input-type=module -", True),
+                                            (node, "- other", False), (node, "- -", False),
+                                            (Path("C:/Other/node.exe"), "-", False)):
+                    event["item"]["command"] = ("@'\nrequire('./app.js')\n'@ | & '" + str(exe)
+                                                + "' " + flags + "\nexit $LASTEXITCODE")
+                    events.write_text(json.dumps(event), encoding="utf-8")
+                    intake.governance.atomic(folder / "engineering-1.invocation.json",
+                        dict(assignment_id="a", events=file_ref(events)))
+                    if allowed:
+                        self.assertTrue(runtime.measure_engineering_check(check, binding))
+                    else:
+                        with self.assertRaises(ValueError):
+                            runtime.measure_engineering_check(check, binding)
             for suffix in ("node --input-type=commonjs; exit $LASTEXITCODE", "& node; exit $LASTEXITCODE",
                            "& python.exe -E -s -S -B -; exit $LASTEXITCODE",
                            "python -c noop; exit $LASTEXITCODE", "node; exit 0"):
