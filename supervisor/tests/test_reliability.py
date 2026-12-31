@@ -334,6 +334,18 @@ class Reliability(unittest.TestCase):
         self.assertEqual(sr.department_budget(cfg,binding),1080)
         self.assertEqual(sr.department_budget(dict(cfg,department_budgets={"qa":120}),binding),120)
 
+    def test_command_context(self):
+        from supervisor import functional_qa as qa
+        cli = dict(id="cli", target=dict(platform="any",capability="cli"), expected="Shared CLI format")
+        component = dict(id="component", target=dict(platform="any",capability="component"),
+                         expected="Verify dependencies")
+        other = dict(id="other", target=dict(platform="web",capability="browser"), expected="Select")
+        runtime = SimpleNamespace(contract=dict(requirements=[dict(acceptance=[cli,component,other])]))
+        self.assertEqual(qa._command_context(runtime,[component]),
+                         [dict(id="cli",expected="Shared CLI format")])
+        self.assertEqual(qa._command_context(runtime,[cli,component]),[])
+        self.assertEqual(qa._command_context(runtime,[other]),[])
+
     def test_discovery(self):
         from supervisor import functional_qa as qa, acceptance_planning as ap
         row = dict(id="x", expected="Fresh opening, no Confirmed message appears.",
@@ -363,6 +375,13 @@ class Reliability(unittest.TestCase):
             hints, = qa._interface_hints(rt,assignment)
             self.assertEqual(hints["controls"],[dict(selector="#status",text="Confirmed")])
             self.assertFalse(qa._interface_hints(rt,dict(assignment,candidate_manifest_sha256="c")))
+            names = ["role:checkbox:One (5)", "role:checkbox:One (5)", "role:button:Other"]
+            governance.atomic(path,dict(results=[dict(passed=True,choice_hints=names)]))
+            qa._remember_interface(rt,assignment,[dict(operation="navigate",path="/")],sr.file_ref(path))
+            same, = qa._interface_hints(rt,assignment)
+            self.assertEqual(same["controls"][-1],dict(selector=names[0],text=None))
+            self.assertEqual(len(same["controls"]),2)
+            self.assertFalse(qa._interface_hints(rt,dict(assignment,contract_sha256="other")))
 
     def test_initial_absence_with_positive_control(self):
         from supervisor import functional_qa as qa, acceptance_planning as ap

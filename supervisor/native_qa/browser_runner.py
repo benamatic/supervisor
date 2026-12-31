@@ -237,6 +237,32 @@ def pointer_gesture(page, locate, selector):
         page.mouse.up()
 
 
+def choice_hints(page):
+    """Discover full native choice names. Hints neither assert state nor issue input."""
+    choices = page.locator('input[type="checkbox"],input[type="radio"]')
+    rows = choices.evaluate_all("""els => els.slice(0,24).map(el => ({
+        role:el.type, names:[el.getAttribute('aria-label'),
+        Array.from(el.labels || [], n => n.innerText).join(' ')]
+    }))""")
+    hints = []
+    for index, row in enumerate(rows):
+        role = row["role"]
+        if role not in ("checkbox", "radio"):
+            continue
+        for value in row["names"]:
+            name = " ".join((value or "").split())
+            if not name or len(name) > 120:
+                continue
+            target = page.get_by_role(role, name=name, exact=True)
+            if target.count() != 1 or not target.is_visible():
+                continue
+            original = choices.nth(index).element_handle(timeout=400)
+            if target.evaluate("(el, original) => el === original", original, timeout=400):
+                hints.append("role:" + role + ":" + name)
+                break
+    return hints
+
+
 def resolve_live(page, selector):
     """Requery an exact identity on the current document, even for a prior hint."""
     if selector.startswith("role:"):
@@ -485,6 +511,13 @@ def serve(offline=None, standalone=False):
             result = {"passed": response is not None and response.status < 400}
             if offline:
                 result["archive_scan"] = globals().get("archive_scan")
+                if result["passed"]:
+                    from playwright.sync_api import Error as BrowserError
+                    try:
+                        result["choice_hints"] = choice_hints(page)
+                    except BrowserError:
+                        # A changing document has no reusable identity. Live checks still run.
+                        result["choice_hints"] = []
             return result
 
         def assertion(a):

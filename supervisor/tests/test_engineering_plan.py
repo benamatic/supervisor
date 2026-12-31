@@ -95,6 +95,13 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(state["pending_operation"]["sprint_id"], "second")
         self.assertEqual(state["sprints"]["first"]["disposition"], "accepted")
         self.assertEqual(state["sprints"]["second"]["defects"][0]["id"], "exit")
+        with patch.object(loop, "_save"):
+            loop._settle_promotion(None, state, "second", candidate, {})
+            self.assertEqual(loop._current_defects(state, "second"), result["results"])
+            self.assertFalse(loop._current_defects(state, "first"))
+            changed = dict(candidate, manifest_sha256="0" * 64)
+            loop._settle_promotion(None, state, "second", changed, {})
+            self.assertFalse(loop._current_defects(state, "second"))
 
     def approve(self, root, qa=True):
         control = root / "control"

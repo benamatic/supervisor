@@ -1,5 +1,16 @@
 # Implementation status
 
+## Repair, command groups and live names
+
+On 0bd53df a separate component group lost a CLI convention. The first
+repair received its finding. Two repeated unchanged assignments lost it.
+After a change all current checks passed. Browser QA admitted four of five
+targets. A further judgment required actual checked-state observations,
+and a short name did not resolve on recheck. A neutral Chrome fixture
+verified full native names, changed state and rejection of duplicate, hidden
+or stale matches. Focused tests exercised candidate-bound findings, command
+context across groups, discovery, diagnostics and the feedback route.
+
 ## Browser context and stdin evidence
 
 On 5247f56 the CLI passed twice. The first browser attempt exhausted its

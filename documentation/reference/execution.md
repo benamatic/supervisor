@@ -1,5 +1,18 @@
 # Execution and evidence
 
+## Continuity across groups and repairs
+
+Independent local planners receive other approved command and component
+expectations on the same platform as context. Only their assigned targets
+are selectable. A static browser checks full checkbox and radio names
+against the actual visible native element before retaining a navigation
+hint. Only successful plans contribute hints on the same contract,
+candidate and path. The next planner still has to measure live state.
+
+A promotion with the same bytes retains any matching outstanding failure
+for the original unit. A repeated repair instruction can carry those same
+findings. A new candidate invalidates the stale defect and requires current QA.
+
 ## Browser planning and command boundaries
 
 Static planning includes bounded, untrusted markup hints from the

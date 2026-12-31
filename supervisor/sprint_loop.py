@@ -841,13 +841,24 @@ def _promote_candidate(agency, cfg, root, path, state, contract, stop):
     return _settle_promotion(path, state, sid, identity, target)
 
 
+def _current_defects(state, sid):
+    defects = {}
+    for finding in state["sprints"][sid].get("defects", []):
+        key = criterion_key(finding)
+        row = state["criteria"].get(key)
+        if (row and row["sprint_id"] == sid and row["status"] == "failed"
+                and row["candidate_manifest_sha256"] == state["checkpoint"]["manifest_sha256"]
+                and row["disposition_reason"] == finding["observed"]):
+            defects[key] = finding
+    return list(defects.values())
+
+
 def _settle_promotion(path, state, sid, identity, target):
     sprint = state["sprints"][sid]
     state["checkpoint"] = identity
     state["checkpoint_git_modes"] = target.get("git_modes", {})
     sprint["accepted_candidate"] = identity
     sprint["disposition"] = "accepted"
-    sprint["defects"] = []
     feedback = engineering_plan.feedback_keys(state, sid)
     for row in state["criteria"].values():
         if feedback and row["sprint_id"] == sid and row["status"] == "passed":
@@ -857,6 +868,8 @@ def _settle_promotion(path, state, sid, identity, target):
             row["status"] = "pending"
             row["current_evidence"] = None
             row["disposition_reason"] = "candidate changed; revalidation required"
+    # A byte-identical promotion does not resolve a measured failure.
+    sprint["defects"] = _current_defects(state, sid)
     state["pending_operation"] = None
     state["active"] = None
     state["active_sprint_id"] = None
@@ -987,7 +1000,8 @@ def _final_evaluate(profile, contract, state, path, *, accepting_owner=False):
         state["sprints"][sid]["disposition"] = "repair"
         state["active_sprint_id"] = sid
         state["pending_operation"] = operation("engineering", sid,
-            instruction={"action": "repair", "message": decision["reason"]})
+            instruction={"action": "repair", "message": decision["reason"],
+                         "defects": _current_defects(state, sid)})
     else:
         _blocked(state, operation("final_evaluate", None, candidate=candidate, purpose="final"), decision["reason"])
     return _save(path, state)
