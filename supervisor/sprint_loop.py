@@ -380,25 +380,13 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
     context = _build_context(cfg, progress, state, pending, contract)
 
     def resolve_adapter(context, sprint, engineering):
-        native_config = cfg.get("native_qa") or {}
         # profile_inputs and _validate_approval bound this claim to the exact owner receipt.
         context["environment"]["local_approval"] = {
             "status": "approved", "receipt_sha256": state["approval_ref"]["sha256"],
             "contract_sha256": binding["contract_sha256"],
             "local_execution": contract["authority"]["local_execution"],
         }
-        context["environment"]["configured_qa"] = {
-            "local_worker": bool(cfg.get("execution_worker")),
-            "build_platforms": sorted(native_config.get("builds", {})),
-            "registered_providers": cfg.get("_qa_platforms", []),
-            "registered_checks": [
-                {"platform": c["platform"], "requirements": c.get("requirements", [])}
-                for c in native_config.get("checks", [])
-            ],
-            "note": ("Independent QA is disabled. Keep Engineering checks. Do not provision QA infrastructure."
-                     if contract["project"].get("qa_policy") == "disabled" else
-                     "Configuration only. Independent QA establishes availability and acceptance. Preserve all targets."),
-        }
+        context["environment"]["qa_policy"] = contract["project"]["qa_policy"]
         web = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
         deployment = web.get("deployment", {})
         if deployment.get("kind") == "web":

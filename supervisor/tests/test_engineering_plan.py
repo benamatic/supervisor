@@ -263,6 +263,8 @@ class PlanningTests(unittest.TestCase):
                     return dict(condition_met=False, note="Skip architecture")
                 return dict(condition_met=task["sprint"]["id"] == "first", note="Greeting needs repair")
             self.assertEqual(schema, "engineering_result")
+            self.assertEqual(task["environment"]["qa_policy"], contract["project"]["qa_policy"])
+            self.assertNotIn("configured_qa", task["environment"])
             self.assertEqual(task["environment"]["local_approval"], dict(
                 status="approved", receipt_sha256=profile["approval"]["sha256"],
                 contract_sha256=profile["contract"]["sha256"], local_execution=True))

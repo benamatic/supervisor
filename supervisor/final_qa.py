@@ -180,7 +180,6 @@ def discover(cfg):
             sandbox = sandbox_setup.registration(root)
             if sandbox:
                 regs["windows"] = sandbox
-        cfg["_qa_platforms"] = sorted(regs)
         platforms = {r["target"]["platform"] for r in cc.required_criteria(contract)}
         builds = {}
         if "static_web" in regs and platforms.intersection({"web","any"}):

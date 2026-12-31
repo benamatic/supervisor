@@ -1,5 +1,8 @@
 # Implementation status
 
+## Observer ownership
+Removed the registry summary and unused provider list from the Engineering handoff. An earlier continuation was spent looking for QA tools in the build environment. Four focused checks verified policy projection, the final and feedback dispatch paths, disabled QA handling and retention of a failed Engineering check. A successful search command remains insufficient as evidence of candidate behavior.
+
 ## Source inspection paths
 A sealed source read with the full assigned directory now binds to the same inventoried file as a relative read. Two focused tests passed, including rejection of a sibling directory, traversal, an alternate stream, a wrong subdirectory and execution claims. Replay retained the original static inspection classification separately from the runnable check. No independent testing occurred in the blocked run.
 

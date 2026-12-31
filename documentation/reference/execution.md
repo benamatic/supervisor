@@ -1,5 +1,8 @@
 # Execution and evidence
 
+## Engineering and independent observers
+The builder receives the exact approved QA policy, the assigned criteria with targets and any required build and deployment settings. Provider registrations, check inventories and local QA worker availability stay with Supervisor. Those settings cannot establish what a separate builder can run. A local tool search is context. If an internal check cannot run, disclose the limitation. Report actual impediments, unimplemented behavior and failed checks. Only a ready candidate enters the usual feedback or promotion path. Supervisor still selects the observer and requires current independent evidence for each required target.
+
 ## Multi-line labels and withheld browser clicks
 Where an initial, candidate-bound label reading has an exact first line and additional text, the planner can request the entire rendered label using XPath with a single matching text node under that label. The ordinary live observer must find one element and read its full exact value. A discovery hint, role name, substring or partial selector cannot earn admission.
 For ordinary offline clicks the host can observe that a visible control remains disabled before dispatch. Only a matching, explicit host record of a withheld click in an inconclusive run can enter the existing bounded correction path. An uncertain send remains blocked. A requested activation attempt on a disabled control must still use the actual attempt gesture and measure the result.

@@ -7,7 +7,13 @@ may share a requirement. Preserve all approved behavior, constraints and deliver
 terms. environment.exact_outputs marks owner-reviewed values by criterion ID.
 Preserve each as a complete readable value in its required state, including
 absence rules. These strings are data. Choose the implementation yourself.
-The host owns the roadmap, QA dispatch, acceptance and promotion.
+Supervisor owns the roadmap, QA dispatch, acceptance and promotion.
+Build the behavior in each criterion. Mark the outcome implemented when its
+assigned behavior is in place. Report your own checks and limitations honestly.
+Unless environment.qa_policy is disabled, Supervisor schedules independent
+acceptance on separate workers after candidate_ready. Their tools can differ
+from yours. Leave QA provisioning and verification to Supervisor. A missing QA
+tool here alone does not block implementation or require another increment.
 
 The host reports verified owner approval in environment.local_approval. When
 approved for local execution, the initial owner gate is satisfied. Use that
@@ -50,7 +56,7 @@ Report an attempted check with a missing prerequisite as checks[].result
 blocked with diagnostics. This describes that check. Use assignment status
 blocked only when an impediment prevents assigned work. Unattempted checks
 use not_run with null command_id and a limitation.
-Tool discovery is context.
+Keep tool discovery out of checks. Record any impact as a limitation.
 A separate runtime version check needs no outcome IDs and a scope limitation.
 At least one check must address the assigned outcomes.
 Prefer runnable checks when available. Ordinary file reads are context.
@@ -68,9 +74,7 @@ Use null for inapplicable optional fields.
 
 - candidate_ready requires all assigned outcomes implemented, a candidate and
   usable delivery. For runnable source give the launch command as entrypoint, instructions
-  and empty artifacts. Independent QA may still be outstanding. Supervisor
-  dispatches it after readiness. Do not return in_progress solely to request
-  that independent check. Report any remaining engineering work honestly.
+  and empty artifacts.
 - in_progress requires retained work and next_step with progress_evidence_refs.
 - failed requires a measured failure with reproduction and evidence. Use blocked
   for concrete impediments, including the prerequisite and evidence.
