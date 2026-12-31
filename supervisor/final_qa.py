@@ -449,8 +449,10 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                         "Use no network command. Measurements are automatic, not assumed successful.")
                     if discovery.get("profile_switch"):
                         packet["tools"]["evidence"] += (
-                            " Each user session additionally measures the running QEMU network restrictions, "
-                            "Windows SID firewall scope, MSI event history and machine/user uninstall registrations.")
+                            " Every exact readout also measures account, token, socket denial or connection, "
+                            "QEMU network restrictions, Windows SID firewall scope, MSI event history and "
+                            "machine/user uninstall registrations even when local_text_file is null. "
+                            "Storage still needs an explicit file target.")
                     packet["tools"]["profile_evidence"]=(
                         "For per-user text storage supply local_text_file using the actual pinned source location "
                         "using Directory/file.txt for LOCALAPPDATA, or roaming:Directory/file.txt for APPDATA. "

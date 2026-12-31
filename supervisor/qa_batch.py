@@ -109,6 +109,10 @@ Only key may target focus. A named exit button requires its actual click.
 Follow controls.launch for relaunch and account selection. No candidate window
 exists between exit and relaunch. When profile_switch is available, the launcher
 performs both waits. Use the two distinct launch selectors as applicable.
+To prove closure use the measured exit before a permitted launcher click and
+a fresh exact readout. Never predict desktop or launcher text after exit.
+For a modal dialog, after reading its message consider the supported focus key
+for its verified default action. Never guess a hidden or absent control.
 Read tools.evidence before choosing a subset. Automatic account, token, network
 and disk observations require no additional step beyond a local_text_file readout.
 For complete coverage use up to 24 steps, including multiple sessions when needed.
@@ -137,8 +141,8 @@ debug infrastructure, propose patches or issue verdicts."""
         extra = """
 Budget from the required final observation backwards. Avoid optional relaunches
 or extra workflows that displace a required reading. Preserve all obligations.
-If automatic environment facts are needed, review the profile_evidence tool:
-those samples require a real local_text_file target from source and readouts.
+Use exact readouts for environment facts as described in tools.evidence.
+For disk measurements include the real local_text_file target from source.
 """ if group is ordinary else """
 Plan this account transition independently. In reason, specify each session's
 step count and the total including the return session. Budget backwards from

@@ -1734,7 +1734,12 @@ def _run_native(assignment, check, runtime, rows, *, dynamic_scenario=None, prep
         from supervisor.desktop_readings import reader
         from supervisor.desktop_tools import profile_capture, ProfileCapture
         name=dynamic_scenario.get("local_text_file")
-        capture=ProfileCapture(name,dynamic_scenario["steps"],runtime) if name else None
+        steps = dynamic_scenario["steps"]
+        build = native["builds"].get("windows", {})
+        system = (check["platform"] == "windows" and build.get("provider") == "windows_python_source"
+                  and build.get("profile_fixture") and any(
+                      step["verb"] == "expect" and step["label"].startswith("readout") for step in steps))
+        capture = ProfileCapture(name, steps, runtime) if name or system else None
         token = readout_reader.set(reader(runtime, dynamic_scenario["steps"]))
         handle=profile_capture.set(capture)
         try:
@@ -2275,7 +2280,7 @@ separately. Request traces concern resource loading, not unrelated input instrum
                                "Source launch metadata describes the hash-verified deployment adapter and "
                                "interpreter arguments, not a process trace. Inspect the pinned source read-only "
                                "for toolkit or entrypoint questions alongside measured behavior. Never run it. "
-                               "Do not infer unseen effects. profile_observations are direct guest file measurements "
+                               "Do not infer unseen effects. profile_observations are direct guest measurements "
                                "at zero-based action indices. Action -1 is after normal exit immediately before relaunch. "
                                "window_points records the planned point translated by the actual owned window "
                                "displacement relative to its first measured position. "
@@ -2284,7 +2289,8 @@ separately. Request traces concern resource loading, not unrelated input instrum
                                "since the previous measurement. copy_terminator separately reports none, LF or CRLF after the "
                                "spaces. No other characters are allowed. Account for any toolkit selection terminator "
                                "using the source and the actual preceding input sequence. "
-                               "Storage is absent or SHA256 raw bytes followed by SHA256 UTF8 with CRLF converted to LF. "
+                               "Storage unmeasured means no file was queried and proves nothing about storage. "
+                               "With a file probe, storage is absent or SHA256 raw bytes followed by SHA256 UTF8 with CRLF converted to LF. "
                                "exact_utf8_matches and lf_matches identify measured readouts matching those hashes. "
                                "Check the chosen path against pinned source. Compare all required readings and transitions. "
                                "Token standard means non-admin, default type and non-elevated. account_sink denied means "

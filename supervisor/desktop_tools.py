@@ -101,7 +101,7 @@ class ProfileCapture:
         self.clicks=iter((i,s["label"]) for i,s in enumerate(steps) if s["verb"]=="click")
         self.origin=None
         self.points=[]
-        self.key = profile_key(name)
+        self.key = profile_key(name) if name is not None else 'system'
         self.client = None
         self.records = []
         self.space_count = None
@@ -144,6 +144,8 @@ class ProfileCapture:
         client = self.client
         if client is None or "sandbox" in client.state:
             raise ValueError("QEMU guest measurement unavailable")
+        if self.key == "system" and not client.discovery.get("profile_switch"):
+            raise ValueError("System-only measurement requires the prepared guest")
         deadline=time.monotonic()+6
         while True:
             raw = client._exchange("facts "+self.key)
@@ -151,7 +153,8 @@ class ProfileCapture:
                 break
             time.sleep(0.2)
         if not re.fullmatch(r"[a-f0-9]{64} (standard|nonstandard|exited) (denied|connected|unknown|none) "
-                            r"(absent|[a-f0-9]{64}:[a-f0-9]{64})", raw):
+                            r"(unmeasured|absent|[a-f0-9]{64}:[a-f0-9]{64})", raw) or (
+                raw.endswith(" unmeasured") != (self.key == "system")):
             raise ValueError("Guest profile measurement unavailable: "+raw[:48] if raw in
                              ("unavailable","unavailable UnauthorizedAccessException","unavailable ArgumentException",
                               "unavailable SecurityException","unavailable IOException") else "Invalid guest profile reading")

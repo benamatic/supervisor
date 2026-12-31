@@ -425,8 +425,13 @@ class SupervisorGuestTools : Form {
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     static string ProfileFacts(string query) {
         var fields=query.Split(' ');
-        if(!Regex.IsMatch(query,@"\Afacts (?:roaming )?[0-9a-f]{64} [0-9a-f]{64}\z")) return "invalid";
-        string file=Measure(fields[fields.Length-2],fields[fields.Length-1],fields.Length==4);
+        string file;
+        if (Prepared && query=="facts system") {
+            file="unmeasured";
+        } else {
+            if(!Regex.IsMatch(query,@"\Afacts (?:roaming )?[0-9a-f]{64} [0-9a-f]{64}\z")) return "invalid";
+            file=Measure(fields[fields.Length-2],fields[fields.Length-1],fields.Length==4);
+        }
         using(var self=System.Security.Principal.WindowsIdentity.GetCurrent()) {
             string sid=Identity(self.User.Value);
             var app=target;

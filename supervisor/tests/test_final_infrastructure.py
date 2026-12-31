@@ -555,6 +555,47 @@ class InfrastructureTests(unittest.TestCase):
                     browser_console.interact(root,request)
             self.assertEqual(qmp.call_count,3)
 
+    def test_system_without_storage(self):
+        from supervisor import desktop_tools as tools
+        from supervisor.observation_evidence import profile_observations
+        from unittest.mock import Mock
+        capture = tools.ProfileCapture(None, runtime=object())
+        user = "a"*64
+        env = " ".join([user, "account_block", "7", "0"] + ["b"*64]*4)
+        fact = user+" standard denied unmeasured"
+        client = capture.client = Mock(state={}, discovery=dict(profile_switch=True),lease={"id":"L"})
+        client._exchange.side_effect = [fact,env]
+        with patch.object(tools,"_running_network",return_value=dict(backend="qemu")):
+            capture.sample(0,"image")
+        self.assertEqual([c.args[0] for c in client._exchange.call_args_list],["facts system","environment"])
+        sample, = capture.records
+        self.assertEqual(sample["system"]["installer_events"],0)
+        step = dict(verb="expect",label="readout:display:1")
+        scenario = dict(steps=[step])
+        req = dict(dynamic_desktop=scenario,profile_samples=[sample])
+        receipt = dict(assertion_request=req,actions=[dict(selector="screen:readout")])
+        def observed():
+            rows = [dict(screenshot_sha256="image",actual="unmeasured")]
+            return profile_observations(receipt,dict(lease="L"),rows)
+        record, = observed()
+        self.assertEqual(record["storage"],"unmeasured")
+        self.assertEqual(record["lf_matches"],[])
+        self.assertEqual(record["exact_utf8_matches"],[])
+        for changes in (dict(storage="absent"),dict(screenshot="wrong"),dict(lease="other"),dict(system=None)):
+            req["profile_samples"]=[dict(sample,**changes)]
+            with self.assertRaises(ValueError):
+                observed()
+        req["profile_samples"]=[sample]
+        scenario["local_text_file"]="Example/state.txt"
+        with self.assertRaises(ValueError):
+            observed()
+        client._exchange.side_effect=[fact.replace("unmeasured","absent")]
+        with self.assertRaises(ValueError):
+            capture.sample(0,"image")
+        client.discovery={}
+        with self.assertRaises(ValueError):
+            capture.sample(0,"image")
+
     def test_profile_observation_binding(self):
         import hashlib
         from supervisor.desktop_tools import profile_key

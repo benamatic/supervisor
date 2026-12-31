@@ -1,5 +1,9 @@
 # Implementation status
 
+## Separate system observations from optional file measurements
+
+Two successive Windows trials lacked system evidence for launch. The second acquired the enrolled QEMU companion and captured full user timelines during persistence tests, but the launch test requested no file and skipped all environment probes. The source adapter now supports a fixed system-only sample. Six focused checks passed for independent system samples, file evidence, account visits, guest identity and relaunch. The x64 adapter compiled with the existing CS0108 warning. Dialog targeting and terminal exit remain dependent on the actual independent program and measurements.
+
 ## Select Windows observations independently of account switches
 
 Two successive single-account proposals bypassed companion diagnostics. One stopped in Engineering with a blocked command and conflicting report fields. The next reached eleven successful guest scripts and eight independent admissions. One lacked system baselines and two lacked a measured space selection. The shared capability check now flags those three criteria in the recorded contract with zero required switches. Earlier explicit account journeys still select the companion. No enrollment or guest was modified.

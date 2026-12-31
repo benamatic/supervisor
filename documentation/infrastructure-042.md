@@ -1,5 +1,11 @@
 # Infrastructure and final testing
 
+## Windows environment observations without storage access
+
+On the enrolled paired QEMU source guest, each exact visual readout collects the account and runtime evidence even if the independent plan requests no file measurement. A fixed system query skips file lookup and reports storage as `unmeasured`. The host rejects a file value in that response and rejects `unmeasured` for a requested file. Only an explicit eligible path can establish measured absence or content. Account switching still requires its original explicit storage binding.
+
+Each sample retains the action, screenshot and lease binding. A measured normal exit before a permitted launcher click and an exact readout in the new session can demonstrate closure. Desktop captions alone cannot establish a process exit. A dialog response requires a verified target or supported default action.
+
 ## Repeated Windows account visits
 
 On an eligible paired source lease, keep the original authenticated second launcher available after returning to the first account. Each switch still requires normal exit and launcher selection. The primary and companion serialize turn changes and diagnostic traffic on the original pipe. Each process has a bounded launch loop. No extra credential is created.

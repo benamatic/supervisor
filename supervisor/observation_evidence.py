@@ -127,10 +127,16 @@ def profile_observations(receipt, native, readings):
                 if step["verb"]=="click" and step["label"]=="point:1:120"]
     if switches and (len(switches)<2 or not name):
         raise ValueError("Require a measured return to the first user")
-    if not name:
-        return []
-    profile_key(name)
     facts=request.get("profile_samples",[])
+    if name:
+        profile_key(name)
+    elif not facts:
+        return []
+    for item in facts:
+        if name and item.get("storage") == "unmeasured":
+            raise ValueError("Missing requested storage measurement")
+        if not name and (item.get("storage") != "unmeasured" or not item.get("system")):
+            raise ValueError("Invalid system-only guest sample")
     order=[]
     for i,step in enumerate(scenario["steps"]):
         if step["verb"]=="expect" and step["label"].startswith("readout"):
@@ -188,7 +194,7 @@ def profile_observations(receipt, native, readings):
         if (item["lease"]!=native["lease"] or item["action"]!=(index if frame else -1) or item["screenshot"]!=frame
                 or (item["token"]=="exited")!=(frame is None)):
             raise ValueError("Unbound guest profile reading")
-        hashes=item["storage"].split(":")
+        hashes=item["storage"].split(":") if name else (None, None)
         matches=[]
         exact=[]
         for i,reading in enumerate(readings):
