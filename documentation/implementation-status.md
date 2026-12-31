@@ -1,5 +1,8 @@
 # Implementation status
 
+## Desktop setup and planning cleanup
+A sealed Windows planning replay identified two assumed initial values and two missing prior launches, including one in an admitted case. The new check detects all four in those plans. Earlier verdicts remain unchanged. Shared correction dispatch and simpler planning instructions remove duplicate branches. Eight focused cases cover the session, target and correction boundaries. These checks do not qualify a live product.
+
 ## Preserve newline-separated exit propagation
 
 An indexed continuation reported an unavailable runtime. A literal inline Python import propagated the exit on the next line, which the recognizer only supported for stdin. Three focused checks passed for pinned import evidence, event identity and prerequisite classification. Offline receipt replay matched the original blocked runtime event and the separate successful check. No command was rerun or rescored. The default brief also clarifies who schedules independent acceptance.

@@ -325,6 +325,26 @@ class Reliability(unittest.TestCase):
             plan()
         rt._invoke_once.assert_called_once()
 
+    def test_clean_guest_setup(self):
+        from supervisor import qa_batch
+        case = dict(criterion=dict(expected="Start with a saved draft. Launch, edit and relaunch."))
+        read = dict(verb="expect", label="readout:display:1", value="5")
+        save = dict(verb="click", label="Store", value="")
+        close = dict(save, label="Finish")
+        launch = dict(save, label="point:1:1")
+        session = [save, read, close, launch, read]
+        for steps in ([read], session, [read, launch, read]+session, [save, launch]+session,
+                      [save, read, close, launch, launch, read], session+[close, launch]):
+            self.assertTrue(qa_batch._session_gap(case, steps))
+        self.assertFalse(qa_batch._session_gap(case, session*2))
+        for text in ("Start with no saved draft. Launch.", "Launch with no stored draft.",
+                     "Start with a saved draft. Edit without reopening."):
+            self.assertFalse(qa_batch._session_gap(dict(criterion=dict(expected=text)), [read]))
+        rt = Mock(should_stop=lambda:False, operator_stop=lambda:False, initial_frame="preview")
+        rt.invoke.return_value = dict(text="70,80")
+        qa_batch._bind_repeated_buttons(rt, [dict(steps=session, local_text_file="Example/draft.txt")])
+        self.assertEqual(rt.button_bindings, {(70,80):"Finish"})
+        self.assertEqual([s["label"] for s in session if s["verb"]=="click"], ["Store","point:70:80","point:1:1"])
     def test_sessions(self):
         from supervisor import observation_evidence as ev, qa_batch, native_selection as ns
         expected="As user A, save. Switch to user B and save. Return to A and then reopen as B."

@@ -1,5 +1,9 @@
 # Infrastructure and final testing
 
+## Start conditions on disposable desktops
+Each case establishes its own required application state from the first clean launch. An explicit launch with saved data needs a setup session, an action and exact readings on either side of the same-user launch. A separately requested reopen still requires a later launch and observation. These are structural checks only. Independent QA must establish the actual stored values, identity, actions, order and effects from receipts.
+A single case lookup handles bounded planning corrections before input. Repeated buttons and the last named click before a launch may use a measured fixed center. The existing fresh-frame control and exact face checks still apply. No additional execution attempt or approval is granted.
+
 ## Windows environment observations without storage access
 
 On the enrolled paired QEMU source guest, each exact visual readout collects the account and runtime evidence even if the independent plan requests no file measurement. A fixed system query skips file lookup and reports storage as `unmeasured`. The host rejects a file value in that response and rejects `unmeasured` for a requested file. Only an explicit eligible path can establish measured absence or content. Account switching still requires its original explicit storage binding.
