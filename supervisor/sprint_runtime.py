@@ -390,14 +390,19 @@ def _version_probe(command, check, output):
             and bool(re.search(r"\bv?\d+\.\d+", output)))
 
 
-def _source_read(command, files, *, description=None):
+def _source_read(command, files, stage, *, description=None):
     """Recognize a direct, single candidate read. No pipelines, expressions or globs."""
     match = re.fullmatch(
         r"""(?:Get-Content|cat|type)\s+(?:-Raw\s+)?(?:(?:-LiteralPath|-Path)\s+)?"""
-        r"""(['"]?)([\w./\\ -]+?)\1(?:\s+-Raw)?""", command.strip(), re.I)
+        r"""(['"]?)((?:[A-Za-z]:[\\/])?[\w./\\ -]+?)\1(?:\s+-Raw)?""", command.strip(), re.I)
     if not match or (" " in match[2] and not match[1]):
         return False
-    path = match[2].replace("\\", "/").removeprefix("./")
+    # Strip only this assignment's exact absolute prefix. The resulting
+    # inventory key must match verbatim, including every subdirectory.
+    path = match[2].replace("\\", "/")
+    if stage.is_absolute():
+        path = path.removeprefix(stage.as_posix() + "/")
+    path = path.removeprefix("./")
     if description is not None and not re.search(
             r"(?<![\w./-])" + re.escape(path.casefold()) + r"(?![\w/-]|\.\w)", description):
         return False
@@ -725,7 +730,7 @@ class Runtime:
                 # Without a tag _check_script retains the runner display.
                 # Decode a single command only for the static-read grammar.
                 inspection = command if label or identity["command_id"] else _powershell_text(command.strip())
-                static_inspection = _source_read(inspection, actual["files"],
+                static_inspection = _source_read(inspection, actual["files"], self.stage,
                     description=description if not label and not ids else None)
                 if static_inspection and inspection != command and "command_index" not in invocation:
                     continue

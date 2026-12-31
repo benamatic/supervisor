@@ -161,6 +161,13 @@ class Reliability(unittest.TestCase):
                 return cc.read_json(ref["path"])
 
             read = "Get-Content -LiteralPath lib/example.py"
+            absolute = 'Get-Content -LiteralPath "' + str(root / "lib/example.py") + '"'
+            event, = observe(absolute)["observed_commands"]
+            self.assertEqual(event["classification"], "source_inspection")
+            for path in (root.parent / "other/lib/example.py", root / "../lib/example.py",
+                         root / "lib/example.py:stream", root / "nested/lib/example.py"):
+                with self.assertRaises(ValueError):
+                    observe('Get-Content -LiteralPath "' + str(path) + '"')
             receipt = observe(read)
             command, = receipt["observed_commands"]
             self.assertEqual(command["classification"], "source_inspection")

@@ -1,5 +1,8 @@
 # Implementation status
 
+## Source inspection paths
+A sealed source read with the full assigned directory now binds to the same inventoried file as a relative read. Two focused tests passed, including rejection of a sibling directory, traversal, an alternate stream, a wrong subdirectory and execution claims. Replay retained the original static inspection classification separately from the runnable check. No independent testing occurred in the blocked run.
+
 ## Engineering import identity
 The command binder reads the direct import block and the full top-level import set in one traversal. Replay of a sealed two-check invocation recovered both original event hashes. Three focused tests covered pinned imports, process exit reporting, a blocked interpreter prerequisite and rejection of conflicting module, output and filename claims. Engineering receipts carry no independent acceptance credit.
 

@@ -20,7 +20,7 @@ Static navigation and click receipts may include enabled states for up to twelve
 
 ## Source-only receipts
 
-A missing command marker on a reported source read requires a unique direct file read with the exact candidate-relative path in the report or an explicit event ID. For a wrapped PowerShell read, Supervisor decodes the displayed argument only after checking the terminal index and process release. The original event remains the receipt. Pipelines, ambiguous reads, execution claims and missing scope limitations cannot establish a source-only receipt.
+A missing command marker on a reported source read requires a unique direct file read with the exact candidate-relative path in the report or an explicit event ID. A direct read can use an absolute path under the exact assigned work directory. Strip only that prefix before checking the full inventory key. For a wrapped PowerShell read, Supervisor decodes the displayed argument only after checking the terminal index and process release. The original event remains the receipt. Pipelines, ambiguous reads, execution claims and missing scope limitations cannot establish a source-only receipt.
 
 ## Conflicting Engineering readiness
 
