@@ -1,5 +1,30 @@
 # Supervisor workflow
 
+## Default project handoffs
+
+| Handoff | What the receiver needs | What Supervisor verifies |
+|---|---|---|
+| Onboarding to intake | Request, permitted source context, target and QA policy | Source identity, requested boundaries and pinned context |
+| Investigation to intake | Existing projects only. Findings, unknowns, commands and path citations | Source and request binding, cited file hashes and whether facts were inferred |
+| Draft to independent assessment | Requirements, targets, evidence and observer capabilities | Source coverage, findings, exact literals, required observations and scope digest |
+| Review to planning | Authenticated approval, immutable contract and selected team | Review hash, contract hash, authority and project identity |
+| Plan to coordinator | Ordered work units with goals, dependencies, criterion IDs and feedback checkpoints | Every criterion allocated exactly once, every dependency earlier, original text and targets retained |
+| Coordinator to builder | Current outcomes, relevant approved details, work order, effective paths, progress and defect evidence | Scope, accepted dependencies, assignment, candidate and permissions |
+| Builder to coordinator | Implemented or remaining outcomes, command IDs, checks, delivery and applicable continuation | Original events, results, released process, measured files and candidate identity |
+| Coordinator to independent QA | Candidate, delivery, approved criterion targets and required observations | Measurement bindings, full evidence, independent judgment and worker release |
+| QA to coordinator | Passed, failed or blocked per target | Repair measured failures in the owning unit. Keep missing proof unverified. Recheck the integrated candidate before completion. |
+
+Small working increments are the default. A single useful deliverable can be one unit.
+Engineering chooses the implementation. A request for feedback on a unit triggers
+independent QA before promotion when approved QA is on. The configured method's
+checkpoint rules still apply. Engineering self-checks cannot grant acceptance.
+
+The default strategy counts distinct admitted failure rounds against a limit of
+three. Separate Engineering failures, verified progress, stalls and time limits
+also affect the decision. A split keeps the original scope. Ineffective
+decomposition can trigger redesign, then a hold if progress still fails.
+An unavailable observer or rejected report follows the blocker path.
+
 ## Criteria and Engineering plans
 
 A new project starts with a v2 contract defining success. Approval initializes one pending ledger entry per criterion and target. Supervisor dispatches a read-only Engineering planning assignment before any implementation. Engineering uses the [selected workflow](reference/agents.md) to group criteria into manageable units. One requirement may span several units. Simple requests can use one unit.

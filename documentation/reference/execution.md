@@ -1,5 +1,27 @@
 # Execution and evidence
 
+## Default handoffs and command parsing
+
+The default builder receives the approved delivery, assumptions and applicable
+review prerequisites beside the current unit. The full contract and context
+remain available by verified reference. Supervisor creates command receipts
+after matching recorded events. The worker response schema omits the optional
+host check receipt. Canonical validation and retained evidence checks still apply.
+
+Decode the engine's displayed three-argument PowerShell invocation as quoted
+data. Check the unique marker at the start of the script or its single call
+block. Require exit propagation on call blocks. Recognize direct pinned Python
+stdin imports with or without the explicit dash. Keep the original event bytes
+and digest for admission. Parsing never executes logged commands.
+
+The stock observation instructions are scoped to local, static browser or
+service methods. Custom text is preserved. A planned positive text assertion
+paired with negative presence can gain the matching positive presence read
+within the 50-action limit. This adds no input and removes no assertion.
+CSS label pseudo-classes such as `label:nth-of-type(2)` retain CSS semantics.
+An accessible name that would make the shorthand ambiguous requires explicit
+CSS or a unique role. All identity checks are live.
+
 ## Command identities, planning and recovery
 
 Engineering can mark a separate shell command with a unique first-line comment such as `# supervisor-check:K1` and return `command_id` in its check. The released invocation indexes terminal event digests, assignment, IDs and actual exits. Admission checks the recorded events, claimed result and command relevance. Ambiguous matches fail. A supplied diagnostic cannot replace the measurement. The Windows pinned interpreter grants read access to its bundled versioned Tcl and Tk libraries. An unavailable initialization library is a blocked check. These receipts confer no independent acceptance.

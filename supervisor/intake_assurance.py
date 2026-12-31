@@ -1,6 +1,7 @@
 """Risk-directed intake coverage, bound to the exact proposed scope."""
 from copy import deepcopy
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -347,7 +348,13 @@ def behavior_plan(contract, digest, result, entries):
         for literal in item["literals"]:
             if literal not in row["expected"] or not any(
                     literal in e.get("text", e["description"]) for e in entries if e["kind"] != "discovery"):
-                raise InvalidReview("Only preserve explicitly prescribed literals for " + cid)
+                where = "this criterion" if literal not in row["expected"] else "the original instructions"
+                raise InvalidReview(
+                    "Only preserve explicitly prescribed literals for " + cid
+                    + ". The following untrusted text does not occur verbatim in " + where
+                    + ": " + json.dumps(literal[:160])
+                    + ". Check each literal against BOTH texts. Keep all required behavior and "
+                    "negative controls even when a literal belongs only to another criterion.")
         observations = [{"id": "criterion:" + cid, "description": row["expected"]}]
         observations.extend({"id": "finding:" + f["id"], "description": f["invariant"]}
                             for f in result["findings"] if f["status"] == "deferred" and f["criterion_id"] == cid)

@@ -326,7 +326,39 @@ def engineering_python(config, department):
     return exe, entries
 
 
-_CHECK = re.compile(r'^(?:"[^"\r\n]*\\pwsh\.exe"\s+-Command\s+")?# supervisor-check:(K[1-9]\d{0,3})[ \t]*\r?\n', re.I)
+_CHECK = re.compile(r"^[ \t]*# supervisor-check:(K[1-9]\d{0,3})[ \t]*\r?\n")
+
+
+def _powershell_text(command):
+    """Decode the runner's quoted argv display. Never evaluate a shell expression."""
+    import shlex
+    if not re.match(r'^"[^"\r\n]*\\pwsh\.exe"\s+-Command\s+"', command, re.I):
+        return command
+    try:
+        parts = shlex.split(command, posix=True)
+    except ValueError:
+        return command
+    if len(parts) != 3 or parts[1].casefold() != "-command":
+        return command
+    return parts[2]
+
+
+def _check_script(command):
+    """Match the first instruction in the actual call. Keep the unmodified event as evidence."""
+    text = _powershell_text(command.strip())
+    block = re.fullmatch(r"&[ \t]*\{[ \t]*\r?\n(.*)\r?\n[ \t]*\}", text, re.S)
+    if block:
+        text = block[1]
+    marker = _CHECK.match(text.lstrip("\r\n"))
+    if not marker:
+        return None, command
+    body = marker.string[marker.end():].strip()
+    if not body or re.search(r"(?m)^[ \t]*# supervisor-check:", body):
+        raise ValueError("Ambiguous Engineering check marker")
+    if block and (not re.search(r"(?:;|\n)\s*exit\s+\$LASTEXITCODE\s*$", body, re.I)
+                  or re.search(r"(?m)^\s*\}", body)):
+        return None, command
+    return marker[1], body
 
 
 def _command_index(events, assignment_id):
@@ -339,8 +371,7 @@ def _command_index(events, assignment_id):
         if event.get("type") != "item.completed" or item.get("type") != "command_execution":
             continue
         identifier = item["id"]
-        label = _CHECK.match(item.get("command", ""))
-        label = label[1] if label else None
+        label, _ = _check_script(item.get("command", ""))
         if not identifier or identifier in rows or label and label in labels:
             raise ValueError("Duplicate Engineering command identity")
         labels.add(label)
@@ -354,18 +385,11 @@ def _pinned_python_import(command, files, description, pinned, output, report, *
     import ast
     if not pinned:
         return False
-    text = command.strip()
-    # Codex displays the -Command argument with escaped paths and a separately
-    # quoted final variable. Unwrap only this representation, never a shell expression.
-    wrapper = re.fullmatch(r'"[^"]*\\pwsh\.exe"\s+-Command\s+"(.*)"(\'\$LASTEXITCODE\')?', text, re.I | re.S)
-    if wrapper:
-        text = wrapper[1].replace(r'\"', '"').replace("\\\\", "\\")
-        if wrapper[2]:
-            text += "$LASTEXITCODE"
+    text = _powershell_text(command.strip())
     match = re.fullmatch(
         r"@'\r?\n(?P<body>.*?)\r?\n'@[ \t]*\|[ \t]*&[ \t]*"
         + re.escape("'" + str(pinned[0]) + "'")
-        + r"(?:[ \t]+-[EsSB])*[ \t]+-[ \t]*(?:;|\r?\n)\s*exit\s+\$LASTEXITCODE",
+        + r"(?:[ \t]+-[EsSB])*(?:[ \t]+-)?[ \t]*(?:;|\r?\n)\s*exit\s+\$LASTEXITCODE",
         text, re.S | re.I)
     stdin = bool(match)
     if stdin and (command.count("@'") != 1 or command.count("'@") != 1):
@@ -598,7 +622,7 @@ class Runtime:
                 if item.get("status", "completed" if code == 0 else "failed") != ("completed" if code == 0 else "failed"):
                     continue
                 raw = item.get("command", "")
-                command = _CHECK.sub(lambda m: m[0].split("# supervisor-check:", 1)[0], raw)
+                _, command = _check_script(raw)
                 # cmd.exe can quote the executable inside a quoted /c argument.
                 # Match through the escaped quote while retaining the exact event as proof.
                 lower = command.casefold().replace(chr(92) + '"', '"')
@@ -818,6 +842,8 @@ class Runtime:
             workspace_ref = assignment["workspace"]["workspace_ref"]
             props["candidate"]["properties"]["workspace_ref"]["properties"] = {
                 key: {"const": value} for key, value in workspace_ref.items()}
+            # The host supplies this receipt after matching an actual terminal event.
+            props["checks"]["items"]["properties"].pop("evidence_ref", None)
             props["outcomes"]["items"]["properties"]["id"] = {"enum": allowed, "type": "string"}
             props["checks"]["items"]["properties"]["outcome_ids"]["items"] = {"enum": allowed, "type": "string"}
             for name in ("failure", "blocker"):
@@ -1018,10 +1044,9 @@ class Runtime:
             assignment = scoped_assignment()
         python = None if advisory else engineering_python(self.config, department)
         if python:
-            prompt += ("\nFor offline Python component tests inside this sandbox, use PowerShell "
-                       "& '" + str(python[0]).replace("'", "''") + "' -E -s -S -B -m unittest discover "
-                       "-s <test-directory> -v; exit $LASTEXITCODE in a dedicated command. "
-                       "This is the host standard library only. Do not use py or assume Python is on PATH.")
+            prompt += ("\nOffline Python, if needed: & '" + str(python[0]).replace("'", "''")
+                       + "' -E -s -S -B followed by the check arguments. Use this interpreter "
+                       "instead of PATH. End a dedicated native command with exit $LASTEXITCODE.")
         constitution = None
         if department == "engineering":
             policy = Path(__file__).parent / "templates" / "engineering_constitution.md"
@@ -1036,20 +1061,13 @@ class Runtime:
             prompt += ("\nCheck the supervisor checkpoint request file between manageable work steps: " +
                        str(self.cycle / "evidence" / "checkpoint-request.json") +
                        ". If requested=true, return a truthful partial candidate promptly.")
-            prompt += ("\nUse the exact pinned runtime path in the assignment where available. "
-                       "If a verification attempt is unavailable inside the Engineering sandbox, "
-                       "but the implementation and runnable delivery are ready for the independent "
-                       "restricted QA capability, report an unattempted check as not_run and an "
-                       "attempted prerequisite failure as blocked, with its command identity. "
-                       "Only claim a run when the actual command references the candidate file. "
-                       "For inline PowerShell here-strings pipe directly to node or python, "
-                       "then exit $LASTEXITCODE. Do not create a product file pretending to be a host verification receipt.")
+            prompt += ("\nUse only available pinned tools. A PowerShell here-string must pipe "
+                       "directly to the interpreter and propagate its exit code.")
         approved_scope = self.contract["authority"]["editable_paths"]
         writable_scope = exact_writes(approved_scope)
         if writable_scope != approved_scope:
             prompt += ("\nWildcard paths grant no write access. Use only these exact approved paths: "
-                       + json.dumps(writable_scope)
-                       + ". If the only allowed file is index.html, embed all CSS and JS inside it.")
+                       + json.dumps(writable_scope))
         prompt_file.write_bytes((prompt + "\n\nASSIGNMENT:\n").encode("utf-8") + governance.canonical(transport.encode(assignment)))
         output = self.cycle / (label + ".response.json")
         events = self.cycle / (label + ".events.jsonl")

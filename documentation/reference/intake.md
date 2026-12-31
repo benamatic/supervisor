@@ -1,5 +1,14 @@
 # Intake and planning internals
 
+## Review corrections and opening state
+
+On a literal mismatch the assessor receives the criterion ID, a bounded excerpt
+of the disputed data and which source lacked it. The correction must still pass
+the original verbatim checks against both the instruction and the criterion.
+Preserve negative controls even when a string belongs to another criterion.
+The browser opening-state annotation recognizes explicit absent or hidden text
+before the first interaction. Later removal is a separate obligation.
+
 ## Independent observation planning
 
 Before a new verification-required review, Supervisor checks applicable host and selected provider prerequisites without launching a guest. The independent assessor sees possible repeated examples, method gaps, action limits and conservative minimum costs for explicit account journeys. Assessed plans carry these checks in the hashed oracle and the owner review. The checks are advisory about feasibility. They cannot authorize setup, establish runtime availability on a future candidate or remove required work.

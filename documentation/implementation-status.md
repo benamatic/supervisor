@@ -1,5 +1,19 @@
 # Implementation status
 
+## Default flow audit and focused evidence
+
+A clean rerun of 8f162ed reproduced two command matching failures. A call block
+hid the first marker and adjacent quoted fragments broke the import parser.
+An older failed example also used implicit stdin. Metadata-only checks recognized
+all three after correction. A neutral Chrome fixture showed that accessible
+label shorthand intercepted a CSS pseudo-class. The fixed resolver retained
+the intended CSS, rejected a conflicting accessible label and preserved focus,
+keyboard and stale-DOM checks. Focused tests covered intake form correction,
+scope allocation, approval through QA dispatch, feedback routing, command
+binding, literal provenance and separate negative and positive controls.
+These findings cover the tested handoffs. Full delivery still requires current
+independent receipts on an unchanged candidate.
+
 ## Local reliability checks before fresh qualification
 
 Focused checks covered stateless command compilation, malformed batches, missing and duplicate identities, wrong exits, trace rejection, controlled AppContainer streams, command index changes, limited planning retry and stale discovery. A neutral Chrome page exercised nested labels, role and label lookup, Tab focus, Space toggle, ambiguity, hidden content and DOM replacement. A disposable copy of the pinned interpreter reproduced an unusable init.tcl with the earlier library set. Including the two bundled script libraries initialized Tcl and Tk 8.6.15. This comparison does not identify every cause of a historical sandbox failure.

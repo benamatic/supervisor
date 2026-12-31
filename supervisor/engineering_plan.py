@@ -138,6 +138,14 @@ once. Only reference earlier units as dependencies. Keep related criteria togeth
 split large requirements by criterion, and use one unit for simple work. Each goal describes
 a manageable, working increment. Preserve every constraint and gate. Never add obligations.
 """
+    if team == DEFAULT_TEAM:
+        prompt += """
+Default workflow. Group work by independently useful changes to the deliverable.
+For a small, single deliverable prefer one coherent unit unless dependencies or
+feedback require stages. Keep validation, errors and cleanup with the behavior
+they constrain. QA is dispatched by Supervisor. Do not create a separate unit
+solely to run tests, check packaging or repeat another unit's acceptance.
+"""
     disabled = assignment["contract"]["project"].get("qa_policy") == "disabled"
     if disabled:
         prompt += "Independent QA is disabled for this project. Omit user_feedback markers. Keep Engineering checks."

@@ -38,6 +38,28 @@ class Reliability(unittest.TestCase):
                 row, = cc.read_json(ref["path"])["observed_commands"]
                 self.assertEqual((row["event_id"], row["classification"]), ("item_2", "runtime_prerequisite"))
                 self.assertTrue(rt.measure_engineering_check(dict(check, command_id="K1", result="passed"), binding))
+                # Runner renders adjacent quoted argv fragments, including a shell call block.
+                for wrapped in (False, True):
+                    body = ("# supervisor-check:K1\n@'\nimport example\nassert 2 \"'!'\"= 1\n"
+                            "'@ | & '" + str(exe) + "' -E -s -S -B\nexit \"'$LASTEXITCODE")
+                    if wrapped:
+                        body = "& {\n" + body + "\n}"
+                    item = event(1, 0)
+                    item["item"]["command"] = r'"C:\\Tools\\pwsh.exe" -Command "' + body + "'"
+                    old = events.read_bytes()
+                    events.write_text(json.dumps(item), encoding="utf8")
+                    measured = dict(record, events=sr.file_ref(events), command_index=sr._command_index(events,"a"))
+                    governance.atomic(invocation, measured)
+                    ref = rt.measure_engineering_check(dict(check, command_id="K1",result="passed"),binding)
+                    receipt, = cc.read_json(ref["path"])["observed_commands"]
+                    self.assertEqual(receipt["event_sha256"],governance.digest(item))
+                    self.assertEqual(receipt["command"], item["item"]["command"])
+                    events.write_bytes(old)
+                    governance.atomic(invocation, record)
+                for invalid in ("Write-Output skip\n", "if ($false) {\n", "function hidden {\n"):
+                    self.assertIsNone(sr._check_script(invalid + "# supervisor-check:K1\nrun\n}")[0])
+                with self.assertRaises(ValueError):
+                    sr._check_script("# supervisor-check:K1\n# supervisor-check:K2\nrun")
                 for bad in (dict(command_id="K1"), dict(command_id="K3"), dict(result="failed"),
                             dict(result="passed"), dict(description="item_1 example.py")):
                     with self.assertRaises(ValueError):
@@ -177,3 +199,66 @@ class Reliability(unittest.TestCase):
             hints, = qa._interface_hints(rt,assignment)
             self.assertEqual(hints["controls"],[dict(selector="#status",text="Confirmed")])
             self.assertFalse(qa._interface_hints(rt,dict(assignment,candidate_manifest_sha256="c")))
+
+    def test_initial_absence_with_positive_control(self):
+        from supervisor import functional_qa as qa, acceptance_planning as ap
+        row = dict(expected="Open the page. All items start off and Done is absent.",
+                   target=dict(capability="browser"))
+        self.assertEqual(ap.initial_absences(row, ["Done", "One"]), ["Done"])
+        row["expected"] = "Open the page, then click and Done is absent."
+        self.assertEqual(ap.initial_absences(row, ["Done"]), [])
+        plan = dict(literals=["Done"], initially_absent=["Done"], independent_trace=False, requires_change=True)
+        empty = dict(operation="assert", selector="present:Done", operator="equal", expected="false")
+        show = dict(operation="click", selector="#show")
+        positive = dict(empty, selector="#output", expected="Done")
+        scenario = dict(method="browser", actions=[empty,show,positive],
+                        criterion_keys=[dict(criterion_id="x",target_key="t")])
+        ready = qa._visibility_control(scenario)
+        self.assertEqual(ready["actions"], [empty,show,dict(empty,expected="true"),positive])
+        self.assertEqual(qa._visibility_control(ready), ready)
+        qa._behavior_selection(plan, ready, False)
+        for actions in ([empty,show], [empty,positive], [positive,show,empty]):
+            with self.assertRaises(ValueError):
+                qa._behavior_selection(plan,qa._visibility_control(dict(scenario, actions=actions)),False)
+        full = dict(scenario, actions=[empty]*48+[show,positive])
+        self.assertIs(qa._visibility_control(full),full)
+
+    def test_selection_tool_scope(self):
+        from supervisor import functional_qa as qa
+        runtime = SimpleNamespace(config={})
+        local = qa._selection_prompt(runtime,["cli"],{})
+        web = qa._selection_prompt(runtime,["browser"],dict(provider="static_web"))
+        self.assertIn("stderr",local)
+        self.assertNotIn("static_browser_bound",local)
+        self.assertIn("static_browser_bound",web)
+        self.assertNotIn("dynamic_web_bound",web)
+        self.assertNotIn("stdout",web)
+        self.assertIn("dynamic_web_bound",qa._selection_prompt(runtime,["api"],{}))
+        with patch.object(qa.department_prompts,"for_call",return_value="owner text"):
+            self.assertEqual(qa._selection_prompt(runtime,["browser"],{}),"owner text")
+
+    def test_literal_diagnostic_retains_boundary(self):
+        from supervisor import intake_assurance as ia
+        row = dict(id="C",expected="No output",target_key="any",sprint_id=None,checkpoint="final")
+        entries = [dict(kind="request",description="Print Done")]
+        result = dict(criteria=[dict(criterion_id="C",literals=["Done"])],findings=[])
+        with patch.object(cc,"required_criteria",return_value=[row]):
+            with self.assertRaisesRegex(ia.InvalidReview, 'this criterion.*Done'):
+                ia.behavior_plan({}, "x", result, entries)
+            row["expected"] = "Displays Done"
+            with self.assertRaisesRegex(ia.InvalidReview, "original instructions"):
+                ia.behavior_plan({}, "x", result, [])
+            plan = ia.behavior_plan({}, "x", result, entries)
+            self.assertEqual(plan["criteria"][0]["literals"], ["Done"])
+
+    def test_css_label_pseudoclass_is_not_an_accessible_name(self):
+        from supervisor.native_qa import browser_runner as browser
+        page = Mock()
+        page.get_by_label.return_value.count.return_value = 0
+        selector = "label:nth-of-type(2) span:last-child"
+        self.assertIs(browser.resolve_live(page,selector),page.locator.return_value)
+        page.locator.assert_called_once_with(selector)
+        self.assertIs(browser.resolve_live(page,"label:Option"),page.get_by_label.return_value)
+        page.get_by_label.return_value.count.return_value = 1
+        with self.assertRaisesRegex(ValueError,"Ambiguous"):
+            browser.resolve_live(page,selector)

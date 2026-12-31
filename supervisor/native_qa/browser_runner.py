@@ -243,7 +243,16 @@ def resolve_live(page, selector):
         _, role, name = selector.split(":", 2)
         return page.get_by_role(role, name=name, exact=True)
     if selector.startswith("label:"):
-        return page.get_by_label(selector[6:], exact=True)
+        import re
+        name = selector[6:]
+        named = page.get_by_label(name, exact=True)
+        # A CSS label pseudo-class and the accessible label shorthand share a prefix.
+        if re.match(r"(?:(?:nth-(?:last-)?(?:child|of-type)|is|has|not|where)\("
+                    r"|(?:first|last|only)-(?:child|of-type)(?![\w-]))", name, re.I):
+            if named.count():
+                raise ValueError("Ambiguous label selector. Use explicit css= or a unique role.")
+            return page.locator(selector)
+        return named
     if selector.startswith("testid:"):
         return page.get_by_test_id(selector[7:])
     return page.locator(selector)

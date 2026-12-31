@@ -104,7 +104,13 @@ def initial_absences(row, literals):
     if row["target"].get("capability") != "browser":
         return []
     text = row["expected"]
-    if not re.search(r"\b(?:initial\w*|fresh|on opening|on load|at first)\b", text, re.I):
+    # Scope new inverse wording to the opening state. A later removal is not an initial condition.
+    opening = re.split(r"\b(?:then|after|click|select|activate|press|resetting|toggle)\b", text, maxsplit=1, flags=re.I)[0]
+    initial = re.search(r"\b(?:initial\w*|fresh|on opening|on load|at first|open|starts?)\b", opening, re.I)
+    if not initial:
         return []
-    return [s for s in literals if re.search(
-        r"\b(?:no|without)\s+[\x60'\"]?" + re.escape(s) + r"(?!\w)", text, re.I)]
+    def absent(literal):
+        quoted = r"(?<!\w)[\x60'\"]?" + re.escape(literal) + r"[\x60'\"]?(?!\w)"
+        return (re.search(r"\b(?:no|without)\s+" + quoted, opening, re.I)
+                or re.search(quoted + r"\s+(?:is\s+)?(?:absent|hidden|not visible|not shown)\b", opening, re.I))
+    return [literal for literal in literals if absent(literal)]

@@ -77,7 +77,18 @@ def make_assignment(contract, binding, binding_ref, context):
         "instruction": instruction,
     }
     if "environment" in context:
-        assignment["environment"] = deepcopy(context["environment"])
+        environment = assignment["environment"] = deepcopy(context["environment"])
+        if environment.get("engineering_team") == engineering_plan.DEFAULT_TEAM:
+            # Put the approved product brief beside the unit. Keep original context by reference.
+            scope = {sprint["id"]} | {o["id"] for o in sprint["outcomes"]}
+            scope.update(c["id"] for o in sprint["outcomes"] for c in o["acceptance"])
+            environment["delivery"] = deepcopy(contract["project"].get("delivery", {}))
+            environment["assumptions"] = list(contract.get("assumptions", []))
+            environment["review_prerequisites"] = [
+                deepcopy(p) for p in contract.get("prerequisites", [])
+                if not p.get("applies_to") or scope.intersection(p["applies_to"])]
+            if not environment.get("tools"):
+                environment.pop("tools", None)
     if overlay:
         assignment["execution_overlay"] = deepcopy(overlay)
     if context.get("latest_handoff_ref"):
