@@ -188,6 +188,12 @@ def status(root):
             raise ValueError("Review integrity mismatch")
         result["independent_qa"] = contract["project"].get("qa_policy") != "disabled"
         result["planning_only"] = not contract["authority"]["local_execution"]
+        result["summary"] = {
+            "objective": contract["objective"],
+            "delivery": contract["project"].get("delivery", {}),
+            "outcomes": [row["outcome"] for row in cc.requirements(contract)],
+            "authority": contract["authority"],
+        }
     if state.get("auto_proposal"):
         result["auto_answers"] = state["auto_proposal"]["answers"]
     return result
@@ -519,8 +525,9 @@ def _propose(root, directory, state, *, saved=None, findings=None):
     auth = schema["properties"]["authority"]
     for field in ("local_execution", "excluded_paths", "opaque_tracked_secrets"):
         auth["properties"].pop(field)
-    auth["properties"]["execution_intent"] = {"enum": ["propose_local_work", "owner_requested_plan_only"]}
-    auth["required"] = ["execution_intent"]
+    # The model can report an owner restriction, never grant execution.
+    auth["properties"]["planning_only_quote"] = {"type": "string", "minLength": 1}
+    auth["required"] = []
     prompt = intake_assurance.SPEC + intake_assurance.WINDOWS_BUDGET + """
 Draft the contract. Preserve exact matrix outcomes and one criterion per required target.
 Record the requested delivery form and targets. Make each promised deliverable observable
@@ -532,9 +539,12 @@ Group compatible stateless command examples by behavior and target, up to 32 cas
 including controls. Preserve inputs, outputs, exit codes and aggregate requirements.
 Limit scenarios to 30 interactions. Budget 50 browser actions including navigation,
 keys, clicks, state reads, screenshots and assertions. Keep transitions with their controls.
-Use propose_local_work for development after approval or owner_requested_plan_only for
-an explicit restriction against execution. List editable files or scoped directories without
-globs. Record missing capabilities and ungranted actions as gated prerequisites.
+Propose local work for approval. The owner decides once after reviewing this proposal.
+Leave planning_only_quote null unless the owner explicitly requests only a plan or forbids
+implementation. In that case quote their exact instruction from the conversation.
+Pending approval, offline use and missing tools do not limit the request to planning.
+List editable files or scoped directories without globs. Supervisor handles approval.
+Record only actual missing capabilities and additional permissions as prerequisites.
 Put one consequential unresolved question per unknown. Return null for absent options."""
     if prior_contract:
         prompt += """
@@ -577,11 +587,13 @@ Preserve instructions and authority. Suggestions grant no permission."""
                 "Existing project. See the pinned source inventory and workflow investigation."
             )
         authority = value["authority"]
-        intent = authority.pop("execution_intent", None)
-        if intent is not None:
-            if intent not in ("propose_local_work", "owner_requested_plan_only"):
-                raise ValueError("Unknown planning intent")
-            authority["local_execution"] = intent == "propose_local_work"
+        if "local_execution" not in authority:
+            restriction = authority.pop("planning_only_quote", None)
+            if restriction is not None and (not restriction.strip() or not any(
+                    restriction in msg["text"] for msg in state["conversation"] if msg["role"] == "user")):
+                raise ValueError("Use an exact owner instruction for planning_only_quote or leave it null")
+            # This is proposed scope. Only approve() can authorize the reviewed bytes.
+            authority["local_execution"] = restriction is None
         value["project"]["qa_policy"] = state.get("qa_policy", "final_with_disclosed_gaps")
         value["project"]["root"] = state["source_root"]
         value["project"]["mode"] = state["mode"]

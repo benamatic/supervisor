@@ -8,7 +8,9 @@ The editor covers sprint Engineering, Independent QA, Assisted QA troubleshootin
 
 ## Engineering workflow
 
-Choose **Methodology** in the workflow preview to try Agile, Waterfall, Iterative, Scrum, Kanban, Lean, Spiral, V-Model, Extreme Programming (XP) or DevOps. **Default** restores the original small increments approach. Compare the Plan and Build instructions before saving. Switching modes keeps the roles, branches and revision limits and makes no model call. Use **Undo** to recover a custom method. Chat can refine any preset. Revised instructions appear as **Custom**.
+Choose **Methodology** to load a complete Engineering team. Each preset supplies the actual ordered roles, responsibilities and method instructions. The [method guide](agents.md#method-templates) explains the choices. The preview counts sequential Engineering roles. Independent QA appears separately at feedback and final verification when enabled. The adopted workflow shows the feedback units from the current plan.
+
+Use **Edit agent** to change a role or responsibility. Choose research, advice or review and select **Add agent** to insert an optional role in phase order. **Remove agent** deletes an optional role. One planner and one builder are required. Redirect incoming branches before deleting a destination. The first edit marks a changed team **Custom**. Choosing a preset loads its original team. **Undo** restores the previous draft. **Save workflow** updates the local team for future plans. Existing plans keep their adopted roles.
 
 The saved instructions guide Engineering during planning and implementation. Supervisor retains dispatch, evidence checks and independent QA. Modes do not add tools, schedule meetings or authorize deployment.
 
@@ -42,7 +44,9 @@ While an intake is active, the composer disappears and progress moves to the top
 
 **Auto mode** starts unchecked for each project. Enable it when submitting or on the queue entry. It applies recommended planning preferences across revisions. The service continues when the tab closes. Turn Auto mode off to answer future questions manually. Consent and unclassified questions keep restricted actions disabled. Supervisor retains future acceptance obligations and shows its proposed answers at final review. It pauses on repeated questions, exhausted correction limits or unavailable evidence. Only an authenticated owner can approve the exact reviewed plan.
 
-A **Planning only** draft excludes local execution. **Request local execution plan** proposes a new review with the same behavior and restrictions except for the requested local work. This neither approves the new contract nor starts any project. Inspect the new review before selecting **Approve and Start Project**.
+Submit the request once. Review the objective, deliverable, scope and QA setting on the summary. Expand the outcomes or open the exact contract as needed. **Approve and Start Project** is the one owner action that starts the reviewed local workflow. Planning, building and QA proceed within that approval.
+
+A **Planning only** draft excludes local execution. **Request local execution plan** proposes a new review with the same behavior and restrictions except for the requested local work. Inspect the new review before selecting **Approve and Start Project**.
 
 The picker lists local control anchors by project name. An older project can use the control folder name. Only the selected service handles its project operations. A switch opens a local operator session and does not resume Engineering. See [Infrastructure](../infrastructure-042.md#shared-infrastructure-in-044) for resource selection and readiness.
 

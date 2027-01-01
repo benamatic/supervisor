@@ -1,13 +1,6 @@
 """Read-only Engineering proposals and deterministic criterion allocation."""
 from supervisor import engineering_flow, governance, intake_assurance, project_contract as cc
-
-DEFAULT_TEAM = {
-    "methodology": "Small working increments, simplest useful delivery first.",
-    "workflow": [
-        {"phase": "plan", "role": "Engineer", "responsibility": "Organize the approved criteria."},
-        {"phase": "build", "role": "Engineer", "responsibility": "Implement and check the assigned behavior."},
-    ],
-}
+from supervisor.engineering_methods import DEFAULT_TEAM, feedback_each_unit
 
 
 def validate_team(team):
@@ -135,19 +128,26 @@ def execute(assignment, runtime):
     notes, _ = engineering_flow.run_stage(runtime, team, "research", assignment)
     step = next(s for s in team["workflow"] if s["phase"] == "plan")
     prompt = role_prompt(team, step) + """
-Plan the approved work read-only. Use the request and corrections as context within the
-contract. Choose the simplest viable design. Describe the working behavior, approach and
+Plan the approved work read-only. Follow team.workflow in order. Research informs your
+plan. Name the relevant advisory, build and review roles in the goals where they have
+a handoff. Use only the listed roles. The builder alone edits the stage. Supervisor
+routes the work and checks coverage. Use the approved request and corrections.
+Choose the simplest viable design. Describe the working behavior, approach and
 how to observe it in each goal. Keep a small product in one unit. Split only for useful
 increments or required feedback. Use unique work IDs distinct from contract IDs, assign
 each criterion ID once and depend only on earlier units. Leave testing to the work it covers.
 """
     disabled = assignment["contract"]["project"].get("qa_policy") == "disabled"
+    each = not disabled and feedback_each_unit(team)
     if disabled:
-        prompt += "Omit user_feedback. Engineering still checks its work."
+        prompt += "Independent QA is off. Omit user_feedback. Engineering still checks its work."
     else:
-        prompt += """Set user_feedback for an intermediate demonstration or required feedback.
-QA can review the staged code or run a small check there. Final acceptance is separate.
-QA cannot grant owner approval."""
+        prompt += ("Supervisor requests Independent QA feedback before promoting every unit."
+                   if each else "Set user_feedback for an intermediate demonstration or required feedback.")
+        prompt += """
+Independent QA can inspect staged code or try a focused check. It separately verifies
+the final candidate. Supervisor verifies the evidence. Never assign these tasks to
+Engineering or ask for owner approval."""
     for attempt in range(2):
         proposal = runtime.invoke("engineering", "engineering_roadmap", prompt, dict(assignment, handoffs=notes) if notes else assignment)
         try:
@@ -157,8 +157,7 @@ QA cannot grant owner approval."""
             if disabled:
                 for unit in proposal["units"]:
                     unit.pop("user_feedback", None)
-            elif team["methodology"].splitlines()[0] in {
-                    "Agile", "Iterative", "Scrum", "Spiral", "Extreme Programming (XP)"}:
+            elif each:
                 for unit in proposal["units"]:
                     unit["user_feedback"] = True
             break

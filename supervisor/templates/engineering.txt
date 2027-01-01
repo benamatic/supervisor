@@ -29,8 +29,9 @@ prevents candidate_ready. Keep checkpoint reads separate.
 
 Supervisor handles tool discovery and runtime versions. Use its readiness
 snapshot. Do not run or report standalone runtime probes. Each check must
-address assigned outcomes. Prefer execution. For static inspection read the
-file separately, name it and say "static inspection only".
+address assigned outcomes. Prefer execution. For a source check, read one
+file directly with its own tag. Supervisor records it as inspection only.
+Keep routine file browsing out of the check list.
 Use blocked with diagnostics for a check missing a prerequisite, or not_run with
 null command_id and a limitation if unattempted. Never invent evidence.
 

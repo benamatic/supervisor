@@ -24,13 +24,13 @@ class QueueTests(unittest.TestCase):
             anchor.mkdir()
             self.roots.append(ls.control(anchor))
 
-    def add(self, index, auto=False, independent_qa=False):
+    def add(self, index, auto=False, independent_qa=False, objective=None):
         root = self.roots[index]
         key = str(index+1)*32
         label = ["Flute exercises", "Rail schedules"][index]
         upload = lane.upload(root, key, "brief.txt", label.encode())
         result = web.mutate(None, root, "queue-submit", dict(session_id=key, auto=auto, independent_qa=independent_qa, project_name=label,
-                            objective=label, attachments=[dict(attachment_id=upload)]))
+                            objective=objective or label, attachments=[dict(attachment_id=upload)]))
         return result, upload
 
     def test_direct_submit_advances_approved_head_without_dashboard(self):
@@ -244,7 +244,7 @@ class QueueTests(unittest.TestCase):
         def model(prompt, context, schema, **kwargs):
             if "scope_digest" not in context:
                 d = intake_draft()
-                d["authority"] = dict(execution_intent="propose_local_work")
+                d["authority"] = dict(planning_only_quote=None)
                 d["requirements"][0]["acceptance"][0].update(
                     target={"platform":"windows","capability":"native"})
                 return d
@@ -261,17 +261,22 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(view["intake"]["phase"],"review",view["intake"].get("error"))
         self.assertFalse(view["intake"]["planning_only"])
         self.assertFalse(view["intake"]["approval_path"])
+        self.assertTrue(view["intake"]["independent_qa"])
+        self.assertTrue(view["intake"]["summary"]["authority"]["local_execution"])
         scope = ls.read(pi._revision(Path(first["control"]),view["intake"]["current_review_sha256"])/"contract.json")
         pi.intake_assurance.verify(scope)
         self.assertEqual(len(scope["requirements"]),len(intake_draft()["requirements"]))
+        self.assertEqual(view["intake"]["summary"]["outcomes"], [o["outcome"] for o in scope["requirements"]])
 
     def test_plan_only_needs_explicit_new_review(self):
-        first,_ = self.add(0)
+        restriction = "Only prepare a plan"
+        first,_ = self.add(0, objective=restriction + " for flute exercises")
         control = Path(first["control"])
         a,b = self.roots
         d = intake_draft()
         d["requirements"] = d["requirements"][:1]
-        d["authority"]["local_execution"] = False
+        del d["authority"]["local_execution"]
+        d["authority"]["planning_only_quote"] = restriction
         with patch.object(pi.adoption,"codex_request",return_value=d):
             ls.worker(Path(first["source"]),first["id"])
         old = lane.view(a)["intake"]

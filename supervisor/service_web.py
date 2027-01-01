@@ -358,7 +358,8 @@ def get(source, root, path):
         return dict(history, qa_recovery=qa_activity.preference(cfg, root)[1])
     if route.path == "/api/engineering-workflow":
         import engine_settings
-        return engine_settings.workflow_view(settings_root(root))
+        from supervisor.engineering_methods import METHODS
+        return dict(engine_settings.workflow_view(settings_root(root)), methods=METHODS)
     if route.path == "/api/settings":
         from supervisor import qa_activity
         from local_service import read

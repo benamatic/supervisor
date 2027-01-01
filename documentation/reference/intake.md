@@ -69,6 +69,10 @@ New desktop drafts classify a graphical launch by the visible result even when a
 
 Supervisor supplies source, identity, verification and permission fields. Planning describes the product and proposes either local work after final approval or a planning-only scope when explicitly requested. The independent reviewer completes one slot per source, criterion and prior finding. Supervisor assigns new finding IDs, attaches targets and binds the scope. A malformed form can be corrected once on the same review pass in Auto mode. Validation still applies in full. Scope corrections use one slot per affected outcome and one explanation per defect. Mixed reports resolve defects before presenting decisions.
 
+For a new build request Supervisor proposes local execution by default. A planning-only restriction must quote the owner's conversation. Missing tools and pending approval are separate concerns. The summary is projected from the current fingerprinted contract. Proposing local work grants no execution rights. The authenticated approval remains bound to the exact contract and rendered review.
+
+Supervisor retains the original assessment. Only suggested output text that appears verbatim in the supplied instructions can create an exact-text check. Computed examples remain in the full required observation. Missing criteria or misplaced prescribed output still require correction.
+
 A saved plan that excludes local execution cannot be approved to start. An explicit request for a local execution plan checks the previous review, source and context, preserves other boundaries and commissions a new assessment. Only the new exact contract can then be approved.
 
 Answering a question pins the correction to the existing intake. Supervisor checks the source identity, file hashes and pinned context before reusing prior discovery. Changes to other inputs trigger a new investigation. Independent checks and exact approval still apply to the revised plan.

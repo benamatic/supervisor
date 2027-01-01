@@ -1,5 +1,13 @@
 # Implementation status
 
+## Intake through Engineering handoff
+
+New requests propose local development for one exact owner approval. A planning-only draft requires an owner quote. Onboarding displays the reviewed scope, delivery, outcomes and QA policy. Examples invented to illustrate a criterion stay in its full observation without becoming owner-prescribed wording. Supervisor identifies the scope of a tagged source read from its verified event.
+
+The [Engineering team catalog](reference/agents.md#method-templates) supplies the dashboard and planner. The editor can add optional agents, remove them or change responsibilities. Independent QA appears separately when enabled. Existing adopted plans keep their teams.
+
+The live campaign stopped before these changes. The two approved runs recorded runtime readiness, then stopped at source-read binding. A third intake stopped during review. No product verdict was reached. These updates have syntax and inventory checks only. Live behavior remains unverified.
+
 ## Runtime readiness belongs to Supervisor
 
 Supervisor now records the verified host Python version or the authorized

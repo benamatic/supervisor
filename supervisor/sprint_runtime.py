@@ -378,8 +378,13 @@ def _check_script(command):
     return marker[1], body
 
 
-def _source_read(command, files, stage, *, description=None):
-    """Recognize a direct, single candidate read. No pipelines, expressions or globs."""
+def _source_read(command, files, stage, *, description=None, tagged_output=None):
+    """Bind a single literal file to its inventory entry. Never infer execution."""
+    # A tagged read can show a line range. Only a nonempty, fixed projection
+    # qualifies. The original event (including any selection) remains the proof.
+    if isinstance(tagged_output, str) and tagged_output.strip():
+        command = re.sub(r"[ \t]*\|[ \t]*Select-Object[ \t]+-(?:First|Last)[ \t]+[1-9][0-9]*[ \t]*$",
+                         "", command, flags=re.I)
     match = re.fullmatch(
         r"""(?:Get-Content|cat|type)\s+(?:-Raw\s+)?(?:(?:-LiteralPath|-Path)\s+)?"""
         r"""(['"]?)((?:[A-Za-z]:[\\/])?[\w./\\ -]+?)\1(?:\s+-Raw)?""", command.strip(), re.I)
@@ -726,14 +731,19 @@ class Runtime:
                 # Without a tag _check_script retains the runner display.
                 # Decode a single command only for the static-read grammar.
                 inspection = command if label or identity["command_id"] else _powershell_text(command.strip())
-                static_inspection = _source_read(inspection, actual["files"], self.stage,
-                    description=description if not label and not ids else None)
-                if static_inspection and inspection != command and "command_index" not in invocation:
-                    continue
+                static_inspection = _source_read(
+                    inspection, actual["files"], self.stage,
+                    description=description if not label and not ids else None,
+                    tagged_output=item.get("aggregated_output") if label else None)
                 if static_inspection:
-                    limitation = check.get("limitation") or ""
-                    if (not re.search(r"\b(?:static|source inspection|source review)\b", limitation, re.I)
-                            or re.search(r"\b(?:ran|executed|launched|invoked|exit code)\b", description)):
+                    if inspection != command and "command_index" not in invocation:
+                        continue
+                    # With a verified tag the host knows the scope from the command.
+                    # Older untagged reports still need an explicit scope limitation.
+                    if not label and not re.search(r"\b(?:static|source inspection|source review)\b",
+                                                   check.get("limitation") or "", re.I):
+                        continue
+                    if re.search(r"\b(?:ran|executed|launched|invoked|exit code)\b", description):
                         continue
                 elif re.match(r"^(?:get-content|cat|type)\s", inspection, re.I):
                     continue
@@ -765,7 +775,7 @@ class Runtime:
                                                     "source_inspection" if static_inspection else check["result"]),
                                  "events": invocation["events"]})
 
-        def measurement_result(commands, reported, parser_files):
+        def measurement_result(commands):
             if not commands:
                 raise ValueError("Engineering check lacks actual matching command event")
             if len(commands) != 1:
@@ -785,7 +795,7 @@ class Runtime:
                 governance.atomic(evidence, record)
             return file_ref(evidence)
 
-        return measurement_result(commands, reported, parser_files)
+        return measurement_result(commands)
 
     def capture_candidate(self, assignment, result):
         if self.agency.pending_worker_records(Path(self.config["state_dir"])):

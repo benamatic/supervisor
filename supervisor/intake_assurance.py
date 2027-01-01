@@ -355,25 +355,24 @@ def behavior_plan(contract, digest, result, entries):
     """Bind every criterion and deferred invariant without designing a test."""
     rows = {r["id"]: r for r in cc.required_criteria(contract)}
     criteria = []
+    instructions = [e.get("text", e["description"]) for e in entries if e["kind"] != "discovery"]
     for item in result["criteria"]:
         cid = item["criterion_id"]
         row = rows.pop(cid, None)
         if not row:
             raise InvalidReview("Duplicate or unknown behavior: " + cid)
-        for literal in item["literals"]:
-            if literal not in row["expected"] or not any(
-                    literal in e.get("text", e["description"]) for e in entries if e["kind"] != "discovery"):
-                where = "this criterion" if literal not in row["expected"] else "the original instructions"
-                raise InvalidReview(
-                    "Only preserve explicitly prescribed literals for " + cid
-                    + ". The following untrusted text does not occur verbatim in " + where
-                    + ": " + json.dumps(literal[:160])
-                    + ". Check each literal against BOTH texts. Keep all required behavior and "
-                    "negative controls even when a literal belongs only to another criterion.")
+        # An example calculated for a scenario is still part of the full observation.
+        # Only verbatim owner text can impose an additional exact-output constraint.
+        literals = [text for text in dict.fromkeys(item["literals"])
+                    if any(text in source for source in instructions)]
+        for text in literals:
+            if text not in row["expected"]:
+                raise InvalidReview("Prescribed output missing from this criterion " + cid
+                                    + ": " + json.dumps(text[:160]))
         observations = [{"id": "criterion:" + cid, "description": row["expected"]}]
         observations.extend({"id": "finding:" + f["id"], "description": f["invariant"]}
                             for f in result["findings"] if f["status"] == "deferred" and f["criterion_id"] == cid)
-        criteria.append(dict(item, target_key=row["target_key"], expected_sha256=governance.digest(row),
+        criteria.append(dict(item, literals=literals, target_key=row["target_key"], expected_sha256=governance.digest(row),
                              sprint_id=row["sprint_id"], checkpoint=row["checkpoint"], owner="qa",
                              defer_until=row.get("defer_until"), required_observations=observations))
     if rows:

@@ -147,11 +147,12 @@ class Reliability(unittest.TestCase):
             check = dict(result="passed", description="Inspect lib/example.py", command_id="K1",
                          limitation="Source inspection only.")
 
-            def observe(body, *, tagged=True, copies=1, **overrides):
+            def observe(body, *, tagged=True, copies=1, output="", **overrides):
                 cmd = r'"C:\\Tools\\pwsh.exe" -Command ' + "'# supervisor-check:K1\n" + body + "'"
                 if not tagged:
                     cmd = cmd.replace("# supervisor-check:K1\n", "")
-                item = dict(type="command_execution", id="item_1", command=cmd, exit_code=0)
+                item = dict(type="command_execution", id="item_1", command=cmd, exit_code=0,
+                            aggregated_output=output)
                 events.write_text("\n".join(json.dumps(dict(type="item.completed",
                     item=dict(item, id=f"item_{i}"))) for i in range(copies)), encoding="utf8")
                 record = dict(assignment_id="a", events=sr.file_ref(events), process=sr.file_ref(process),
@@ -186,7 +187,16 @@ class Reliability(unittest.TestCase):
             for bad in ("cat other/example.py", read + "; exit 0", read + " | Out-Null"):
                 with self.assertRaises(ValueError):
                     observe(bad)
-            for bad in (dict(limitation=None), dict(command_id="K2"), dict(description="Ran lib/example.py")):
+            for body in (read, read+" | Select-Object -Last 7"):
+                receipt = observe(body, limitation=None, output="excerpt")
+                self.assertIn("source inspection only", receipt["scope"])
+                self.assertEqual(receipt["observed_commands"][0]["classification"], "source_inspection")
+            for suffix in (" | Select-Object -Last 3; exit 0", " | Out-Null", " | Select-Object -First $n"):
+                with self.assertRaises(ValueError):
+                    observe(read + suffix, output="excerpt")
+            with self.assertRaises(ValueError):
+                observe(read+" | Select-Object -Last 3")
+            for bad in (dict(command_id="K2"), dict(description="Ran lib/example.py")):
                 with self.assertRaises(ValueError):
                     observe(read, **bad)
 
@@ -1017,10 +1027,12 @@ class Reliability(unittest.TestCase):
             with self.assertRaisesRegex(ia.InvalidReview, 'this criterion.*Done'):
                 ia.behavior_plan({}, "x", result, entries)
             row["expected"] = "Displays Done"
-            with self.assertRaisesRegex(ia.InvalidReview, "original instructions"):
-                ia.behavior_plan({}, "x", result, [])
+            row["expected"] = "Displays Done and the computed value 42"
+            result["criteria"][0]["literals"].append("42")
             plan = ia.behavior_plan({}, "x", result, entries)
             self.assertEqual(plan["criteria"][0]["literals"], ["Done"])
+            self.assertEqual(plan["criteria"][0]["required_observations"][0]["description"], row["expected"])
+            self.assertEqual(result["criteria"][0]["literals"], ["Done", "42"])
 
     def test_multiline_label(self):
         from supervisor import functional_qa as qa

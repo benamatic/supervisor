@@ -532,6 +532,23 @@ function readable(value){
   return value;
 }
 const colId=["ID",r=>r.id], colTitle=["Description",r=>readable(r.title||r.text||r.summary)], colStatus=["Status",r=>badge(r.status)];
+function projectSummary(panel,summary){
+  const {objective,delivery,outcomes,authority}=summary;
+  panel.append(node("p",objective,"review-objective"));
+  if(delivery.form)panel.append(node("p",[delivery.form,...(delivery.targets||[])].join(" \u00b7 ")));
+  const details=node("details",null,"details-panel"),list=node("ul");
+  details.append(node("summary","What the build must do ("+outcomes.length+")"),list);
+  for(const outcome of outcomes)list.append(node("li",outcome));
+  panel.append(details);
+  const scope=authority.editable_paths||[];
+  if(scope.length)panel.append(node("p","Editable scope \u00b7 "+scope.map(path=>path==="."?"Project folder":path).join(", ")));
+  if(authority.excluded_paths?.length)panel.append(node("p","Excluded \u00b7 "+authority.excluded_paths.join(", ")));
+  for(const key of ["external_actions","destructive_actions"]){
+    for(const entry of authority[key]||[])panel.append(node("strong",
+      (key==="external_actions"?"External action":"Destructive action")+" \u00b7 "+entry.operation+" "+entry.target));
+  }
+}
+
 function reviewDecisions(plan,intake){
   const questions=intake.questions?.length?intake.questions:[intake.question];
   const suggestions=intake.decisions;
@@ -768,6 +785,7 @@ async function render(generation){
       const count=intake.questions?.length||1;
       const plan=panel(deciding&&!busy&&!resolving?count+(count===1?" decision":" decisions")+" to review · "+intake.project_name:"Project review");
       if(deciding)plan.append(node("p",intake.objective,"review-objective"));
+      if(intake.phase==="review"&&intake.summary)projectSummary(plan,intake.summary);
       if(intake.auto_answers?.length){
         plan.append(node("h4","Auto mode suggestions for your review"));
         for(const row of intake.auto_answers)plan.append(node("p",row.question+" "+row.preference));
@@ -782,10 +800,10 @@ async function render(generation){
         plan.append(node("p","This draft excludes local execution. No approval was recorded. Request a new review that proposes local development after approval. All other restrictions stay in place."));
         button(plan,"Request local execution plan",()=>act("local-plan",{intake_id:intake.intake_id,reviewed_sha256:intake.current_review_sha256}));
       }else if(intake.phase==="review"&&!busy){
-        plan.append(node("p","Approval authorizes local work within this exact contract. Review its scope and permissions before starting."));
+        plan.append(node("p","Approval starts local work within this contract."));
         plan.append(node("p",intake.independent_qa===false?
           "Independent QA is off. Delivery will be local and unverified.":
-          "Independent QA is on. Missing verification blocks delivery.","review-objective"));
+          "Independent QA is on. Supervisor coordinates the build, checks, repairs and final verification before delivery.","review-objective"));
         const runtime=node("input");runtime.placeholder="Authorized reviewed runtime profile path (optional)";
         runtime.setAttribute("aria-label",runtime.placeholder);const runtimeLabel=node("label","Confirm runtime profile when required");runtimeLabel.append(runtime);plan.append(runtimeLabel);
         button(plan,"Approve and Start Project",()=>approveProject(active,{intake_id:intake.intake_id,sha256:intake.current_review_sha256,
@@ -854,7 +872,7 @@ async function render(generation){
       if(snap.engineering_team){
         const summary=node("details",null,"details-panel"),diagram=node("div");
         summary.append(node("summary","Adopted workflow for "+snap.project),diagram);
-        workflowPreview(snap.engineering_team,diagram,snap.feedback_units||[]);p.append(summary);
+        workflowPreview(snap.engineering_team,diagram,workflow.methods,snap.feedback_units||[]);p.append(summary);
       }else p.append(node("p",snap.blocker?.reason||"Waiting for Engineering to propose a roadmap."));
       projectRequirements();
       if(!snap.sprint_position)return;
@@ -898,68 +916,68 @@ function workflowDecision(decision){
 }
 
 // Save the instructions themselves. A pinned plan must keep working if a preset changes later.
-const engineeringMethods=[
-  {name:"Default",methodology:"Small working increments, simplest useful delivery first."},
-  {name:"Agile",summary:"Deliver the most valuable usable change first.",
-    plan:"Order small end-to-end features by user value and dependencies.",
-    build:"Demonstrate each increment and use measured feedback to propose changes to remaining work."},
-  {name:"Waterfall",summary:"Design the solution up front and follow a dependency order.",
-    plan:"Map the full scope, interfaces and dependencies before sequencing work from foundations to integration.",
-    build:"Settle the design before coding, verify each completed stage and trace integration results to the requirements."},
-  {name:"Iterative",summary:"Improve a working version through successive passes.",
-    plan:"Start with a runnable baseline and group the remaining criteria into successive refinements.",
-    build:"Measure the baseline, refine the assigned behavior and compare the result with earlier passes."},
-  {name:"Scrum",summary:"Organize a prioritized backlog around sprint goals.",
-    plan:"Group related criteria into small sprints. Give each sprint one goal and a demonstrable increment.",
-    build:"Work toward the sprint goal, check the definition of done against the assigned criteria and report impediments and lessons."},
-  {name:"Kanban",summary:"Keep one item in progress and finish it before pulling another.",
-    plan:"Order small independently deliverable items by readiness, priority and dependencies.",
-    build:"Finish the current item, surface blockers early and record what is ready for handoff. Avoid starting unrelated work."},
-  {name:"Lean",summary:"Deliver value with fewer handoffs and less rework.",
-    plan:"Find the shortest delivery path for every approved outcome. Group related work to remove redundant steps.",
-    build:"Reuse proven components, make the smallest complete change and verify it at the source. Preserve every required check."},
-  {name:"Spiral",summary:"Address the highest risks in repeated cycles.",
-    plan:"Order work by technical risk and dependencies. Name the uncertainty each cycle must resolve.",
-    build:"Compare alternatives, test the riskiest assumption with a bounded experiment, then implement and verify the complete increment."},
-  {name:"V-Model",summary:"Pair design decisions with verification at each level.",
-    plan:"Map requirements to acceptance checks, system design to integration checks and components to unit checks.",
-    build:"Define expected results before coding. Verify from components through integration and trace each result to its criterion."},
-  {name:"Extreme Programming (XP)",summary:"Use test-first development and frequent integration.",
-    plan:"Split behavior into small testable stories with clear examples and minimal dependencies.",
-    build:"Write a failing test, make it pass, then refactor. Integrate frequently and rerun the relevant checks after each change."},
-  {name:"DevOps",summary:"Build repeatable delivery and operational checks into each change.",
-    plan:"Pair each feature with applicable build, configuration, observability and rollback checks.",
-    build:"Automate reproducible local builds and tests. Verify startup and recovery where applicable. Deployment and external actions require explicit authority."}
-].map(m=>({...m,methodology:m.methodology||[m.name,m.summary,"Planning — "+m.plan,"Implementation — "+m.build].join("\n")}));
-
-function workflowMethod(team){
-  return engineeringMethods.find(m=>m.methodology===team.methodology);
+function workflowMethod(team,methods){
+  const preset=methods.find(m=>m.team.methodology===team.methodology);
+  if(!preset||team.max_revisions!=null||team.workflow.length!==preset.team.workflow.length)return null;
+  return team.workflow.every((s,i)=>{
+    const ref=preset.team.workflow[i];
+    return !s.branch&&!s.id&&s.phase===ref.phase&&s.role===ref.role&&s.responsibility===ref.responsibility;
+  })?preset:null;
 }
 
-function methodPicker(onSelect){
+function methodPicker(methods,onSelect){
   const field=node("label",null,"flow-picker"),select=node("select");
   field.append(node("span","Methodology"),select);
-  for(const m of engineeringMethods){
+  for(const m of methods){
     const option=node("option",m.name);option.value=m.name;select.append(option);
   }
-  const custom=node("option","Custom · from chat");custom.value="";custom.disabled=true;select.append(custom);
+  const custom=node("option","Custom");custom.value="";custom.disabled=true;select.append(custom);
   select.onchange=()=>{
-    const method=engineeringMethods.find(m=>m.name===select.value);
-    if(method)onSelect(method.methodology);
+    const method=methods.find(m=>m.name===select.value);
+    if(method)onSelect(method.team);
   };
-  return {field,select,show(team,waiting){
-    const method=workflowMethod(team);
+  return {field,show(team,waiting){
+    const method=workflowMethod(team,methods);
+    const base=methods.find(m=>m.team.methodology===team.methodology);
+    custom.textContent=base?"Custom \u00b7 "+base.name:"Custom";
     custom.hidden=!!method;select.value=method?.name||"";select.disabled=waiting;
   }};
 }
 
+function agentControls(body,step,index,steps,editor){
+  const edit=node("details",null,"flow-edit");
+  edit.append(node("summary","Edit agent"));
+  for(const [key,label,max] of [["role","Agent name",80],["responsibility","Responsibility",2000]]){
+    const field=node("label",label),input=node(key==="role"?"input":"textarea");
+    input.value=step[key];input.maxLength=max;input.required=true;
+    if(key==="responsibility")input.rows=3;
+    let started=false;
+    input.oninput=()=>{
+      editor.change(index,key,input.value,!started);started=true;
+      body.querySelector(key==="role"?".flow-heading strong":"p").textContent=input.value;
+    };
+    input.onblur=()=>{started=false;};
+    field.append(input);edit.append(field);
+  }
+  if(step.phase==="plan"||step.phase==="build"){
+    edit.append(node("small","This required role can be renamed or reassigned."));
+  }else{
+    const linked=step.id&&steps.some(s=>s.branch&&[s.branch.yes,s.branch.no].includes(step.id));
+    if(linked)edit.append(node("small","Ask Supervisor to redirect the incoming branch before removing this agent."));
+    else button(edit,"Remove agent",()=>editor.remove(index));
+  }
+  body.append(edit);
+}
 
-function workflowPreview(team,container,adopted=null){
+function workflowPreview(team,container,methods,adopted=null,editor=null){
   container.replaceChildren();
   const steps=team.workflow,labels={research:"Research",plan:"Plan",advise:"Advise",build:"Build",review:"Review"};
   const loops=steps.some(s=>s.phase==="review"&&(!s.branch||[s.branch.yes,s.branch.no].includes("revise")));
-  const method=workflowMethod(team);
-  container.append(node("p",method?.summary?method.name+" \u00b7 "+method.summary:team.methodology,"flow-method"));
+  const base=methods.find(m=>m.team.methodology===team.methodology);
+  const qa=(snap.independent_qa??statusData.progress?.independent_qa??statusData.intake?.independent_qa)!==false;
+  const method=node("p",base?.summary||team.methodology,"flow-method");
+  const count=node("small",steps.length+" Engineering agents \u00b7 "+(qa?"Independent QA on":"Independent QA off"));
+  container.append(method,count);
   const list=node("ol",null,"flow-track");
   const label=s=>(steps.indexOf(s)+1)+" · "+s.role+" ("+labels[s.phase]+")";
   function destination(step,key){
@@ -975,7 +993,6 @@ function workflowPreview(team,container,adopted=null){
     const title=node("div",null,"flow-heading");
     title.append(node("strong",s.role),node("span",labels[s.phase],"flow-phase"));
     body.append(title,node("p",s.responsibility));
-    if(method?.[s.phase])body.append(node("p",method[s.phase],"flow-practice"));
     if(s.phase==="plan"||s.phase==="build")
       body.append(node("small",s.phase==="plan"?"Once after approval · Supervisor validates the plan":"Per work unit · Can edit staged files"));
     if(s.branch||s.phase==="review"){
@@ -989,27 +1006,34 @@ function workflowPreview(team,container,adopted=null){
       }
       body.append(fork);
     }
+    if(editor)agentControls(body,s,i,steps,editor);
     list.append(item);
+  }
+  function checkpoint(title,tag,detail){
+    const item=node("li",null,"flow-node flow-checkpoint"),body=node("div",null,"flow-body");
+    const header=node("div",null,"flow-heading");
+    header.append(node("strong",title),node("span",tag,"flow-phase"));
+    body.append(header,node("p",detail));item.append(node("span",list.children.length+1,"flow-index"),body);
+    list.append(item);
+  }
+  if(qa){
+    const each=methods.some(m=>m.feedback_each_unit&&m.name===team.methodology.split(/\r?\n/)[0]);
+    const feedback=adopted?
+      (adopted.length?"Before promotion for "+adopted.join(", ")+".":"On Engineering request."):
+      (each?"Before promoting each work unit.":"On Engineering request or at a planned checkpoint.");
+    checkpoint("Independent QA","Feedback",feedback+" Review code or try a focused check. Findings go back through Supervisor.");
+    checkpoint("Independent QA","Final verification","Verify every approved criterion on the finished candidate. Send observations and evidence to Supervisor.");
+    checkpoint("Supervisor","Delivery","Check the evidence and candidate. Return confirmed defects to Engineering for repair and recheck.");
+  }else{
+    checkpoint("Supervisor","Local delivery","Independent QA is off. The delivered result remains unverified.");
   }
   container.append(list);
   if(loops){
     const count=team.max_revisions||1;
     container.append(node("p",team.max_revisions?
       "After "+count+" automatic revision"+(count===1?"":"s")+", another change request pauses for your decision.":
-      "One follow-up, then handoff. Ask to add a review loop to change this.","flow-limit"));
+      "One internal revision, then handoff to Supervisor.","flow-limit"));
   }
-  const each=["Agile","Iterative","Scrum","Spiral","Extreme Programming (XP)"].includes(team.methodology.split(/\r?\n/)[0]);
-  if(adopted&&snap.independent_qa===false){
-    container.append(node("div","Independent QA off · Local build only","flow-end"));return;
-  }
-  const checks=adopted?
-    (adopted.length?"QA feedback before promotion for "+adopted.join(", ")+". Final verification is separate.":
-      "Engineering can request feedback during the build. Independent QA verifies the final build."):
-    each?
-    "QA reviews each increment before promotion. It can read code or try a focused check. Final QA stays separate.":
-    "Engineering can request QA feedback at any time. Marked units get a review before promotion. Final QA stays separate.";
-  container.append(node("p",checks,"flow-feedback"));
-  container.append(node("div","Supervisor checks delivery and applies the approved QA setting","flow-end"));
 }
 
 function workflowDesigner(saved){
@@ -1049,25 +1073,65 @@ function workflowDesigner(saved){
   const title=node("div",null,"flow-heading"),actions=node("div",null,"flow-actions");
   title.append(node("h3","Workflow preview"),mark);
   actions.append(undo,discard,save);
-  const picker=methodPicker(methodology=>{
-    if(waiting||methodology===team.methodology)return;
-    history.push(team);team={...team,methodology};log.length=0;
+  function replaceTeam(next){
+    if(waiting)return;
+    history.push(team);team=next;log.length=0;
     dirty=true;error.textContent="";paint();
-  });
-  visual.append(title,picker.field,node("small","Switching modes keeps your roles, branches and review limits."),diagram,actions,node("small","Saves on this computer for future plans. Existing projects keep their adopted workflow."));
+  }
+  const picker=methodPicker(saved.methods,replaceTeam);
+  const editor={
+    change(index,key,value,start){
+      if(start)history.push(team);
+      const workflow=team.workflow.slice();
+      workflow[index]={...workflow[index],[key]:value};
+      team={...team,workflow};dirty=true;log.length=0;error.textContent="";sync();
+    },
+    remove(index){
+      replaceTeam({...team,workflow:team.workflow.filter((_,i)=>i!==index)});
+    }
+  };
+  const insert=node("div",null,"flow-actions"),phase=node("select"),add=node("button","Add agent","secondary");
+  phase.setAttribute("aria-label","New agent phase");
+  const roles={
+    research:["Research before planning","Researcher","Identify constraints and reusable components for the planner."],
+    advise:["Advice before building","Advisor","Identify implementation risks for the assigned work."],
+    review:["Review after building","Reviewer","Check the change for concrete defects and report their impact."]
+  };
+  for(const [key,[label]] of Object.entries(roles)){
+    const opt=node("option",label);opt.value=key;phase.append(opt);
+  }
+  add.onclick=()=>{
+    if(waiting||team.workflow.length>=12)return;
+    const key=phase.value,[,role,responsibility]=roles[key];
+    const workflow=team.workflow.slice(),step={phase:key,role,responsibility};
+    if(team.max_revisions)step.id="agent_"+crypto.randomUUID().slice(0,8);
+    const at=key==="review"?workflow.length:workflow.findIndex(s=>s.phase===(key==="research"?"plan":"build"));
+    workflow.splice(at,0,step);
+    replaceTeam({...team,workflow});
+    const edit=diagram.querySelectorAll(".flow-edit")[at];edit.open=true;
+    const input=edit.querySelector("input");input.focus();input.select();
+  };
+  insert.append(phase,add);
+  visual.append(title,picker.field,node("small","Choose a method to load its team. Edits create a custom workflow. Undo restores your last change."),
+    insert,diagram,actions,node("small","Save for future plans on this computer. Current projects keep their adopted team. Independent QA follows each project\u2019s onboarding setting."));
   grid.append(chat,visual);root.append(grid);
   const error=node("p",null,"intake-error");error.setAttribute("role","alert");chat.append(error);
   function sync(){
     picker.show(team,waiting);
     const changed=JSON.stringify(team)!==JSON.stringify(saved.team);
+    const invalid=team.workflow.some(s=>!s.role.trim()||!s.responsibility.trim());
+    diagram.inert=waiting;phase.disabled=waiting;
+    add.disabled=waiting||team.workflow.length>=12;
+    add.title=team.workflow.length>=12?"Up to 12 Engineering agents":"";
+    if(invalid)error.textContent="Each agent needs a name and a responsibility.";
     mark.textContent=changed?"Draft":"Saved";
     mark.className="flow-phase"+(changed?" draft":"");
-    send.disabled=waiting||!text.value.trim();save.disabled=waiting||!changed||!!text.value.trim();
+    send.disabled=waiting||invalid||!text.value.trim();save.disabled=waiting||invalid||!changed||!!text.value.trim();
     save.title=text.value.trim()?"Send or clear your unsent message first":"Apply this preview to future plans";
     undo.disabled=waiting||!history.length;discard.disabled=waiting||(!changed&&!history.length&&!log.length&&!text.value);
     for(const chip of samples.children)chip.disabled=waiting;
   }
-  function paint(){workflowPreview(team,diagram);sync();}
+  function paint(){error.textContent="";workflowPreview(team,diagram,saved.methods,null,editor);sync();}
   undo.onclick=()=>{team=history.pop();bubble("assistant","Restored the previous preview.");log.length=0;paint();};
   discard.onclick=()=>{if(confirm("Discard this conversation and reload the saved workflow?")){dirty=false;lastPaint="";refresh();}};
   composer.onsubmit=async e=>{

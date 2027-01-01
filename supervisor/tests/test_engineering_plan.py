@@ -125,33 +125,32 @@ class PlanningTests(unittest.TestCase):
 
     def test_methodology_presets(self):
         import engine_settings
-        import json
-        import shutil
-        import subprocess
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("Dashboard presets require Node for this test")
-        app = Path(__file__).parents[1] / "dashboard_static" / "app.js"
-        source = app.read_text(encoding="utf-8")
-        presets = source[source.index("const engineeringMethods="):source.index("function workflowPreview(")]
-        script = presets + "process.stdout.write(JSON.stringify(engineeringMethods))"
-        methods = json.loads(subprocess.check_output([node, "-e", script], timeout=10))
-        self.assertEqual([m["name"] for m in methods], [
+        from supervisor.engineering_methods import METHODS, feedback_each_unit
+        self.assertEqual([m["name"] for m in METHODS], [
             "Default", "Agile", "Waterfall", "Iterative", "Scrum", "Kanban", "Lean",
             "Spiral", "V-Model", "Extreme Programming (XP)", "DevOps"])
-        self.assertEqual(methods[0]["methodology"], plan.DEFAULT_TEAM["methodology"])
-        team = routed_team()
+        self.assertEqual(METHODS[0]["team"], plan.DEFAULT_TEAM)
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            for method in methods[1:] + methods[:1]:
-                expected = dict(team, methodology=method["methodology"])
-                engine_settings.update_workflow(root, expected, engine_settings.workflow_view(root)["revision"])
+            for method in METHODS:
+                team = method["team"]
+                engine_settings.update_workflow(root, team, engine_settings.workflow_view(root)["revision"])
                 saved = engine_settings.workflow_view(root)["team"]
-                self.assertEqual(saved, expected)
+                self.assertEqual(saved, team)
+                self.assertEqual(feedback_each_unit(saved), method["feedback_each_unit"])
                 for step in saved["workflow"]:
-                    if step["phase"] in ("plan", "build"):
-                        guidance = method.get(step["phase"], method["methodology"])
-                        self.assertIn(guidance, plan.role_prompt(saved, step))
+                    prompt = plan.role_prompt(saved, step)
+                    self.assertIn(step["responsibility"], prompt)
+                    self.assertIn(team["methodology"], prompt)
+            spiral = next(m for m in METHODS if m["name"] == "Spiral")
+            custom = deepcopy(spiral["team"])
+            self.assertEqual([s["phase"] for s in custom["workflow"]], ["research", "plan", "build", "review"])
+            del custom["workflow"][0]
+            custom["workflow"].insert(1, dict(phase="advise", role="Coach", responsibility="Check assumptions"))
+            engine_settings.update_workflow(root, custom, engine_settings.workflow_view(root)["revision"])
+            self.assertEqual(plan.selected_team(dict(engine_settings_root=str(root))), custom)
+            self.assertEqual(spiral["team"]["workflow"][0]["phase"], "research")
+            self.assertTrue(feedback_each_unit(custom))
 
     def test_conversational_workflow(self):
         import engine_settings

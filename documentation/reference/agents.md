@@ -2,7 +2,29 @@
 
 ## Engineering workflow
 
-Open **Engineering Teams** and chat with Supervisor to design a workflow. The default Engineer plans once and builds each assigned unit. Each step uses a fresh context and the model selected for Engineering on **Engine**. Additional roles use extra calls within the department time budget.
+Open **Engineering Teams** to choose a method, edit agents directly or describe a workflow to Supervisor. The default Engineer plans once and builds each assigned unit. Each step uses a fresh context and the model selected for Engineering on **Engine**. Additional roles use extra calls within the department time budget.
+
+### Method templates
+
+The [catalog](../../supervisor/engineering_methods.py) supplies the picker and the planning agent. Counts reflect Supervisor design choices for a sequential local workflow. Independent QA is a separate department. When enabled it may review staged work on request, and it must verify the final candidate. A scheduled feedback checkpoint also runs before promotion.
+
+| Method | Engineering roles in order | Scheduled feedback |
+| --- | --- | --- |
+| Default | Engineer plans, then Engineer builds | Marked units |
+| [Agile](https://agilemanifesto.org/principles.html) | Feature planner, increment developer | Each increment |
+| [Waterfall](https://www.ibm.com/think/topics/agile-vs-waterfall) | Systems architect, implementation engineer, integration reviewer | Marked units |
+| [Iterative](https://www.ibm.com/think/topics/sdlc) | Iteration planner, developer, regression reviewer | Each iteration |
+| [Scrum](https://scrumguides.org/scrum-guide.html) | Backlog planner, sprint facilitator, developer | Each sprint |
+| [Kanban](https://kanbanguides.org/the-kanban-guide/2025.5/pdf/kanban-guide.v2025.5.en.pdf) | Flow planner, developer | Marked units |
+| [Lean](https://www.lean.org/lexicon-terms/lean-thinking-and-practice/) | Value stream planner, delivery engineer | Marked units |
+| [Spiral](https://resources.sei.cmu.edu/asset_files/specialreport/2000_003_001_13655.pdf) | Risk analyst, cycle planner, prototype engineer, risk reviewer | Each cycle |
+| [V-Model](https://ops.fhwa.dot.gov/seits/sections/section3/3_3_1.html) | Systems designer, verification designer, implementation engineer, traceability reviewer | Marked units |
+| [Extreme Programming](https://agilealliance.org/glossary/xp/) | Story planner, test designer, driver, navigator | Each story |
+| [DevOps](https://aws.amazon.com/devops/what-is-devops/) | Delivery planner, build engineer, operations reviewer | Marked units |
+
+The Scrum backlog planner works inside the owner's approved scope. XP uses sequential implementation and review. DevOps stays local. A customized team retains its base method's guidance and feedback schedule when roles change.
+
+### Routing and permissions
 
 The [workflow](../../supervisor/schemas/engineering_team.json) runs serially. Optional researchers advise one planner. Optional advisers help one builder before each implementation assignment. Only the builder can edit the stage. Reviewers can inspect a ready candidate before handoff. Independent QA and eligible explicit owner checks remain the sources of acceptance evidence.
 
