@@ -122,12 +122,15 @@ and effect. Do not implement, claim independent verification, change scope or is
 
 
 def feedback_keys(state, sid):
-    """Only the adopted unit and its allocated criterion targets define checkpoint scope."""
+    """A method can request a unit review. Engineering can focus it on one assigned behavior."""
     units = state.get("engineering_plan", {}).get("proposal", {}).get("units", [])
-    if not any(u["id"] == sid and u.get("user_feedback") for u in units):
+    retained = state["sprints"][sid].get("retained_candidate") or {}
+    focus = retained.get("feedback_criterion")
+    if not focus and not any(u["id"] == sid and u.get("user_feedback") for u in units):
         return []
     keys = [dict(criterion_id=row["criterion_id"], target_key=row["target_key"])
-            for row in state["criteria"].values() if row["sprint_id"] == sid]
+            for row in state["criteria"].values()
+            if row["sprint_id"] == sid and (not focus or row["criterion_id"] == focus)]
     if not keys:
         raise ValueError("Feedback checkpoint has no allocated criteria")
     return keys
@@ -149,7 +152,8 @@ each criterion ID once and depend only on earlier units. Leave testing to the wo
         prompt += "Omit user_feedback. Engineering still checks its work."
     else:
         prompt += """Set user_feedback for an intermediate demonstration or required feedback.
-Supervisor calls independent QA there and at completion. QA cannot grant owner approval."""
+QA can review the staged code or run a small check there. Final acceptance is separate.
+QA cannot grant owner approval."""
     for attempt in range(2):
         proposal = runtime.invoke("engineering", "engineering_roadmap", prompt, dict(assignment, handoffs=notes) if notes else assignment)
         try:

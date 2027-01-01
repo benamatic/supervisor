@@ -11,7 +11,7 @@ def reference(path):
     return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
-def verify_receipt(ref, runtime):
+def _measured_receipt(ref, runtime):
     path = Path(ref["path"])
     if not runtime.verify_evidence(ref) or path.resolve(strict=True) != path or reference(path) != ref:
         raise ValueError("Untrusted observation reference")
@@ -32,6 +32,13 @@ def verify_receipt(ref, runtime):
         if worker.get("state") != "released" or worker.get("job_drained") is not True or worker.get("unsafe"):
             raise ValueError("Worker boundary was not released and drained")
     _verify_measurement(receipt, runtime)
+    return receipt
+
+
+def verify_receipt(ref, runtime):
+    receipt = _measured_receipt(ref, runtime)
+    if receipt.get("feedback_only"):
+        raise ValueError("Feedback observations cannot establish acceptance")
     contract = getattr(runtime, "contract", None)
     if contract:
         verify_plan(receipt, contract, runtime)
@@ -660,7 +667,13 @@ def _verify_approved_target(check, _approved_target, criterion):
 
 
 def admit(assignment, ref, runtime):
-    receipt = verify_receipt(ref, runtime)
+    if assignment.get("test_scope", {}).get("feedback"):
+        receipt = _measured_receipt(ref, runtime)
+        if (not receipt.get("feedback_only") or assignment["purpose"] != "sprint"
+                or runtime.binding["purpose"] != "sprint" or assignment["test_scope"].get("oracle_ref")):
+            raise ValueError("Feedback observation outside its staged assignment")
+    else:
+        receipt = verify_receipt(ref, runtime)
     for key in ("assignment_id", "project_id", "contract_sha256", "sprint_id",
                 "operation_id", "candidate_manifest_sha256"):
         if receipt[key] != assignment[key]:
@@ -718,7 +731,7 @@ def compatibility(receipt, criterion, candidate, *, configuration_sha256=None, o
     """Whole-candidate default; absent verified dependency closure never narrows scope."""
     key = {"criterion_id": criterion["id"], "target_key": criterion["target_key"],
            "definition_sha256": governance.digest(criterion)}
-    return (receipt["status"] == "passed" and receipt["boundary_released"]
+    return (not receipt.get("feedback_only") and receipt["status"] == "passed" and receipt["boundary_released"]
             and receipt["candidate_manifest_sha256"] == candidate["manifest_sha256"]
             and configuration_sha256 is not None
             and receipt["configuration_sha256"] == configuration_sha256

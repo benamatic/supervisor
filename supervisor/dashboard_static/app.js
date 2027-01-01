@@ -1003,10 +1003,11 @@ function workflowPreview(team,container,adopted=null){
     container.append(node("div","Independent QA off · Local build only","flow-end"));return;
   }
   const checks=adopted?
-    (adopted.length?"Independent QA before promotion for "+adopted.join(", ")+".":"Independent QA at final review."):
+    (adopted.length?"QA feedback before promotion for "+adopted.join(", ")+". Final verification is separate.":
+      "Engineering can request feedback during the build. Independent QA verifies the final build."):
     each?
-    "When enabled, Independent QA checks each increment before promotion. Defects return to Engineering.":
-    "When enabled, Independent QA checks any work unit marked for user feedback before promotion.";
+    "QA reviews each increment before promotion. It can read code or try a focused check. Final QA stays separate.":
+    "Engineering can request QA feedback at any time. Marked units get a review before promotion. Final QA stays separate.";
   container.append(node("p",checks,"flow-feedback"));
   container.append(node("div","Supervisor checks delivery and applies the approved QA setting","flow-end"));
 }
@@ -1519,14 +1520,18 @@ async function qaView(generation){
   if(!r){right.append(node("p","This run is outside the recent history. Select another run."));return;}
   const box=node("article",null,"panel qa-detail"), title=node("h3",r.title+" "+number(r));
   title.append(pill(r.status));box.append(title);
-  const n=r.checks.length, count=s=>r.checks.filter(c=>c.status===s).length, done=n-count("pending");
-  const bar=node("progress");bar.max=n||1;bar.value=done;bar.setAttribute("aria-label","Checks processed");
-  box.append(node("strong",done+" of "+n+" checks processed"),bar);
-  const counts=node("div",null,"qa-counts");
-  for(const s of ["passed","failed","blocked","untested","processed","unverified","pending"]){
-    if(count(s)||["passed","failed","blocked","untested"].includes(s))counts.append(node("span",count(s)+" "+(s==="processed"?"awaiting verdict":s)));
+  if(r.feedback){
+    box.append(node("p",r.feedback+" for Engineering. Final acceptance requires independent verification of the integrated build."));
+  }else{
+    const n=r.checks.length, count=s=>r.checks.filter(c=>c.status===s).length, done=n-count("pending");
+    const bar=node("progress");bar.max=n||1;bar.value=done;bar.setAttribute("aria-label","Checks processed");
+    box.append(node("strong",done+" of "+n+" checks processed"),bar);
+    const counts=node("div",null,"qa-counts");
+    for(const s of ["passed","failed","blocked","untested","processed","unverified","pending"]){
+      if(count(s)||["passed","failed","blocked","untested"].includes(s))counts.append(node("span",count(s)+" "+(s==="processed"?"awaiting verdict":s)));
+    }
+    box.append(counts);
   }
-  box.append(counts);
   if(["interrupted","unavailable"].includes(r.status))box.append(node("p","No validated report is available for this run."));
   const events=node("article",null,"panel"), log=node("div",null,"qa-log");
   events.append(node("h3","Activity log"),log);

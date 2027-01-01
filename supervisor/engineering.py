@@ -265,6 +265,11 @@ def validate_result(assignment, result, runtime):
         if key in result and key not in conditional[status]:
             raise ValueError(f"Engineering {status} cannot include {key}")
     _validate_artifacts(result, assignment, runtime)
+    if focus := result.get("feedback_criterion"):
+        ids = {c["id"] for o in assignment["sprint"]["outcomes"] for c in o["acceptance"]}
+        if (focus not in ids or status not in ("candidate_ready", "in_progress") or "candidate" not in result
+                or assignment.get("environment", {}).get("qa_policy") in (None, "disabled")):
+            raise ValueError("Feedback requires enabled QA, an assigned criterion and a staged candidate")
     if status == "candidate_ready":
         _check_unresolved_work(remaining, result)
     if "next_step" in result:

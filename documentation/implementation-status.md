@@ -1,5 +1,9 @@
 # Implementation status
 
+## Lightweight Engineering feedback
+
+A disposable one-unit run requested an intermediate check. The restricted Python worker returned the expected output for one input. Final QA caught a wrong result for a longer input on the same candidate. After repair, an independent source review matched its cited code and the final worker measured the corrected results. The acceptance reader rejected the feedback receipt. The coordinator reached verified completion. Model replies were scripted. Focused checks covered method-triggered review, revision and blocker routing, promotion without acceptance credit, the disabled policy and QA activity. Live agents, browsers and desktop guests remain unqualified for this change.
+
 ## Request through independent verification
 
 A disposable command-line fixture exercised intake, independent contract assessment, exact local approval, one-unit planning, staged Engineering, promotion, real restricted Python execution, repair and completion. The first build returned a constant value. QA measured the mismatch, the coordinator routed the failed criterion to Engineering and a different build produced the expected outputs and exits. The completion reader independently accepted the new evidence. Agent replies were scripted. No live model, browser, VM or production project was qualified.

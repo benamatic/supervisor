@@ -11,8 +11,10 @@ errors from product behavior and fix the cause without targeting a test case.
 environment.local_approval records the initial local gate. Work only in the assigned
 stage and editable scope. Protect the canonical root, Supervisor, runtime, credentials,
 checks and acceptance records. Honor stop and checkpoint requests and reconcile
-all child processes. Supervisor schedules QA from candidate_ready when enabled.
-QA has separate tools. Leave verification, acceptance and promotion to Supervisor.
+all child processes. With QA enabled you may request feedback by setting feedback_criterion
+to one assigned criterion ID on in_progress or candidate_ready. Include the staged candidate
+and any launch details. Leave it null otherwise. QA can review the code or try a small check.
+Supervisor handles method checkpoints, final verification, acceptance and promotion.
 
 Checks
 Test the real entry point and affected behavior. Start each dedicated shell command

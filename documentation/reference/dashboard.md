@@ -14,7 +14,7 @@ The saved instructions guide Engineering during planning and implementation. Sup
 
 Use **Engineering Teams** to chat with Supervisor about roles, responsibilities, methodology and decisions. Try “Have an analyst flag high-risk changes. Ask an architect for advice only when the analyst flags a risk. Have a reviewer send defects back to Engineering, up to twice.”
 
-With QA enabled, the preview shows when independent QA runs. Agile, Iterative, Scrum, Spiral and XP check each increment. Other methods check units marked for feedback. Owner decisions remain yours.
+With QA enabled, the preview shows when independent QA runs. Agile, Iterative, Scrum, Spiral and XP check each increment. Other methods check units marked for feedback. Engineering can also request feedback during work. The Independent QA history distinguishes a code review or focused check from final acceptance. Owner decisions remain yours.
 
 **Send** requests a read-only draft from the Engineering model with the current preview, message and recent conversation. No project source is attached. Leave credentials and private material out of the conversation. Starter suggestions only fill the composer. Review the preview and its Yes and No destinations, ask for changes, undo a revision or discard the draft. **Save workflow** applies the preview to future plans on this computer. The conversation is a tab draft and a reload can clear it. **Engine** manages model selection and connections separately.
 

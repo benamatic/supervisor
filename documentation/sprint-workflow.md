@@ -22,11 +22,14 @@ flowchart TD
     L -->|Scope, original request, outcomes and defect evidence| E[Engineering]
     E -->|Staged candidate, delivery instructions and own checks| C[Supervisor verifies candidate]
     C -->|Ready without feedback due| M[Promote local checkpoint]
-    C -. Feedback due before promotion .-> Q[Independent QA]
+    C -. Engineering request or method checkpoint .-> H1[Independent QA feedback]
+    H1 -. Read code or try one small test .-> H2[Supervisor records advisory result]
+    H2 -. Concern or work still in progress .-> E
+    H2 -. Ready candidate reviewed .-> M
+    H2 -. Missing prerequisite .-> H3[Feedback blocked]
     M -. More units .-> L
-    M -->|Integrated build and outstanding targets| Q
+    M -->|Integrated build and all outstanding targets| Q[Independent final QA]
     Q -->|Test actions, observations and verdict per target| B[Supervisor verifies evidence]
-    B -. Staged feedback passes .-> M
     B -. Product defect and reproduction .-> L
     B -. Missing proof or tool failure .-> H[QA recovery or explicit blocker]
     H -. Verified recovery for same operation .-> Q
@@ -46,7 +49,8 @@ Promotion records a local checkpoint. It grants no independent acceptance. For a
 | Plan to coordinator | Ordered work units with goals describing approach and observability, dependencies, criterion IDs and feedback checkpoints | Every criterion allocated exactly once, every dependency earlier, original text and targets retained |
 | Coordinator to builder | Verified request, current outcomes, constraints, delivery, effective paths, progress and defects. A multi-unit plan includes the roadmap | Scope, accepted dependencies, assignment, candidate and permissions |
 | Builder to coordinator | Implemented or remaining outcomes, command IDs, checks, delivery and applicable continuation | Original events, results, released process, measured files and candidate identity |
-| Coordinator to independent QA | Read-only candidate, delivery, approved criterion targets, observation requirements and authorized tools | Measurement bindings, full evidence, independent judgment and worker release |
+| Engineering to QA through Supervisor | Staged build and relevant criteria. Engineering can name one criterion during work | Review is bound to this candidate. A code citation or focused observation supplies feedback only |
+| Coordinator to independent final QA | Read-only candidate, delivery, approved criterion targets, observation requirements and authorized tools | Measurement bindings, full evidence, independent judgment and worker release |
 | QA to coordinator | Passed, failed or blocked per target | Repair measured failures in the owning unit. Keep missing proof unverified. Recheck the integrated candidate before completion. |
 
 Small working increments are the default. A single useful deliverable can be one unit.
@@ -68,7 +72,13 @@ Supervisor requires every criterion exactly once, unique work IDs and dependenci
 
 The dashboard preselects Independent QA. If the owner disables it, Engineering omits independent feedback checkpoints and Supervisor skips final QA. Engineering checks and promotion still apply.
 
-With Independent QA enabled, Engineering marks a work unit with `user_feedback: true` when its method calls for user evaluation. New Agile, Iterative, Scrum, Spiral and XP plans always mark each increment. Other methods can mark individual units. Supervisor dispatches independent functional QA against the staged candidate and all allocated criterion targets before promotion, including after an operator handoff at the Engineering review limit. Failed checks return to Engineering. Unavailable checks block promotion for recovery. Feedback and final verification select tools from the same approved policy and the exact assigned build. Passing evidence remains in the history and the integrated candidate still requires final QA. Feedback QA cannot supply a preference, change the contract or grant owner consent.
+### Feedback during Engineering
+
+With Independent QA enabled, the planner marks feedback points with `user_feedback`. New Agile, Iterative, Scrum, Spiral and XP plans request feedback on each increment. Engineering can also set `feedback_criterion` to an assigned criterion ID when handing back a staged candidate, including during an unfinished unit. A scheduled checkpoint and a request on the same handoff produce a single review.
+
+QA usually inspects the staged source and cites a real file and short excerpt. If running the program would help, QA can design one focused check against an assigned criterion using the normal restricted tools. A missing prerequisite stays blocked. A concern goes back to Engineering with the observation. An unfinished unit resumes its next step even after positive feedback. Only a ready candidate may move to a local checkpoint.
+
+Supervisor records feedback separately. It gives no acceptance credit, supplies no owner decisions and cannot clear a final defect. An intermediate result cannot satisfy the final evidence reader, even for identical bytes. Final QA checks the integrated build against the complete approved criteria and observation requirements.
 
 The historical policy below applies to existing v1 contracts.
 

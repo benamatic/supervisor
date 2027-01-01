@@ -64,6 +64,8 @@ def _session_gap(case, steps):
 
 def programs(runtime, packet, pairs):
     prompt = department_prompts.for_call(runtime, "qa_interaction")
+    if packet.get("feedback"):
+        prompt += "\nEngineering feedback only. Test one small observable behavior from the feedback question."
     if len(pairs) == 1 and not packet.get("tools", {}).get("profile_evidence"):
         return [runtime.invoke("qa", "qa_interaction", prompt, packet)]
     cases = [dict(case_id=f"case-{i}", criterion=row, behavior=plan)

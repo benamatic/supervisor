@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {"enum": ["reviewed", "revise", "test", "blocked"]},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 1800},
+    "file": {"type": "string", "minLength": 1},
+    "excerpt": {"type": "string", "minLength": 1, "maxLength": 300},
+    "criterion_id": {"type": "string", "minLength": 1}
+  },
+  "required": ["action", "summary"],
+  "additionalProperties": false
+}

@@ -44,6 +44,7 @@
         }
       ]
     },
+    "feedback_criterion": {"type": "string", "minLength": 1},
     "status": {
       "enum": [
         "candidate_ready",

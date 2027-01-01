@@ -397,7 +397,7 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
         adapter = functional_qa
         candidate = pending["candidate"]
         delivery = next(candidate_deliveries(state, candidate), {})
-        if not delivery:
+        if not delivery and pending["purpose"] == "final":
             from supervisor.completion import ProfileEvidenceReader
             records = ProfileEvidenceReader(cfg, contract).verified_delivery(contract, state, candidate)
             if records:
@@ -458,8 +458,10 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
                 department_prompts.for_call(runtime, "recovery_action_request"), assignment)
             adapter.dispatch_action(assignment, request, runtime)
         if pending["kind"] == "qa":
-            from supervisor import final_qa
-            observer = final_qa if contract["project"].get("qa_policy") else adapter
+            from supervisor import final_qa, qa_feedback
+            observer = adapter
+            if contract["project"].get("qa_policy"):
+                observer = final_qa if pending["purpose"] == "final" else qa_feedback
             outcome = {"result": observer.execute(assignment, runtime)}
             qa_activity.note(runtime, "submit")
         else:
@@ -558,14 +560,20 @@ def _engineering_result(contract, state, pending, outcome, cycle, cfg=None):
             "identity": outcome["candidate"], "stage": str(cycle / "stage"),
             "delivery": result.get("delivery", {}),
         }
+        if focus := result.get("feedback_criterion"):
+            retained = sprint["retained_candidate"]
+            retained["feedback_criterion"] = focus
+            if result["status"] == "in_progress":
+                retained["feedback_next_step"] = result["next_step"]["description"]
     if result.get("split"):
         sprint["split_tasks"] = result["split"]["tasks"]
     if outcome.get("review"):
         engineering_flow.request_revision(state, pending, outcome, operation)
         return state
-    if result["status"] == "candidate_ready":
-        sprint.pop("review_followup", None)
-        sprint.pop("review_revisions", None)
+    if result["status"] == "candidate_ready" or result.get("feedback_criterion"):
+        if result["status"] == "candidate_ready":
+            sprint.pop("review_followup", None)
+            sprint.pop("review_revisions", None)
         sprint["disposition"] = "awaiting_qa"
         if contract["project"].get("qa_policy"):
             state["pending_operation"] = ready_operation(state, pending["sprint_id"], outcome["candidate"])
@@ -630,6 +638,25 @@ def _qa_result(contract, state, pending, outcome, cfg, cycle):
     from supervisor.sprint_steering import advance_strategy, failure_key
     result = outcome["result"]
     sid = pending["sprint_id"]
+    if pending["purpose"] == "sprint" and contract["project"].get("qa_policy"):
+        sprint = state["sprints"][sid]
+        if (result["status"] not in ("feedback_reviewed", "feedback_revise", "feedback_blocked")
+                or result["criterion_keys"] != pending["requested_criteria"]
+                or result["candidate_manifest_sha256"] != sprint["retained_candidate"]["identity"]["manifest_sha256"]):
+            raise ValueError("Feedback outside its assigned unit or candidate")
+        if result["status"] == "feedback_blocked":
+            return _blocked(state, pending, result["summary"], state["last_result"])
+        remaining = sprint["retained_candidate"].get("feedback_next_step")
+        if remaining or result["status"] == "feedback_revise":
+            sprint["disposition"] = "engineering"
+            message = "Independent feedback only. Inspect and address any concerns. " + result["summary"]
+            if remaining:
+                message += "\nContinue the retained work. " + remaining
+            state["pending_operation"] = operation("engineering", sid, instruction=dict(action="continue", message=message))
+        else:
+            state["pending_operation"] = operation("promote", sid, candidate=pending["candidate"],
+                                                   criteria=pending["requested_criteria"])
+        return state
     failures = []
     for row in result["results"]:
         key = criterion_key(row)
@@ -712,6 +739,20 @@ def _promote_candidate(agency, cfg, root, path, state, contract, stop):
     feedback = {(row["criterion_id"], row["target_key"]) for row in engineering_plan.feedback_keys(state, sid)}
     if feedback and keys != feedback:
         raise ValueError("Independent feedback QA required before promotion")
+    feedback_ref = None
+    if feedback:
+        last = read_json(verified_ref(state["last_result"], [root]))
+        if last["status"] != "passed":  # Preserve an already admitted pre-upgrade checkpoint.
+            admitted = state["processed_results"].get(last["assignment_id"])
+            if (last["status"] != "feedback_reviewed" or retained.get("feedback_next_step")
+                    or admitted != dict(digest=governance.digest(last), disposition=last["status"])
+                    or last["assignment_id"] != sprint["assignments"][-1]
+                    or last["sprint_id"] != sid or last["contract_sha256"] != state["contract_sha256"]
+                    or last["project_id"] != state["project_id"] or last["criterion_keys"] != pending["requested_criteria"]
+                    or last["candidate_manifest_sha256"] != retained["identity"]["manifest_sha256"]):
+                raise ValueError("Independent feedback does not match this candidate")
+            feedback_ref = state["last_result"]
+            keys = set()  # Feedback never supplies criterion evidence.
     if not contract["project"].get("qa_policy") and not keys:
         raise ValueError("Sprint acceptance evidence required")
     from supervisor.observation_evidence import verify_receipt
@@ -733,7 +774,8 @@ def _promote_candidate(agency, cfg, root, path, state, contract, stop):
     cycle.mkdir(parents=True)
     proof = cycle / "promotion-proof.json"
     governance.atomic(proof, {"candidate": retained["identity"], "operation_id": pending["operation_id"],
-                              "artifacts": artifacts, "criterion_evidence": [row["current_evidence"] for row in state["criteria"].values()
+                              "artifacts": artifacts, **({"feedback_ref": feedback_ref} if feedback_ref else {}),
+                              "criterion_evidence": [row["current_evidence"] for row in state["criteria"].values()
                                 if (row["criterion_id"], row["target_key"]) in keys]})
     identity = {**retained["identity"], "proof_path": str(proof)}
     state["active"] = {"assignment_id": str(uuid.uuid4()), "operation_id": pending["operation_id"],

@@ -6,6 +6,7 @@
       "type": "integer",
       "const": 1
     },
+    "feedback_only": {"type": "boolean", "const": true},
     "observation_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"

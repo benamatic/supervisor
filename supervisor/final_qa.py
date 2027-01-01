@@ -411,6 +411,8 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
         readiness.verify(Path(policy["install_root"]), platform)
     prepared = None
     packet = {"criterion":row,"behavior":plan,"delivery":assignment["delivery"]}
+    if question := assignment.get("test_scope", {}).get("feedback"):
+        packet["feedback"] = question
     if build.get("provider") == "windows_python_source":
         if not hasattr(runtime, "_source_preview"):
             qa_activity.note(runtime,"launch",[row])
@@ -700,6 +702,10 @@ def execute(assignment, runtime):
     policy = integration.policy(runtime.config) or {}
     builds = policy.get("builds",{})
     from supervisor.sprint_runtime import ObserverUnavailable
+    if assignment["test_scope"].get("feedback") and (
+            assignment["purpose"] != "sprint" or runtime.binding["purpose"] != "sprint"
+            or len(assignment["criteria"]) != 1 or assignment["test_scope"].get("oracle_ref")):
+        raise ValueError("A feedback check needs one staged target")
     plans, legacy = qa._read_plan(assignment)
     qa_activity.note(runtime, "discover")
     catalogue = qa._approved_catalogue(runtime.config)
@@ -745,7 +751,8 @@ def execute(assignment, runtime):
         results.update(desktop_results)
         qa_batch.report(assignment, runtime, desktop_rows, results, start_calls)
 
-    _retry_static_gaps(assignment, runtime, eligible, results, catalogue)
+    if not assignment["test_scope"].get("feedback"):
+        _retry_static_gaps(assignment, runtime, eligible, results, catalogue)
     if policy:
         location = Path(runtime.config["state_dir"])/"native-qa"/"native.sqlite"
         if location.exists():

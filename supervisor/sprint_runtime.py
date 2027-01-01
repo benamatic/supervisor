@@ -253,6 +253,8 @@ def approved_guest_job_ids(cfg, criterion):
 
 
 def bind_qa_request_schema(spec, assignment, cfg):
+    if assignment.get("test_scope", {}).get("feedback"):
+        spec["properties"]["observations"]["maxItems"] = 1
     item_schema = spec["properties"]["observations"]["items"]
     local_schema, browser_schema, approved_schema = item_schema["anyOf"]
     approved = assignment.get("test_scope", {}).get("approved_checks", [])
@@ -952,6 +954,11 @@ class Runtime:
         if schema == "engineering_result":
             allowed = [row["id"] for row in assignment["sprint"]["outcomes"]]
             props = spec["properties"]
+            if assignment.get("environment", {}).get("qa_policy") in (None, "disabled"):
+                props.pop("feedback_criterion", None)
+            else:
+                props["feedback_criterion"]["enum"] = [
+                    c["id"] for o in assignment["sprint"]["outcomes"] for c in o["acceptance"]]
             workspace_ref = assignment["workspace"]["workspace_ref"]
             props["candidate"]["properties"]["workspace_ref"]["properties"] = {
                 key: {"const": value} for key, value in workspace_ref.items()}
@@ -966,6 +973,8 @@ class Runtime:
         if schema == "engineering_roadmap":
             ids = [c["id"] for r in self.contract["requirements"] for c in r["acceptance"]]
             spec["properties"]["units"]["items"]["properties"]["criterion_ids"]["items"]["enum"] = ids
+        if schema == "qa_feedback":
+            spec["properties"]["criterion_id"]["enum"] = [c["id"] for c in assignment["criteria"]]
         if schema == "qa_command_challenge":
             spec["properties"]["measurement_id"] = {"type": "string", "enum": [assignment["measurement_id"]]}
         if schema == "qa_command_intent":

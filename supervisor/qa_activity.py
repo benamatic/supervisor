@@ -66,6 +66,7 @@ EVENTS = {
     "error": "Could not complete the VM interaction",
     "done": "Check processed",
     "missing": "Testing unavailable",
+    "feedback": "Reviewing staged code for Engineering",
     "review": "Reviewing the evidence",
     "submit": "Validating the QA report",
 }
@@ -158,6 +159,9 @@ def _events(folder, checks, log):
         pass
 
 
+FEEDBACK = {"feedback_reviewed": "reviewed", "feedback_revise": "changes requested", "feedback_blocked": "blocked"}
+
+
 def history(reader, cfg, selected):
     from dashboard_data import CYCLE, HISTORY_LIMIT, text
     runs = []
@@ -175,8 +179,10 @@ def history(reader, cfg, selected):
             isinstance(report, dict)
             and governance.digest(report) == receipt["digest"]
             and report.get("assignment_id") == aid
-            and report.get("status") in ("passed", "failed", "blocked")
+            and report.get("status") in ("passed", "failed", "blocked", *FEEDBACK)
         ):
+            if report["status"] in FEEDBACK:
+                return report, FEEDBACK[report["status"]]
             result, status = report, report["status"]
             if any(row["status"] == "failed" for row in report["results"]):
                 status = "failed"
@@ -212,6 +218,9 @@ def history(reader, cfg, selected):
                 result, status = read_activity(folder, receipt, aid, result, status)
             run = dict(id=folder.name, started=text(binding.get("created_at"), 40), status=status,
                        title="Final QA" if binding.get("purpose") == "final" else "Sprint " + text(binding.get("sprint_id")))
+            if result.get("status") in FEEDBACK:
+                run["feedback"] = "Focused check" if result.get("check") else "Code review"
+                run["title"] = "Feedback · " + text(binding.get("sprint_id"))
             runs.append(run)
             if folder.name == (selected or runs[0]["id"]):
                 view["detail"] = _detail(reader, folder, run, result, binding)
@@ -320,7 +329,11 @@ def _detail(reader, folder, run, result, binding):
                 check["status"] = "unverified"
     if result:
         at = datetime.fromtimestamp((folder / "department-result.json").stat().st_mtime, timezone.utc).isoformat()
-        for row in result["results"]:
+        if run.get("feedback"):
+            for check in checks.values():
+                check["status"] = "feedback only"
+            log.append(dict(at=at, message=run["feedback"] + " for Engineering. Final verification still required."))
+        for row in result.get("results", []):
             check = checks.get((row["id"], row["target_key"]))
             _include_verdict(check, row, assisted, log, at)
         log.append(dict(at=at, message="QA report recorded"))

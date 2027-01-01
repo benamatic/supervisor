@@ -138,6 +138,8 @@
               {
                 "type": "object",
                 "properties": {
+                  "feedback_criterion": {"type": "string", "minLength": 1},
+                  "feedback_next_step": {"type": "string", "minLength": 1},
                   "identity": {
                     "type": "object",
                     "properties": {

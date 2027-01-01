@@ -179,28 +179,21 @@ class PlanningTests(unittest.TestCase):
     def test_approval_through_final_qa_dispatch(self):
         self.exercise(False)
 
-    def check_feedback_result(self, state, contract, pending, root):
-        candidate = pending["candidate"]
-        for status in ("failed", "passed"):
+    def check_feedback_result(self, state, contract, pending):
+        for status in ("feedback_revise", "feedback_blocked"):
             trial = deepcopy(state)
-            observation = root / "feedback-fixture.txt"
-            observation.write_text(status)
-            result = dict(status=status, assignment_id="qa", candidate_manifest_sha256=candidate["manifest_sha256"],
-                          results=[dict(id="hello", target=dict(platform="any"), target_key="any",
-                                        status=status, observed="Greeting observation",
-                                        observations=[dict(evidence_refs=[loop.file_ref(observation)])])])
-            loop._qa_result(contract, trial, pending, dict(result=result), {}, root)
-            action = trial["pending_operation"]
-            self.assertEqual(action["sprint_id"], "first")
-            if status == "failed":
-                self.assertEqual(action["kind"], "engineering")
-                self.assertEqual(trial["sprints"]["first"]["defects"][0]["id"], "hello")
+            result = dict(status=status, criterion_keys=pending["requested_criteria"], summary="Inspect the greeting",
+                          candidate_manifest_sha256=pending["candidate"]["manifest_sha256"])
+            loop._qa_result(contract, trial, pending, dict(result=result), {}, None)
+            self.assertEqual(trial["criteria"], state["criteria"])
+            self.assertFalse(trial["sprints"]["first"]["defects"])
+            if status == "feedback_blocked":
+                self.assertEqual(trial["blocker"]["department"], "qa")
             else:
-                self.assertEqual(action["kind"], "promote")
-                self.assertEqual(action["requested_criteria"], pending["requested_criteria"])
-                with patch.object(loop, "_save"):
-                    loop._settle_promotion(None, trial, "first", candidate, {})
-                self.assertTrue(all(row["status"] == "pending" for row in trial["criteria"].values()))
+                self.assertEqual(trial["pending_operation"]["kind"], "engineering")
+                self.assertIn("Inspect the greeting", trial["pending_operation"]["instruction"]["message"])
+        with self.assertRaisesRegex(ValueError, "Feedback outside"):
+            loop._qa_result(contract, deepcopy(state), pending, dict(result=dict(status="passed")), {}, None)
 
     def test_failed_check_retained_once(self):
         import json
@@ -260,6 +253,12 @@ class PlanningTests(unittest.TestCase):
             if schema == "engineering_roadmap":
                 self.assertEqual(task["request"], request)
                 return proposal()
+            if schema == "qa_feedback":
+                self.assertEqual(role, "qa")
+                self.assertEqual([c["id"] for c in task["criteria"]], ["hello"])
+                self.assertEqual(task["candidate"]["manifest_sha256"], task["candidate_manifest_sha256"])
+                return dict(action="reviewed", summary="Entry point prints the greeting. Execution untested.",
+                            file="main.py", excerpt="print('Hello')")
             if schema == "engineering_branch":
                 if "Risky?" in prompt:
                     return dict(condition_met=False, note="Skip architecture")
@@ -328,15 +327,19 @@ class PlanningTests(unittest.TestCase):
                 self.assertEqual(pending["kind"], "qa", state["blocker"])
                 self.assertEqual([r["criterion_id"] for r in pending["requested_criteria"]], ["hello"])
                 self.assertEqual(completion.project_status(profile)["feedback_units"], ["first", "second"])
-                self.check_feedback_result(state, contract, pending, Path(temp))
-                with patch("supervisor.final_qa.execute", side_effect=RuntimeError("offline feedback")) as qa:
-                    blocked = loop.run(profile, resume=True, cycles=1)
-                self.assertEqual(blocked["blocker"]["reason"], "offline feedback")
-                task = qa.call_args.args[0]
-                self.assertEqual(task["sprint_id"], "first")
-                self.assertEqual(task["candidate"], pending["candidate"])
-                self.assertEqual([c["id"] for c in task["criteria"]], ["hello"])
-                self.assertFalse(list(Path(profile["source_root"]).iterdir()))
+                self.check_feedback_result(state, contract, pending)
+                with patch("supervisor.final_qa.execute", side_effect=AssertionError("Unexpected acceptance run")):
+                    reviewed = loop.run(profile, resume=True, cycles=1)
+                    self.assertEqual(reviewed["pending_operation"]["kind"], "promote", reviewed["blocker"])
+                    self.assertEqual(reviewed["criteria"], state["criteria"])
+                    self.assertFalse(list(Path(profile["source_root"]).iterdir()))
+                    promoted = loop.run(profile, resume=True, cycles=1)
+                self.assertEqual(promoted["sprints"]["first"]["disposition"], "accepted")
+                self.assertTrue(all(row["status"] == "pending" for row in promoted["criteria"].values()))
+                proof = cc.read_json(promoted["checkpoint"]["proof_path"])
+                self.assertEqual(proof["criterion_evidence"], [])
+                self.assertEqual(cc.read_json(proof["feedback_ref"]["path"])["status"], "feedback_reviewed")
+                self.assertEqual(calls[-1], "qa_feedback")
                 return
             if routed:
                 state = loop.run(profile, resume=True, cycles=3)
