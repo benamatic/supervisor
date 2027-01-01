@@ -1,5 +1,10 @@
 # Implementation status
 
+## Starting state in intake
+Three archived rejected drafts reproduced the same expired request reference in the description handed to independent review. Replaying their draft responses with the source state supplied by Supervisor removed that reference while retaining the request digest, authority, requirements and controls. Replay stopped before any assessment or approval.
+
+Eight focused checks covered new and existing sources, preserved literals and delivery, identity binding, exact draft retry, review progress, stale findings and approvals, and a consequential authority question. These checks used temporary fixtures and stub responders. Live delivery requires separate qualification.
+
 ## Interrupted approval jobs
 A short-lived Windows reader reproduced access denied twice while replacing the starting job state. The same two fixtures published the running state after the reader closed. The local service retries only the atomic file replacement for Windows errors 5 and 32, with at most 750 ms of delays. Other failures propagate. Five queue checks covered transient and persistent failures, a stopped approval, stale requests, preserved records, normal approval and queue ordering.
 

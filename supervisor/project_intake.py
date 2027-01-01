@@ -518,10 +518,10 @@ def _propose(root, directory, state, *, saved=None, findings=None):
     name = "project_contract" if legacy else "project_contract_v2"
     schema = cc.read_json(ROOT / "supervisor/schemas" / (name + ".json"))
     project = schema["properties"]["project"]
-    # Planning fills the product description. Supervisor supplies identity and scope.
-    for field in ("qa_policy", "assurance", "repository", "root", "name", "mode"):
+    # Only checkpoint and delivery come from the proposal. Source state is already verified.
+    for field in ("qa_policy", "assurance", "repository", "root", "name", "mode", "current_state"):
         project["properties"].pop(field, None)
-    project["required"] = ["current_state"]
+    project["required"] = []
     schema["properties"].pop("context")
     auth = schema["properties"]["authority"]
     for field in ("local_execution", "excluded_paths", "opaque_tracked_secrets"):
@@ -612,6 +612,10 @@ Preserve authority exactly."""
         value["project"].pop("assurance", None)
         if saved is None:
             value["project"]["name"] = (prior_contract or {}).get("project", {}).get("name") or state["project_name"]
+            value["project"]["current_state"] = (
+                "New project. The source location is empty." if state["mode"] == "new" else
+                "Existing project. See the pinned source inventory and workflow investigation."
+            )
         authority = value["authority"]
         intent = authority.pop("execution_intent", None)
         if intent is not None:

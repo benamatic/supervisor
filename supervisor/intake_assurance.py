@@ -89,6 +89,8 @@ def validate_coverage(record, contract, entries):
 SPEC = """Supervisor intake specification 0.4.9
 For an open-ended request infer a coherent first product from the references and priorities.
 For a specific brief preserve its scope, every explicit behavior and necessary failure control.
+Use temporary identity references only in structured identity fields. Cite supplied sources
+by purpose in prose. Preserve exact user literals, including IDs, in the requirements.
 Keep discretionary design choices with Engineering. Do not turn optional enhancements, extra
 platforms or illustrative design choices into separate requirements. Document assumptions.
 Never infer permission for external or destructive effects. Clarify only material intent or authority.

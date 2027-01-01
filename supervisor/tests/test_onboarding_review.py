@@ -55,6 +55,44 @@ class ReviewTests(unittest.TestCase):
         self.data = dict(independent_qa=True, location=str(self.root / "product"), references=[str(ref)],
                          project_name="Assistant", objective="Build a fresh assistant from these ideas. Reliability first.")
 
+    def test_starting_state_comes_from_source_not_request_handles(self):
+        literal = "Rabcdef01-7"
+        self.data["objective"] = "Display " + literal
+        draft = intake_draft()
+        draft["project"].update(current_state="Original request, reference R1234abcd-1.",
+                                delivery=dict(form="Local source", targets=["main.py"]))
+        draft["requirements"][0]["acceptance"][0]["expected"] = "Display " + literal
+
+        def model(prompt, data, schema=None, **kwargs):
+            if "focus" in data:
+                return dict(schema_version=1, source_id=data["source_id"], focus=data["focus"],
+                            findings=[], commands=[], unknowns=[], prerequisites=[])
+            if "contract" not in data:
+                self.assertNotIn("current_state", schema["properties"]["project"]["properties"])
+                return deepcopy(draft)
+            proposal = data["contract"]
+            self.assertEqual(proposal["project"]["current_state"], expected)
+            self.assertEqual(proposal["project"]["delivery"], draft["project"]["delivery"])
+            self.assertEqual(proposal["requirements"][0]["acceptance"][0]["expected"], "Display " + literal)
+            self.assertEqual(any(c["kind"] == "discovery" for c in proposal["context"]), existing)
+            return agent_review(proposal, data["source_ids"], [])
+
+        with patch.object(intake.adoption, "codex_request", side_effect=model):
+            for existing in (False, True):
+                expected = "New project. The source location is empty."
+                if existing:
+                    source = Path(self.data["location"])
+                    source.mkdir()
+                    (source / "README.md").write_text("Local project")
+                    expected = "Existing project. See the pinned source inventory and workflow investigation."
+                result = intake.submit(self.root / str(existing), self.data)
+                self.assertEqual(result["phase"], "review")
+                self.assertIsNone(result["approval_path"])
+                page = Path(result["review_path"]).read_text(encoding="utf-8")
+                self.assertIn(expected, page)
+                self.assertIn(literal, page)
+                self.assertNotIn("R1234abcd-1", page)
+
     def test_nonsequential_review_ids(self):
         scope = intake_draft()
         scope["project"]["qa_policy"] = "final_with_disclosed_gaps"

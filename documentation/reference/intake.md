@@ -1,5 +1,10 @@
 # Intake and planning internals
 
+## Starting state
+Supervisor fills in `project.current_state` when it creates or amends a proposal. It checks that a new source location is empty. For an existing project it points to the pinned source inventory and workflow investigation. The model can still specify checkpoint and delivery details. Source provenance comes from the verified context entries. Temporary identity references expire with the request and belong only in structured identity fields. Exact user-supplied IDs and other product literals stay intact.
+
+An exact retry keeps its saved draft, including its original description. Neither saved draft bytes nor approved contracts are rewritten by this change.
+
 ## Windows action budgets
 The draft, amendment and independent assessment use one description of the guest limits. Count each input and reading once. Estimates stay in planning so an incidental subtotal cannot become a new acceptance limit. The initial launch is automatic. Each restart or account change costs an exit and a launch, plus readings in the new session. The host checks the minimum journey length internally. The packet lists only the step and input limits and minimum switch count. Independent changes can have separate clean runs with their own setup. Explicitly linked sequences remain connected, even when the resulting check has to report a gap. Verified enrollment describes eligible observation tools. It supplies no evidence of a successful launch or behavior.
 
