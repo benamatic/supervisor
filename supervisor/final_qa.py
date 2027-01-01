@@ -438,7 +438,7 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                 discovery["tool_diagnostics"] = inventory["checks"]
             if discovery.get("input_transport") == "serial_challenge_verified" and getattr(runtime, "initial_frame", None):
                 packet["tools"]["controls"]["click"] += " Or point:X:Y in native image pixels from top left."
-                packet["tools"]["controls"]["expect"] += " Use label readout for a single main display. On a multi-control form use readout:ROLE:N for exact isolated text, ROLE one of caption (field heading), button, editor (editable contents), display (noneditable output), message (feedback). N counts controls of that role from 1 top to bottom then left to right excluding window chrome. Every protected literal requires an exact readout. For requires_change measure distinct values at the SAME readout label across input. A clearly visible blank editor requires readout:editor:N with value the empty string. Always include a separate nonempty assertion. No blank OCR assertions. General OCR cannot establish exact literals."
+                packet["tools"]["controls"]["expect"] += " Use readout:ROLE:N for exact isolated text even with one control, ROLE one of caption (field heading), button, editor (editable contents), display (noneditable output), message (feedback). N counts controls of that role from 1 top to bottom then left to right excluding window chrome. Every protected literal requires an exact readout. For requires_change measure distinct values at the SAME readout label across input. A clearly visible blank editor requires readout:editor:N with value the empty string. Always include a separate nonempty assertion. No blank OCR assertions. General OCR cannot establish exact literals."
                 packet["tools"]["controls"]["launch"] = (
                     "Automatic initial launch. After normal exit wait 2 seconds then use click with label "
                     "point:1:1 on the fixed borderless Relaunch button at the screen origin and use a wait step before reading the newly opened window. "
@@ -484,7 +484,7 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                             "After exit, to reopen click point:1:1 for the SAME user or point:1:120 "
                             "to SWITCH. The launcher waits for verified exit and new foreground. "
                             "Never click it while live. For a two-user check include local_text_file, "
-                            "a full round trip and all required returns. Use exact readouts in every session. "
+                            "a full round trip and all required returns. Use readout:ROLE:N in every session. "
                             "If ending with exit, click the application exit button then expect with label "
                             "launcher and value Relaunch. This checks the process exit and visible launcher. "
                             "Before a restart, the launcher click already checks process exit. A separate "

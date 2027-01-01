@@ -1,5 +1,8 @@
 # Implementation status
 
+## Startup state and desktop selectors
+Eighteen focused checks covered the role and ordinal needed before exit, startup storage review, immutable file targets, preserved assertions, intake and Engineering evidence. Plan-only replay of twelve archived proposals found three invalid exit bindings. Each now identifies the missing live control. Reviewing the eight proposed startup and interaction scripts with a stub responder flagged only the combined check that lacked a file observation. No guest results were replayed or reassigned.
+
 ## Desktop budgets and review context
 Thirteen focused checks covered current-draft review and revision guards, the account budget boundary, launcher instructions, independent corrections and exit evidence. Replaying three saved proposals for one blocked criterion through preflight rejected each generic close followed by a launcher assertion. A separate 17-step script with a closing click passed preflight. Three archived drafts retained their switch counts without exposing a second step subtotal. These were validator checks only.
 

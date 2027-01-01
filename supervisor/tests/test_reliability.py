@@ -486,6 +486,53 @@ class Reliability(unittest.TestCase):
                 with patch.object(ap.ns, "account_switches", return_value=count):
                     self.assertEqual("gap" in check(), exceeds)
 
+    def test_exit_requires_qualified_live_readout(self):
+        from supervisor import qa_batch as qb, desktop_tools as dt
+        read = dict(verb="expect", label="readout", value="Ready")
+        click = dict(verb="click", label="Finish", value="")
+        end = dict(verb="expect", label="launcher", value="Relaunch")
+        steps = [read, click, end]
+        self.assertEqual(dt.visual_action(read)["selector"], "screen:readout")
+        with self.assertRaisesRegex(ValueError, "readout:ROLE:N"):
+            dt.launcher_readings(steps)
+        live = dict(read, label="readout:display:1")
+        with self.assertRaisesRegex(ValueError, "changed readings"):
+            dt.require_readout_change([live, click, end])
+        corrected = [live, dict(click, label="Toggle"), dict(live, value="Active"), click, end]
+        qb._preflight(dict(steps=corrected), dict(guest_ui=dict(profile_switch=True)))
+        dt.require_readout_change(corrected)
+
+    def test_startup_profile_review(self):
+        from supervisor import qa_batch as qb
+        read = dict(verb="expect", label="readout:display:1", value="Ready")
+        program = dict(steps=[read], coverage="complete", reason="Initial view",
+                       requires_interaction=False, local_text_file=None)
+        target = "Example/state.txt"
+        measured = dict(program, local_text_file=target)
+        tools = dict(profile_evidence="present", guest_ui=dict(profile_switch=True))
+        cases = [dict(case_id=k, criterion=dict(id=k), behavior={}, combined_inspection=True)
+                 for k in ("startup", "other")]
+        rt = Mock(should_stop=lambda:False, operator_stop=lambda:False)
+        for file, allowed in [(target, True), ("../state.txt", False), (None, False)]:
+            plans = [program, measured]
+            rt.invoke.return_value = dict(cases=[dict(case_id="startup", program=dict(program, local_text_file=file))])
+            qb._retry_missing_labels(rt, dict(tools=tools), cases, plans, "")
+            self.assertTrue(rt.invoke.called)
+            review, = rt.invoke.call_args.args[3]["cases"]
+            self.assertEqual(review["case_id"], "startup")
+            self.assertIn("local_text_file", review["change_error"])
+            self.assertEqual(plans, [measured if allowed else program, measured])
+        changed = dict(measured, local_text_file="Other/state.txt")
+        rt.invoke.return_value = dict(cases=[dict(case_id="startup", program=changed)])
+        plans = [measured, measured]
+        cases[0]["behavior"] = dict(literals=["Missing"])
+        qb._retry_missing_labels(rt, dict(tools=tools), cases, plans, "")
+        self.assertEqual(plans[0], measured)
+        cases[0]["behavior"] = {}
+        rt.reset_mock()
+        qb._retry_missing_labels(rt, dict(tools=tools), cases, [program, program], "")
+        rt.invoke.assert_not_called()
+
     def test_launcher_correction_keeps_session_and_assertions(self):
         from supervisor import desktop_tools as dt, final_qa, qa_batch as qb
         tools = dict(profile_evidence="present", controls={})

@@ -1166,8 +1166,9 @@ class Runtime:
                    for outcome in assignment.get("sprint", {}).get("outcomes", [])
                    for row in outcome.get("acceptance", [])):
                 prompt += (" The restricted Windows shell may read library files but fail Tcl path resolution."
-                           " An unusable init.tcl is a blocked runtime prerequisite. Record the attempt"
-                           " with its command ID and limitation. Do not change the runtime or permissions."
+                           " If a candidate check fails on init.tcl, record that check as blocked"
+                           " with its command ID and limitation. Standalone toolkit probes are discovery."
+                           " Keep them out of checks. Do not change the runtime or permissions."
                            " Independent native QA still owns desktop verification.")
         constitution = None
         if department == "engineering":

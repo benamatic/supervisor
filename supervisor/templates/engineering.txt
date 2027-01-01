@@ -76,6 +76,8 @@ Use null for inapplicable optional fields.
   usable delivery. For runnable source give the launch command as entrypoint, instructions
   and empty artifacts.
 - in_progress requires retained work and next_step with progress_evidence_refs.
+  When citing source, include candidate with the assigned workspace_ref even
+  for unchanged files. This lets Supervisor retain and verify the work.
 - failed requires a measured failure with reproduction and evidence. Use blocked
   for concrete impediments, including the prerequisite and evidence.
 - split_proposed requires a dependency-ordered set of demonstrable tasks covering

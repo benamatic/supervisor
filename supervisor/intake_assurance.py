@@ -102,6 +102,7 @@ For a criteria contract, applies_to accepts requirement IDs, individual criterio
 Check the current draft against source instructions, not the preferences of a previous review.
 Define now each journey, outcome, exact target, success control, failure and measurable invariant.
 Each Windows desktop criterion starts clean. Budget the entire journey before approval.
+Keep estimated action counts in planning. Never turn estimates into extra acceptance limits.
 The first launch is automatic and free. Total steps = inputs + separate visible readings.
 Allow 24 steps including at most 19 inputs. Count each action once, including setup,
 focus clicks, keys and verification of typed values. A restart or account switch uses

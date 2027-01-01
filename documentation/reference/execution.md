@@ -1,6 +1,10 @@
 # Execution and evidence
 
 ## Exit proof on a paired desktop
+Every live session with a launcher assertion needs an exact reading identified by role and ordinal before the exit click. Bare display text cannot identify that control. A requested change on a live control still requires distinct values on that same control across input.
+
+When a paired batch includes file probes and a combined source and startup check omits one, independent QA reviews whether the initial storage state matters. QA can supply a missing target from the pinned source subject to preflight. Supervisor never copies a target or a measurement between scripts. The existing file target, original readings and final expectation remain binding.
+
 The application exit button click binds the following Relaunch expectation to a measured process exit. A generic window close can precede a restart where the requirement permits it. It cannot supply that button click. Both discovery paths explain this restriction, and preflight returns a specific error to QA before replay. QA owns the corrected script and preserves the expected readings.
 
 ## Negative browser controls and document crops
@@ -26,7 +30,7 @@ A literal inline import through the pinned Python command can propagate `$LASTEX
 
 ## Engineering status and Windows observations
 
-A blocked prerequisite on an individual command stays in the check record. The assignment is blocked when the impediment prevents work. The builder records an unblock action in `blocker.operation_hint`. Only work in progress has a `next_step`. The status validator and final independent decision are unchanged.
+A standalone toolkit probe is discovery. A blocked prerequisite on a candidate command stays in the check record. An in-progress handoff citing retained source must include the candidate with the assigned workspace reference. The assignment is blocked when the impediment prevents work. The builder records an unblock action in `blocker.operation_hint`. Only work in progress has a `next_step`. The status validator and final independent decision are unchanged.
 
 Intake budgets each independent desktop journey with its own setup. Separate same-account restarts from unrelated account isolation before approval. Preserve required connected journeys. The registered QEMU companion also provides system and selection measurements within a single account. See [Windows selection](../infrastructure-042.md).
 

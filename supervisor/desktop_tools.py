@@ -115,9 +115,11 @@ def launcher_readings(steps):
         if i and steps[i-1]["verb"] == "close":
             raise ValueError(EXIT_CLICK)
         if (i <= start or step["value"] != "Relaunch" or steps[i-1]["verb"] != "click"
-                or not any(s["verb"] == "expect" and s["label"].startswith("readout:") for s in steps[start:i-1])
                 or i+1 < len(steps) and not is_launcher(steps[i+1])):
             raise ValueError("Expect Relaunch after the exit click, immediately before a launcher click or at the end")
+        if not any(s["verb"] == "expect" and s["label"].startswith("readout:") for s in steps[start:i-1]):
+            raise ValueError("Before the exit click this session needs a live readout:ROLE:N. "
+                             "Qualify the control even for one display. Bare readout cannot bind the exit.")
         readings.add(i)
     return readings
 
