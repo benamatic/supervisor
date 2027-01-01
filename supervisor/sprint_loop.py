@@ -14,7 +14,8 @@ from supervisor.project_contract import (
     contract_sha256, criterion_key, required_criteria, validate_contract, validate_message, read_json, model_value, model_schema
 )
 from supervisor.sprint_runtime import (
-    Runtime, config, file_ref, profile_inputs, seal_snapshot, snapshot_for, verified_ref, verify_deliverable_artifact
+    Runtime, candidate_deliveries, config, file_ref, profile_inputs, seal_snapshot, snapshot_for,
+    verified_ref, verify_deliverable_artifact
 )
 
 
@@ -251,26 +252,35 @@ def _needs_candidate(pending, retained):
     )
 
 
-def _build_context(cfg, progress, state, pending, contract):
-    return {
-        "contract_ref": cfg["contract"],
-        "progress_ref": file_ref(progress),
-        "baseline_ref": file_ref(state["checkpoint"]["identity_file"]),
-        "authority_ref": cfg["contract"],
-        "completed_dependencies": [
-            key for key, item in state["sprints"].items() if item["disposition"] == "accepted"
-        ],
-        "instruction": pending["instruction"]
-        or {"action": "implement", "message": "Implement the approved sprint."},
-        "environment": {"tools": cfg.get("execution_worker", {}), "constraints": contract["constraints"]},
-    }
-
-
-def _include_deliveries(deliveries, context):
-    if deliveries:
-        context["delivery"] = {
-            k: v for k, v in deliveries[0].items() if k not in ("location", "candidate_manifest_sha256")
-        }
+def _engineering_context(cfg, progress, state, pending, contract, root):
+    sprint = state["sprints"][pending["sprint_id"]]
+    # The coordinator verified this approval before issuing the assignment.
+    environment = dict(constraints=contract["constraints"], qa_policy=contract["project"]["qa_policy"],
+                       local_approval=dict(status="approved", receipt_sha256=state["approval_ref"]["sha256"],
+                                           contract_sha256=state["contract_sha256"],
+                                           local_execution=contract["authority"]["local_execution"]))
+    if cfg.get("execution_worker"):
+        environment["tools"] = cfg["execution_worker"]
+    if plan := state.get("engineering_plan"):
+        environment["engineering_team"] = plan["team"]
+        if sprint.get("review_followup"):
+            environment["review_followup"] = True
+        if len(plan["proposal"]["units"]) > 1:
+            environment["roadmap"] = plan["proposal"]["units"]
+    web = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
+    deployment = web.get("deployment", {})
+    if deployment.get("kind") == "web":
+        environment["web_deployment"] = dict(
+            build_command=web["command"], build_output=web["output"], entrypoint=deployment["entrypoint"],
+            target=deployment["target"], persistent_data_path="/data" if deployment.get("persistent_data") else None)
+    handoff = sprint.get("latest_handoff_ref")
+    if handoff:
+        verified_ref(handoff, [root])
+    return dict(contract_ref=cfg["contract"], authority_ref=cfg["contract"], progress_ref=file_ref(progress),
+                baseline_ref=file_ref(state["checkpoint"]["identity_file"]), environment=environment,
+                completed_dependencies=[k for k, s in state["sprints"].items() if s["disposition"] == "accepted"],
+                roadmap=engineering_plan.roadmap(contract, state), execution_overlay=state.get("execution_overlay"),
+                instruction=pending["instruction"], latest_handoff_ref=handoff)
 
 
 def _requested_checkpoint(checkpoint_requested, stop, agency, root, cycle):
@@ -377,92 +387,37 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
     runtime = Runtime(agency, cfg, cycle, stage, baseline, contract, binding, assignment_stop)
     progress = cycle / "evidence" / "progress.json"
     governance.atomic(progress, sprint)
-    context = _build_context(cfg, progress, state, pending, contract)
-
-    def resolve_adapter(context, sprint, engineering):
-        # profile_inputs and _validate_approval bound this claim to the exact owner receipt.
-        context["environment"]["local_approval"] = {
-            "status": "approved", "receipt_sha256": state["approval_ref"]["sha256"],
-            "contract_sha256": binding["contract_sha256"],
-            "local_execution": contract["authority"]["local_execution"],
-        }
-        context["environment"]["qa_policy"] = contract["project"]["qa_policy"]
-        web = (cfg.get("native_qa") or {}).get("builds", {}).get("web", {})
-        deployment = web.get("deployment", {})
-        if deployment.get("kind") == "web":
-            context["environment"]["web_deployment"] = {
-                "build_command": web["command"],
-                "build_output": web["output"],
-                "entrypoint": deployment["entrypoint"],
-                "target": deployment["target"],
-                "persistent_data_path": "/data" if deployment.get("persistent_data") else None,
-            }
-        if state.get("execution_overlay"):
-            context["execution_overlay"] = state["execution_overlay"]
-        if sprint.get("latest_handoff_ref"):
-            verified_ref(sprint["latest_handoff_ref"], [root])
-            context["latest_handoff_ref"] = sprint["latest_handoff_ref"]
-        return engineering
-
-    def include_retained(context, retained, cycle):
-        final_retained = next(
-            (
-                item["retained_candidate"]
-                for item in reversed(list(state["sprints"].values()))
-                if item.get("retained_candidate")
-                and item["retained_candidate"]["identity"]["manifest_sha256"]
-                == pending["candidate"]["manifest_sha256"]
-            ),
-            None,
-        )
-        context.update(
-            candidate=pending["candidate"],
-            delivery=(retained or final_retained or {}).get("delivery", {}),
-            project={
-                "id": state["project_id"],
-                "objective": contract["objective"],
-                "contract_ref": cfg["contract"],
-                "context_refs": contract["context"],
-            },
-            context_refs=[{"path": row["path"], "sha256": row["sha256"]} for row in contract["context"]],
-            test_scope={
-                "authority_ref": cfg["contract"],
-                "candidate_read_only": True,
-                "runtime": cfg.get("execution_worker", {}),
-                "scratch_root": str(cycle / "scratch"),
-            },
-        )
-
     if pending["purpose"] == "planning":
-        context["config"] = cfg
-        adapter = engineering_plan
+        adapter, context = engineering_plan, {"config": cfg}
     elif pending["kind"] == "engineering":
-        context["roadmap"] = engineering_plan.roadmap(contract, state)
-        if "engineering_plan" in state:
-            context["environment"]["engineering_team"] = state["engineering_plan"]["team"]
-            context["environment"]["review_followup"] = sprint.get("review_followup", False)
-            context["environment"]["work_order"] = sprint_state.execution_order(contract, state)[0]
-            context["environment"]["roadmap"] = state["engineering_plan"]["proposal"]["units"]
-        adapter = resolve_adapter(context, sprint, engineering)
+        adapter = engineering
+        context = _engineering_context(cfg, progress, state, pending, contract, root)
     elif pending["kind"] == "qa":
         qa_activity.note(runtime, "start")
         adapter = functional_qa
-        include_retained(context, retained, cycle)
-        if not context["delivery"]:
+        candidate = pending["candidate"]
+        delivery = next(candidate_deliveries(state, candidate), {})
+        if not delivery:
             from supervisor.completion import ProfileEvidenceReader
-            deliveries = ProfileEvidenceReader(cfg, contract).verified_delivery(contract, state, pending["candidate"])
-            _include_deliveries(deliveries, context)
-        assurance = contract["project"].get("assurance", {})
-        if assurance.get("oracle_ref"):
-            verified_ref(assurance["oracle_ref"], [Path(assurance["oracle_ref"]["path"]).parent])
-            context["test_scope"]["oracle_ref"] = assurance["oracle_ref"]
+            records = ProfileEvidenceReader(cfg, contract).verified_delivery(contract, state, candidate)
+            if records:
+                delivery = {k: v for k, v in records[0].items() if k not in ("location", "candidate_manifest_sha256")}
+        scope = dict(authority_ref=cfg["contract"], candidate_read_only=True,
+                     runtime=cfg.get("execution_worker", {}), scratch_root=str(cycle / "scratch"))
+        if ref := contract["project"].get("assurance", {}).get("oracle_ref"):
+            verified_ref(ref, [Path(ref["path"]).parent])
+            scope["oracle_ref"] = ref
+        context = dict(candidate=candidate, delivery=delivery, test_scope=scope,
+                       project=dict(id=state["project_id"], objective=contract["objective"],
+                                    contract_ref=cfg["contract"], context_refs=contract["context"]),
+                       context_refs=[dict(path=r["path"], sha256=r["sha256"]) for r in contract["context"]])
     else:
         adapter = blocker_recovery
         grants = [{"operation": "inspect_diagnostics", "target": "blocked_operation"},
                   {"operation": "probe_runtime", "target": "pinned_runtime"}]
         if cfg.get("recovery", {}).get("runtime_profile") and not cfg.get("execution_worker"):
             grants.append({"operation": "prepare_runtime", "target": "pinned_runtime"})
-        context.update(blocker=state["blocker"], boundary_released=True,
+        context = dict(contract_ref=cfg["contract"], blocker=state["blocker"], boundary_released=True,
             verified_manual_condition=bool(pending.get("retry_of")),
             knowledge_refs=_knowledge_context(cfg, contract, state["blocker"], cycle),
             recovery_enabled=qa_activity.enabled(cfg),
@@ -502,17 +457,15 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
             request = runtime.invoke("recovery", "recovery_action_request",
                 department_prompts.for_call(runtime, "recovery_action_request"), assignment)
             adapter.dispatch_action(assignment, request, runtime)
-        if pending["kind"] == "qa" and pending["purpose"] == "final" and contract["project"].get("qa_policy"):
-            from supervisor.final_qa import execute
-            outcome = execute(assignment, runtime)
+        if pending["kind"] == "qa":
+            from supervisor import final_qa
+            observer = final_qa if contract["project"].get("qa_policy") else adapter
+            outcome = {"result": observer.execute(assignment, runtime)}
+            qa_activity.note(runtime, "submit")
         else:
             outcome = adapter.execute(assignment, runtime)
         _observe_usage(state, cycle, claim, started)
-        if pending["kind"] == "qa":
-            outcome = {"result": outcome}
         result = outcome["result"]
-        if pending["kind"] == "qa":
-            qa_activity.note(runtime, "submit")
         result_file = cycle / "department-result.json"
         governance.atomic(result_file, result)
         if agency.pending_worker_records(root):
@@ -697,91 +650,51 @@ def _qa_result(contract, state, pending, outcome, cfg, cycle):
         _blocked(state, pending, details["reason"], state["last_result"])
         return state
 
-    def update_steering():
-        if pending["purpose"] == "final":
-            retained = next(
-                (
-                    item["retained_candidate"]
-                    for item in state["sprints"].values()
-                    if item.get("retained_candidate")
-                    and item["retained_candidate"]["identity"]["manifest_sha256"]
-                    == pending["candidate"]["manifest_sha256"]
-                ),
-                None,
-            )
-            sprint["retained_candidate"] = {
-                "identity": pending["candidate"],
-                "stage": str(cycle / "stage"),
-                "delivery": (retained or {}).get("delivery", {}),
-            }
-        sprint["defects"].extend(failures)
-        keys = [
-            failure_key(
-                sid,
-                [{"criterion_id": row["id"], "target_key": row["target_key"]}],
-                "behavior",
-                state["criteria"][criterion_key(row)]["expected_sha256"],
-                row["observed"],
-                row["target"],
-            )
-            for row in failures
-        ]
-        return advance_strategy(
-            contract,
-            sprint,
-            {
-                "kind": "qa_failed",
-                "candidate_manifest_sha256": result["candidate_manifest_sha256"],
-                "failure_keys": keys,
-                "verified": True,
-                "defects": failures,
-                "verified_criterion_keys": sorted(
-                    k
-                    for k, v in state["criteria"].items()
-                    if v["sprint_id"] == sid and v["status"] == "passed"
-                ),
-                "assignment_id": result["assignment_id"],
-                "at": governance.utc(),
-            },
-            {"now": governance.utc()},
-            cfg.get("steering"),
-        )
-
-    if failures:
-        if sid is None:
-            affected = {state["criteria"][criterion_key(row)]["sprint_id"] for row in failures}
-            sid = next(sprint["id"] for sprint in engineering_plan.roadmap(contract, state) if sprint["id"] in affected)
-            # Route only this sprint's failures to its original repair history.
-            # The ledger retains every other finding until the integrated candidate is retested.
-            failures = [r for r in failures if state["criteria"][criterion_key(r)]["sprint_id"] == sid]
-        sprint = state["sprints"][sid]
-        steering = update_steering()
-        for field in ("strategy", "strategy_history", "progress"):
-            sprint[field] = steering[field]
-        sprint["disposition"] = "repair"
-        state["active_sprint_id"] = sid
-        if steering.get("blocker"):
-            _repair_hold(state, pending, sid, steering["reason"], state["last_result"])
-        else:
-            state["pending_operation"] = operation(
-                "engineering", sid, instruction=steering["instruction"])
-        return state
-    if pending["purpose"] == "final":
+    if not failures and pending["purpose"] == "final":
         state["pending_operation"] = None
         state["active_sprint_id"] = None
         return state
+
+    if sid is None:
+        # Repair one original unit at a time. Keep all other findings in the ledger.
+        affected = {state["criteria"][criterion_key(row)]["sprint_id"] for row in failures}
+        sid = next(unit["id"] for unit in engineering_plan.roadmap(contract, state) if unit["id"] in affected)
+        failures = [r for r in failures if state["criteria"][criterion_key(r)]["sprint_id"] == sid]
+
     sprint = state["sprints"][sid]
-    markers = [{"kind": "criterion_proof", "identity": governance.digest([row["id"], row["target_key"], result["candidate_manifest_sha256"]]),
-                "evidence_ref": state["criteria"][criterion_key(row)]["current_evidence"], "at": governance.utc()}
-               for row in result["results"] if row["status"] == "passed"]
-    steering = advance_strategy(contract, sprint, {"kind": "progress", "verified": True,
-        "verified_criterion_keys": sorted(k for k,v in state["criteria"].items()
-            if v["sprint_id"] == sid and v["status"] == "passed"),
-        "progress_markers": markers, "assignment_id": result["assignment_id"], "at": governance.utc()},
-        {"now": governance.utc()}, cfg.get("steering"))
+    now = governance.utc()
+    manifest = result["candidate_manifest_sha256"]
+    event = dict(verified=True, assignment_id=result["assignment_id"], at=now,
+                 verified_criterion_keys=sorted(k for k, v in state["criteria"].items()
+                                                if v["sprint_id"] == sid and v["status"] == "passed"))
+    if failures:
+        if pending["purpose"] == "final":
+            candidate = pending["candidate"]
+            sprint["retained_candidate"] = dict(identity=candidate, stage=str(cycle / "stage"),
+                                                delivery=next(candidate_deliveries(state, candidate), {}))
+        sprint["defects"].extend(failures)
+        keys = [failure_key(sid, [{"criterion_id": row["id"], "target_key": row["target_key"]}],
+                            "behavior", state["criteria"][criterion_key(row)]["expected_sha256"],
+                            row["observed"], row["target"]) for row in failures]
+        event.update(kind="qa_failed", candidate_manifest_sha256=manifest, failure_keys=keys, defects=failures)
+    else:
+        event.update(kind="progress", progress_markers=[
+            dict(kind="criterion_proof", identity=governance.digest([row["id"], row["target_key"], manifest]),
+                 evidence_ref=state["criteria"][criterion_key(row)]["current_evidence"], at=now)
+            for row in result["results"] if row["status"] == "passed"])
+
+    steering = advance_strategy(contract, sprint, event, {"now": now}, cfg.get("steering"))
     sprint["progress"] = steering["progress"]
-    state["pending_operation"] = operation("promote", sid, candidate=pending["candidate"],
-                                             criteria=pending["requested_criteria"])
+    if not failures:
+        state["pending_operation"] = operation("promote", sid, candidate=pending["candidate"],
+                                               criteria=pending["requested_criteria"])
+        return state
+    sprint.update(strategy=steering["strategy"], strategy_history=steering["strategy_history"], disposition="repair")
+    state["active_sprint_id"] = sid
+    if steering.get("blocker"):
+        _repair_hold(state, pending, sid, steering["reason"], state["last_result"])
+    else:
+        state["pending_operation"] = operation("engineering", sid, instruction=steering["instruction"])
     return state
 
 
@@ -1702,7 +1615,7 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                     current_profile = read_json(profile["_config_path"])
                     _verify_live_profile(current_profile, profile)
                     profile = dict(current_profile, _config_path=profile["_config_path"])
-                cfg = config(profile)
+                    cfg = config(profile)
                 state = _final_evaluate(profile, contract, state, path)
                 if state["status"] in ("completed", "delivered", "blocked"):
                     break
@@ -1718,6 +1631,8 @@ def run(profile, *, cycles=None, resume=False, qa_only=False):
                 break
             manual, pending = prepare_recovery(kind, state, action, manual)
             state["status"] = "running"
+            if kind == "qa":
+                cfg = config(profile, candidate=pending["candidate"])
             state, outcome, cycle = _claim_department(
                 agency, cfg, root, path, state, contract, pending, stop)
             if outcome is None:

@@ -74,11 +74,18 @@ class SandboxProviderTests(unittest.TestCase):
         with patch.object(registry,"registered_capabilities",side_effect=lambda root:{"windows":qemu}), \
              patch.object(final_qa.cc,"required_criteria",return_value=[dict(target=dict(platform="windows"))]), \
              patch.object(setup,"registration",return_value=dict(vm=setup.VM,host_observer=False)) as reg:
-            def discover():
+            def discover(candidate=None):
                 profile=dict(cfg)
-                final_qa.discover(profile)
+                final_qa.discover(profile, candidate)
                 return profile["native_qa"]["builds"]["windows"]
             self.assertTrue(setup.selected(discover()))
+            pending = dict(manifest_sha256="new")
+            saved = final_qa.cc.read_json(anchor/"state/state.json")
+            saved["sprints"]["next"] = dict(retained_candidate=dict(
+                identity=pending, delivery=dict(artifacts=[dict(path="staged.msi")])))
+            governance.atomic(anchor/"state/state.json", saved)
+            self.assertEqual(discover(pending)["output"], "staged.msi")
+            self.assertEqual(discover()["output"], "demo.msi")
             reg.return_value=None
             self.assertFalse(setup.selected(discover()))
             reg.return_value=dict(vm=setup.VM,host_observer=False)

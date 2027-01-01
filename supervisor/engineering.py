@@ -31,6 +31,8 @@ def _public_outputs(contract, outcomes):
                 raise ValueError("Output literal outside approved criterion")
             result[key] = list(item["literals"])
     return result
+
+
 def make_assignment(contract, binding, binding_ref, context):
     """Select the original sprint within the approved, host-bound workspace."""
     contract = project_contract.validate_contract(contract)
@@ -60,9 +62,9 @@ def make_assignment(contract, binding, binding_ref, context):
     if not project_scope.within(paths, contract["authority"]["editable_paths"]):
         raise ValueError("Engineering workspace scope exceeds authority")
 
-    instruction = deepcopy(context.get("instruction", {
-        "action": "implement", "message": "Implement the approved sprint."
-    }))
+    instruction = deepcopy(context.get("instruction"))
+    if instruction is None:
+        instruction = {"action": "implement", "message": "Implement the approved sprint."}
     if instruction.get("action") not in ("implement", "continue", "repair", "split", "rearchitect"):
         raise ValueError("Unknown Engineering instruction")
     _text(instruction.get("message"), "instruction.message")
@@ -93,19 +95,16 @@ def make_assignment(contract, binding, binding_ref, context):
     }
     if "environment" in context:
         environment = assignment["environment"] = deepcopy(context["environment"])
-        if environment.get("engineering_team") == engineering_plan.DEFAULT_TEAM:
-            # Put the approved product brief beside the unit. Keep original context by reference.
-            scope = {sprint["id"]} | {o["id"] for o in sprint["outcomes"]}
-            scope.update(c["id"] for o in sprint["outcomes"] for c in o["acceptance"])
-            environment["delivery"] = deepcopy(contract["project"].get("delivery", {}))
-            if outputs := _public_outputs(contract, sprint["outcomes"]):
-                environment["exact_outputs"] = outputs
-            environment["assumptions"] = list(contract.get("assumptions", []))
-            environment["review_prerequisites"] = [
-                deepcopy(p) for p in contract.get("prerequisites", [])
-                if not p.get("applies_to") or scope.intersection(p["applies_to"])]
-            if not environment.get("tools"):
-                environment.pop("tools", None)
+        scope = {sprint["id"]} | {o["id"] for o in sprint["outcomes"]}
+        scope.update(c["id"] for o in sprint["outcomes"] for c in o["acceptance"])
+        environment["request"] = engineering_plan.request_messages(contract)
+        environment["delivery"] = deepcopy(contract["project"].get("delivery", {}))
+        if outputs := _public_outputs(contract, sprint["outcomes"]):
+            environment["exact_outputs"] = outputs
+        environment["assumptions"] = list(contract.get("assumptions", []))
+        environment["review_prerequisites"] = [
+            deepcopy(p) for p in contract.get("prerequisites", [])
+            if not p.get("applies_to") or scope.intersection(p["applies_to"])]
     if overlay:
         assignment["execution_overlay"] = deepcopy(overlay)
     if context.get("latest_handoff_ref"):
@@ -433,9 +432,10 @@ def _prepare_build(assignment, runtime, team):
     engineering_plan.validate_team(team)
     notes, _ = engineering_flow.run_stage(runtime, team, "advise", assignment)
     step = next(s for s in team["workflow"] if s["phase"] == "build")
-    return (engineering_plan.role_prompt(team, step) +
-            "\nAdvisory notes: " + governance.canonical(notes).decode() +
-            "\nYour unit covers only its listed criteria. Other units may share a requirement.")
+    prompt = engineering_plan.role_prompt(team, step)
+    if notes:
+        prompt += "\nAdvisory notes: " + governance.canonical(notes).decode()
+    return prompt
 
 
 def _review_build(assignment, runtime, team, report):

@@ -1,5 +1,40 @@
 # Supervisor workflow
 
+## How a request becomes a verified build
+
+The solid path shows a new dashboard project with Independent QA enabled. Dotted paths show conditional work and returns. Supervisor coordinates each handoff. The same approved criterion IDs follow the work from planning through the evidence ledger.
+
+```mermaid
+flowchart TD
+    U[Owner] -->|Request, optional files, targets and permissions| I[Intake]
+    I -. Existing source .-> X[Read-only investigation]
+    X -. Inventory, workflows and unknowns .-> D[Draft contract]
+    I -->|Pinned request and context| D
+    D -->|Outcomes, criteria, constraints and targets| V[Supervisor checks scope and tool limits]
+    V -. Risk or observation gap .-> R[Independent feasibility and coverage review]
+    R -. Concrete defect and affected IDs .-> D
+    R -->|Coverage and required observations| A[Owner reviews exact contract]
+    V -->|Low risk and no findings| A
+    A -. Clarification or changed scope .-> D
+    A -->|Approved fingerprint and authority| S[Supervisor]
+    S -->|Verified request and contract| P[Engineering planner]
+    P -->|Goals, criterion IDs, dependencies and feedback points| L[Supervisor assigns one unit]
+    L -->|Scope, original request, outcomes and defect evidence| E[Engineering]
+    E -->|Staged candidate, delivery instructions and own checks| C[Supervisor verifies candidate]
+    C -->|Ready without feedback due| M[Promote local checkpoint]
+    C -. Feedback due before promotion .-> Q[Independent QA]
+    M -. More units .-> L
+    M -->|Integrated build and outstanding targets| Q
+    Q -->|Test actions, observations and verdict per target| B[Supervisor verifies evidence]
+    B -. Staged feedback passes .-> M
+    B -. Product defect and reproduction .-> L
+    B -. Missing proof or tool failure .-> H[QA recovery or explicit blocker]
+    H -. Verified recovery for same operation .-> Q
+    B -->|All final criteria, delivery and gates verified| F[Verified completion]
+```
+
+Promotion records a local checkpoint. It grants no independent acceptance. For a small single unit the planner can omit intermediate feedback, so QA tests the integrated build once. A partial or blocked result can never complete a verification-required contract. When a run contains both a measured defect and a missing check, Supervisor repairs the defect and keeps the missing obligation open.
+
 ## Default project handoffs
 
 | Handoff | What the receiver needs | What Supervisor verifies |
@@ -7,11 +42,11 @@
 | Onboarding to intake | Request, permitted source context, target and QA policy | Source identity, requested boundaries and pinned context |
 | Investigation to intake | Existing projects only. Findings, unknowns, commands and path citations | Source and request binding, cited file hashes and whether facts were inferred |
 | Draft to independent assessment | Requirements, targets, evidence and observer capabilities | Source coverage, findings, exact literals, required observations and scope digest |
-| Review to planning | Authenticated approval, immutable contract and selected team | Review hash, contract hash, authority and project identity |
-| Plan to coordinator | Ordered work units with goals, dependencies, criterion IDs and feedback checkpoints | Every criterion allocated exactly once, every dependency earlier, original text and targets retained |
-| Coordinator to builder | Current outcomes, relevant approved details, work order, effective paths, progress and defect evidence | Scope, accepted dependencies, assignment, candidate and permissions |
+| Review to planning | Authenticated approval, verified request and corrections, immutable contract and selected team | Review hash, contract hash, authority and project identity |
+| Plan to coordinator | Ordered work units with goals describing approach and observability, dependencies, criterion IDs and feedback checkpoints | Every criterion allocated exactly once, every dependency earlier, original text and targets retained |
+| Coordinator to builder | Verified request, current outcomes, constraints, delivery, effective paths, progress and defects. A multi-unit plan includes the roadmap | Scope, accepted dependencies, assignment, candidate and permissions |
 | Builder to coordinator | Implemented or remaining outcomes, command IDs, checks, delivery and applicable continuation | Original events, results, released process, measured files and candidate identity |
-| Coordinator to independent QA | Candidate, delivery, approved criterion targets and required observations | Measurement bindings, full evidence, independent judgment and worker release |
+| Coordinator to independent QA | Read-only candidate, delivery, approved criterion targets, observation requirements and authorized tools | Measurement bindings, full evidence, independent judgment and worker release |
 | QA to coordinator | Passed, failed or blocked per target | Repair measured failures in the owning unit. Keep missing proof unverified. Recheck the integrated candidate before completion. |
 
 Small working increments are the default. A single useful deliverable can be one unit.
@@ -23,7 +58,7 @@ The default strategy counts distinct admitted failure rounds against a limit of
 three. Separate Engineering failures, verified progress, stalls and time limits
 also affect the decision. A split keeps the original scope. Ineffective
 decomposition can trigger redesign, then a hold if progress still fails.
-An unavailable observer or rejected report follows the blocker path.
+A redesign asks Engineering to diagnose the failure, compare alternatives using authorized resources and explain its choice against the original criteria. An unavailable observer or rejected report follows the blocker path. A test planning error retains its own diagnostic. Only a demonstrated capability gap is eligible for the older disclosure policy.
 
 ## Criteria and Engineering plans
 
@@ -31,9 +66,9 @@ A new project starts with a v2 contract defining success. Approval initializes o
 
 Supervisor requires every criterion exactly once, unique work IDs and dependencies on earlier units. A coverage error gets one correction attempt. A failed plan blocks implementation and can be retried with Resume. Adoption persists the plan and assignment identities atomically with ledger ownership. The existing serial coordinator calls these units sprints internally. Accepted work and active work stay fixed during order revisions. Engineering checkpoints leave criterion verification pending. Independent QA checks the integrated candidate, and a failure returns to the unit owning that criterion.
 
-With Independent QA disabled (the new project default), Engineering omits independent feedback checkpoints and Supervisor skips final QA. Engineering checks and promotion still apply.
+The dashboard preselects Independent QA. If the owner disables it, Engineering omits independent feedback checkpoints and Supervisor skips final QA. Engineering checks and promotion still apply.
 
-With Independent QA enabled, Engineering marks a work unit with `user_feedback: true` when its method calls for user evaluation. New Agile, Iterative, Scrum, Spiral and XP plans always mark each increment. Other methods can mark individual units. Supervisor dispatches independent functional QA against the staged candidate and all allocated criterion targets before promotion, including after an operator handoff at the Engineering review limit. Failed checks return to Engineering. Unavailable checks block promotion for recovery. Passing evidence remains in the history and the integrated candidate still requires final QA. Feedback QA cannot supply a preference, change the contract or grant owner consent.
+With Independent QA enabled, Engineering marks a work unit with `user_feedback: true` when its method calls for user evaluation. New Agile, Iterative, Scrum, Spiral and XP plans always mark each increment. Other methods can mark individual units. Supervisor dispatches independent functional QA against the staged candidate and all allocated criterion targets before promotion, including after an operator handoff at the Engineering review limit. Failed checks return to Engineering. Unavailable checks block promotion for recovery. Feedback and final verification select tools from the same approved policy and the exact assigned build. Passing evidence remains in the history and the integrated candidate still requires final QA. Feedback QA cannot supply a preference, change the contract or grant owner consent.
 
 The historical policy below applies to existing v1 contracts.
 

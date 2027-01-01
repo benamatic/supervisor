@@ -86,6 +86,12 @@ def roadmap(contract, state):
     return units
 
 
+def request_messages(contract):
+    from supervisor.intake_assurance import source_text
+    return [{"purpose": row["purpose"], "text": source_text(row)}
+            for row in contract["context"] if row["kind"] == "request"]
+
+
 def make_assignment(contract, binding, binding_ref, context):
     if (binding["purpose"] != "planning" or binding["department"] != "engineering"
             or binding["sprint_id"] is not None or binding["candidate"] is not None
@@ -94,7 +100,7 @@ def make_assignment(contract, binding, binding_ref, context):
             or binding["authority_sha256"] != governance.digest(contract["authority"])):
         raise ValueError("Invalid planning assignment")
     return {**cc.assignment_header(binding, binding_ref), "contract": contract,
-            "team": selected_team(context["config"])}
+            "request": request_messages(contract), "team": selected_team(context["config"])}
 
 
 def role_prompt(team, step):
@@ -132,29 +138,20 @@ def execute(assignment, runtime):
     notes, _ = engineering_flow.run_stage(runtime, team, "research", assignment)
     step = next(s for s in team["workflow"] if s["phase"] == "plan")
     prompt = role_prompt(team, step) + """
-The host verified owner approval for this contract. Plan only. Do not change files or run implementation. Return ordered units using short unique
-work IDs distinct from requirement and criterion IDs. Assign every approved criterion ID exactly
-once. Only reference earlier units as dependencies. Keep related criteria together when useful,
-split large requirements by criterion, and use one unit for simple work. Each goal describes
-a manageable, working increment. Preserve every constraint and gate. Never add obligations.
-"""
-    if team == DEFAULT_TEAM:
-        prompt += """
-Default workflow. Group work by independently useful changes to the deliverable.
-For a small, single deliverable prefer one coherent unit unless dependencies or
-feedback require stages. Keep validation, errors and cleanup with the behavior
-they constrain. QA is dispatched by Supervisor. Do not create a separate unit
-solely to run tests, check packaging or repeat another unit's acceptance.
+Plan the approved work read-only. Use the request and corrections as context within the
+contract. Choose the simplest viable design. Describe the working behavior, approach and
+how to observe it in each goal. Keep a small product in one unit. Split only for useful
+increments or required feedback. Use unique work IDs distinct from contract IDs, assign
+each criterion ID once and depend only on earlier units. Leave testing to the work it covers.
 """
     disabled = assignment["contract"]["project"].get("qa_policy") == "disabled"
     if disabled:
-        prompt += "Independent QA is disabled for this project. Omit user_feedback markers. Keep Engineering checks."
+        prompt += "Omit user_feedback. Engineering still checks its work."
     else:
-        prompt += """For any methodology, set user_feedback true on units where user feedback, a customer demo,
-or stakeholder evaluation is due. End the unit at that checkpoint. Supervisor dispatches
-independent QA on its criteria before promotion. QA cannot decide preferences or grant approval."""
+        prompt += """Set user_feedback for an intermediate demonstration or required feedback.
+Supervisor calls independent QA there and at completion. QA cannot grant owner approval."""
     for attempt in range(2):
-        proposal = runtime.invoke("engineering", "engineering_roadmap", prompt, dict(assignment, handoffs=notes))
+        proposal = runtime.invoke("engineering", "engineering_roadmap", prompt, dict(assignment, handoffs=notes) if notes else assignment)
         try:
             materialize(assignment["contract"], proposal)
             # The first line is the saved preset name. Make each feedback cycle mandatory

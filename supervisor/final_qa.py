@@ -123,29 +123,21 @@ def _windows_entry(value, contract):
             or path not in delivery.get("targets", [])):
         return None
     return path
-def discover(cfg):
+def discover(cfg, candidate=None):
     """Resolve the service selection for new approvals only. Never replace an explicit policy."""
     from supervisor.native_selection import selection_path
 
-    def select_windows_source(windows_source, saved, snapshot_for, builds, regs):
+    def select_windows_source(identity, deliveries):
         nonlocal root
-        entries = {
-            _windows_entry(candidate["delivery"].get("entrypoint", ""), contract)
-            for sprint in saved["sprints"].values()
-            for candidate in [sprint.get("retained_candidate")]
-            if candidate
-            and candidate.get("delivery")
-            and all(
-                candidate["identity"][k] == saved["checkpoint"][k]
-                for k in ("manifest_sha256", "tree_id", "candidate_id", "source_id")
-            )
-        }
+        from native_qa import windows_source
+        from supervisor.sprint_runtime import snapshot_for
+        entries = {_windows_entry(item.get("entrypoint", ""), contract) for item in deliveries}
         if len(entries) != 1 or None in entries:
             cfg["_windows_source_gap"] = "Require one current Python launch command or approved .py delivery target"
             return
         entry = entries.pop()
         try:
-            windows_source.sources(entry, snapshot_for(saved["checkpoint"])["files"])
+            windows_source.sources(entry, snapshot_for(identity)["files"])
             vm = regs["windows"]["vm"]
             if vm["backend"] == "qemu":
                 selected, child_vm = profile_fixture(root, cfg, contract)
@@ -188,16 +180,13 @@ def discover(cfg):
         state = Path(cfg["state_dir"])/"state.json"
         if state.exists():
             saved = cc.read_json(state)
-            manifest = saved["checkpoint"]["manifest_sha256"]
-            artifacts = {a["path"] for s in saved["sprints"].values()
-                         for candidate in [s.get("retained_candidate")]
-                         if candidate and candidate["identity"]["manifest_sha256"] == manifest
-                         for a in candidate["delivery"].get("artifacts", [])}
+            identity = candidate or saved["checkpoint"]
+            from supervisor.sprint_runtime import candidate_deliveries
+            deliveries = list(candidate_deliveries(saved, identity))
+            artifacts = {a["path"] for delivery in deliveries for a in delivery.get("artifacts", [])}
             _discover_packages(platforms, regs, artifacts, builds)
-            if (_needs_windows_source(platforms, builds, regs, contract, artifacts)):
-                from native_qa import windows_source
-                from supervisor.sprint_runtime import snapshot_for
-                select_windows_source(windows_source, saved, snapshot_for, builds, regs)
+            if _needs_windows_source(platforms, builds, regs, contract, artifacts):
+                select_windows_source(identity, deliveries)
         if builds:
             cfg["native_qa"] = {"project":"p-"+cfg["project_id"],"install_root":str(root),
                                  "builds":builds,"checks":[]}
@@ -710,89 +699,43 @@ def execute(assignment, runtime):
     from native_qa import integration
     policy = integration.policy(runtime.config) or {}
     builds = policy.get("builds",{})
-    plans = {}
-    ref = assignment["test_scope"].get("oracle_ref")
-    if ref:
-        if qa.evidence.reference(ref["path"]) != ref:
-            raise ValueError("Protected QA plan changed")
-        plans = {p["criterion_id"]:p for p in cc.read_json(ref["path"])["criteria"]}
+    from supervisor.sprint_runtime import ObserverUnavailable
+    plans, legacy = qa._read_plan(assignment)
     qa_activity.note(runtime, "discover")
     catalogue = qa._approved_catalogue(runtime.config)
-    eligible, missing = qa._available(assignment,runtime,catalogue,plans,builds.get("web"))
-    for row in eligible[:]:
-        if source_component(row, builds) and _desktop_target("windows", builds, row, plans.get(row["id"], {}), catalogue):
-            eligible.remove(row)
-            missing[qa._target_key(row)] = qa._blocked(row, "Requires combined source and desktop observations")
-    results = {}
-    desktop_rows = []
-
-    def missing_reason():
-        reason = missing[key]["observed"]
-        if plan.get("independent_trace") or row["target"].get("capability") == "component":
-            needs = [item["description"] for item in plan.get("required_observations", [])]
-            gap = dict(
-                criterion=row["id"],
-                target=row["target_key"],
-                reason=reason,
-                required_observations=plan.get("required_observations", []),
-            )
-            governance.atomic(
-                runtime.cycle / "evidence" / ("missing-" + governance.digest(row)[:16] + ".json"), gap
-            )
-            if needs:
-                reason += ". Requires " + " ".join(needs)
-        if platform == "windows" and runtime.config.get("_windows_source_gap"):
-            reason += " Windows source staging: " + runtime.config["_windows_source_gap"]
-        results[key] = unavailable(row, reason)
-        return reason
-
+    _, missing = qa._available(assignment, runtime, catalogue, plans, builds.get("web"))
+    results, desktop_rows, eligible = {}, [], []
     for row in assignment["criteria"]:
-        key = qa._target_key(row)
-        if key not in missing:
-            continue
         if runtime.operator_stop():
             raise RuntimeError("QA interrupted by operator")
+        key = qa._target_key(row)
         platform = row["target"]["platform"]
-        plan = plans.get(row["id"],{})
-        if (_desktop_target(platform, builds, row, plan, catalogue)):
+        plan = plans.get(row["id"], {})
+        if (key in missing or source_component(row, builds)) and _desktop_target(platform, builds, row, plan, catalogue):
             desktop_rows.append((row, plan))
-            continue
+        elif key not in missing:
+            eligible.append(row)
         else:
-            reason = missing_reason()
-        qa_activity.note(runtime, "missing", [row], detail=reason.split(". Requires ", 1)[0])
-    def record_ordinary_results(ordinary):
-        for result in ordinary["results"]:
-            if result["status"] == "blocked" and result["observed"].startswith(
-                "Windows execution access denied"
-            ):
-                result = unavailable(result, result["observed"])
-            if result["status"] == "blocked" and not result["blocker"].get("diagnostics"):
-                reason = result["observed"]
-                if reason.startswith(
-                    (
-                        "QA selection remains invalid",
-                        "No independent observation",
-                        "Native check blocked:",
-                        "No configured independent observer",
-                        "Independent event capture unavailable",
-                    )
-                ):
-                    result = unavailable(result, reason)
-            results[qa._target_key(result)] = result
+            reason = missing[key]["observed"]
+            if plan.get("independent_trace") or row["target"].get("capability") == "component":
+                needs = plan.get("required_observations", [])
+                gap = dict(criterion=row["id"], target=row["target_key"], reason=reason, required_observations=needs)
+                governance.atomic(runtime.cycle / "evidence" / ("missing-" + governance.digest(row)[:16] + ".json"), gap)
+                if needs:
+                    reason += ". Requires " + " ".join(item["description"] for item in needs)
+            if platform == "windows" and runtime.config.get("_windows_source_gap"):
+                reason += " Windows source staging: " + runtime.config["_windows_source_gap"]
+            results[key] = unavailable(row, reason)
+            qa_activity.note(runtime, "missing", [row], detail=reason.split(". Requires ", 1)[0])
 
-    # Keep the low-cost checks independent of VM startup and GUI planning.
-    # A rejected launch/test command must not discard unrelated component checks.
-    groups = _group_retests(assignment, runtime, eligible, catalogue)
-    for group in groups:
+    # Only discovery or a typed observer failure establishes a missing capability.
+    for group in _group_retests(assignment, runtime, eligible, catalogue):
         if not group:
             continue
-        subset = dict(assignment, criteria=group)
-        from supervisor.sprint_runtime import ObserverUnavailable
         try:
-            ordinary = qa.execute(subset, runtime)
+            results.update(qa.observe(dict(assignment, criteria=group), runtime, catalogue, plans, legacy))
         except ObserverUnavailable as exc:
-            ordinary = {"results": [unavailable(row, str(exc)) for row in group]}
-        record_ordinary_results(ordinary)
+            results.update({qa._target_key(row): unavailable(row, str(exc)) for row in group})
     if desktop_rows:
         from supervisor import qa_batch
         start_calls = getattr(runtime, "calls", 0)
@@ -811,6 +754,4 @@ def execute(assignment, runtime):
                 raise ValueError("QA resources still owned. Reconcile before delivery.")
     if runtime.operator_stop():
         raise RuntimeError("QA interrupted by operator")
-    ordered = [results[qa._target_key(r)] for r in assignment["criteria"]]
-    return qa.validate_result(assignment,dict(qa._header(assignment),status=qa._aggregate(ordered),
-        results=ordered,summary="Final candidate assessment",context_updates=[]),runtime)
+    return qa.report(assignment, runtime, results)

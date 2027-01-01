@@ -1,7 +1,7 @@
 # Intake and planning internals
 
 ## Starting state
-Supervisor fills in `project.current_state` when it creates or amends a proposal. It checks that a new source location is empty. For an existing project it points to the pinned source inventory and workflow investigation. The model can still specify checkpoint and delivery details. Source provenance comes from the verified context entries. Temporary identity references expire with the request and belong only in structured identity fields. Exact user-supplied IDs and other product literals stay intact.
+Supervisor fills in `project.current_state` when it creates or amends a proposal. It checks that a new source location is empty. For an existing project it points to the pinned source inventory and workflow investigation. A fresh request without files has no prior implementation checkpoint. The draft describes delivery. Supplied context or an existing source can also provide checkpoint details. Source provenance comes from the verified context entries. Temporary identity references expire with the request and belong only in structured identity fields. Exact user-supplied IDs and other product literals stay intact.
 
 An exact retry keeps its saved draft, including its original description. Neither saved draft bytes nor approved contracts are rewritten by this change.
 
@@ -9,7 +9,7 @@ An exact retry keeps its saved draft, including its original description. Neithe
 The draft, amendment and independent assessment use one description of the guest limits. Count each input and reading once. Estimates stay in planning so an incidental subtotal cannot become a new acceptance limit. The initial launch is automatic. Each restart or account change costs an exit and a launch, plus readings in the new session. The host checks the minimum journey length internally. The packet lists only the step and input limits and minimum switch count. Independent changes can have separate clean runs with their own setup. Explicitly linked sequences remain connected, even when the resulting check has to report a gap. Verified enrollment describes eligible observation tools. It supplies no evidence of a successful launch or behavior.
 
 ## Reviewing a revision
-Independent assessment receives the current proposal, original sources, tracked findings and proposed responses. The host keeps the previous draft and both scope digests separately to validate the revision and reject stale or unchanged resolutions. Reviewers must justify each disposition against current obligations.
+With QA enabled, Supervisor checks for risk and known observation limits. Low-risk requests without flagged gaps or tracked findings can proceed directly to owner review. An independent assessment first checks whether Supervisor can deliver and verify the work with the available tools, permissions and environments. It then checks for missing or added scope. Its inputs are the current proposal, original sources, tracked findings and proposed responses. The host keeps the previous draft and both scope digests separately to validate the revision and reject stale or unchanged resolutions. Reviewers must justify each disposition against current obligations.
 
 ## Teardown
 Ask for the requested exit behavior, including closure and restart observations where required. Resource cleanup is the guest manager's job. Adding a new teardown action after every scenario can conflict with the required final observation.
@@ -79,7 +79,7 @@ An invalid independent response can be recommissioned by the local worker at the
 
 ## 0.4.4
 
-New intake binds `project.qa_policy` to `disabled` by default or `verification_required` when the owner selects Independent QA. The review discloses this choice. Both modes define verifiable requirements and leave planning to Engineering after approval. Existing approvals keep their original bytes.
+The dashboard preselects Independent QA (`verification_required`). Clearing it selects `disabled`. Direct callers retain the existing opt-in API default. The review discloses this choice. Both modes define verifiable requirements and leave planning to Engineering after approval. Existing approvals keep their original bytes.
 
 ## Current v0.4.1 boundary
 

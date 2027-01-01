@@ -1,5 +1,11 @@
 # Implementation status
 
+## Request through independent verification
+
+A disposable command-line fixture exercised intake, independent contract assessment, exact local approval, one-unit planning, staged Engineering, promotion, real restricted Python execution, repair and completion. The first build returned a constant value. QA measured the mismatch, the coordinator routed the failed criterion to Engineering and a different build produced the expected outputs and exits. The completion reader independently accepted the new evidence. Agent replies were scripted. No live model, browser, VM or production project was qualified.
+
+Focused checks covered intake revision, verified request handoff, feedback before promotion, mixed defects and missing evidence, grouped desktop dispatch and discovery of the assigned Windows package with configured provider preference. See the [flow and handoff map](sprint-workflow.md).
+
 ## Starting state in intake
 Three archived rejected drafts reproduced the same expired request reference in the description handed to independent review. Replaying their draft responses with the source state supplied by Supervisor removed that reference while retaining the request digest, authority, requirements and controls. Replay stopped before any assessment or approval.
 

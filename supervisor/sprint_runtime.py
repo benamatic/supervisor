@@ -123,16 +123,6 @@ def prior_qa_diagnostics(config, schema, assignment):
         return {}
 
 
-def repair_guidance(assignment):
-    if (assignment.get("instruction") or {}).get("action") == "repair":
-        return ("\nReproduce the reported issue against the approved outcome. For UI defects "
-                   "check for clipping and overlapping controls at desktop size. "
-                   "Inspect flex and grid minimum "
-                   "dimensions and verify actual hit targets. Distinguish a tool interpretation "
-                   "error from product behavior. Do not special-case a test selector or sample.")
-    return ""
-
-
 def department_budget(config, binding):
     """Bound large QA runs while respecting explicit department and contract limits."""
     department = binding["department"]
@@ -151,11 +141,11 @@ def exact_writes(approved):
     return allowed
 
 
-def config(profile):
+def config(profile, *, candidate=None):
     result = dict(profile, mode="project")
     if profile.get("approval") and profile.get("contract") and not profile.get("native_qa"):
         from supervisor.final_qa import discover
-        discover(result)
+        discover(result, candidate)
     result["source_excludes"] = list(profile.get("source_exclusions", []))
     result.setdefault("codex", [__import__("shutil").which("codex")])
     return result
@@ -169,6 +159,18 @@ def seal_snapshot(snapshot, path, proof_path=None):
         "identity_file": str(Path(path).resolve()),
         "proof_path": str(proof_path) if proof_path else None,
     }
+
+
+def candidate_deliveries(state, identity):
+    """Use only launch details from the exact build selected for QA or repair."""
+    for sprint in reversed(state["sprints"].values()):
+        item = sprint.get("retained_candidate")
+        if not item or not item.get("delivery"):
+            continue
+        saved = item["identity"]
+        if (saved["manifest_sha256"] == identity["manifest_sha256"]
+                and all(saved.get(k) == identity.get(k) for k in ("tree_id", "candidate_id", "source_id"))):
+            yield item["delivery"]
 
 
 def snapshot_for(identity):
@@ -1177,7 +1179,6 @@ class Runtime:
             constitution = {"version": "1.0.0", "sha256": hashlib.sha256(policy_bytes).hexdigest()}
             prompt += "\n\nENGINEERING CONSTITUTION:\n" + policy_bytes.decode("utf-8")
         if department == "engineering" and not advisory:
-            prompt += repair_guidance(assignment)
             if assignment.get("environment", {}).get("web_deployment"):
                 prompt += ("\nImplement and document the reviewed web_deployment build and launch recipe in "
                            "the assignment. Persist service data under its declared persistent_data_path.")

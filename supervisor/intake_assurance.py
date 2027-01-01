@@ -44,13 +44,17 @@ def risk_factors(contract, objective):
     return risks
 
 
+def source_text(row):
+    raw = Path(row["path"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != row["sha256"]:
+        raise ValueError("Intake source changed")
+    return raw.decode("utf-8-sig", errors="replace")
+
+
 def source_entries(state, fixed):
     entries = []
     for row in state["context"]:
-        raw = Path(row["path"]).read_bytes()
-        if hashlib.sha256(raw).hexdigest() != row["sha256"]:
-            raise ValueError("Intake source changed")
-        text = raw.decode("utf-8-sig", errors="replace")
+        text = source_text(row)
         entries.append({"source_ref_or_request_excerpt": "source-" + str(len(entries) + 1), "path": row["path"],
                         "sha256": row["sha256"], "kind": row["kind"],
                         "description": row["purpose"], "text": text})
@@ -86,54 +90,26 @@ def validate_coverage(record, contract, entries):
     return record
 
 
-SPEC = """Supervisor intake specification 0.4.9
-For an open-ended request infer a coherent first product from the references and priorities.
-For a specific brief preserve its scope, every explicit behavior and necessary failure control.
-Use temporary identity references only in structured identity fields. Cite supplied sources
-by purpose in prose. Preserve exact user literals, including IDs, in the requirements.
-Keep discretionary design choices with Engineering. Do not turn optional enhancements, extra
-platforms or illustrative design choices into separate requirements. Document assumptions.
-Never infer permission for external or destructive effects. Clarify only material intent or authority.
-Review a PROPOSAL. local_execution=true and editable_paths describe the local work requested at
-final approval. They grant nothing now. Do not ask for owner approval inside intake, or flag the
-absence of that approval as a defect. A planning-only request must stay planning-only. Missing
-future permissions are closed gates. Keep the functionality and specify refusal until consent.
-Do flag an actual scope violation, missing refusal or unauthorized action.
-For a criteria contract, applies_to accepts requirement IDs, individual criterion IDs, or
-[] for project-wide scope. A reference to a requirement covers its acceptance criteria.
-Check the current draft against source instructions, not the preferences of a previous review.
-Define now each journey, outcome, exact target, success control, failure and measurable invariant.
-Each Windows desktop criterion starts clean. Budget the entire journey before approval.
-Keep estimated action counts in planning. Never turn estimates into extra acceptance limits.
-The first launch is automatic and free. Total steps = inputs + separate visible readings.
-Allow 24 steps including at most 19 inputs. Count each action once, including setup,
-focus clicks, keys and verification of typed values. A restart or account switch uses
-two inputs (exit and launch) plus the required readings in the new session. Read each
-session. The switches field gives the minimum transition count. Never add it as a cost.
-A required final closure costs one exit click and one launcher reading. Avoid adding teardown
-to unrelated criteria. Split independent state changes and their restart checks into
-separate criteria before combining scenarios would exceed the budget. Each must include
-its own setup and required returns. Keep every explicitly connected sequence intact.
-Report any unavoidable capacity gap. Never drop a behavior, control or original ID.
-A no-op must fail. Distinguish externally observable results from explicit event-level obligations.
-For ordinary controls, keyboard entry or clicks followed by visible results, independent_trace is
-false. True means the request specifically requires an independent stream of events, e.g. proving
-no transient unrelated input or exact dispatch order, which before/after readings cannot establish.
-Do not introduce event instrumentation for ordinary interaction. Keep explicit event obligations.
-Use literals only for exact output strings quoted or specified verbatim in the ORIGINAL source
-request and also present in the criterion. Use [] for generated examples, inferred results,
-calculated arithmetic answers and model-chosen wording. These must still be tested against the
-criterion. Do not copy sample outputs from the draft into literals unless the user prescribed them.
-A filename, command, argument or input is an instruction for the check. Include it as an
-output literal only when the user explicitly requires the program to display or emit it.
-Preserve the invocation, delivered files and input requirements in the behavior to verify.
-For overlapping revocation require both timely responses and ordered dispatch correlated with target,
-consent and zero transient unauthorized input. Observe actual responses and event streams in QA.
-Separate absent microphone and absent runtime failures with working typed controls. Specify complete
-restart persistence including cancellation now, compare actual stored values after restart later.
-These are examples only. Preserve prescribed literals exactly. Implementation wording, fixtures,
-instrumentation and runtime availability belong to independent QA or an explicitly required later
-checkpoint. Missing proof stays unverified. Never request implementation evidence during intake.
+SPEC = """Define what the user must be able to do and observe. Respect the verified sources,
+latest corrections, prescribed values, IDs, constraints, targets and failure controls.
+Infer a useful first product for open requests. Record reversible assumptions. Leave design,
+work organization and test selection to Engineering and QA. Avoid invented requirements.
+Cite sources by purpose in prose. Use temporary references only in structured identity fields.
+This is a proposal awaiting owner approval. Preserve planning-only restrictions. Future
+permissions and resources are prerequisites. Keep their behavior and refusal until authorized.
+Never infer external or destructive permission. Ask only for essential unresolved decisions.
+Use distinct requirement and criterion IDs. Scope prerequisites to IDs or [] for the project.
+Keep connected journeys intact. Split independent cases to fit observation limits.
+Report unavoidable gaps without dropping obligations. Require observations that rule out a no-op.
+"""
+
+WINDOWS_BUDGET = """Each Windows desktop criterion starts clean with one free automatic launch.
+Budget 24 steps including at most 19 inputs. Count setup, focus, keys and each visible reading
+including verification of entered values. Each restart or account switch costs exit and launch
+plus readings in the new session. Read each session. Switches count transitions, never extra cost.
+Required final closure costs exit and a launcher reading. Avoid unrelated teardown. Separate
+independent initial states and invalid input classes with their feedback and data invariants.
+Keep each required continuous sequence together. Estimates are not acceptance requirements.
 """
 
 

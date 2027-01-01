@@ -681,7 +681,7 @@ function projectComposer(){
   };
   plus.append(count);tools.append(plus);
   const qaLabel=node("label",null,"auto-mode"),independent=node("input");
-  independent.type="checkbox";independent.checked=false;
+  independent.type="checkbox";independent.checked=true;
   qaLabel.append(independent,node("strong","Independent QA"));tools.append(qaLabel);
   qaLabel.title="Require independent verification before delivery. Leave off for an unverified local build.";
   const auto=autoMode(tools);

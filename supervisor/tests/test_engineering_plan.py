@@ -256,13 +256,16 @@ class PlanningTests(unittest.TestCase):
 
         def invoke(runtime, role, schema, prompt, task):
             calls.append(schema)
+            request = [dict(purpose="Original request", text="Print a greeting")]
             if schema == "engineering_roadmap":
+                self.assertEqual(task["request"], request)
                 return proposal()
             if schema == "engineering_branch":
                 if "Risky?" in prompt:
                     return dict(condition_met=False, note="Skip architecture")
                 return dict(condition_met=task["sprint"]["id"] == "first", note="Greeting needs repair")
             self.assertEqual(schema, "engineering_result")
+            self.assertEqual(task["environment"]["request"], request)
             self.assertEqual(task["environment"]["qa_policy"], contract["project"]["qa_policy"])
             self.assertNotIn("configured_qa", task["environment"])
             self.assertEqual(task["environment"]["local_approval"], dict(
@@ -326,7 +329,7 @@ class PlanningTests(unittest.TestCase):
                 self.assertEqual([r["criterion_id"] for r in pending["requested_criteria"]], ["hello"])
                 self.assertEqual(completion.project_status(profile)["feedback_units"], ["first", "second"])
                 self.check_feedback_result(state, contract, pending, Path(temp))
-                with patch("supervisor.functional_qa.execute", side_effect=RuntimeError("offline feedback")) as qa:
+                with patch("supervisor.final_qa.execute", side_effect=RuntimeError("offline feedback")) as qa:
                     blocked = loop.run(profile, resume=True, cycles=1)
                 self.assertEqual(blocked["blocker"]["reason"], "offline feedback")
                 task = qa.call_args.args[0]

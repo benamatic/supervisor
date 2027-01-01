@@ -5,18 +5,13 @@ from datetime import datetime
 from supervisor import governance
 
 SPLIT_INSTRUCTION = (
-    "Break the remaining work in this sprint down into smaller tasks. Identify the specific "
-    "functionality each task must accomplish, what depends on it, and how you can demonstrate "
-    "that it works. Preserve the original sprint's requirements and any working implementation. "
-    "Plan and execute these smaller tasks within Engineering, then report progress and the "
-    "integrated candidate to Supervisor."
+    "Use the failure evidence to isolate what remains. Split it into demonstrable tasks with "
+    "dependencies. Preserve working behavior. Integrate the work and report the candidate."
 )
 REARCHITECT_INSTRUCTION = (
-    "Reverse-engineer the functionality that this sprint is required to deliver. Understand "
-    "the intended behavior, interfaces, existing working behavior, observed failures and required "
-    "constraints. Come up with the simplest architecture that satisfies that functionality. "
-    "Implement the architecture in manageable steps, preserve the required functionality and "
-    "compatibility, and demonstrate that the original acceptance criteria are satisfied."
+    "Reconstruct the required behavior and diagnose why the previous approach failed. Research "
+    "alternatives within authorized resources. Compare them against the same criteria and explain "
+    "your choice in the summary. Implement the simplest viable design and demonstrate compatibility."
 )
 DEFAULT_POLICY = {
     "repair_round_limit": 3, "engineering_active_allowance_s": 7200,
@@ -210,35 +205,27 @@ def advance_strategy(contract, sprint_state, admitted_event, timing, policy=None
         progress["strategy_attempts"] = 0
         progress.pop("checkpoint_requested_at", None)
 
-    def split_progress():
-        return strategy == "split" and (
-            (new_failure and repeated_cause and no_progress)
-            or (no_progress and trial >= limits["split_trial_active_s"])
-            or (event.get("verified") and event.get("split_ineffective"))
-        )
-
+    split_stalled = strategy == "split" and (
+        (new_failure and repeated_cause and no_progress)
+        or (no_progress and trial >= limits["split_trial_active_s"])
+        or (event.get("verified") and event.get("split_ineffective"))
+    )
     if event["kind"] in ("blocked", "interrupted"):
         action = "reconcile" if event["kind"] == "interrupted" else "blocked"
         blocker = deepcopy(event.get("blocker"))
         reason = message = "Preserve operation and resolve actual impediment."
-    elif _normal_progress(strategy, progress, limits, elapsed, event):
+    elif split_stalled or _normal_progress(strategy, progress, limits, elapsed, event):
         if timing.get("active_unreconciled"):
             requested = progress.setdefault("checkpoint_requested_at", now)
             action = ("reconcile" if (_instant(now) - _instant(requested)).total_seconds()
                       >= limits["checkpoint_grace_s"] else "checkpoint")
             reason = message = "Request safe checkpoint before changing strategy."
-        else:
+        elif strategy == "normal":
             transition("split", "Repeated admitted failure, bounded stall or valid decomposition.")
-    elif split_progress():
-        if timing.get("active_unreconciled"):
-            requested = progress.setdefault("checkpoint_requested_at", now)
-            action = ("reconcile" if (_instant(now) - _instant(requested)).total_seconds()
-                      >= limits["checkpoint_grace_s"] else "checkpoint")
-            reason = message = "Request safe checkpoint before redesign."
         else:
             transition("rearchitect", "Revised decomposition did not demonstrate required progress.")
     elif _redesign_stalled(strategy, no_progress, new_failure, trial, limits):
-        if (_verified_progress(event, progress, limits, trial)):
+        if _verified_progress(event, progress, limits, trial):
             progress["strategy_attempts"] += 1
             action = "rearchitect"
             reason = "One evidence-supported distinct correction."
