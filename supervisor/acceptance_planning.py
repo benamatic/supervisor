@@ -116,13 +116,25 @@ def runtime_status(runtime):
 
     cfg, contract, binding = runtime.config, runtime.contract, runtime.binding
     status = {"checked_at": governance.utc(), "model_shell": "unverified"}
-    if binding["department"] == "engineering":
-        if cfg.get("execution_worker"):
-            status["engineering"] = "Pinned tools configured"
+    worker = cfg.get("execution_worker")
+    local = worker and contract["authority"]["local_execution"]
+
+    def runner_status():
+        import execution_readiness
+        probe = execution_readiness.describe(cfg, force=True)["independent_runner"]
+        return {k: probe[k] for k in ("status", "reason")}
+
+    engineering = binding["department"] == "engineering"
+    if engineering:
+        if worker:
+            status["engineering"] = runner_status() if local else dict(status="local execution disabled")
         elif engineering_python(cfg, "engineering"):
-            status["engineering"] = "Supervisor Python located"
+            # The pin requires this exact executable. Read its live version without
+            # running a shell or resolving tools from the candidate's directory.
+            status["engineering"] = dict(status="ready", interpreter="CPython",
+                                         version=sys.version.split()[0], source="Supervisor process")
         else:
-            status["engineering"] = "No automatic Python tool identified"
+            status["engineering"] = dict(status="unavailable", reason="No automatic Python tool identified")
     if contract["project"]["qa_policy"] == "disabled":
         return dict(status, independent_qa="disabled")
     keys = {(k["criterion_id"], k["target_key"]) for k in binding["criterion_keys"]}
@@ -133,10 +145,8 @@ def runtime_status(runtime):
     status["limits"] = {r["id"]: cost for r in rows if (cost := limits(r))}
     checks = status["independent_qa"] = {}
     if methods.intersection({"component", "local_command"}):
-        if cfg.get("execution_worker") and contract["authority"]["local_execution"]:
-            import execution_readiness
-            probe = execution_readiness.describe(cfg, force=True)["independent_runner"]
-            checks["local"] = {k: probe[k] for k in ("status", "reason")}
+        if local:
+            checks["local"] = status["engineering"] if engineering else runner_status()
         elif hasattr(runtime, "_qa_python"):
             checks["local"] = dict(status="staged", detail="Isolated Python inventory verified")
         elif qa_python.supported(cfg, contract):

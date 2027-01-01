@@ -190,16 +190,25 @@ class Reliability(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     observe(read, **bad)
 
-    def test_supplemental_version(self):
-        command = "node --version; exit $LASTEXITCODE"
-        check = dict(description="Check Node availability", command_id="K1",
-                     outcome_ids=[], limitation="Runtime only")
-        self.assertTrue(sr._version_probe(command, check, "v20.12.1\n"))
-        for bad in (dict(outcome_ids=["R1"]), dict(limitation=None), dict(command_id=None),
-                    dict(description="Check Python version"), dict(description="Ran sample.js")):
-            self.assertFalse(sr._version_probe(command, {**check, **bad}, "v20.12.1"))
-        self.assertFalse(sr._version_probe(command, check, ""))
-        self.assertFalse(sr._version_probe(command + "; exit 0", check, "v20.12.1"))
+    def test_host_runtime_readiness(self):
+        import sys
+        from supervisor import acceptance_planning as ap, engineering
+        rt = SimpleNamespace(config={}, binding=dict(department="engineering", criterion_keys=[]),
+                             contract=dict(project=dict(qa_policy="disabled"), authority=dict(local_execution=True)))
+        with patch.object(sr, "engineering_python", return_value=(Path(sys.executable), [])):
+            snapshot = ap.runtime_status(rt)
+            self.assertEqual(snapshot["engineering"]["version"], sys.version.split()[0])
+            self.assertEqual(snapshot["model_shell"], "unverified")
+        with patch.object(sr, "engineering_python", return_value=None):
+            self.assertEqual(ap.runtime_status(rt)["engineering"]["status"], "unavailable")
+        rt.config["execution_worker"] = {"runtime": "pinned"}
+        blocked = dict(status="blocked", reason="missing tool")
+        with patch("execution_readiness.describe", return_value=dict(independent_runner=blocked)) as probe:
+            self.assertEqual(ap.runtime_status(rt)["engineering"], blocked)
+            probe.assert_called_once_with(rt.config, force=True)
+        check = dict(outcome_ids=[], result="not_run", limitation="Runtime only")
+        with self.assertRaisesRegex(ValueError, "expected outcome IDs"):
+            engineering._validate_outcome_references(check, {"R1"}, {}, rt)
 
     def test_final_report_binding(self):
         from supervisor.completion import ProfileEvidenceReader

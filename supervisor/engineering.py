@@ -206,9 +206,7 @@ def _validate_result_fields(result, assignment, runtime):
 
 
 def _validate_outcome_references(check, allowed, assignment, runtime):
-    _ids(check["outcome_ids"], allowed, "check.outcome_ids", nonempty=False)
-    if not check["outcome_ids"] and not check.get("limitation"):
-        raise ValueError("Supplemental compatibility check needs its scope limitation")
+    _ids(check["outcome_ids"], allowed, "check.outcome_ids")
     if check["result"] in ("passed", "failed", "blocked"):
         if "evidence_ref" not in check:
             raise ValueError("Executed Engineering check lacks measured evidence")
@@ -233,7 +231,7 @@ def _validate_artifacts(result, assignment, runtime):
 
 
 def _check_unresolved_work(remaining, result):
-    if remaining or not any(check["outcome_ids"] for check in result["checks"]):
+    if remaining or not result["checks"]:
         raise ValueError(
             "Ready Engineering candidate requires relevant checks and every implementation outcome"
         )

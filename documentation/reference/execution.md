@@ -194,7 +194,7 @@ invalid proposal, insufficient time or missing proof leaves the target unresolve
 The compiler and both selection schemas participate in the QA configuration
 digest. Intent schema generation preserves the criterion-first field order.
 
-## Shared expectations and supplemental checks
+## Shared expectations and runtime readiness
 
 An individual QA replan retains the approved expectations for other criteria
 on the same assigned interface as context. Its selectable criterion, target
@@ -202,8 +202,13 @@ and required observations remain isolated. The static browser capability
 description distinguishes allowed assets from observed request attempts.
 Request counts and independent evidence remain mandatory for a trace.
 
-Engineering may record a marked version probe as supplemental only with
-an explicit limitation, empty outcome list, matching tool and version output.
+Supervisor records runtime readiness in the assignment evidence before
+Engineering starts. For automatic Python the interpreter must match the
+running Supervisor executable. Supervisor reads its version directly.
+For an authorized configured worker it uses the restricted readiness probe.
+Neither result proves model shell access or any product behavior.
+Engineering reports only checks tied to assigned outcomes. Keep failures
+and missing prerequisites of real product checks in the report.
 A check reported as passed still needs a zero exit. A negative test can use
 an assertion script to verify the actual nonzero status and output.
 

@@ -1,5 +1,17 @@
 # Implementation status
 
+## Runtime readiness belongs to Supervisor
+
+Supervisor now records the verified host Python version or the authorized
+worker readiness result before Engineering starts. Each reported Engineering
+check names assigned outcomes. Runtime discovery cannot supply product
+evidence. Independent QA and final verification retain their existing gates.
+
+The previous three live reports all started with a successful Python version
+command that failed evidence binding. Checking the archived records against
+the new assignment schema excludes that entry and retains the six scoped
+product check references.
+
 ## Independent review, environment readiness and final proof
 
 The [workflow](sprint-workflow.md) now sends every new verification-required proposal through feasibility and coverage review. Planning, Engineering and QA receive the same verified owner intent and current tool information. Feedback returns count toward existing inactivity limits. A registered or staged observer still needs measured product evidence.

@@ -25,11 +25,12 @@ For expected error exits use assertions on output and status that fail on mismat
 Never force exit 0. Name or import the candidate directly. Report each command_id
 once with description, measured result and affected outcome IDs. Supervisor binds
 events, output and hashes. Report failures even after correction. A failed check
-prevents candidate_ready. Keep tool discovery and checkpoint reads separate.
+prevents candidate_ready. Keep checkpoint reads separate.
 
-At least one check must address assigned outcomes. Prefer execution. For static
-inspection read the file separately, name it and say "static inspection only".
-Record a runtime version check with empty outcome IDs and a scope limitation.
+Supervisor handles tool discovery and runtime versions. Use its readiness
+snapshot. Do not run or report standalone runtime probes. Each check must
+address assigned outcomes. Prefer execution. For static inspection read the
+file separately, name it and say "static inspection only".
 Use blocked with diagnostics for a check missing a prerequisite, or not_run with
 null command_id and a limitation if unattempted. Never invent evidence.
 
