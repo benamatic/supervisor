@@ -325,6 +325,8 @@ def require_judgment(review, identity, ids):
     if len(matches) != 1 or sorted(o["id"] for o in matches[0]["obligations"]) != sorted(ids):
         raise ValueError("Missing independent assessment of measured obligations")
     for item in matches[0]["obligations"]:
+        if not item["reason"].strip():
+            raise ValueError("Independent assessment needs a reason for " + item["id"])
         if not item["established"]:
             raise ValueError("Independent QA could not establish " + item["id"] + ". " + item["reason"])
 
@@ -402,11 +404,13 @@ def _verify_command_logs(receipt, *, split=False, transition=False):
         log = action["log_ref"]
         result = logs.pop(log["path"], {})
         if (result.get("initial_bytes") != 0 or result.get("final_bytes") != Path(log["path"]).stat().st_size
-                or (transition and result.get("final_bytes", 0) <= 0)
                 or result.get("log_sha256") != log["sha256"]
                 or result.get("exit_code") != action["exit_code"]):
             raise ValueError("Unbound command output transition")
-        if split:
+        if transition and not result["final_bytes"] and not (
+                action["exit_code"] and action.get("stderr_ref") and action.get("stderr_bytes", 0) > 0):
+            raise ValueError("Missing measured command output")
+        if split or action.get("stderr_ref"):
             error = action.get("stderr_ref")
             if (not error or error not in receipt["evidence_refs"] or error["path"] == log["path"]
                     or result.get("stderr") != error

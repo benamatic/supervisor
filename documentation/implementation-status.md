@@ -1,5 +1,11 @@
 # Implementation status
 
+## Independent review, environment readiness and final proof
+
+The [workflow](sprint-workflow.md) now sends every new verification-required proposal through feasibility and coverage review. Planning, Engineering and QA receive the same verified owner intent and current tool information. Feedback returns count toward existing inactivity limits. A registered or staged observer still needs measured product evidence.
+
+A disposable CLI fixture reproduced a false release-ready status after substitution of the final report. The updated reader withheld release independently for a substituted report, changed QA judgment and changed action log. Restoring the genuine evidence restored eligibility. A real restricted worker caught a constant-output implementation after positive feedback, measured the repaired output, verified an error on stderr with exit 2 and repeated the original control. Agent replies were scripted. Focused checks covered scope changes, staged feedback, recovery boundaries, stream identity and later stalls. Live agents, browser QA, guest execution and startup latency remain unqualified for this change.
+
 ## Lightweight Engineering feedback
 
 A disposable one-unit run requested an intermediate check. The restricted Python worker returned the expected output for one input. Final QA caught a wrong result for a longer input on the same candidate. After repair, an independent source review matched its cited code and the final worker measured the corrected results. The acceptance reader rejected the feedback receipt. The coordinator reached verified completion. Model replies were scripted. Focused checks covered method-triggered review, revision and blocker routing, promotion without acceptance credit, the disabled policy and QA activity. Live agents, browsers and desktop guests remain unqualified for this change.

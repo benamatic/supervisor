@@ -244,12 +244,16 @@ class ReviewTests(unittest.TestCase):
         draft = intake_draft()
         draft["requirements"] = draft["requirements"][:1]
         self.data.update(objective="Print a greeting", references=[])
-        with patch.object(intake.adoption, "codex_request", side_effect=lambda *a, **kw: deepcopy(draft)) as model:
+        def model_reply(prompt, data, *args, **kwargs):
+            if "scope_digest" in data:
+                return agent_review(data["contract"], data["source_ids"], [])
+            return deepcopy(draft)
+        with patch.object(intake.adoption, "codex_request", side_effect=model_reply) as model:
             first = intake.submit(self.control, self.data)
             old = first["current_review_sha256"]
             draft["objective"] = "Print a greeting in French"
             second = intake.clarify(self.control, first["intake_id"], "In French", old)
-        self.assertEqual(model.call_count, 2)
+        self.assertEqual(model.call_count, 4)
         self.assertNotEqual(old, second["current_review_sha256"])
         with self.assertRaisesRegex(ValueError, "Stale"):
             intake.approve(self.control, first["intake_id"], old)
@@ -371,7 +375,8 @@ class ReviewTests(unittest.TestCase):
             path.write_text(output)
             log = evidence.reference(path)
             receipt["evidence_refs"].append(log)
-            receipt["worker_refs"].append(save(command, dict(state="released", job_drained=True)))
+            receipt["worker_refs"].append(save(command, dict(state="released", job_drained=True,
+                command_result={"appcontainer_capability_count": 0})))
             receipt["actions"].append(dict(step, exit_code=0, log_ref=log))
             for source, expected in (("exit_code", 0), ("stdout", output)):
                 if source == "stdout" and command == "switch":

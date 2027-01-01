@@ -173,6 +173,8 @@ def discover(cfg, candidate=None):
             if sandbox:
                 regs["windows"] = sandbox
         platforms = {r["target"]["platform"] for r in cc.required_criteria(contract)}
+        # A registered guest can exist before there is a launchable delivery.
+        cfg["_registered_guests"] = sorted(platforms.intersection(regs, {"windows", "linux"}))
         builds = {}
         if "static_web" in regs and platforms.intersection({"web","any"}):
             builds["web"] = {"provider":"static_web", "deployment":{

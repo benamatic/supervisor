@@ -108,6 +108,59 @@ def assess(root, contract, explicit=False):
     return assessment
 
 
+def runtime_status(runtime):
+    """Refresh once per assignment. Only Supervisor operates the test infrastructure."""
+    from supervisor import qa_python, governance
+    from supervisor.functional_qa import _oracle_methods
+    from supervisor.sprint_runtime import engineering_python
+
+    cfg, contract, binding = runtime.config, runtime.contract, runtime.binding
+    status = {"checked_at": governance.utc(), "model_shell": "unverified"}
+    if binding["department"] == "engineering":
+        if cfg.get("execution_worker"):
+            status["engineering"] = "Pinned tools configured"
+        elif engineering_python(cfg, "engineering"):
+            status["engineering"] = "Supervisor Python located"
+        else:
+            status["engineering"] = "No automatic Python tool identified"
+    if contract["project"]["qa_policy"] == "disabled":
+        return dict(status, independent_qa="disabled")
+    keys = {(k["criterion_id"], k["target_key"]) for k in binding["criterion_keys"]}
+    rows = [r for r in cc.required_criteria(contract)
+            if binding["department"] != "qa" or (r["id"], r["target_key"]) in keys]
+    status["methods_by_criterion"] = {r["id"]: _oracle_methods(r) for r in rows}
+    methods = {m for choices in status["methods_by_criterion"].values() for m in choices}
+    status["limits"] = {r["id"]: cost for r in rows if (cost := limits(r))}
+    checks = status["independent_qa"] = {}
+    if methods.intersection({"component", "local_command"}):
+        if cfg.get("execution_worker") and contract["authority"]["local_execution"]:
+            import execution_readiness
+            probe = execution_readiness.describe(cfg, force=True)["independent_runner"]
+            checks["local"] = {k: probe[k] for k in ("status", "reason")}
+        elif hasattr(runtime, "_qa_python"):
+            checks["local"] = dict(status="staged", detail="Isolated Python inventory verified")
+        elif qa_python.supported(cfg, contract):
+            checks["local"] = dict(status="eligible" if qa_python.available(runtime) else "needs_candidate",
+                                   detail="Automatic isolated Python for eligible source")
+        else:
+            checks["local"] = dict(status="unavailable", detail="No automatic local worker")
+    builds = (cfg.get("native_qa") or {}).get("builds", {})
+    platforms = {r["target"]["platform"] for r in rows
+                 if "native" in status["methods_by_criterion"][r["id"]]}
+    if methods.intersection({"api", "browser"}):
+        platforms.add("web")
+    for platform in sorted(platforms):
+        if platform in builds:
+            checks[platform] = dict(status="configured", provider=builds[platform].get("provider", platform))
+        elif platform in cfg.get("_registered_guests", ()):
+            checks[platform] = dict(status="registered", detail="Needs a launchable candidate")
+        else:
+            checks[platform] = dict(status="unavailable", detail="No matching observer configured")
+        if platform == "windows" and cfg.get("_windows_source_gap"):
+            checks[platform]["detail"] = cfg["_windows_source_gap"]
+    return status
+
+
 def initial_absences(row, literals):
     if row["target"].get("capability") != "browser":
         return []

@@ -7,7 +7,7 @@ from copy import deepcopy
 import re
 
 from supervisor import department_prompts, engineering_plan, engineering_flow
-from supervisor import governance, project_contract, project_scope
+from supervisor import governance, intake_assurance, project_contract, project_scope
 
 
 _RESULT_FIELDS = (
@@ -97,7 +97,7 @@ def make_assignment(contract, binding, binding_ref, context):
         environment = assignment["environment"] = deepcopy(context["environment"])
         scope = {sprint["id"]} | {o["id"] for o in sprint["outcomes"]}
         scope.update(c["id"] for o in sprint["outcomes"] for c in o["acceptance"])
-        environment["request"] = engineering_plan.request_messages(contract)
+        environment["request"] = intake_assurance.request_messages(contract)
         environment["delivery"] = deepcopy(contract["project"].get("delivery", {}))
         if outputs := _public_outputs(contract, sprint["outcomes"]):
             environment["exact_outputs"] = outputs

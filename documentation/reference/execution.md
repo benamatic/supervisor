@@ -1,5 +1,15 @@
 # Execution and evidence
 
+## Tool readiness and the final decision
+
+The host sends each department a time-stamped view of the tools for its assigned targets and saves it under the cycle's evidence directory. A registered guest still needs a launchable candidate. A configured browser or guest still needs a live check. A model shell has separate access from an isolated runner. Supervisor uses the approved worker's restricted scratch probe and can reuse its matching verified receipt. A local runtime probe cannot clear an unrelated desktop, data or permission issue.
+
+For an eligible local Python check, Supervisor stages and verifies a disposable interpreter before QA chooses commands. The worker runs the checks and the host verifies the inventory again. A code-only feedback request skips staging. Desktop and browser check setup stays with the existing provider and lease manager. No agent needs to change providers or start a service.
+
+A fixed command output can use a direct exact assertion. A changing result needs evidence of the change. An exit status by itself and an empty substring cannot establish behavior. Exact standard error is an observable output when the worker captures the streams separately. QA explains the meaning of the measured effects for each approved obligation.
+
+For final QA, the reader resolves the report in the observation's own run directory and compares its digest to the admitted assignment. It verifies project, approved contract, operation, integrated candidate, target and passing row, then reopens each referenced observation and its measurements. A different target may have failed in the same report. Its obligation stays open. A missing or substituted report, altered log, missing judgment or feedback-only receipt cannot grant release. The historical disclosed-gap owner check is restricted to that policy.
+
 ## Exit proof on a paired desktop
 Every live session with a launcher assertion needs an exact reading identified by role and ordinal before the exit click. Bare display text cannot identify that control. A requested change on a live control still requires distinct values on that same control across input.
 

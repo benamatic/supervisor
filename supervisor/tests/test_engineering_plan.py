@@ -192,8 +192,31 @@ class PlanningTests(unittest.TestCase):
             else:
                 self.assertEqual(trial["pending_operation"]["kind"], "engineering")
                 self.assertIn("Inspect the greeting", trial["pending_operation"]["instruction"]["message"])
+                self.assertEqual(trial["sprints"]["first"]["progress"]["break_fix_rounds"], 0)
+                progress = trial["sprints"]["first"]["progress"]
+                progress["intervals"] = [dict(kind="engineering", start="2026-01-01T00:00:00Z", end="2026-01-01T00:01:00Z")]
+                loop._qa_result(contract, trial, pending, dict(result=result),
+                                {"steering": {"no_progress_window_s": 30}}, None)
+                self.assertEqual(trial["pending_operation"]["instruction"]["action"], "split")
+                self.assertIn("Inspect the greeting", trial["pending_operation"]["instruction"]["message"])
         with self.assertRaisesRegex(ValueError, "Feedback outside"):
             loop._qa_result(contract, deepcopy(state), pending, dict(result=dict(status="passed")), {}, None)
+
+    def test_later_stall_after_verified_gain(self):
+        from supervisor.sprint_steering import advance_strategy
+        sprint = {"strategy": "split"}
+        def tick(seconds, keys):
+            event = dict(kind="heartbeat", verified=True, verified_criterion_keys=keys)
+            timing = dict(now="2026-01-01T00:00:00Z")
+            sprint.setdefault("progress", {})["active_seconds"] = seconds
+            sprint.update(advance_strategy({}, sprint, event, timing,
+                          dict(split_trial_active_s=30, redesign_trial_active_s=30)))
+            return sprint["instruction"]["action"]
+        self.assertEqual(tick(20, ["A"]), "continue")
+        self.assertEqual(tick(45, ["A"]), "continue")
+        self.assertEqual(tick(50, ["A"]), "rearchitect")
+        self.assertEqual(tick(60, ["A","B"]), "continue")
+        self.assertEqual(tick(90, ["A","B"]), "blocked")
 
     def test_failed_check_retained_once(self):
         import json
@@ -247,9 +270,20 @@ class PlanningTests(unittest.TestCase):
     def exercise(self, routed, feedback=False, skip=False):
         calls = []
 
-        def invoke(runtime, role, schema, prompt, task):
+        def invoke(runtime, role, schema, prompt, task, **kwargs):
             calls.append(schema)
             request = [dict(purpose="Original request", text="Print a greeting")]
+            import json
+            self.assertNotIn("tool_readiness", task)
+            tools = json.loads(prompt.split("Tool readiness (host observation)\n")[1].splitlines()[0])
+            if skip:
+                self.assertEqual(tools["independent_qa"], "disabled")
+            else:
+                self.assertIn("hello", tools["methods_by_criterion"])
+            if role == "qa":
+                self.assertEqual(task["approved_intent"]["request"], request)
+                self.assertEqual(list(tools["methods_by_criterion"]), ["hello"])
+                self.assertFalse(hasattr(runtime, "_qa_python"))
             if schema == "engineering_roadmap":
                 self.assertEqual(task["request"], request)
                 return proposal()
@@ -286,7 +320,7 @@ class PlanningTests(unittest.TestCase):
         team = routed_team() if routed else deepcopy(plan.DEFAULT_TEAM)
         if feedback or skip:
             team["methodology"] = "Agile\nDeliver increments."
-        with TemporaryDirectory() as temp, patch.object(loop.Runtime, "invoke", invoke), \
+        with TemporaryDirectory() as temp, patch.object(loop.Runtime, "_invoke_once", invoke), \
                 patch.object(plan, "selected_team", return_value=team), \
                 patch("supervisor.final_qa.discover"):
             profile = self.approve(Path(temp).resolve(), qa=not skip)

@@ -11,25 +11,29 @@ flowchart TD
     X -. Inventory, workflows and unknowns .-> D[Draft contract]
     I -->|Pinned request and context| D
     D -->|Outcomes, criteria, constraints and targets| V[Supervisor checks scope and tool limits]
-    V -. Risk or observation gap .-> R[Independent feasibility and coverage review]
+    V -->|Proposed scope and available observers| R[Independent feasibility and coverage review]
     R -. Concrete defect and affected IDs .-> D
     R -->|Coverage and required observations| A[Owner reviews exact contract]
-    V -->|Low risk and no findings| A
     A -. Clarification or changed scope .-> D
     A -->|Approved fingerprint and authority| S[Supervisor]
-    S -->|Verified request and contract| P[Engineering planner]
+    S -->|Verified request, contract and tool readiness| P[Engineering planner]
+    T[Supervisor Python infrastructure] -->|Tool inventory, registration and limits| S
     P -->|Goals, criterion IDs, dependencies and feedback points| L[Supervisor assigns one unit]
-    L -->|Scope, original request, outcomes and defect evidence| E[Engineering]
+    L -->|Request, delivery, outcomes, available tools and defects| E[Engineering]
     E -->|Staged candidate, delivery instructions and own checks| C[Supervisor verifies candidate]
     C -->|Ready without feedback due| M[Promote local checkpoint]
     C -. Engineering request or method checkpoint .-> H1[Independent QA feedback]
     H1 -. Read code or try one small test .-> H2[Supervisor records advisory result]
-    H2 -. Concern or work still in progress .-> E
+    H2 -. Concern or work still in progress .-> W[Supervisor checks active time and verified progress]
+    W -. Continue, split or redesign within scope .-> E
+    W -. Redesign stalled .-> Z[Hold with evidence]
     H2 -. Ready candidate reviewed .-> M
     H2 -. Missing prerequisite .-> H3[Feedback blocked]
     M -. More units .-> L
-    M -->|Integrated build and all outstanding targets| Q[Independent final QA]
-    Q -->|Test actions, observations and verdict per target| B[Supervisor verifies evidence]
+    M -->|Approved intent, integrated build and outstanding targets| Q[Independent final QA]
+    Q -->|Chosen checks for the assigned targets| T
+    T -->|Prepared environment, actions, readings and receipts| Q
+    Q -->|Report, evidence references and judgment per target| B[Supervisor checks admitted report and evidence]
     B -. Product defect and reproduction .-> L
     B -. Missing proof or tool failure .-> H[QA recovery or explicit blocker]
     H -. Verified recovery for same operation .-> Q
@@ -50,13 +54,17 @@ Promotion records a local checkpoint. It grants no independent acceptance. For a
 | Coordinator to builder | Verified request, current outcomes, constraints, delivery, effective paths, progress and defects. A multi-unit plan includes the roadmap | Scope, accepted dependencies, assignment, candidate and permissions |
 | Builder to coordinator | Implemented or remaining outcomes, command IDs, checks, delivery and applicable continuation | Original events, results, released process, measured files and candidate identity |
 | Engineering to QA through Supervisor | Staged build and relevant criteria. Engineering can name one criterion during work | Review is bound to this candidate. A code citation or focused observation supplies feedback only |
-| Coordinator to independent final QA | Read-only candidate, delivery, approved criterion targets, observation requirements and authorized tools | Measurement bindings, full evidence, independent judgment and worker release |
+| Coordinator to independent final QA | Owner request and corrections, approved delivery and constraints, read-only candidate, assigned targets, required observations and tool readiness | Each reported pass must match an admitted final report, its measured results and the approved target on this candidate. Supervisor checks worker release and the independent judgment. |
 | QA to coordinator | Passed, failed or blocked per target | Repair measured failures in the owning unit. Keep missing proof unverified. Recheck the integrated candidate before completion. |
 
 Small working increments are the default. A single useful deliverable can be one unit.
 Engineering chooses the implementation. A request for feedback on a unit triggers
 independent QA before promotion when approved QA is on. The configured method's
 checkpoint rules still apply. Engineering self-checks cannot grant acceptance.
+
+The infrastructure snapshot separates the available tools from the evidence of a successful test. Registration tells Engineering what kind of environment can be prepared. Python handles staging and cleanup when the check needs it. A code review needs no worker. [Execution and evidence](reference/execution.md) describes these checks.
+
+An unfinished candidate or requested revision returns to Engineering with the original work and QA concern. Supervisor checks elapsed Engineering time on every return. Feedback earns no acceptance credit and spends no final repair round. During a split or redesign, an improvement in verified coverage starts a fresh inactivity window. Repeating the same result leaves the clock running.
 
 The default strategy counts distinct admitted failure rounds against a limit of
 three. Separate Engineering failures, verified progress, stalls and time limits

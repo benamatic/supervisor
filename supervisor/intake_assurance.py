@@ -51,6 +51,12 @@ def source_text(row):
     return raw.decode("utf-8-sig", errors="replace")
 
 
+def request_messages(contract):
+    """Use the same hash-checked owner text and corrections in every department."""
+    return [{"purpose": row["purpose"], "text": source_text(row)}
+            for row in contract["context"] if row["kind"] == "request"]
+
+
 def source_entries(state, fixed):
     entries = []
     for row in state["context"]:
@@ -281,7 +287,11 @@ def prepare(directory, contract, state, fixed, settings_root, *, findings=None, 
         package["payload"]["observation_preflight"] = checks
         if any("gap" in c or "check_overlap_with" in c for c in checks.values()):
             risks.append("observer limits or overlapping scenarios")
-    if not risks and not findings:
+    if contract["project"].get("qa_policy") == "verification_required":
+        # Independent coverage and measured review apply even to a single CLI outcome.
+        if not risks:
+            risks.append("independent verification required")
+    elif not risks and not findings:
         return contract
     digest = scope_digest(contract)
     immutable(directory / "assurance-drafts" / digest / "contract.json", governance.canonical(contract))

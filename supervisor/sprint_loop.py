@@ -15,7 +15,7 @@ from supervisor.project_contract import (
 )
 from supervisor.sprint_runtime import (
     Runtime, candidate_deliveries, config, file_ref, profile_inputs, seal_snapshot, snapshot_for,
-    verified_ref, verify_deliverable_artifact
+    verified_ref, verify_deliverable_artifact, runtime_prerequisite
 )
 
 
@@ -362,7 +362,7 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
             return True
         if pending["kind"] != "engineering" or pending["purpose"] == "planning":
             return False
-        from supervisor.sprint_steering import DEFAULT_POLICY
+        from supervisor.sprint_steering import DEFAULT_POLICY, trial_start
         policy = {**DEFAULT_POLICY, **cfg.get("steering", {})}
         progress = sprint["progress"]
         prior = progress.get("active_seconds", 0)
@@ -377,7 +377,7 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
             exceeded = (elapsed >= policy["engineering_active_allowance_s"] or
                         elapsed - progress.get("active_seconds_at_progress", 0) >= policy["no_progress_window_s"])
         else:
-            exceeded = elapsed - progress.get("strategy_started_active_seconds", 0) >= policy[
+            exceeded = elapsed - trial_start(progress) >= policy[
                 "split_trial_active_s" if strategy == "split" else "redesign_trial_active_s"]
         if exceeded and checkpoint_requested is None:
             checkpoint_requested = time.monotonic()
@@ -413,10 +413,11 @@ def _claim_department(agency, cfg, root, path, state, contract, pending, stop):
                        context_refs=[dict(path=r["path"], sha256=r["sha256"]) for r in contract["context"]])
     else:
         adapter = blocker_recovery
-        grants = [{"operation": "inspect_diagnostics", "target": "blocked_operation"},
-                  {"operation": "probe_runtime", "target": "pinned_runtime"}]
-        if cfg.get("recovery", {}).get("runtime_profile") and not cfg.get("execution_worker"):
-            grants.append({"operation": "prepare_runtime", "target": "pinned_runtime"})
+        grants = [{"operation": "inspect_diagnostics", "target": "blocked_operation"}]
+        if runtime_prerequisite(state["blocker"]["reason"]):
+            grants.append({"operation": "probe_runtime", "target": "pinned_runtime"})
+            if cfg.get("recovery", {}).get("runtime_profile") and not cfg.get("execution_worker"):
+                grants.append({"operation": "prepare_runtime", "target": "pinned_runtime"})
         context = dict(contract_ref=cfg["contract"], blocker=state["blocker"], boundary_released=True,
             verified_manual_condition=bool(pending.get("retry_of")),
             knowledge_refs=_knowledge_context(cfg, contract, state["blocker"], cycle),
@@ -648,11 +649,19 @@ def _qa_result(contract, state, pending, outcome, cfg, cycle):
             return _blocked(state, pending, result["summary"], state["last_result"])
         remaining = sprint["retained_candidate"].get("feedback_next_step")
         if remaining or result["status"] == "feedback_revise":
+            # Feedback spends real Engineering time but earns neither proof nor a break/fix round.
+            decision = advance_strategy(contract, sprint, {"kind": "heartbeat", "assignment_id": result.get("assignment_id")},
+                                        {"now": governance.utc()}, cfg.get("steering"))
+            for key in ("strategy", "strategy_history", "progress"):
+                sprint[key] = decision[key]
+            if decision["blocker"]:
+                return _repair_hold(state, pending, sid, decision["reason"], state["last_result"])
             sprint["disposition"] = "engineering"
-            message = "Independent feedback only. Inspect and address any concerns. " + result["summary"]
+            instruction = decision["instruction"]
+            instruction["message"] += "\nIndependent feedback only. Inspect and address any concerns. " + result["summary"]
             if remaining:
-                message += "\nContinue the retained work. " + remaining
-            state["pending_operation"] = operation("engineering", sid, instruction=dict(action="continue", message=message))
+                instruction["message"] += "\nContinue the retained work. " + remaining
+            state["pending_operation"] = operation("engineering", sid, instruction=instruction)
         else:
             state["pending_operation"] = operation("promote", sid, candidate=pending["candidate"],
                                                    criteria=pending["requested_criteria"])

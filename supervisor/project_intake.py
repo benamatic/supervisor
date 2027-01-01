@@ -523,6 +523,8 @@ def _propose(root, directory, state, *, saved=None, findings=None):
     auth["required"] = ["execution_intent"]
     prompt = intake_assurance.SPEC + intake_assurance.WINDOWS_BUDGET + """
 Draft the contract. Preserve exact matrix outcomes and one criterion per required target.
+Record the requested delivery form and targets. Make each promised deliverable observable
+in the criteria. Leave unspecified design choices and test procedures open.
 Use browser on web, api for HTTP, cli for console results, component for callable modules
 and native on the required OS for windows opened by any launch command. Keep the exact
 launch, dependencies and related source inspection together. Separate console obligations.

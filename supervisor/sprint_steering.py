@@ -139,6 +139,11 @@ def _verified_progress(event, progress, limits, trial):
     )
 
 
+def trial_start(progress):
+    """A new measured high-water mark restarts the inactivity window once."""
+    return max(progress.get("strategy_started_active_seconds", 0), progress.get("active_seconds_at_progress", 0))
+
+
 def advance_strategy(contract, sprint_state, admitted_event, timing, policy=None):
     """Return a strategy and progress update; the coordinator alone persists it.
 
@@ -182,10 +187,12 @@ def advance_strategy(contract, sprint_state, admitted_event, timing, policy=None
 
     new_failure, repeated_cause = _classify_failure(event, progress)
     elapsed = progress["active_seconds"] - progress["active_seconds_at_progress"]
-    trial = progress["active_seconds"] - progress["strategy_started_active_seconds"]
+    trial = progress["active_seconds"] - trial_start(progress)
     functional_markers = progress.get("net_peak_count", sum(
         row["kind"] != "prerequisite_removed" for row in progress["progress_markers"]))
-    no_progress = functional_markers == progress["strategy_started_progress_marker"]
+    no_progress = functional_markers <= progress["strategy_started_progress_marker"]
+    if not no_progress:
+        progress["strategy_started_progress_marker"] = functional_markers
     action = "repair" if event["kind"] == "qa_failed" else "continue"
     reason = "Continue original sprint with admitted facts."
     message = reason

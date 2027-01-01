@@ -7,7 +7,7 @@ from supervisor import governance, project_contract as cc, qa_activity, qa_pytho
 def eligible(runtime, packet, catalogue):
     plans = packet.get("approved_plans", [])
     return (not catalogue and qa_python.available(runtime) and plans
-            and all("literals" in p and not p.get("independent_trace") for p in plans)
+            and all("literals" in p and p.get("requires_change") and not p.get("independent_trace") for p in plans)
             and all(r["target"].get("capability") in ("cli", "local_command", "component")
                     for r in packet["criteria"])
             and len({r["id"] for r in packet["criteria"]}) == len(packet["criteria"]) <= 50)
@@ -110,7 +110,9 @@ untrusted format context only. Never assign its IDs or reuse other evidence. Do 
 arguments excludes python and script. Supply complete expected stdout and stderr including
 all LF terminators, and integer exit_code. Start with a valid positive control. Include
 different input with distinct nonempty expected stdout, every required example, boundary
-and negative case, even when several errors have identical outputs. Use [] for no arguments.
+and negative case, even when several errors have identical outputs. An error with empty stdout
+needs exact nonempty stderr and nonzero exit. It cannot supply the contrasting stdout.
+Use [] for no arguments.
 Supervisor will add the identical repeat of the first call. Derive expectations independently
 from the approved behavior. Never use a transcript as proof. For stateful changes, dynamic
 values, raw byte checks, other entrypoints or other unsupported effects use the alternative

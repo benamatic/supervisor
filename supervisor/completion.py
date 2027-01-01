@@ -196,7 +196,7 @@ def _current_gap(state, ledger, row, candidate, reader):
 
 def _applicable(state, ledger, row, candidate, reader):
     if ledger["status"] == "owner_checked":
-        return bool(candidate and reader.contract["project"].get("qa_policy")
+        return bool(candidate and reader.contract["project"].get("qa_policy") == "final_with_disclosed_gaps"
                     and owner_checks.valid(state, ledger, row, candidate, reader))
     if not candidate or ledger["status"] != "passed" or not ledger["current_evidence"]:
         return False
@@ -217,27 +217,28 @@ def _applicable(state, ledger, row, candidate, reader):
         if not applicable_receipt(receipt, configuration):
             return False
         required = approved_guest_job_ids(getattr(reader, "config", {}), row)
-        if required is None:
-            return True
-        if not required:
-            return False
-
-        # A legacy guest acceptance obligation names a real typed guest job.
-        # A passing raw/native/browser observation or provider availability
-        # cannot satisfy it. verify_receipt reopens the pinned guest job's
-        # underlying provider receipts, job definition and exact execution.
+        current = ledger["current_evidence"]
+        final = reader.contract["project"].get("qa_policy")
+        if final:
+            refs = reader.final_observations(state, receipt, row, current)
+        else:
+            # Legacy typed guest checks can span separate sprint reports.
+            refs = [current, *ledger.get("records", [])] if required else [current]
         matched = set()
-        refs = [ledger["current_evidence"], *ledger.get("records", [])]
         for ref in refs:
             try:
-                observed = receipt if ref == ledger["current_evidence"] else verify_receipt(ref, reader)
-                check_id = observed["assertion_request"].get("approved_check_id")
-                if (check_id in required and observed["method"] == "native"
-                        and observed["native_refs"] and applicable_receipt(observed, configuration)):
-                    matched.add(check_id)
+                observed = receipt if ref == current else verify_receipt(ref, reader)
+                if ref != current:
+                    if final:
+                        project_contract.validate_result_binding(receipt, observed)
+                    if not applicable_receipt(observed, configuration):
+                        raise ValueError("Incompatible observation")
+                if required and observed["method"] == "native" and observed["native_refs"]:
+                    matched.add(observed["assertion_request"].get("approved_check_id"))
             except (ValueError, OSError, KeyError, TypeError):
-                continue
-        return required <= matched
+                if final:
+                    return False
+        return required is None or bool(required) and required <= matched
     except (ValueError, OSError, KeyError, TypeError):
         return False
 
@@ -312,6 +313,30 @@ class ProfileEvidenceReader:
         self.roots.extend(Path(item["path"]).parent for item in contract["context"])
         self._oracle_loaded = False
         self._oracle = None
+        self._reports = {}
+
+    def final_observations(self, state, receipt, row, current):
+        """Reopen the admitted final report, including every observation for this target."""
+        from supervisor.observation_evidence import reference
+        runs = Path(self.profile["state_dir"]) / "runs"
+        relative = Path(current["path"]).relative_to(runs)
+        if receipt["sprint_id"] is not None or len(relative.parts) < 3 or relative.parts[1] != "evidence":
+            raise ValueError("Expected final QA evidence in its assignment directory")
+        path = runs / relative.parts[0] / "department-result.json"
+        if path not in self._reports:
+            report = self.read_ref(reference(path))
+            project_contract.validate_message("functional_qa_result", report)
+            if state["processed_results"][report["assignment_id"]]["digest"] != governance.digest(report):
+                raise ValueError("Final QA report differs from the admitted result")
+            self._reports[path] = report
+        report = self._reports[path]
+        project_contract.validate_result_binding(receipt, report)
+        result, = [item for item in report["results"] if item["id"] == row["id"]
+                   and item["target_key"] == row["target_key"] and item["target"] == row["target"]]
+        refs = [ref for obs in result["observations"] for ref in obs["evidence_refs"]]
+        if result["status"] != "passed" or not refs or refs[0] != current:
+            raise ValueError("Final QA report lacks the current passing observation")
+        return refs
 
     def current_oracle(self):
         """Validate once for this evaluation's reader, never across evaluations."""

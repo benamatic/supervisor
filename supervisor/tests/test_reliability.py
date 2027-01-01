@@ -201,6 +201,82 @@ class Reliability(unittest.TestCase):
         self.assertFalse(sr._version_probe(command, check, ""))
         self.assertFalse(sr._version_probe(command + "; exit 0", check, "v20.12.1"))
 
+    def test_final_report_binding(self):
+        from supervisor.completion import ProfileEvidenceReader
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            cycle = root / "runs" / "cycle-1"
+            current = dict(path=str(cycle/"evidence"/"receipt.json"), sha256="a"*64)
+            row = dict(id="A", target_key="any", target={"platform": "any"})
+            header = dict(assignment_id="qa", schema_version=1, project_id="project", operation_id="test",
+                          sprint_id=None, candidate_manifest_sha256="b"*64, contract_sha256="c"*64)
+            receipt = dict(header, candidate={"manifest_sha256": "b"*64})
+            result = dict(row, status="passed", observed="Hello", observations=[dict(evidence_refs=[current])])
+            report = dict(header, status="passed", summary="Measured greeting", results=[result])
+            state = dict(processed_results={"qa": {"digest": governance.digest(report)}})
+            profile = dict(state_dir=str(root), contract=dict(path=str(root/"contract.json")),
+                           approval=dict(path=str(root/"approval.json")))
+            def read(item):
+                reader = ProfileEvidenceReader(profile, {"context": []})
+                return reader.final_observations(state, item, row, current)
+            governance.atomic(cycle/"department-result.json", report)
+            self.assertEqual(read(receipt), [current])
+            for change in (dict(operation_id="other"), dict(sprint_id="unit")):
+                with self.assertRaises(ValueError):
+                    read(dict(receipt, **change))
+            governance.atomic(cycle/"department-result.json", dict(report, summary="Replaced"))
+            with self.assertRaisesRegex(ValueError, "admitted"):
+                read(receipt)
+
+    def test_local_proof_and_recovery_scope(self):
+        from supervisor import functional_qa as qa
+        row = dict(id="A", target_key="any", expected="Print total and exit 0")
+        link = dict(criterion_keys=[dict(criterion_id="A", target_key="any")])
+        with self.assertRaisesRegex(ValueError, "beyond exit"):
+            qa._verify_assertion_links([dict(link, source="exit_code")], row)
+        with self.assertRaisesRegex(ValueError, "empty substring"):
+            qa._validate_pattern(dict(operator="contains", expected=""))
+        self.assertFalse(qa._assert_value("any output", "contains", ""))
+        step = dict(id="run", cwd=".", argv=["python", "main.py"])
+        checks = [dict(link, step_id="run", operator="equals", source=k, expected=v)
+                  for k, v in (("exit_code", 2), ("stderr", "Invalid input\n"))]
+        scenario = dict(link, method="local_command", steps=[step], assertions=checks)
+        plan = dict(independent_trace=False, requires_change=False, literals=["Invalid input"])
+        qa._behavior_selection(plan, scenario, False)
+        with self.assertRaisesRegex(ValueError, "exact behavioral output"):
+            qa._behavior_selection(plan, dict(scenario, assertions=checks[:1]), False)
+        self.assertFalse(sr.runtime_prerequisite("Guest prerequisite missing from runtime"))
+        self.assertTrue(sr.runtime_prerequisite("Execution resource prerequisite: restricted probe exit 1"))
+
+    def test_component_change_requires_the_same_stream(self):
+        from supervisor import functional_qa as qa, qa_python
+        def source(calls, stream):
+            step = dict(cwd=".", argv=[*qa_python.PREFIX, "lamp", "Lamp", "lit", calls])
+            return qa._local_source(step, dict(source=stream), "component")
+        before = (0, source("[]", "stdout"), "off")
+        after = source('[["activate"]]', "stdout")
+        error = source('[["activate"]]', "stderr")
+        self.assertFalse(qa._ordered_effect([before, (1, after, "off"), (1, error, "")]))
+        self.assertTrue(qa._ordered_effect([before, (1, after, "on")]))
+
+    def test_registered_guest_is_not_a_live_observation(self):
+        from supervisor import acceptance_planning, completion
+        from supervisor.tests.test_engineering_plan import definition
+        scope = definition()
+        scope["project"]["qa_policy"] = "verification_required"
+        for c in scope["requirements"][0]["acceptance"]:
+            c["target"] = dict(platform="windows", capability="native")
+        rt = SimpleNamespace(config={}, binding=dict(department="engineering", criterion_keys=[]), contract=scope)
+        def status():
+            return acceptance_planning.runtime_status(rt)["independent_qa"]["windows"]["status"]
+        self.assertEqual(status(), "unavailable")
+        rt.config["_registered_guests"] = ["windows"]
+        self.assertEqual(status(), "registered")
+        rt.config["native_qa"] = dict(builds={"windows": {"provider": "windows_python_source"}})
+        self.assertEqual(status(), "configured")
+        with patch.object(completion.owner_checks, "valid", return_value=True):
+            self.assertFalse(completion._applicable({}, {"status":"owner_checked"}, {}, {"id":"x"}, rt))
+
     def test_command_plan(self):
         from supervisor import qa_commands as commands
         rows = [dict(id=k, target=dict(platform="any", capability="cli"), target_key="k",
@@ -222,6 +298,12 @@ class Reliability(unittest.TestCase):
             def compile_rows(items, **changes):
                 return commands.compile_request({**header, "cases":items, **changes}, assignment, rt)
             a,b = compile_rows(cases)["observations"]
+            error = dict(bad, stdout="", stderr="Invalid\n")
+            other = dict(control, arguments=["2"], stdout="two\n")
+            mixed = dict(cases[0], calls=[control, other, error])
+            self.assertEqual(len(compile_rows([mixed,cases[1]])["observations"][0]["steps"]), 4)
+            with self.assertRaises(ValueError):
+                compile_rows([dict(mixed, calls=[control, error]), cases[1]])
             self.assertNotEqual(a["criterion_keys"], b["criterion_keys"])
             self.assertEqual(a["steps"][0]["argv"], a["steps"][-1]["argv"])
             self.assertEqual([x["expected"] for x in a["assertions"]], ["one\n","",0,"Invalid\n","",2,"one\n","",0])

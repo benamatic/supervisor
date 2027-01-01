@@ -1,5 +1,5 @@
 """Read-only Engineering proposals and deterministic criterion allocation."""
-from supervisor import engineering_flow, governance, project_contract as cc
+from supervisor import engineering_flow, governance, intake_assurance, project_contract as cc
 
 DEFAULT_TEAM = {
     "methodology": "Small working increments, simplest useful delivery first.",
@@ -86,12 +86,6 @@ def roadmap(contract, state):
     return units
 
 
-def request_messages(contract):
-    from supervisor.intake_assurance import source_text
-    return [{"purpose": row["purpose"], "text": source_text(row)}
-            for row in contract["context"] if row["kind"] == "request"]
-
-
 def make_assignment(contract, binding, binding_ref, context):
     if (binding["purpose"] != "planning" or binding["department"] != "engineering"
             or binding["sprint_id"] is not None or binding["candidate"] is not None
@@ -100,7 +94,7 @@ def make_assignment(contract, binding, binding_ref, context):
             or binding["authority_sha256"] != governance.digest(contract["authority"])):
         raise ValueError("Invalid planning assignment")
     return {**cc.assignment_header(binding, binding_ref), "contract": contract,
-            "request": request_messages(contract), "team": selected_team(context["config"])}
+            "request": intake_assurance.request_messages(contract), "team": selected_team(context["config"])}
 
 
 def role_prompt(team, step):

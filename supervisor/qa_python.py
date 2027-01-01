@@ -25,15 +25,19 @@ print(getattr(instance, field))
 PREFIX = ["python", "-I", "-S", "-B", "-m", "supervisor_probe"]
 
 
-def available(runtime):
-    cfg = runtime.config
+def supported(cfg, contract):
+    """Host eligibility before Engineering has produced a candidate."""
     return (os.name == "nt" and cfg.get("profile_version") == 2 and not cfg.get("execution_worker")
             and not cfg.get("toolchain_root") and not cfg.get("project_qa")
-            and getattr(runtime, "contract", {}).get("authority", {}).get("local_execution") is True
-            and runtime.contract["project"].get("qa_policy") in ("verification_required", "final_with_disclosed_gaps")
+            and contract.get("authority", {}).get("local_execution") is True
+            and contract["project"].get("qa_policy") in ("verification_required", "final_with_disclosed_gaps")
             and sys.implementation.name == "cpython" and sys.maxsize > 2**32
-            and Path(sys.executable).resolve() == Path(sys.base_prefix) / "python.exe"
-            and any(name.lower().endswith(".py") for name in getattr(runtime, "files", {})))
+            and Path(sys.executable).resolve() == Path(sys.base_prefix) / "python.exe")
+
+
+def available(runtime):
+    return supported(runtime.config, getattr(runtime, "contract", {})) and any(
+        name.lower().endswith(".py") for name in getattr(runtime, "files", {}))
 
 
 def probe(argv):
