@@ -119,8 +119,20 @@ def read(path, default=None):
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + "." + uuid.uuid4().hex)
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        # A Windows reader may briefly deny replacement. Retry only the
+        # atomic move of these bytes, never the operation that produced them.
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 5:
+                    raise
+                time.sleep(.05 * (attempt + 1))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def write_endpoint(path, data):

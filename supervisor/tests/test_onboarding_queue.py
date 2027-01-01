@@ -301,6 +301,76 @@ class QueueTests(unittest.TestCase):
         self.assertTrue(approved["start_required"])
         self.assertEqual(approved["admission"]["contract_sha256"],current["current_review_sha256"])
 
+    def test_busy_state_file_replaces_only_after_reader_releases(self):
+        state = self.base / "state.json"
+        ls.write(state, {"state": "starting"})
+        busy = PermissionError("busy")
+        busy.winerror = 5
+        replace = os.replace
+        def contend(tmp, dest):
+            self.assertEqual(ls.read(dest), {"state": "starting"})
+            if move.call_count == 1:
+                raise busy
+            replace(tmp, dest)
+        with patch.object(os, "replace", side_effect=contend) as move:
+            ls.write(state, {"state": "running"})
+            self.assertEqual(move.call_count, 2)
+            self.assertEqual(move.call_args_list[0], move.call_args_list[1])
+        with patch.object(ls.time, "sleep"), patch.object(os, "replace", side_effect=busy) as move:
+            with self.assertRaises(PermissionError):
+                ls.write(state, {"state": "completed"})
+            self.assertLessEqual(move.call_count, 6)
+            move.reset_mock()
+            move.side_effect = PermissionError("policy")
+            with self.assertRaises(PermissionError):
+                ls.write(state, {"state": "completed"})
+            move.assert_called_once()
+        self.assertEqual(ls.read(state), {"state": "running"})
+        self.assertEqual(list(self.base.glob("state.json.*")), [])
+
+    def test_interrupted_approval_set_aside_preserves_review(self):
+        first, _ = self.add(0)
+        source = Path(first["source"])
+        target, browser = Path(first["control"]), self.roots[1]
+        iid = first["intake_id"]
+        with patch.object(pi.adoption, "codex_request", return_value=intake_draft()):
+            ls.worker(source, first["id"])
+        def view():
+            return web.get(None, browser, "/api/onboarding")
+        def aside():
+            return web.mutate(None, browser, "queue-set-aside", dict(intake_id=iid))
+        state = view()["intake"]
+        self.assertEqual(state["phase"], "review")
+        digest = state["current_review_sha256"]
+        directory = pi.intake_dir(target)
+        snapshot = (directory / "intake.json").read_bytes()
+        with self.assertRaises(ValueError):
+            aside()
+        job = ls.start_job(source, dict(intake_id=iid, sha256=digest), operation="approve")
+        with self.assertRaises(ValueError):
+            aside()
+        folder = target / "local-jobs" / job["id"]
+        # The worker exits before it can publish a PID. Let the normal monitor reconcile it.
+        with patch.object(ls.time, "time", return_value=job["created"] + 31):
+            lane.pump(browser)
+        self.assertEqual(ls.job_status(source, job["id"])["state"], "interrupted")
+        approve = directory / "approval.json"
+        ls.write(approve, {})
+        with self.assertRaises(ValueError):
+            aside()
+        approve.unlink()
+        request = ls.read(folder / "request.json")
+        ls.write(folder / "request.json", dict(request, data=dict(intake_id=iid, sha256="0"*64)))
+        with self.assertRaises(ValueError):
+            aside()
+        ls.write(folder / "request.json", request)
+        self.assertTrue(view()["can_set_aside"])
+        self.assertEqual(aside()["state"], "set aside")
+        self.assertFalse(view()["queue"])
+        self.assertEqual((directory / "intake.json").read_bytes(), snapshot)
+        self.assertFalse(approve.exists())
+        self.assertEqual(ls.job_status(source, job["id"])["state"], "interrupted")
+
     def test_failed_task_keeps_place_until_explicitly_set_aside(self):
         first,_ = self.add(0)
         second,_ = self.add(1)

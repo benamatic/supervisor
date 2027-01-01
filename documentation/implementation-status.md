@@ -1,5 +1,8 @@
 # Implementation status
 
+## Interrupted approval jobs
+A short-lived Windows reader reproduced access denied twice while replacing the starting job state. The same two fixtures published the running state after the reader closed. The local service retries only the atomic file replacement for Windows errors 5 and 32, with at most 750 ms of delays. Other failures propagate. Five queue checks covered transient and persistent failures, a stopped approval, stale requests, preserved records, normal approval and queue ordering.
+
 ## Startup state and desktop selectors
 Eighteen focused checks covered the role and ordinal needed before exit, startup storage review, immutable file targets, preserved assertions, intake and Engineering evidence. Plan-only replay of twelve archived proposals found three invalid exit bindings. Each now identifies the missing live control. Reviewing the eight proposed startup and interaction scripts with a stub responder flagged only the combined check that lacked a file observation. No guest results were replayed or reassigned.
 

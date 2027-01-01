@@ -166,18 +166,44 @@ def _launch(root, item):
     return service._launch_job(source, data, jid=item["job"])
 
 
+def _intake_jobs(target, iid):
+    jobs = (service.read(path) for path in (target / "local-jobs").glob("*/state.json"))
+    return sorted((j for j in jobs if j and j.get("intake_id") == iid),
+                  key=lambda j: j["created"], reverse=True)
+
+
+def _can_set_aside(target, item, state, jobs):
+    iid = item["intake_id"]
+    directory = target / "agency/intakes" / iid
+    if ((target / "local-service-active").exists() or (directory / "approval.json").exists()
+            or (directory / "profile").exists() or state.get("phase") == "approved"
+            or state.get("approval_path") or state.get("intake_id", iid) != iid):
+        return False
+    if state.get("phase") == "error":
+        return True
+    if not jobs or jobs[0]["state"] not in ("failed", "interrupted"):
+        return False
+    job = jobs[0]
+    if job["id"] == item["job"]:
+        return True
+    digest = state.get("current_review_sha256")
+    if (state.get("phase") != "review" or not digest or job["operation"] != "approve"
+            or not re.fullmatch("[0-9a-f]{32}", job["id"])):
+        return False
+    request = service.read(target / "local-jobs" / job["id"] / "request.json", {})
+    data = request.get("data", {})
+    return (request.get("operation") == "approve" and data.get("intake_id") == iid
+            and data.get("sha256") == digest)
+
+
 def set_aside(root, iid):
     """Keep failed records intact while allowing the queue to continue."""
     with _lock(root):
         anchor = active(root, iid)
         target = service.control(anchor)
-        if (target / "local-service-active").exists():
-            raise ValueError("Wait for onboarding to finish")
         queue = service.read(_path(root))
         state = service.read(target / "agency/intakes" / iid / "intake.json", {})
-        job = queue[0]["job"]
-        failed = job and service.job_status(anchor, job)["state"] in ("failed", "interrupted")
-        if state.get("phase") != "error" and not failed:
+        if not _can_set_aside(target, queue[0], state, _intake_jobs(target, iid)):
             raise ValueError("Only a stopped intake can be set aside")
         service.write(_path(root), queue[1:])
     pump(root)
@@ -300,7 +326,7 @@ def view(root):
         if status and status["phase"] == "clarification" and item.get("auto"):
             status["auto_pending"] = True
         response["intake"] = status
-        jobs = [service.read(path) for path in (target / "local-jobs").glob("*/state.json")]
-        jobs = [job for job in jobs if job and job.get("intake_id") == item["intake_id"]]
-        response["jobs"] = clean(sorted(jobs, key=lambda j:j["created"], reverse=True)[:100])
+        jobs = _intake_jobs(target, item["intake_id"])
+        response["can_set_aside"] = _can_set_aside(target, item, status or {}, jobs)
+        response["jobs"] = clean(jobs[:100])
     return response

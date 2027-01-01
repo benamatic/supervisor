@@ -759,7 +759,7 @@ async function render(generation){
       p.append(list);
       if(queue.length>1)p.append(node("p","The next project starts after approval. Each project has its own workspace and review."));
       if(!busy&&deciding&&active.notice)p.append(node("p",active.notice));
-      if(!busy&&(intake.phase==="error"||(!intake.intake_id&&["failed","interrupted"].includes(latestOnboardingJob(statusData.jobs)?.state)))){
+      if(!busy&&statusData.can_set_aside){
         button(p,"Set failed task aside",()=>confirm("Keep the failed records and continue to the next project?")&&
           act("queue-set-aside",{intake_id:active.intake_id}));
       }
