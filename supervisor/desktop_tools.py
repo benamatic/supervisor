@@ -99,6 +99,10 @@ def is_launcher(step):
     return step["verb"] == "click" and step["label"] in ("point:1:1", "point:1:120")
 
 
+EXIT_CLICK = ("The close verb cannot prove a launcher expectation. Use verb click on the "
+              "application exit button immediately before expect launcher Relaunch.")
+
+
 def launcher_readings(steps):
     """A launcher screen may end a session or the whole script."""
     readings = set()
@@ -108,6 +112,8 @@ def launcher_readings(steps):
             start = i+1
         if step["verb"] != "expect" or step["label"] != "launcher":
             continue
+        if i and steps[i-1]["verb"] == "close":
+            raise ValueError(EXIT_CLICK)
         if (i <= start or step["value"] != "Relaunch" or steps[i-1]["verb"] != "click"
                 or not any(s["verb"] == "expect" and s["label"].startswith("readout:") for s in steps[start:i-1])
                 or i+1 < len(steps) and not is_launcher(steps[i+1])):

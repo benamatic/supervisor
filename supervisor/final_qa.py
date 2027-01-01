@@ -6,7 +6,7 @@ from contextlib import nullcontext, ExitStack
 from pathlib import Path
 from supervisor import department_prompts
 from supervisor.desktop_tools import (
-    AmbiguousSelector, DesktopTools, catalogue as desktop_catalogue, compile_steps, fresh_desktop, normalize_step,
+    AmbiguousSelector, DesktopTools, EXIT_CLICK, catalogue as desktop_catalogue, compile_steps, fresh_desktop, normalize_step,
 )
 from supervisor.observation_evidence import screens as screens
 from supervisor import functional_qa as qa, governance, qa_activity, project_contract as cc
@@ -320,6 +320,14 @@ def source_preview(assignment, runtime, row, prepared=None):
     return runtime._source_preview["visible_text"]
 
 
+def _guest_controls(tools, discovery):
+    tools["guest_ui"] = discovery
+    if discovery.get("status") == "available" and "close" in discovery.get("diagnostics", []):
+        tools["controls"]["close"] = (
+            "Request a normal window close with empty label and value. "
+            + (EXIT_CLICK if discovery.get("profile_switch") else "Verify exit before relaunch."))
+
+
 def manual(assignment, runtime, row, scenario, error, prepared=None):
     """Walk a fresh disposable desktop one visible action at a time. Replay on a clean lease."""
     with (nullcontext(prepared) if prepared else fresh_desktop(assignment, runtime, row)) as owned, \
@@ -328,9 +336,7 @@ def manual(assignment, runtime, row, scenario, error, prepared=None):
         steps, trail = [], []
         build = runtime.config["native_qa"]["builds"][row["target"]["platform"]]
         available = desktop_catalogue(build,row["target"]["platform"])
-        available["guest_ui"] = tools.discover()
-        if available["guest_ui"].get("status")=="available" and "close" in available["guest_ui"].get("diagnostics",[]):
-            available["controls"]["close"]="Request normal application close. Leave label and value empty. Verify exit, then click Relaunch if needed."
+        _guest_controls(available, tools.discover())
         governance.atomic(runtime.cycle/"evidence"/("guest-ui-"+governance.digest(row)[:16]+".json"),
                           available["guest_ui"])
         for _ in range(available["max_steps"]):
@@ -486,9 +492,7 @@ def prepare_desktop(assignment, runtime, row, plan, stack):
                     else:
                         packet["tools"]["profile_evidence"] += " No user switch."
             runtime._desktop_catalogue = packet["tools"]
-            packet["tools"]["guest_ui"] = discovery
-            if discovery.get("status")=="available" and "close" in discovery.get("diagnostics",[]):
-                packet["tools"]["controls"]["close"]="Request normal application close. Leave label and value empty. Verify exit, then use the launch catalogue if reopening."
+            _guest_controls(packet["tools"], discovery)
             governance.atomic(runtime.cycle/"evidence"/("guest-ui-"+governance.digest(row)[:16]+".json"),discovery)
     elif build.get("provider") == "windows_python_source" and hasattr(runtime, "_desktop_catalogue"):
         packet["tools"] = runtime._desktop_catalogue

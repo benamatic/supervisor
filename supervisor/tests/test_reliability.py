@@ -473,6 +473,46 @@ class Reliability(unittest.TestCase):
         self.assertEqual(qa_batch._proposal([row],"step")["steps"],
                          [dict(original,label=original["value"],value="")]+steps[1:])
         self.assertIsNone(qa_batch._proposal([row,row],"step"))
+    def test_account_preflight_counts_actions_once(self):
+        from supervisor import acceptance_planning as ap
+        row = dict(id="c", target_key="t", target=dict(platform="windows", capability="desktop"),
+                   expected="As user A, then user B, reopen separately as A and B")
+        with patch.object(cc, "required_criteria", return_value=[row]), patch.object(ap, "observer", return_value="ok"):
+            def check():
+                return ap.assess(None, {}, explicit=True)["c"]
+            self.assertEqual(check(), dict(observer="ok", limits=dict(steps=24, inputs=19, switches=3)))
+            # One initial read plus exit, launch and read per switch.
+            for count, exceeds in [(7, False), (8, True)]:
+                with patch.object(ap.ns, "account_switches", return_value=count):
+                    self.assertEqual("gap" in check(), exceeds)
+
+    def test_launcher_correction_keeps_session_and_assertions(self):
+        from supervisor import desktop_tools as dt, final_qa, qa_batch as qb
+        tools = dict(profile_evidence="present", controls={})
+        guest = dict(status="available", diagnostics=["close"])
+        final_qa._guest_controls(tools, guest)
+        self.assertNotIn(dt.EXIT_CLICK, tools["controls"]["close"])
+        final_qa._guest_controls(tools, dict(guest, profile_switch=True))
+        self.assertIn(dt.EXIT_CLICK, tools["controls"]["close"])
+        read = dict(verb="expect", label="readout:display:1", value="Ready")
+        close = dict(verb="close", label="", value="")
+        launch = dict(verb="click", label="point:1:1", value="")
+        end = dict(verb="expect", label="launcher", value="Relaunch")
+        original = dict(steps=[read, close, launch, read, close, end], coverage="complete",
+                        reason="Restart then finish", requires_interaction=True, local_text_file=None)
+        case = dict(case_id="x", criterion=dict(id="c", expected="Reopen then finish"), behavior={})
+        with self.assertRaisesRegex(ValueError, "close.*click"):
+            qb._preflight(original, tools)
+        rt = Mock(should_stop=lambda:False, operator_stop=lambda:False)
+        fixed = original["steps"][:-2] + [dict(launch, label="Finish"), end]
+        for steps, allowed in [(fixed[1:], False), (fixed, True)]:
+            selected = [original]
+            rt.invoke.return_value = dict(cases=[dict(case_id="x", program=dict(original, steps=steps))])
+            qb._retry_missing_labels(rt, dict(tools=tools), [case], selected, "")
+            sent, = rt.invoke.call_args.args[3]["cases"]
+            self.assertRegex(sent["change_error"], "close.*click")
+            self.assertEqual(selected[0]["steps"], steps if allowed else original["steps"])
+
     def test_sessions(self):
         from supervisor import observation_evidence as ev, qa_batch, native_selection as ns
         expected="As user A, save. Switch to user B and save. Return to A and then reopen as B."

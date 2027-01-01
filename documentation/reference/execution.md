@@ -1,5 +1,8 @@
 # Execution and evidence
 
+## Exit proof on a paired desktop
+The application exit button click binds the following Relaunch expectation to a measured process exit. A generic window close can precede a restart where the requirement permits it. It cannot supply that button click. Both discovery paths explain this restriction, and preflight returns a specific error to QA before replay. QA owns the corrected script and preserves the expected readings.
+
 ## Negative browser controls and document crops
 A negative exact presence query for an output named in the criterion and prescribed on the same approved target also requires a positive reading in the same scenario. This applies when the assessment listed that output under a related criterion. The related plan supplies only the spelling. A different scenario cannot supply evidence.
 A vertically clipped text assertion on an offline page can provide a bounded document crop alongside the original geometry. No scrolling, clicking or focus operation is requested. The host records the action index, actual clip dimensions and hash. Repeated identical images are suppressed. Explicit screenshots take priority within the existing six-frame review allowance. A document image establishes neither viewport fit nor reachability. Independent QA still evaluates the required interactions and readings.

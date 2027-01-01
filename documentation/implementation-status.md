@@ -1,5 +1,8 @@
 # Implementation status
 
+## Desktop budgets and review context
+Thirteen focused checks covered current-draft review and revision guards, the account budget boundary, launcher instructions, independent corrections and exit evidence. Replaying three saved proposals for one blocked criterion through preflight rejected each generic close followed by a launcher assertion. A separate 17-step script with a closing click passed preflight. Three archived drafts retained their switch counts without exposing a second step subtotal. These were validator checks only.
+
 ## Offscreen observations
 Five focused checks and a neutral Chrome fixture verified exact positive controls, passive reads, attachment limits and hash checks. A read at y=845 preserved keyboard focus and vertical position. The observer attached a 1280 by 228 document crop and the separate requested 1280 by 720 viewport. Replaying 70 sealed observation records through plan validation flagged the two records for the same unresolved criterion. Earlier judgments and observations remain unchanged.
 

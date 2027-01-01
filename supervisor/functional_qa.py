@@ -58,7 +58,7 @@ If blocked by defects or decisions you may return null for those
 two sections. Otherwise map each source to the criteria that cover it, with justification.
 Report missing coverage as a defect. Check observation_preflight for actual limits,
 overlap, unsupported instrumentation and prerequisites. Apply the full journey budget
-to each desktop criterion. The switch count covers account changes alone. Verify
+to each desktop criterion. For a capacity defect itemize inputs and readings by session. Verify
 each independent initial state and invalid input class retains its expected
 feedback and data invariants. Compare independent_desktop_branches, if supplied,
 against all resulting criteria. Report omitted cases or untestable combinations
@@ -94,8 +94,10 @@ user-prescribed output literals, otherwise []. Do not choose tests or implementa
         if prior:
             prompt += """
 Return one independent disposition per prior_slot in dispositions. Supervisor retains the
-original finding and criterion IDs. Resolve defects only with evidence of a correction,
-otherwise keep them open. Reopen only with new evidence. Cite any added criterion in the reason. Put ONLY
+original finding and criterion IDs. Prior findings and proposed corrections are historical.
+Check each against the current contract. Cite the current criterion text when keeping a
+defect open or resolving it. Resolve only with evidence of a correction. Reopen only with
+new evidence. Cite any added criterion in the reason. Put ONLY
 genuinely new findings in findings. Do not repeat tracked findings there."""
             context["prior_slots"] = {key: item["id"] for key, item in prior.items()}
             fields["dispositions"] = ia.record(
@@ -123,7 +125,9 @@ Do not request premature authorization, credentials, live tests or final approva
         return context, prior, wire, prompt
 
     context, prior, wire, prompt = prepare_prompt(fields, ia, cc, prompt)
-    context.update(contract=contract, scope_digest=scope_digest, previous_review_findings=findings,
+    # Keep superseded drafts in the host's bound history, outside the current proposal.
+    history = findings and {k: findings[k] for k in ("findings", "responses") if k in findings}
+    context.update(contract=contract, scope_digest=scope_digest, previous_review_findings=history,
                    approval_stage="Unapproved proposal. The owner reviews the exact local execution scope after this assessment.",
                    source_slots=source_slots, criterion_slots=criterion_slots,
                    source_ids=sources,

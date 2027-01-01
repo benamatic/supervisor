@@ -133,6 +133,8 @@ class ReviewTests(unittest.TestCase):
                         self.assertIn("resolved", allowed)
             if history:
                 self.assertTrue(history["responses"])
+                self.assertNotIn("previous_contract", history)
+                self.assertEqual(data["scope_digest"], ia.scope_digest(scope))
             issues = [finding(first, "defect", "Sequential denial misses overlapping revocation",
                               "Inspect both responses, dispatch order, target and consent with zero transient unauthorized input")]
             issues.append(finding(second, "deferred", "Need Windows trace", "Observe native events",

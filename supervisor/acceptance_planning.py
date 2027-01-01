@@ -24,9 +24,7 @@ def coverage(rows):
 def limits(row):
     target = row["target"]
     if target["platform"] == "windows" and target.get("capability") in ("native", "desktop"):
-        count = ns.account_switches(row["expected"])
-        # Each change needs an exit and launch, each session at least one read.
-        return dict(steps=24, inputs=19, switches=count, account_steps_including_initial_read=3*count+1)
+        return dict(steps=24, inputs=19, switches=ns.account_switches(row["expected"]))
     if target["platform"] == "web" or target.get("capability") == "browser":
         return dict(actions=50)
     if target.get("capability") in ("local", "local_command", "cli", "component"):
@@ -102,7 +100,9 @@ def assess(root, contract, explicit=False):
             item["check_overlap_with"] = overlaps[row["id"]]
         if not methods:
             item["gap"] = "No automatic method for target"
-        if cost.get("account_steps_including_initial_read", 0) > cost.get("steps", 0):
+        # Keep this lower bound internal. It already includes the initial read
+        # and each switch's exit, launch and read.
+        if "switches" in cost and 1 + 3 * cost["switches"] > cost["steps"]:
             item["gap"] = "Connected journey exceeds the guest step limit"
         assessment[row["id"]] = item
     return assessment
