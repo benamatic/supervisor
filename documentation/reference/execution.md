@@ -1,5 +1,14 @@
 # Execution and evidence
 
+## Intake revisions
+
+On a contract correction, Supervisor sends the affected outcomes with one text
+field per existing criterion. Each field maps to a specific original ID. Targets,
+checkpoints and deferred obligations stay attached. The reviewer can require
+additional criteria. Supervisor assigns each a fresh ID outside the existing
+requirement and criterion IDs. The full revised contract goes through validation
+and another independent review before it can be approved.
+
 ## Tool readiness and the final decision
 
 The host sends each department a time-stamped view of the tools for its assigned targets and saves it under the cycle's evidence directory. A registered guest still needs a launchable candidate. A configured browser or guest still needs a live check. A model shell has separate access from an isolated runner. Supervisor uses the approved worker's restricted scratch probe and can reuse its matching verified receipt. A local runtime probe cannot clear an unrelated desktop, data or permission issue.

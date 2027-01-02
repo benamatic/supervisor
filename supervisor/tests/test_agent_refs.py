@@ -300,8 +300,9 @@ class ReferenceTests(unittest.TestCase):
         history = dict(previous_contract=draft, findings=[dict(id="A",criterion_id="CA",
             reason="Missing prerequisite",action="Record browser",status="defect")])
         schema = cc.read_json(Path(intake.__file__).parent / "schemas/project_contract_v2.json")
-        outcome = dict(draft["requirements"][0])
-        outcome.pop("id")
+        first = draft["requirements"][0]
+        outcome = dict(outcome=first["outcome"], expected={"E1":first["acceptance"][0]["expected"]},
+                       additional_criteria=[])
         gate = dict(reason="Local browser",owner="qa",applies_to=[])
         with tempfile.TemporaryDirectory() as folder, patch.object(intake.adoption,"codex_request",
              return_value=dict(outcomes=dict(O1=outcome), responses=dict(D1="Added browser"),

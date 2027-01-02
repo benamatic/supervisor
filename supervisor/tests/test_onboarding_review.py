@@ -210,6 +210,36 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(request.call_args.args[1]["criterion_slots"], {k:k for k in ids})
         self.assertEqual({r["criterion_id"]:r["literals"] for r in result["criteria"]},
                          {"C1":[], "C11":["C11"], "C2":[]})
+    def test_revision_reserves_all_original_ids(self):
+        scope = intake_draft()
+        scope["project"]["qa_policy"] = "verification_required"
+        first, second, last = scope["requirements"]
+        first["acceptance"][0].update(id="C1", target=dict(platform="any", capability="cli"))
+        second["acceptance"][0]["id"] = "C2"
+        last["id"] = "C3"
+        before = deepcopy(scope)
+        item = finding(cc.required_criteria(scope)[0], "defect", "Missing valid variant", "Cover it", "F1")
+        history = ia.Revision([item], scope, False).history
+        schema = cc.read_json(intake.ROOT/"supervisor/schemas/project_contract_v2.json")
+        extra = dict(expected="Valid variant", target=dict(platform="any", capability="cli"))
+        change = dict(outcome=first["outcome"], expected={"E1":"Complete first case"}, additional_criteria=[extra])
+        response = dict(outcomes={"O1":change}, responses={"D1":"Included variant"})
+        with patch.object(intake.adoption, "codex_request", return_value=response) as call:
+            result = intake._repair(self.control, schema, dict(payload={}, read_scope={}), history)
+            self.assertEqual(call.call_args.args[1]["criterion_slots"], {"O1":{"E1":"C1"}})
+            self.assertEqual(scope, before)
+            self.assertEqual(result["requirements"][1:], before["requirements"][1:])
+            self.assertEqual(result["requirements"][0]["acceptance"],
+                             [dict(first["acceptance"][0], expected="Complete first case"), dict(extra,id="C4")])
+            cc.validate_contract(result)
+            extra["id"] = "C2"
+            with self.assertRaises(ValueError):
+                intake._repair(self.control, schema, dict(payload={}, read_scope={}), history)
+            del extra["id"]
+            change["expected"].clear()
+            with self.assertRaises(ValueError):
+                intake._repair(self.control, schema, dict(payload={}, read_scope={}), history)
+
     def test_assumption_correction_requires_link_and_review(self):
         from supervisor.tests.test_engineering_plan import definition
         scope = definition()
@@ -218,8 +248,9 @@ class ReviewTests(unittest.TestCase):
         item = finding(row, "defect", "Conflicting assumption", "Correct assumption", "F1")
         history = ia.Revision([item], scope, False).history
         schema = cc.read_json(intake.ROOT/"supervisor/schemas/project_contract_v2.json")
-        outcome = deepcopy(scope["requirements"][0])
-        outcome.pop("id")
+        original = scope["requirements"][0]
+        expected = {f"E{i}": c["expected"] for i,c in enumerate(original["acceptance"], 1)}
+        outcome = dict(outcome=original["outcome"], expected=expected, additional_criteria=[])
         correction = dict(assumption_slot="A1", defect_slot="D1", replacement="No external dependency")
         response = dict(outcomes={"O1":outcome}, responses={"D1":"Remove external dependency"},
                         assumption_corrections=[correction])
@@ -252,7 +283,9 @@ class ReviewTests(unittest.TestCase):
                 if not stall:
                     changes = deepcopy(changes)
                     changes[0]["acceptance"][0]["expected"] = target["expected"]
-                return dict(outcomes={"O1": {k:v for k,v in changes[0].items() if k!="id"}},
+                change = dict(outcome=changes[0]["outcome"], expected={"E1":changes[0]["acceptance"][0]["expected"]},
+                              additional_criteria=[])
+                return dict(outcomes={"O1":change},
                             responses={"D1": target["expected"] if not stall else "No change"})
             if "scope_digest" not in data:
                 return deepcopy(draft)

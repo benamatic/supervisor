@@ -1,5 +1,13 @@
 # Implementation status
 
+## Stable intake revisions
+
+An archived draft with C1 and C2 reproduced a collision when a simulated
+addition also claimed C2. Supervisor now assigns C3 while retaining C1 and C2
+on their original requirements. The response schema rejects proposed IDs
+and dropped text fields. Seven focused checks cover that mapping, revision
+history, legacy outcomes, assumption changes and prerequisites.
+
 ## Engineering check identity
 
 The command parser and result schema now accept the same short letter and

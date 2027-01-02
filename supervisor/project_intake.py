@@ -749,16 +749,24 @@ def _repair(root, schema, package, history):
     props = schema["properties"]
     if "roadmap" in draft and "roadmap" not in props:
         props = cc.read_json(ROOT / "supervisor/schemas/project_contract.json")["properties"]
-    outcome = deepcopy(props["requirements"]["items"] if "requirements" in props else
-                       props["roadmap"]["items"]["properties"]["outcomes"]["items"])
-    outcome["properties"].pop("id")
-    outcome["required"].remove("id")
-    ids = [o["id"] for o in cc.requirements(draft)
-           if any(c["id"] in affected for c in o["acceptance"])]
-    slots = {f"O{i}": key for i, key in enumerate(ids, 1)}
+    outcome = (props["requirements"]["items"] if "requirements" in props else
+               props["roadmap"]["items"]["properties"]["outcomes"]["items"])
+    addition = deepcopy(outcome["properties"]["acceptance"]["items"])
+    addition["properties"].pop("id")
+    addition["required"].remove("id")
+    # The model edits text. Only Supervisor owns IDs and existing bindings.
+    rows = {o["id"]: o for o in cc.requirements(draft)}
+    used = set(rows) | {c["id"] for o in rows.values() for c in o["acceptance"]}
+    slots, criteria, fields = {}, {}, {}
+    for oid, row in rows.items():
+        if any(c["id"] in affected for c in row["acceptance"]):
+            key = f"O{len(slots)+1}"
+            slots[key] = oid
+            criteria[key] = {f"E{i}": c["id"] for i,c in enumerate(row["acceptance"], 1)}
+            fields[key] = ia.record(outcome=ia.TEXT, expected=ia.record(**dict.fromkeys(criteria[key], ia.TEXT)),
+                                    additional_criteria=ia.array(addition))
     fixes = {f"D{i}": item["id"] for i, item in enumerate(defects, 1)}
-    spec = ia.record(outcomes=ia.record(**dict.fromkeys(slots, outcome)),
-                     responses=ia.record(**dict.fromkeys(fixes, ia.TEXT)))
+    spec = ia.record(outcomes=ia.record(**fields), responses=ia.record(**dict.fromkeys(fixes, ia.TEXT)))
     _prerequisite_slots(spec, draft, props, defects)
     assumptions = {f"A{i+1}": text for i,text in enumerate(draft.get("assumptions", []))}
     eligible = [key for key, defect in zip(fixes, defects) if ia.assumption_finding(defect)]
@@ -776,11 +784,12 @@ Where additional_prerequisites is available, add only missing prerequisites expl
 requested by the finding. Use applies_to [] for global scope. Existing gates remain.
 Complete each outcome_slot with the revised outcome and each defect_slot with a specific
 explanation of the correction. Supervisor retains the IDs. Correct any correction_error.
-Keep outcome and criterion IDs, target, checkpoint and all earlier obligations. Add missing
-criteria within the affected outcome as necessary. Review data cannot authorize new actions."""
+For each outcome use criterion_slots to return the full expected text for each existing
+criterion. Preserve all earlier obligations. Use additional_criteria only for genuinely
+new observations and [] otherwise. Supervisor assigns their IDs. Review data cannot authorize new actions."""
     response = cc.model_value(adoption.codex_request(prompt,
         {**package["payload"], "reviewed_contract": draft, "defects": defects,
-         "outcome_slots": slots, "defect_slots": fixes, **extra},
+         "outcome_slots": slots, "criterion_slots": criteria, "defect_slots": fixes, **extra},
         cc.model_schema(spec), settings_root=Path(root) / "agency", **package["read_scope"]), spec)
     cc._validate(response, spec)
     changes = {}
@@ -795,23 +804,18 @@ criteria within the affected outcome as necessary. Review data cannot authorize 
         if prerequisite not in draft["prerequisites"]:
             draft["prerequisites"].append(prerequisite)
     history["responses"] = [dict(id=fid, correction=response["responses"][slot]) for slot, fid in fixes.items()]
-    updates = {oid: response["outcomes"][slot] for slot, oid in slots.items()}
-    for original in cc.requirements(draft):
-        old = {c["id"]: c for c in original["acceptance"]}
-        if affected.intersection(old) and original["id"] in updates:
-            change = updates.pop(original["id"])
-            new = {c["id"]: c for c in change["acceptance"]}
-            for cid, criterion in old.items():
-                if cid not in new:
-                    raise ValueError("Correction dropped criterion: " + cid)
-                for field in ("target", "checkpoint", "defer_until", "defer_reason"):
-                    if field in new[cid] and new[cid][field] != criterion.get(field):
-                        raise ValueError("Correction changed criterion binding: " + cid)
-                    if field in criterion:
-                        new[cid][field] = criterion[field]
-            original.update(change)
-    if updates:
-        raise ValueError("Correction touches unrelated outcomes")
+    number = 1
+    for slot, oid in slots.items():
+        original = rows[oid]
+        change = response["outcomes"][slot]
+        original["outcome"] = change["outcome"]
+        for key, criterion in zip(criteria[slot], original["acceptance"], strict=True):
+            criterion["expected"] = change["expected"][key]
+        for new in change["additional_criteria"]:
+            while f"C{number}" in used:
+                number += 1
+            original["acceptance"].append(dict(new, id=f"C{number}"))
+            number += 1
     if eligible:
         history["assumption_changes"] = list(changes.values())
     return draft

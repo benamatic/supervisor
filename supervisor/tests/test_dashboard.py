@@ -38,8 +38,8 @@ class OnboardingJobsTests(unittest.TestCase):
                     self.assertEqual(args[1]["outcome_slots"], {"O1": "OA"})
                     self.assertEqual(args[1]["defect_slots"], {"D1": "gap"})
                     original = args[1]["reviewed_contract"]["roadmap"][0]["outcomes"][0]
-                    changed = {k: v for k, v in original.items() if k != "id"}
-                    changed["outcome"] = f"Revised outcome {len(events)}"
+                    changed = dict(outcome=f"Revised outcome {len(events)}", additional_criteria=[],
+                                   expected={"E1":original["acceptance"][0]["expected"]})
                     return {"outcomes": {"O1": changed}, "responses": {"D1": "Clarified the outcome"}}
                 return intake.cc.validate_contract(contract())
 
