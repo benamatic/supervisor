@@ -1,5 +1,16 @@
 # Implementation status
 
+## Local handoff evidence and Windows launch
+
+The original web and Windows blockers were reproduced from retained command
+metadata and delivery records. A tagged read remains source-only even when
+Engineering describes an execution. Supervisor withholds execution credit and
+retains the original claim. Windows staging can resolve a delivered script
+against a unique approved owner command when delivery targets name only the
+platform. Six focused checks passed, including ambiguous commands, unapproved
+paths, evidence binding and the feedback handoff. The replay used no product
+source or acceptance workloads.
+
 ## Intake through Engineering handoff
 
 New requests propose local development for one exact owner approval. A planning-only draft requires an owner quote. Onboarding displays the reviewed scope, delivery, outcomes and QA policy. Examples invented to illustrate a criterion stay in its full observation without becoming owner-prescribed wording. Supervisor identifies the scope of a tagged source read from its verified event.

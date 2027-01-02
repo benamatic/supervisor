@@ -383,6 +383,7 @@ def _source_read(command, files, stage, *, description=None, tagged_output=None)
     # A tagged read can show a line range. Only a nonempty, fixed projection
     # qualifies. The original event (including any selection) remains the proof.
     if isinstance(tagged_output, str) and tagged_output.strip():
+        command = re.sub(r"(?:;|\r?\n)[ \t]*exit[ \t]+\$LASTEXITCODE\Z", "", command, flags=re.I)
         command = re.sub(r"[ \t]*\|[ \t]*Select-Object[ \t]+-(?:First|Last)[ \t]+[1-9][0-9]*[ \t]*$",
                          "", command, flags=re.I)
     match = re.fullmatch(
@@ -647,6 +648,7 @@ class Runtime:
                 return match[1].split("; exit ")[0].strip()
         reported = python_args(check["description"])
         description = check["description"].casefold().replace(chr(92), "/")
+        claims_execution = re.search(r"\b(?:ran|executed|launched|invoked|exit code)\b", description)
 
         def parser_inputs(names, description):
             return [
@@ -743,7 +745,8 @@ class Runtime:
                     if not label and not re.search(r"\b(?:static|source inspection|source review)\b",
                                                    check.get("limitation") or "", re.I):
                         continue
-                    if re.search(r"\b(?:ran|executed|launched|invoked|exit code)\b", description):
+                    output = item.get("aggregated_output")
+                    if claims_execution and not (label and isinstance(output, str) and output.strip()):
                         continue
                 elif re.match(r"^(?:get-content|cat|type)\s", inspection, re.I):
                     continue
@@ -788,6 +791,14 @@ class Runtime:
                     "source_inspection": "Engineering source inspection only; independent QA is required",
                 }.get(commands[0]["classification"], "Engineering internal execution; independent QA is required"),
             }
+            # Preserve the original claim above. Only the observed read can
+            # enter the host's copy of the report, never an inferred execution.
+            if label and commands[0]["classification"] == "source_inspection" and check["result"] == "passed":
+                check["description"] = "Inspected candidate source (" + label + ")."
+                check["limitation"] = "Source inspection only. No runtime behavior verified."
+                if claims_execution:
+                    check["result"] = "blocked"
+                    record["execution_verified"] = False
             evidence = self.cycle / "evidence" / ("command-" + governance.digest(record) + ".json")
             if evidence.is_file() and read_json(evidence) != record:
                 raise ValueError("Engineering command receipt identity conflict")

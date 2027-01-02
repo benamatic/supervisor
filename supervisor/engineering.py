@@ -405,7 +405,8 @@ def admit_report(assignment, raw_report, runtime):
         if check["result"] in ("passed", "failed", "blocked"):
             if check.get("evidence_ref"):
                 _ref(check["evidence_ref"], assignment, runtime)
-            receipt = runtime.measure_engineering_check(deepcopy(check), assignment)
+            # The host can narrow a claim to the measured action on this copy.
+            receipt = runtime.measure_engineering_check(check, assignment)
             if not receipt:
                 raise ValueError("Executed Engineering check lacks verified event evidence")
             _ref(receipt, assignment, runtime)

@@ -111,18 +111,29 @@ def _needs_windows_source(platforms, builds, regs, contract, artifacts):
 def _windows_entry(value, contract):
     """Resolve a command or a declared source file. Never run delivery text."""
     from native_qa.windows_source import entrypoint
-    if not isinstance(value, str):
+    if not isinstance(value, str) or contract["authority"].get("local_execution") is not True:
         return None
     command = entrypoint(value)
     if command:
         return command
     path = value.replace("\\", "/").removeprefix("./")
-    delivery = contract["project"].get("delivery") or {}
-    if (contract["authority"].get("local_execution") is not True
-            or not path.endswith(".py") or entrypoint("python " + path) != path
-            or path not in delivery.get("targets", [])):
+    if not path.endswith(".py") or entrypoint("python " + path) != path:
         return None
-    return path
+    delivery = contract["project"].get("delivery") or {}
+    targets = {t for t in delivery.get("targets", []) if t.endswith(".py")}
+    if targets:
+        return path if path in targets else None
+    # A platform label is not a script. Only match a unique Python command
+    # quoted in the pinned owner request. Never interpret delivery instructions.
+    from supervisor.intake_assurance import request_messages
+    if not contract.get("context"):
+        return None
+    launches = {entrypoint(cmd) for msg in request_messages(contract)
+                for cmd in re.findall(r"\x60([^\x60\r\n]+)\x60", msg["text"])
+                if re.match(r"(?i)^(?:python|py)\s+", cmd)}
+    return path if launches == {path} else None
+
+
 def discover(cfg, candidate=None):
     """Resolve the service selection for new approvals only. Never replace an explicit policy."""
     from supervisor.native_selection import selection_path
@@ -133,7 +144,7 @@ def discover(cfg, candidate=None):
         from supervisor.sprint_runtime import snapshot_for
         entries = {_windows_entry(item.get("entrypoint", ""), contract) for item in deliveries}
         if len(entries) != 1 or None in entries:
-            cfg["_windows_source_gap"] = "Require one current Python launch command or approved .py delivery target"
+            cfg["_windows_source_gap"] = "Require a single Python entry point matching a launch command or approved script"
             return
         entry = entries.pop()
         try:

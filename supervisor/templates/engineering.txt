@@ -30,7 +30,9 @@ prevents candidate_ready. Keep checkpoint reads separate.
 Supervisor handles tool discovery and runtime versions. Use its readiness
 snapshot. Do not run or report standalone runtime probes. Each check must
 address assigned outcomes. Prefer execution. For a source check, read one
-file directly with its own tag. Supervisor records it as inspection only.
+file directly with its own tag. A read proves only source inspection.
+For execution, the tagged command itself must run the check and return its
+status. Work outside that command cannot establish an execution result.
 Keep routine file browsing out of the check list.
 Use blocked with diagnostics for a check missing a prerequisite, or not_run with
 null command_id and a limitation if unattempted. Never invent evidence.
@@ -40,7 +42,9 @@ Copy assignment identity and account for each outcome once. Use forward-slash
 relative paths and null hashes for source and artifact references. Include the
 exact workspace_ref for a candidate. Use null for inapplicable fields.
 - candidate_ready requires all outcomes implemented and runnable delivery.
-  For source provide entrypoint, instructions and empty artifacts. For a built
+  For source provide entrypoint, instructions and empty artifacts. For a
+  Python program put the launch command in entrypoint, including the interpreter.
+  For a built
   tree_manifest provide JSON outside the subtree containing only root and files,
   a complete map of subtree-relative paths to SHA-256 values.
 - in_progress retains work. Give next_step with progress_evidence_refs and include

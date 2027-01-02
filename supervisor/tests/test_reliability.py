@@ -46,6 +46,26 @@ class Reliability(unittest.TestCase):
             self.assertIsNone(_windows_entry(text,scope))
         scope["authority"]["local_execution"] = False
         self.assertIsNone(_windows_entry("src/demo.py",scope))
+        self.assertIsNone(_windows_entry("python src/demo.py",scope))
+
+    def test_approved_windows_command(self):
+        from supervisor.final_qa import _windows_entry
+        scope = dict(project=dict(delivery=dict(targets=["Windows desktop"])),
+                     authority=dict(local_execution=True), context=[{"kind":"request"}])
+        quote = chr(96)
+        with patch("supervisor.intake_assurance.request_messages") as requests:
+            requests.return_value = [dict(text=f"Launch {quote}python src/demo.py{quote}.")]
+            self.assertEqual(_windows_entry("src/demo.py", scope), "src/demo.py")
+            self.assertIsNone(_windows_entry("src/other.py", scope))
+            self.assertIsNone(_windows_entry("../src/demo.py", scope))
+            scope["project"]["delivery"]["targets"] = ["other.py"]
+            self.assertIsNone(_windows_entry("src/demo.py", scope))
+            scope["project"]["delivery"]["targets"] = []
+            requests.return_value.append(dict(text=f"Run {quote}py other.py{quote}."))
+            self.assertIsNone(_windows_entry("src/demo.py", scope))
+            requests.return_value = [dict(text="Run python src/demo.py or some other command.")]
+            self.assertIsNone(_windows_entry("src/demo.py", scope))
+
     def test_command_index(self):
         with TemporaryDirectory() as d:
             root = Path(d).resolve()
@@ -158,8 +178,9 @@ class Reliability(unittest.TestCase):
                 record = dict(assignment_id="a", events=sr.file_ref(events), process=sr.file_ref(process),
                               exit_code=0, terminal=True, command_index=sr._command_index(events, "a"))
                 governance.atomic(root / "engineering-1.invocation.json", record)
-                ref = rt.measure_engineering_check({**check, **overrides}, binding)
-                return cc.read_json(ref["path"])
+                measured = {**check, **overrides}
+                ref = rt.measure_engineering_check(measured, binding)
+                return dict(cc.read_json(ref["path"]), measured=measured)
 
             read = "Get-Content -LiteralPath lib/example.py"
             absolute = 'Get-Content -LiteralPath "' + str(root / "lib/example.py") + '"'
@@ -196,6 +217,17 @@ class Reliability(unittest.TestCase):
                     observe(read + suffix, output="excerpt")
             with self.assertRaises(ValueError):
                 observe(read+" | Select-Object -Last 3")
+            claim = "Executed the source with a simulated interface"
+            receipt = observe(read+" -Raw\nexit $LASTEXITCODE", description=claim, output="source")
+            self.assertEqual(receipt["reported_check_description"], claim)
+            self.assertFalse(receipt["execution_verified"])
+            self.assertEqual(receipt["measured"]["result"], "blocked")
+            self.assertIn("Source inspection only", receipt["measured"]["limitation"])
+            self.assertEqual(receipt["observed_commands"][0]["classification"], "source_inspection")
+            with self.assertRaises(ValueError):
+                observe(read+"; exit 0", description=claim, output="source")
+            with self.assertRaises(ValueError):
+                observe(read+"; exit $LASTEXITCODE", description=claim, output="source", result="failed")
             for bad in (dict(command_id="K2"), dict(description="Ran lib/example.py")):
                 with self.assertRaises(ValueError):
                     observe(read, **bad)

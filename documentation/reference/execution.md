@@ -50,7 +50,7 @@ Static navigation and click receipts may include enabled states for up to twelve
 
 ## Source-only receipts
 
-A missing command marker on a reported source read requires a unique direct file read with the exact candidate-relative path in the report or an explicit event ID. A direct read can use an absolute path under the exact assigned work directory. Strip only that prefix before checking the full inventory key. For a wrapped PowerShell read, Supervisor decodes the displayed argument only after checking the terminal index and process release. The original event remains the receipt. Untagged reads require a scope limitation. For an indexed, tagged file read Supervisor records the source-only scope directly. A fixed first or last line selection through Select-Object requires nonempty output. Other pipelines, ambiguous reads and execution claims cannot establish a source-only receipt. No source read proves execution or independent acceptance.
+A missing command marker on a reported source read requires a unique direct file read with the exact candidate-relative path in the report or an explicit event ID. A direct read can use an absolute path under the exact assigned work directory. Strip only that prefix before checking the full inventory key. For a wrapped PowerShell read, Supervisor decodes the displayed argument only after checking the terminal index and process release. The original event remains the receipt. Untagged reads require a scope limitation. For an indexed, tagged file read Supervisor records the source-only scope directly. A fixed first or last line selection through Select-Object requires nonempty output. A tagged read with nonempty output may propagate the last exit status. The host keeps the reported description in the original receipt. When a report claims execution but the tag proves only a successful file read, Supervisor records the inspection and marks the execution check blocked. The candidate still requires independent testing. Ambiguous reads, arbitrary pipelines and forced success remain invalid.
 
 ## Conflicting Engineering readiness
 
@@ -80,9 +80,11 @@ For stateless independent comparisons, repeat the complete initial control
 including the same standard error assertion.
 
 Automatic Windows source discovery can resolve a bare Python script when
-it is an exact declared delivery target. Apply the existing command grammar,
-current identity, source inventory and local authorization checks. Reject an
-ambiguous entry. Account visits can be expressed with first and second users
+it is an exact declared delivery target. If targets only describe platforms,
+the script must match a unique backtick-quoted Python launch command in the
+hash-checked owner request. Delivery instructions are never executed or parsed
+as a fallback. Apply the same command grammar, current identity, source
+inventory and local authorization checks. Reject an ambiguous entry. Account visits can be expressed with first and second users
 or by letter. The minimum session count applies to planning and verification.
 The real account and storage evidence must still establish the journey.
 
