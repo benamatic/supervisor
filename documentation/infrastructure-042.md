@@ -1,5 +1,13 @@
 # Infrastructure and final testing
 
+## Command output
+
+During review the exact_output_text list holds the complete text the owner
+requires a command to emit. Delivery files, invocation, arguments, inspection
+and exit status stay in the full criterion. Include a filename as output only
+when the command must emit it. The existing protected literals, full criterion,
+exit checks and independent judgment all remain binding.
+
 ## Direct closure
 
 For a Windows app that must close immediately from startup, the intake reviewer

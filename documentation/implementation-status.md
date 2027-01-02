@@ -1,5 +1,13 @@
 # Implementation status
 
+## Command output at intake
+
+Four archived QA selections reproduced the rejection when the launch script
+was listed as required output. The same selections matched a simulated plan
+with only the requested output and rejected a wrong value. A focused intake
+check also requires a filename when the application must actually print it.
+The wire field now names exact output. Stored plans and replays are unchanged.
+
 ## Direct Windows exit
 
 The saved three-step plan met the direct exit rule. The revision with extra

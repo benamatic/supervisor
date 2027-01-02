@@ -96,6 +96,8 @@ def assess(root, contract, explicit=False):
         if kind not in capabilities:
             capabilities[kind] = observer(root, kind)
         item = dict(observer=capabilities[kind], limits=cost)
+        if kind == "local":
+            item["exact_output_text"] = "Each listed string must match stdout, stderr or output file contents."
         if row["id"] in overlaps:
             item["check_overlap_with"] = overlaps[row["id"]]
         if not methods:

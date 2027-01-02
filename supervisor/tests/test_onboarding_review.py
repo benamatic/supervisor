@@ -36,6 +36,8 @@ def review(scope, sources, findings):
 
 def agent_review(scope, sources, findings):
     value = review(scope, sources, findings)
+    for row in value["criteria"]:
+        row["exact_output_text"] = row.pop("literals")
     return dict(findings=[{k:v for k,v in f.items() if k not in ("id","target_key")} for f in findings],
                 coverage={f"S{i}":dict(criterion_ids=r["criterion_ids"], justification=r["justification"])
                           for i,r in enumerate(value["coverage"],1)},
@@ -113,6 +115,31 @@ class ReviewTests(unittest.TestCase):
             dict(id="criterion:" + row["id"], description=row["expected"]),
             dict(id="finding:F2", description=product["invariant"])])
 
+    def test_output_text_preserves_launch_and_quoted_filename(self):
+        scope = intake_draft()
+        scope["project"]["qa_policy"] = "verification_required"
+        row = scope["requirements"][0]["acceptance"][0]
+        goal = "Run python name.py and print data.txt."
+        row.update(target=dict(platform="any", capability="cli"), expected=goal)
+        source = [dict(kind="request", source_ref_or_request_excerpt="brief", description=goal)]
+        reply = agent_review(scope, ["brief"], [])
+        reply["criteria"]["CA"].update(requires_change=False, exact_output_text=["data.txt"])
+        digest = ia.scope_digest(scope)
+        with patch.object(intake.adoption, "codex_request", return_value=reply):
+            result = qa.prepare_intake(scope, digest, source, self.control)
+        plan = ia.behavior_plan(scope, digest, result, source)["criteria"][0]
+        self.assertEqual(plan["literals"], ["data.txt"])
+        self.assertEqual(plan["required_observations"][0]["description"], goal)
+        link = dict(criterion_keys=[dict(criterion_id="CA", target_key=plan["target_key"])])
+        step = dict(id="run", cwd=".", argv=["python", "name.py"])
+        checks = [dict(link, step_id="run", operator="equals", source=k, expected=v)
+                  for k, v in (("exit_code", 0), ("stdout", "data.txt\n"))]
+        scenario = dict(link, method="local_command", steps=[step], assertions=checks)
+        qa._behavior_selection(plan, scenario, False)
+        checks[1]["expected"] = "name.py\n"
+        with self.assertRaisesRegex(ValueError, "exact behavioral output"):
+            qa._behavior_selection(plan, scenario, False)
+
     def test_windows_exit_obligation(self):
         scope = intake_draft()
         scope["project"]["qa_policy"] = "verification_required"
@@ -147,7 +174,7 @@ class ReviewTests(unittest.TestCase):
         source = [dict(kind="request", source_ref_or_request_excerpt="brief", description=goal)]
         reply = agent_review(scope, ["brief"], [])
         fields = reply["criteria"]["CA"]
-        del fields["literals"]
+        del fields["exact_output_text"]
         fields["ui_text"] = [dict(text=text, requires_verbatim_text=exact) for text, exact in
                              [("Day Pass", False), ("$9", False), ("Buy", True)]]
         digest = ia.scope_digest(scope)
@@ -176,7 +203,7 @@ class ReviewTests(unittest.TestCase):
         for outcome, cid in zip(scope["requirements"], ids):
             outcome["acceptance"][0].update(id=cid, expected="Read " + cid)
         response = agent_review(scope, ["src"], [])
-        response["criteria"]["C11"]["literals"] = ["C11"]
+        response["criteria"]["C11"]["exact_output_text"] = ["C11"]
         with patch.object(intake.adoption, "codex_request", return_value=response) as request:
             result = qa.prepare_intake(scope, ia.scope_digest(scope),
                 [dict(source_ref_or_request_excerpt="src")], self.control)
@@ -267,7 +294,7 @@ class ReviewTests(unittest.TestCase):
             by_id = {f["id"]: f for f in issues}
             reply = agent_review(scope, data["source_ids"], [f for f in issues if f["id"] not in slots.values()])
             # The Windows response uses structured interface wording.
-            del reply["criteria"]["A8"]["literals"]
+            del reply["criteria"]["A8"]["exact_output_text"]
             del reply["criteria"]["A8"]["requires_change"]
             reply["criteria"]["A8"].update(ui_text=[], transition="control_change")
             if slots:

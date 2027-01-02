@@ -31,6 +31,8 @@ def _include_prior_findings(prior, result, criterion_slots, source_slots, by_id)
             item["requires_change"] = transition == "control_change"
             if transition == "direct_exit":
                 item["direct_exit"] = True
+        if "exact_output_text" in item:
+            item["literals"] = item.pop("exact_output_text")
         if "ui_text" in item:
             # Every criterion still requires its full independent observation.
             # Only owner-prescribed wording adds a whole-string assertion.
@@ -72,7 +74,10 @@ Only prior_slots track old findings. Supervisor assigns IDs to new ones.
 Map every source_slot to criterion IDs with justification. Fill each criterion_slot by exact ID.
 Both sections may be null only for defects or decisions. Flag required positive changes.
 Use independent_trace only for explicit event streams or timing that readings cannot establish.
-For literals list only exact outputs required by the owner and present in the criterion.
+For exact_output_text list only complete output text prescribed by the owner and present
+in the criterion. Use [] when none. Include a filename, command, input or exit code here
+only if the product must actually emit it as output. Preserve delivery, invocation, exit
+codes, inspection and all other obligations in the criterion and its independent review.
 For ui_text set requires_verbatim_text only when the owner specifies the complete visible
 wording, such as an explicit button label or exact error message. An app name, option,
 amount, unit or example usually requires verification of its meaning. Set false unless
@@ -92,7 +97,8 @@ changes followed by exit. Use observe only when no positive transition is requir
     finding = {k: v for k, v in ia.FINDING["properties"].items() if k not in ("id", "target_key")}
     finding["criterion_id"] = criterion
     finding["status"] = {"enum": ia.allowed_statuses()}
-    behavior = ia.record(**{k: v for k, v in ia.BEHAVIOR["properties"].items() if k not in ("criterion_id", "direct_exit")})
+    behavior = ia.record(requires_change={"type": "boolean"}, independent_trace={"type": "boolean"},
+                         exact_output_text=ia.array(ia.TEXT))
     coverage = ia.record(criterion_ids=dict(ia.array(criterion), minItems=1), justification=ia.TEXT)
     source_slots = {f"S{i}": source for i, source in enumerate(sources, 1)}
     # A positional C2 slot can refer to C11 in a reordered contract. Keep
