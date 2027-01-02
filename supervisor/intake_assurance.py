@@ -101,8 +101,9 @@ latest corrections, prescribed values, IDs, constraints, targets and failure con
 Infer a useful first product for open requests. Record reversible assumptions. Leave design,
 work organization and test selection to Engineering and QA. Avoid invented requirements.
 Cite sources by purpose in prose. Use temporary references only in structured identity fields.
-This is a proposal awaiting owner approval. Preserve planning-only restrictions. Future
-permissions and resources are prerequisites. Keep their behavior and refusal until authorized.
+Supervisor alone enforces the one-time onboarding approval before dispatch. Omit that
+process from the deliverable, constraints, prerequisites and tests. Preserve explicit
+planning-only restrictions and any additional permissions or resources the work requires.
 Never infer external or destructive permission. Ask only for essential unresolved decisions.
 Use distinct requirement and criterion IDs. Scope prerequisites to IDs or [] for the project.
 Keep connected journeys intact. Split independent cases to fit observation limits.
@@ -147,7 +148,7 @@ def array(item):
 
 TEXT = {"type": "string", "minLength": 1}
 FINDING = record(id=TEXT, criterion_id=TEXT, target_key=TEXT, invariant=TEXT, reason=TEXT, action=TEXT,
-                 status={"enum": ["defect", "decision", "deferred", "advice", "resolved", "reopened"]})
+                 status={"enum": ["defect", "decision", "deferred", "advice", "onboarding", "resolved", "reopened"]})
 # Behavioral constraints only. QA chooses methods and assertions on the built candidate.
 BEHAVIOR = record(criterion_id=TEXT, requires_change={"type": "boolean"},
                   independent_trace={"type": "boolean"}, literals=array(TEXT))
@@ -159,7 +160,7 @@ REVIEW = record(scope_digest=TEXT, findings=array(FINDING), coverage=array(COVER
 def allowed_statuses(previous=None):
     """Use the same transitions in the reviewer response schema and admission check."""
     if previous is None:
-        return ["defect", "decision", "deferred", "advice"]
+        return ["defect", "decision", "deferred", "advice", "onboarding"]
     if previous in BLOCKING:
         return ["resolved", "defect", "decision"]
     if previous == "deferred":
@@ -352,7 +353,7 @@ def verify(contract):
 
 
 def behavior_plan(contract, digest, result, entries):
-    """Bind every criterion and deferred invariant without designing a test."""
+    """Bind every criterion and deferred product invariant. Onboarding stays in the review."""
     rows = {r["id"]: r for r in cc.required_criteria(contract)}
     criteria = []
     instructions = [e.get("text", e["description"]) for e in entries if e["kind"] != "discovery"]

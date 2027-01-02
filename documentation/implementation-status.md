@@ -1,5 +1,15 @@
 # Implementation status
 
+## Routing approval and desktop evidence
+
+Focused checks cover the single owner gate, product permission checks, preserved
+deferred obligations and separate desktop reviews. A replay of a saved intake
+with the initial authorization classified as onboarding retained all six original
+criteria and the independent offline check. A saved Windows measurement selected
+the intermediate frame that was missing from the prior review. A disposable
+fixture checked seven distinct frames, a repeated state and rejection of an
+altered intermediate frame. Existing decisions and contracts are unchanged.
+
 ## Desktop feedback and final receipt separation
 
 A retained Windows sprint receipt reproduced the rejection in desktop checkpoint

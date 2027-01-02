@@ -1,5 +1,14 @@
 # Infrastructure and final testing
 
+## Desktop review images
+
+For a Windows Python source journey, independent QA reviews one measured
+desktop criterion per call. Supervisor attaches the first and last frames and
+all measured screen and user profile states from that bounded journey. Repeated
+captures with identical bytes share an image number. Every selected action
+retains its own index and digest. A missing or altered capture blocks review.
+A successful tool result alone cannot establish an acceptance criterion.
+
 ## Desktop feedback during Engineering
 
 QA can run a single assigned desktop check on a staged candidate. The batch report

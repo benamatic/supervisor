@@ -276,11 +276,12 @@ class GroupChecks(TestCase):
     def test_profile_review_groups(self):
         def entry(names):
             facts=[dict(action=i,user_sha256=n,storage="absent") for i,n in enumerate(names)]
-            return (None,None,dict(assertion_request=dict(profile_samples=facts)))
+            return (None,None,dict(assertion_request=dict(dynamic_desktop={},profile_samples=facts)))
         pending={i:entry("A") for i in range(7)}
         pending[7]=entry("AABBBA")
-        groups=list(qa._review_groups(pending))
-        self.assertEqual([set(g) for g in groups],[{7},{0,1,2},{3,4,5},{6}])
+        other = (None, None, dict(assertion_request={}))
+        groups = list(qa._review_groups({**pending, 8:other, 9:other}))
+        self.assertEqual([set(g) for g in groups], [{i} for i in pending] + [{8,9}])
         samples=pending[7][2]["assertion_request"]["profile_samples"]
         for index in (1,4):
             samples[index]["action"]=-1
@@ -290,7 +291,7 @@ class GroupChecks(TestCase):
         same = entry("AAAA")
         facts = same[2]["assertion_request"]["profile_samples"]
         facts[1].update(action=-1, token="exited")
-        self.assertEqual([set(g) for g in qa._review_groups({1:entry("A"),2:same})],[{2},{1}])
+        self.assertEqual([set(g) for g in qa._review_groups({1:entry("A"),2:same})],[{1},{2}])
         self.assertEqual(qa.evidence.session_boundaries(facts), [dict(exit_sample=1, token="exited",
             exit_storage="absent", following_sample=2, following_action=2)])
         self.assertIsNone(qa.evidence.session_boundaries(facts[:2])[0]["following_sample"])

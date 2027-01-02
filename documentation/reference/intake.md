@@ -1,5 +1,16 @@
 # Intake and planning internals
 
+## One owner decision
+
+Supervisor verifies the reviewed contract and the owner's approval before it
+dispatches work. A review note about this initial gate has status `onboarding`
+and remains in the coverage record. Engineering receives the scoped assignment
+and contract identity without a receipt to interpret or another approval to seek.
+Every product criterion and every deferred product finding still requires
+independent evidence. This includes permissions and approval flows inside the
+requested product. Explicit planning-only instructions and limits on external
+or destructive actions still apply.
+
 ## Required interface wording
 
 For new browser and native reviews, indicate whether the owner requires each piece of

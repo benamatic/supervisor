@@ -731,6 +731,7 @@ class InfrastructureTests(unittest.TestCase):
         self.assertEqual(_resolve_target([pane],[pane],[63,64],[63,64]),([63,64],pane))
 
     def test_guest_review_identity(self):
+        import hashlib
         from native_qa import windows_source, contracts
         from inventory import sha
         folder=self.root/"native-qa"
@@ -762,7 +763,26 @@ class InfrastructureTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qa._desktop_review_context(receipt,runtime,[],{})
             build.return_value=dict(artifact_sha256="bound")
-            path.write_bytes(b"changed")
+            # Seven distinct states followed by a return to the first one.
+            rows = [dict(row, actual="0")]
+            for i in range(1, 7):
+                frame = sample[:-1] + bytes([i + 3])
+                frame_id = hashlib.sha256(frame).hexdigest()
+                middle = frames / (frame_id + ".ppm")
+                middle.write_bytes(frame)
+                rows.append(dict(screenshot_sha256=frame_id, screenshot_path=str(middle), actual=str(i)))
+            rows.append(rows[0])
+            result["receipt"]["visual_results"] = rows
+            governance.atomic(record, dict(platform="windows", deployment=dict(artifact_sha256="bound"),
+                                           candidate={}, results=[result]))
+            receipt["native_refs"] = [qa.evidence.reference(record)]
+            receipt["assertion_request"]["dynamic_desktop"]["steps"] *= len(rows)
+            attached = []
+            qa._desktop_review_context(receipt, runtime, attached, measured)
+            self.assertEqual(len(attached), 7)
+            self.assertEqual([(s["action_index"], s["image_number"]) for s in measured["screenshots"]],
+                             list(enumerate([1, 2, 3, 4, 5, 6, 7, 1])))
+            middle.write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 qa._desktop_review_context(receipt,runtime,[],{})
 

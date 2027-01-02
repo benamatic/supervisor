@@ -539,7 +539,7 @@ Group compatible stateless command examples by behavior and target, up to 32 cas
 including controls. Preserve inputs, outputs, exit codes and aggregate requirements.
 Limit scenarios to 30 interactions. Budget 50 browser actions including navigation,
 keys, clicks, state reads, screenshots and assertions. Keep transitions with their controls.
-Propose local work for approval. The owner decides once after reviewing this proposal.
+Describe the local work to deliver once authorized. Keep Supervisor's onboarding out of the proposal.
 Leave planning_only_quote null unless the owner explicitly requests only a plan or forbids
 implementation. In that case quote their exact instruction from the conversation.
 Pending approval, offline use and missing tools do not limit the request to planning.

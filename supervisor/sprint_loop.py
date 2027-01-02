@@ -254,11 +254,7 @@ def _needs_candidate(pending, retained):
 
 def _engineering_context(cfg, progress, state, pending, contract, root):
     sprint = state["sprints"][pending["sprint_id"]]
-    # The coordinator verified this approval before issuing the assignment.
-    environment = dict(constraints=contract["constraints"], qa_policy=contract["project"]["qa_policy"],
-                       local_approval=dict(status="approved", receipt_sha256=state["approval_ref"]["sha256"],
-                                           contract_sha256=state["contract_sha256"],
-                                           local_execution=contract["authority"]["local_execution"]))
+    environment = dict(constraints=contract["constraints"], qa_policy=contract["project"]["qa_policy"])
     if cfg.get("execution_worker"):
         environment["tools"] = cfg["execution_worker"]
     if plan := state.get("engineering_plan"):

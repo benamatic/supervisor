@@ -93,6 +93,26 @@ class ReviewTests(unittest.TestCase):
                 self.assertIn(literal, page)
                 self.assertNotIn("R1234abcd-1", page)
 
+    def test_onboarding_gate_is_not_product_evidence(self):
+        scope = intake_draft()
+        scope["project"]["qa_policy"] = "verification_required"
+        scope["requirements"][0]["acceptance"][0]["expected"] = "Reject a payment without manager approval."
+        row = cc.required_criteria(scope)[0]
+        source = [dict(kind="request", source_ref_or_request_excerpt="brief", description=row["expected"])]
+        gate = finding(row, "onboarding", "Local proposal", "Supervisor checks before dispatch")
+        gate["invariant"] = "Wait for initial owner authorization."
+        product = finding(row, "deferred", "Verify the application", "Attempt payment")
+        reply = agent_review(scope, ["brief"], [gate, product])
+        digest = ia.scope_digest(scope)
+        with patch.object(intake.adoption, "codex_request", return_value=reply):
+            result = qa.prepare_intake(scope, digest, source, self.control)
+        self.assertTrue(ia.assess(result, scope, None))
+        self.assertEqual(result["findings"][0]["invariant"], gate["invariant"])
+        plan = ia.behavior_plan(scope, digest, result, source)["criteria"][0]
+        self.assertEqual(plan["required_observations"], [
+            dict(id="criterion:" + row["id"], description=row["expected"]),
+            dict(id="finding:F2", description=product["invariant"])])
+
     def test_ui_meaning_and_verbatim_text(self):
         scope = intake_draft()
         scope["project"]["qa_policy"] = "verification_required"
@@ -189,7 +209,7 @@ class ReviewTests(unittest.TestCase):
             history = data["previous_review_findings"]
             fields = args[0]["properties"]
             statuses = fields["findings"]["items"]["properties"]["status"]["enum"]
-            self.assertEqual(set(statuses), {"advice", "defect", "decision", "deferred"})
+            self.assertEqual(set(statuses), {"advice", "defect", "decision", "deferred", "onboarding"})
             if not history:
                 self.assertNotIn("dispositions", fields)
             else:
@@ -221,6 +241,9 @@ class ReviewTests(unittest.TestCase):
             slots = data.get("prior_slots", {})
             by_id = {f["id"]: f for f in issues}
             reply = agent_review(scope, data["source_ids"], [f for f in issues if f["id"] not in slots.values()])
+            # The Windows response uses structured interface wording.
+            del reply["criteria"]["A8"]["literals"]
+            reply["criteria"]["A8"]["ui_text"] = []
             if slots:
                 reply["dispositions"] = {key: {k: by_id[fid][k] for k in ("status", "reason", "action")}
                                          for key, fid in slots.items()}

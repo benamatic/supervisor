@@ -300,9 +300,8 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(task["environment"]["request"], request)
             self.assertEqual(task["environment"]["qa_policy"], contract["project"]["qa_policy"])
             self.assertNotIn("configured_qa", task["environment"])
-            self.assertEqual(task["environment"]["local_approval"], dict(
-                status="approved", receipt_sha256=profile["approval"]["sha256"],
-                contract_sha256=profile["contract"]["sha256"], local_execution=True))
+            self.assertNotIn("local_approval", task["environment"])
+            self.assertEqual(task["contract_sha256"], profile["contract"]["sha256"])
             unit = task["sprint"]
             expected = "hello" if unit["id"] == "first" else "exit"
             self.assertEqual([c["id"] for c in unit["outcomes"][0]["acceptance"]], [expected])
