@@ -1057,7 +1057,14 @@ class InfrastructureTests(unittest.TestCase):
         self.assertEqual(len(host_visual.matches([word,dict(word,x=121,text="name")],"Record name")),1)
 
     def test_desktop_plan_and_replay(self):
+        self._desktop_replay(feedback=False)
+
+    def test_desktop_sprint_feedback(self):
+        self._desktop_replay(feedback=True)
+
+    def _desktop_replay(self, feedback):
         from native_qa import integration
+        from supervisor import qa_feedback
         from supervisor.tests.test_onboarding_review import review
         from supervisor import intake_assurance as ia, observation_evidence as evidence
         scope = contract()
@@ -1081,6 +1088,8 @@ class InfrastructureTests(unittest.TestCase):
         steps=[dict(verb="expect",value="Draft",label=""),dict(verb="click",label="Save",value=""),
                dict(verb="expect",value="Saved",label="")]
         def invoke(role,schema,prompt,packet):
+            if schema=="qa_feedback":
+                return dict(action="test", criterion_id=row["id"], summary="Observe Save")
             if schema=="qa_interaction":
                 return dict(requires_interaction=True,steps=steps)
             m,=packet["measurements"]
@@ -1097,9 +1106,35 @@ class InfrastructureTests(unittest.TestCase):
             return [dict(id=only,status="passed",evidence="proof")]
         with patch.object(readiness,"verify"),patch.object(integration,"check_capability"), \
              patch.object(integration,"run_review",side_effect=run),patch.object(integration,"manager",return_value=manager):
-            result=final_qa.execute(assignment,runtime)
-            self.assertEqual(result["status"],"passed",result)
-            proof=result["results"][0]["observations"][0]["evidence_refs"][0]
+            if feedback:
+                assignment.update(purpose="sprint", sprint_id="unit")
+                runtime.binding = dict(purpose="sprint", sprint_id="unit", criterion_keys=[
+                    dict(criterion_id=row["id"], target_key=row["target_key"])])
+                with patch.object(qa_feedback, "snapshot_for", return_value=dict(files={})):
+                    result = qa_feedback.execute(assignment, runtime)
+                self.assertEqual(result["status"], "feedback_reviewed")
+                proof = result["check"]["observations"][0]["evidence_refs"][0]
+                feedback_scope = dict(assignment, test_scope=dict(feedback="Observe Save"))
+                receipt = evidence.admit(feedback_scope, proof, runtime)
+                self.assertTrue(receipt["feedback_only"])
+                self.assertFalse(evidence.compatibility(receipt, row, candidate,
+                    configuration_sha256=receipt["configuration_sha256"]))
+                with self.assertRaisesRegex(ValueError, "cannot establish acceptance"):
+                    evidence.verify_receipt(proof, runtime)
+                unmarked = dict(receipt)
+                del unmarked["feedback_only"]
+                for invalid in (unmarked, dict(receipt, sprint_id=None)):
+                    with self.assertRaisesRegex(ValueError, "authorized scope"):
+                        evidence._verify_measurement(invalid, runtime)
+                with self.assertRaises(ValueError):
+                    evidence.admit(dict(feedback_scope, sprint_id="other"), proof, runtime)
+                with self.assertRaises(ValueError):
+                    evidence.admit(dict(assignment, purpose="final", sprint_id=None), proof, runtime)
+                assignment = feedback_scope
+            else:
+                result=final_qa.execute(assignment,runtime)
+                self.assertEqual(result["status"],"passed",result)
+                proof=result["results"][0]["observations"][0]["evidence_refs"][0]
             path.write_text("{}")
             with self.assertRaises(ValueError):
                 evidence.admit(assignment,proof,runtime)

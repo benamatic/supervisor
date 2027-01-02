@@ -1,5 +1,14 @@
 # Implementation status
 
+## Desktop feedback and final receipt separation
+
+A retained Windows sprint receipt reproduced the rejection in desktop checkpoint
+reporting. Read-only verification now checks all six recorded assertions against
+the native evidence for that sprint. The same receipt was rejected for final
+acceptance, a different sprint, a different candidate and a different assignment.
+Focused checks cover the feedback handoff, final report replay, altered evidence,
+mismatched feedback markers, locator hints and account observations.
+
 ## Independent QA planning and control selection
 
 Ten focused checks covered verbatim UI wording, preserved criterion descriptions,

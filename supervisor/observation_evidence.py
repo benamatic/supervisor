@@ -606,8 +606,12 @@ def _verify_dynamic_browser(receipt, runtime, environment):
         raise ValueError("Dynamic browser criterion binding changed")
     if "dynamic_desktop" in request:
         from supervisor.final_qa import desktop_context
-        if not contract["project"].get("qa_policy") or receipt["sprint_id"] is not None:
-            raise ValueError("Final desktop observation not authorized")
+        # Only advisory measurements belong to a sprint. Both paths replay the
+        # same desktop definition, actions, environment and native receipts.
+        in_sprint = receipt["sprint_id"] is not None
+        if (contract["project"].get("qa_policy") not in ("verification_required", "final_with_disclosed_gaps")
+                or in_sprint != receipt.get("feedback_only", False)):
+            raise ValueError("Desktop observation outside its authorized scope")
         config, check = desktop_context(receipt,request["dynamic_desktop"],runtime.config,rows)
         if check.get("inspect_entry"):
             from supervisor.final_qa import component_inputs
@@ -674,7 +678,9 @@ def admit(assignment, ref, runtime):
     if assignment.get("test_scope", {}).get("feedback"):
         receipt = _measured_receipt(ref, runtime)
         if (not receipt.get("feedback_only") or assignment["purpose"] != "sprint"
-                or runtime.binding["purpose"] != "sprint" or assignment["test_scope"].get("oracle_ref")):
+                or runtime.binding["purpose"] != "sprint" or assignment["test_scope"].get("oracle_ref")
+                or not assignment["sprint_id"] or assignment["sprint_id"] != runtime.binding["sprint_id"]
+                or len(assignment["criteria"]) != 1):
             raise ValueError("Feedback observation outside its staged assignment")
     else:
         receipt = verify_receipt(ref, runtime)

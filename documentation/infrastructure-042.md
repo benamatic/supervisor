@@ -1,5 +1,14 @@
 # Infrastructure and final testing
 
+## Desktop feedback during Engineering
+
+QA can run a single assigned desktop check on a staged candidate. The batch report
+uses the same assignment-aware verification as the QA result. A sprint measurement
+must carry the feedback-only marker and match the active sprint, criterion, candidate
+and assignment. Supervisor rechecks the native action sequence, evidence and
+environment before returning feedback. Final acceptance requires fresh independent
+evidence without a sprint ID or feedback marker.
+
 ## Locating Windows text controls
 
 When a guest exposes multiple text regions, a protected visual call can classify

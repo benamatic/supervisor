@@ -674,11 +674,11 @@ def execute(assignment, runtime, pairs):
     return results
 
 
-def checkpoints(refs, runtime):
+def checkpoints(assignment, refs, runtime):
     """Index measured assertions, including unexecuted steps after a divergence."""
     entries = []
     for ref in refs:
-        receipt = qa.evidence.verify_receipt(ref, runtime)
+        receipt = qa.evidence.admit(assignment, ref, runtime)
         if "dynamic_desktop" not in receipt["assertion_request"]:
             continue
         for trial, native in enumerate(receipt["native_refs"], 1):
@@ -703,7 +703,7 @@ def report(assignment, runtime, rows, results, start_calls):
         result = results[qa._target_key(row)]
         refs = [ref for obs in result["observations"] for ref in obs["evidence_refs"]]
         cases.append(dict(id=row["id"], target_key=row["target_key"], status=result["status"],
-                          checkpoints=checkpoints(refs, runtime),
+                          checkpoints=checkpoints(assignment, refs, runtime),
                           reason=result["observed"][:800],
                           evidence=refs))
     repairs = getattr(runtime, "_assisted_calls", 0)
