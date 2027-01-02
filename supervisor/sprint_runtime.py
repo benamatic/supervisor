@@ -403,6 +403,24 @@ def _source_read(command, files, stage, *, description=None, tagged_output=None)
     return path in files
 
 
+def _read_then_launch(command, files, stage, pinned):
+    """One literal read followed by a direct launch of that same staged script."""
+    if not pinned:
+        return False
+    parts = re.split(r"[ \t]*(?:;|\r?\n)[ \t]*", command, maxsplit=1)
+    if len(parts) != 2:
+        return False
+    launch = re.fullmatch(
+        r"&[ \t]+" + re.escape("'" + str(pinned[0]) + "'")
+        + r"""(?:[ \t]+-[EsSB])*[ \t]+(['"]?)((?!-)[\w./\\-]+\.py)\1"""
+          r"""(?:[ \t]+(?:[\w.,:/+-]+|'[^'\r\n]*'|"[^"$\x60\r\n]*"))*"""
+          r"[ \t]*(?:;|\r?\n)[ \t]*exit[ \t]+\$LASTEXITCODE", parts[1], re.I)
+    if not launch:
+        return False
+    script = launch[2].replace("\\", "/").removeprefix("./")
+    return script in files and _source_read(parts[0], {script}, stage)
+
+
 def _command_index(events, assignment_id):
     """Seal terminal engine identities before interpreting any report."""
     rows = {}
@@ -749,7 +767,10 @@ class Runtime:
                     if claims_execution and not (label and isinstance(output, str) and output.strip()):
                         continue
                 elif re.match(r"^(?:get-content|cat|type)\s", inspection, re.I):
-                    continue
+                    if not label or not _read_then_launch(
+                            inspection, actual["files"], self.stage,
+                            engineering_python(self.config, self.binding["department"])):
+                        continue
                 if ids and item["id"] not in ids:
                     continue
                 if re.search(r"(?:;|\n)\s*exit\s+0\b", lower):

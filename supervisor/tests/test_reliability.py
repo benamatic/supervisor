@@ -168,7 +168,8 @@ class Reliability(unittest.TestCase):
                          limitation="Source inspection only.")
 
             def observe(body, *, tagged=True, copies=1, output="", **overrides):
-                cmd = r'"C:\\Tools\\pwsh.exe" -Command ' + "'# supervisor-check:K1\n" + body + "'"
+                import shlex
+                cmd = r'"C:\\Tools\\pwsh.exe" -Command ' + shlex.quote("# supervisor-check:K1\n" + body)
                 if not tagged:
                     cmd = cmd.replace("# supervisor-check:K1\n", "")
                 item = dict(type="command_execution", id="item_1", command=cmd, exit_code=0,
@@ -190,6 +191,21 @@ class Reliability(unittest.TestCase):
                          root / "lib/example.py:stream", root / "nested/lib/example.py"):
                 with self.assertRaises(ValueError):
                     observe('Get-Content -LiteralPath "' + str(path) + '"')
+            exe = Path(r"C:\Pinned Runtime\python.exe")
+            launch = f"& '{exe}' -E -s -S -B lib/example.py 42; exit $LASTEXITCODE"
+            with patch.object(sr, "engineering_python", return_value=(exe, [])):
+                both = read + "; " + launch
+                event, = observe(both, limitation=None)["observed_commands"]
+                self.assertEqual(event["classification"], "passed")
+                self.assertEqual(sr._check_script(event["command"]), ("K1", both))
+                for bad in (both.replace("Pinned", "Other"), both.replace("$LASTEXITCODE", "0"),
+                            both.replace("lib/example.py", "other.py", 1),
+                            read + "; " + launch.replace("lib/example.py", "other.py"),
+                            both.replace("42", "42; Write-Output ok"), both + "; exit 0"):
+                    with self.subTest(bad=bad), self.assertRaises(ValueError):
+                        observe(bad)
+                with self.assertRaises(ValueError):
+                    observe(both, result="failed")
             receipt = observe(read)
             command, = receipt["observed_commands"]
             self.assertEqual(command["classification"], "source_inspection")

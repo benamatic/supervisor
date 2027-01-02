@@ -1,5 +1,13 @@
 # Implementation status
 
+## Combined inspection and launch
+
+An isolated replay of six saved Engineering events reproduced one rejected
+read followed by a launch. All six matched after the change. Focused checks
+covered command identity, read-only scope, pinned imports, changed targets,
+appended commands and exit status. The replay used simulated file inventory
+keys and did not run the candidate or alter the original decision.
+
 ## Routing approval and desktop evidence
 
 Focused checks cover the single owner gate, product permission checks, preserved

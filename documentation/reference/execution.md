@@ -50,6 +50,12 @@ Static navigation and click receipts may include enabled states for up to twelve
 
 ## Source-only receipts
 
+A tagged check can read a single literal source path and then launch the same
+staged Python script with the pinned interpreter. Supervisor verifies the file,
+the direct invocation and propagation of the process status. A different script,
+a pipeline or another command does not qualify through this path. The sealed
+event is Engineering evidence only. Independent QA remains mandatory.
+
 A missing command marker on a reported source read requires a unique direct file read with the exact candidate-relative path in the report or an explicit event ID. A direct read can use an absolute path under the exact assigned work directory. Strip only that prefix before checking the full inventory key. For a wrapped PowerShell read, Supervisor decodes the displayed argument only after checking the terminal index and process release. The original event remains the receipt. Untagged reads require a scope limitation. For an indexed, tagged file read Supervisor records the source-only scope directly. A fixed first or last line selection through Select-Object requires nonempty output. A tagged read with nonempty output may propagate the last exit status. The host keeps the reported description in the original receipt. When a report claims execution but the tag proves only a successful file read, Supervisor records the inspection and marks the execution check blocked. The candidate still requires independent testing. Ambiguous reads, arbitrary pipelines and forced success remain invalid.
 
 ## Conflicting Engineering readiness
