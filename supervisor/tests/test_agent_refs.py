@@ -167,10 +167,10 @@ class ReferenceTests(unittest.TestCase):
             full = dict(check, description="python.exe -B -m unittest discover -s app/tests -v exited 0")
             self.assertTrue(runtime.measure_engineering_check(full, binding))
             api.snapshot.return_value = {"files": {"app.js": "d"*64}}
-            pinned = Path("C:/Pinned Runtime/python.exe")
+            pinned = folder / "Pinned Runtime" / "python.exe"
             with patch("supervisor.sprint_runtime.engineering_python", return_value=(pinned, [])), \
                     patch("shutil.which", return_value=None):
-                for exe in (pinned, Path("C:/Other/python.exe")):
+                for exe in (pinned, folder / "Other" / "python.exe"):
                     command = "@'\nprint('app.js')\n'@ | & '" + str(exe).replace("\\", "\\\\") + "' -E -s -S -B -\nexit $LASTEXITCODE"
                     event["item"]["command"] = command
                     events.write_text(json.dumps(event), encoding="utf-8")
@@ -181,11 +181,11 @@ class ReferenceTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             runtime.measure_engineering_check(check, binding)
-            node = Path("C:/Test Runtime/node.exe")
+            node = folder / "Test Runtime" / "node.exe"
             with patch("shutil.which", side_effect=lambda name: str(node) if name == "node" else None):
                 for exe, flags, allowed in ((node, "-", True), (node, "--input-type=module -", True),
                                             (node, "- other", False), (node, "- -", False),
-                                            (Path("C:/Other/node.exe"), "-", False)):
+                                            (folder / "Other" / "node.exe", "-", False)):
                     event["item"]["command"] = ("@'\nrequire('./app.js')\n'@ | & '" + str(exe)
                                                 + "' " + flags + "\nexit $LASTEXITCODE")
                     events.write_text(json.dumps(event), encoding="utf-8")

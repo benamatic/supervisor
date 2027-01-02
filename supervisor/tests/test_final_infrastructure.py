@@ -1013,7 +1013,7 @@ class InfrastructureTests(unittest.TestCase):
              patch.object(final_qa.time,"sleep"),patch.object(assisted_qa,"repair",return_value=repair) as driver, \
              patch.object(qa,"_run_native",side_effect=[RuntimeError("automation failed"),[{"status":"passed"}]]) as run:
             def check():
-                return final_qa.desktop({"delivery":{}},runtime,row,{})["status"]
+                return final_qa.desktop({"delivery":{}, "test_scope":{}},runtime,row,{})["status"]
             self.assertEqual(check(),"passed")
             self.assertEqual(run.call_count,2)
             self.assertEqual(driver.call_args.args[-1],"automation failed")
@@ -1260,7 +1260,8 @@ class InfrastructureTests(unittest.TestCase):
         shot=dict(actual="Enabled and Disabled",screenshot_sha256="a"*64)
         path=self.root/"provider.json"
         governance.atomic(path,dict(results=[dict(receipt=dict(visual_results=[shot,{},shot]))]))
-        item=dict(native_refs=[sprint_loop.file_ref(path)],actions=[dict(operation=name) for name in ("assert","click","assert")])
+        item=dict(native_refs=[sprint_loop.file_ref(path)], assertion_request={},
+                  actions=[dict(operation=name) for name in ("assert","click","assert")])
         with self.assertRaisesRegex(ValueError,"changed state"):
             final_qa.screens(item,dict(requires_change=True))
 

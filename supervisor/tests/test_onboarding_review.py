@@ -36,8 +36,16 @@ def review(scope, sources, findings):
 
 def agent_review(scope, sources, findings):
     value = review(scope, sources, findings)
+    targets = {r["id"]: r["target"] for r in cc.required_criteria(scope)}
     for row in value["criteria"]:
-        row["exact_output_text"] = row.pop("literals")
+        target = targets[row["criterion_id"]]
+        literals = row.pop("literals")
+        if qa.web_capability(target) in ("browser", "native"):
+            row["ui_text"] = [dict(text=text, requires_verbatim_text=True) for text in literals]
+            if target["platform"] == "windows" and target.get("capability") == "native":
+                row["transition"] = "control_change" if row.pop("requires_change") else "observe"
+        else:
+            row["exact_output_text"] = literals
     return dict(findings=[{k:v for k,v in f.items() if k not in ("id","target_key")} for f in findings],
                 coverage={f"S{i}":dict(criterion_ids=r["criterion_ids"], justification=r["justification"])
                           for i,r in enumerate(value["coverage"],1)},
@@ -190,7 +198,6 @@ class ReviewTests(unittest.TestCase):
         source = [dict(kind="request", source_ref_or_request_excerpt="brief", description=goal)]
         reply = agent_review(scope, ["brief"], [])
         fields = reply["criteria"]["CA"]
-        del fields["exact_output_text"]
         fields["ui_text"] = [dict(text=text, requires_verbatim_text=exact) for text, exact in
                              [("Day Pass", False), ("$9", False), ("Buy", True)]]
         digest = ia.scope_digest(scope)
@@ -342,10 +349,6 @@ class ReviewTests(unittest.TestCase):
             slots = data.get("prior_slots", {})
             by_id = {f["id"]: f for f in issues}
             reply = agent_review(scope, data["source_ids"], [f for f in issues if f["id"] not in slots.values()])
-            # The Windows response uses structured interface wording.
-            del reply["criteria"]["A8"]["exact_output_text"]
-            del reply["criteria"]["A8"]["requires_change"]
-            reply["criteria"]["A8"].update(ui_text=[], transition="control_change")
             if slots:
                 reply["dispositions"] = {key: {k: by_id[fid][k] for k in ("status", "reason", "action")}
                                          for key, fid in slots.items()}
