@@ -1,5 +1,9 @@
 # Infrastructure and final testing
 
+## Desktop transcription
+
+A blind text read of a saved frame has a 30 second worker limit within the existing guest deadline. A stalled reader may use the assignment's single timeout retry only after verified worker release, event checks and a remaining time check. The same provider must read the same files, including any enlarged detail. A changed file stops the retry. The reader never gets the expected value. Live observation, pre-click decisions and guest actions cannot use this retry. A timeout supplies no evidence.
+
 ## Browser feedback
 
 Staged feedback and final QA share disabled-control instructions and one

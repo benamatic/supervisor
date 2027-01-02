@@ -508,6 +508,43 @@ class Reliability(unittest.TestCase):
             plan()
         rt._invoke_once.assert_called_once()
 
+    def test_fixed_frame_timeout(self):
+        with TemporaryDirectory() as tmp:
+            frame = Path(tmp)/"frame.png"
+            detail = Path(tmp)/"detail.png"
+            frame.write_bytes(b"original")
+            detail.write_bytes(b"detail")
+            api = Mock()
+            api.snapshot.return_value = {"files": {}}
+            rt = sr.Runtime(api, {}, ".", ".", {}, {}, dict(department="qa"), lambda:False)
+            rt.cycle = None
+            rt.readout_frame, rt.detail_frame = str(frame), str(detail)
+            timeout = sr.PlanningTimeout("qa-1", {"model":"pinned"})
+            def transcribe():
+                return rt.invoke("qa", "qa_readout", "Transcribe", {}, transcription=True)
+            rt._invoke_once = Mock(side_effect=[timeout, {"text":"value"}, timeout])
+            self.assertEqual(transcribe(), {"text":"value"})
+            self.assertEqual(rt._invoke_once.call_args.kwargs, dict(previous=timeout.selection, bounded=True))
+            with self.assertRaises(sr.ObserverUnavailable):
+                transcribe()
+            self.assertEqual(rt._invoke_once.call_count, 3)
+            for path in (frame, detail):
+                rt._retried_timeout = False
+                def replace(*args, **kwargs):
+                    path.write_bytes(b"other")
+                    raise timeout
+                rt._invoke_once = Mock(side_effect=replace)
+                with self.assertRaisesRegex(ValueError, "Changed transcription"):
+                    transcribe()
+                rt._invoke_once.assert_called_once()
+            rt.point_reference = "pre-click"
+            with self.assertRaisesRegex(ValueError, "blind"):
+                transcribe()
+            rt._invoke_once = Mock(side_effect=timeout)
+            with self.assertRaises(sr.PlanningTimeout):
+                rt.invoke("qa", "qa_readout", "Check point", {})
+            rt._invoke_once.assert_called_once_with("qa", "qa_readout", "Check point", {})
+
     def test_clean_guest_setup(self):
         from supervisor import qa_batch
         case = dict(criterion=dict(expected="Start with a saved draft. Launch, edit and relaunch."))

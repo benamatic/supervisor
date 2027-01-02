@@ -1064,7 +1064,7 @@ class Runtime:
     def remaining(self):
         return self.department_seconds - (time.monotonic() - self.started_monotonic)
 
-    def invoke(self, department, schema, prompt, assignment):
+    def invoke(self, department, schema, prompt, assignment, *, transcription=False):
         # Protected screen transcription gets the frame and locator, never the owner's expected answer.
         if schema != "qa_readout" and department in ("engineering", "qa") and self.contract.get("project", {}).get("qa_policy"):
             from supervisor import acceptance_planning, intake_assurance
@@ -1086,9 +1086,17 @@ class Runtime:
                 prompt += ("\nUse the request to understand what the user would try. Choose the simplest "
                            "authorized check that distinguishes the requested effect from a plausible wrong result. "
                            "Only measured effects support final acceptance. Flag missing proof and stay within assigned targets.")
-        # Only read-only planning and judgment are repeatable. Never retry input,
-        # live guest reads, an operator stop, or a process of uncertain ownership.
-        if department != "qa" or schema not in (
+        # A blind transcription can repeat against identical saved pixels. Never
+        # repeat a live capture, pre-click safety decision or input dispatch.
+        def transcription_frames():
+            if (department != "qa" or schema != "qa_readout" or assignment
+                    or getattr(self, "point_reference", None) or not self.readout_frame):
+                raise ValueError("Expected a blind, fixed-frame transcription")
+            return [file_ref(Path(p)) for p in (self.readout_frame, getattr(self, "detail_frame", None)) if p]
+
+        if transcription:
+            frames = transcription_frames()
+        elif department != "qa" or schema not in (
                 "qa_observation_request", "qa_command_intent", "qa_command_challenge", "qa_behavior_review", "qa_batch"):
             return self._invoke_once(department, schema, prompt, assignment)
         from supervisor import qa_activity
@@ -1098,6 +1106,8 @@ class Runtime:
                 raise RuntimeError("QA interrupted by operator")
             if self.remaining() < 15:
                 raise ObserverUnavailable("Insufficient QA time remaining for another agent call")
+            if transcription and selection is not None and transcription_frames() != frames:
+                raise ValueError("Changed transcription frame")
             try:
                 return self._invoke_once(department, schema, prompt, assignment,
                                          bounded=True, previous=selection)
@@ -1425,11 +1435,13 @@ class Runtime:
             remaining = self.remaining()
             if bounded and remaining < 10:
                 raise ObserverUnavailable("Insufficient QA time after preparing agent request")
+            # A single short transcription must not consume the 240s guest script.
+            limit = 30 if schema == "qa_readout" else 180
             code = run_owned(argv, cwd=self.stage, stdin_path=prompt_file,
                              stdout_path=events, stderr_path=errors,
                              env=role_env,
                              should_stop=self.operator_stop,
-                             timeout=min(180, remaining - 5) if bounded else max(1, remaining),
+                             timeout=min(limit, remaining - 5) if bounded else max(1, remaining),
                              process_record=self.cycle / (label + ".process.json"))
         except TimeoutError as exc:
             if not bounded or str(exc) != "Owned process timed out":
@@ -1442,6 +1454,7 @@ class Runtime:
             governance.atomic(self.cycle / (label + ".timeout.json"), dict(
                 error=str(exc), schema=schema, assignment_id=self.binding["assignment_id"],
                 process=file_ref(path), remaining_seconds=self.remaining()))
+            self._check_visual_events(schema, events)
             raise PlanningTimeout(label, selection) from exc
         finally:
             measured = parse_measurement()

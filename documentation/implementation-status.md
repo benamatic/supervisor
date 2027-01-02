@@ -1,5 +1,9 @@
 # Implementation status
 
+## Desktop transcription
+
+One stalled text read lasted 306 seconds inside a 240 second guest script. The other 47 reads took at most 6.71 seconds each. Bounded blind reads share the existing one-time QA timeout recovery and require unchanged frame references. Focused checks cover worker selection, original and enlarged frame changes, pre-click exclusion, retry limits and answer isolation.
+
 ## Browser feedback correction
 
 A replay of the saved withheld click requested one new feedback plan. The
