@@ -15,6 +15,14 @@ from supervisor.observation_evidence import reference as file_ref
 from supervisor.project_contract import read_json, validate_contract, validate_message, contract_sha256, model_schema, model_value
 
 
+class UnmatchedEngineeringCheck(ValueError):
+    """A released invocation exists, but it cannot substantiate this claim."""
+
+    def __init__(self, invocation):
+        super().__init__("Engineering check lacks actual matching command event")
+        self.invocation = invocation
+
+
 def verified_ref(ref, roots):
     path = Path(ref["path"])
     if not path.is_absolute() or not path.is_file():
@@ -657,6 +665,7 @@ class Runtime:
                  Path(name).suffix.casefold() in (".py", ".js", ".ts", ".exe", ".cs", ".rs", ".go", ".java",
                   ".html", ".htm", ".css", ".json", ".mjs", ".cjs", ".sh", ".ps1", ".rb", ".php", ".sql")]
         commands = []
+        released = []
         # A stated Python invocation must match its arguments, not just any
         # file mentioned by a successful shell command earlier in the run.
         def python_args(text):
@@ -723,6 +732,7 @@ class Runtime:
                         or not invocation.get("terminal")
                         or read_json(verified_ref(invocation["process"], [self.cycle]))["state"] != "released"):
                     raise ValueError("Invalid Engineering execution index or ownership")
+                released.append(file_ref(invocation_path))
             for line in events.read_text(encoding="utf-8").splitlines():
                 event = json.loads(line)
                 item = event.get("item", {})
@@ -801,6 +811,8 @@ class Runtime:
 
         def measurement_result(commands):
             if not commands:
+                if label and len(released) == 1:
+                    raise UnmatchedEngineeringCheck(released[0])
                 raise ValueError("Engineering check lacks actual matching command event")
             if len(commands) != 1:
                 raise ValueError("Ambiguous Engineering command identity")

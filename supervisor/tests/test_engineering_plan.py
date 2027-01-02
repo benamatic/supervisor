@@ -218,6 +218,13 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(tick(90, ["A","B"]), "blocked")
 
     def test_failed_check_retained_once(self):
+        self._retained_check("failed")
+
+    def test_unmatched_check_gets_no_credit(self):
+        self._retained_check("unmatched")
+        self._retained_check("corrected")
+
+    def _retained_check(self, mode):
         import json
         from supervisor import governance, sprint_runtime as sr
         def invoke(runtime, role, schema, prompt, task):
@@ -232,8 +239,10 @@ class PlanningTests(unittest.TestCase):
                 self.assertEqual(source.read_text(), "print('Hello')")
                 self.assertEqual(task["instruction"]["action"],"continue")
             events = runtime.cycle/"events.jsonl"
+            fixed = mode == "corrected" and task["instruction"]["action"] == "continue"
+            prefix = "" if fixed or mode == "failed" else "\ufeff"
             events.write_text(json.dumps(dict(type="item.completed", item=dict(type="command_execution",
-                id="item_1",command="# supervisor-check:K1\npython main.py",exit_code=1))))
+                id="item_1",command=prefix+"# supervisor-check:K1\npython main.py",exit_code=int(mode=="failed")))))
             process = runtime.cycle/"process.json"
             governance.atomic(process,dict(state="released"))
             governance.atomic(runtime.cycle/"engineering-1.invocation.json",dict(terminal=True,
@@ -243,7 +252,8 @@ class PlanningTests(unittest.TestCase):
                 candidate=dict(workspace_ref=task["workspace"]["workspace_ref"]),
                 delivery=dict(target="local",instructions="python main.py",entrypoint="main.py",artifacts=[]),
                 outcomes=[dict(id="R1",status="implemented",summary="Greeting",evidence_refs=[])],
-                checks=[dict(command_id="K1",description="Run main.py",result="failed",outcome_ids=["R1"])])
+                checks=[dict(command_id="K1",description="Run main.py",
+                             result="passed" if fixed or mode=="unmatched" else "failed",outcome_ids=["R1"])])
         with TemporaryDirectory() as temp, patch.object(loop.Runtime,"invoke",invoke):
             profile = self.approve(Path(temp).resolve())
             state = loop.run(profile,resume=True,cycles=2)
@@ -255,11 +265,23 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(last["result_ref"],state["last_result"])
             result = cc.read_json(last["result_ref"]["path"])
             self.assertEqual(result["status"],"in_progress")
-            self.assertEqual(result["checks"][0]["result"],"failed")
-            self.assertEqual(result["checks"][0]["evidence_ref"],last["next_step"]["progress_evidence_refs"][0])
+            ref = last["next_step"]["progress_evidence_refs"][0]
+            if mode == "failed":
+                self.assertEqual(result["checks"][0]["result"],"failed")
+                self.assertEqual(result["checks"][0]["evidence_ref"],ref)
+            else:
+                self.assertEqual(result["checks"], [])
+                self.assertIn("Unverified command claims K1",last["next_step"]["description"])
+                self.assertEqual(sr.file_ref(Path(ref["path"])), ref)
             self.assertFalse(list(Path(profile["source_root"]).iterdir()))
             state = loop.run(profile,resume=True,cycles=1)
-            self.assertEqual(state["blocker"]["reason"],"Failed implementation check prevents ready candidate")
+            if mode == "corrected":
+                self.assertIsNone(state["blocker"])
+                self.assertEqual(cc.read_json(state["last_result"]["path"])["checks"][0]["result"], "passed")
+            else:
+                reason = ("Engineering check lacks actual matching command event" if mode == "unmatched"
+                          else "Failed implementation check prevents ready candidate")
+                self.assertEqual(state["blocker"]["reason"], reason)
     def test_feedback_checkpoint(self):
         self.exercise(False, feedback=True)
 

@@ -1,5 +1,13 @@
 # Implementation status
 
+## Engineering check handoff
+
+In a replay of a saved in-progress report, one malformed shell marker could
+not prove a result. The handoff retained only the other two measured checks,
+including the failure. Focused disposable workflows confirmed a fresh check
+can proceed and a repeated mismatch stops without promotion. Neither the
+original report nor the independent evidence requirements change.
+
 ## CLI feasibility
 
 Intake, correction and review now share the single-scenario limit. The

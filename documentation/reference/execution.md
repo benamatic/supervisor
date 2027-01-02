@@ -1,5 +1,15 @@
 # Execution and evidence
 
+## Unverified Engineering reports
+
+If a tagged check cannot be bound to a command in a single released, verified
+invocation, the raw claim stays in history. Supervisor excludes it from the
+admitted checks. During implementation or repair it can retain the candidate
+as work in progress for a fresh check. The next step records the labels and a
+reference to the invocation. This path cannot send the work to QA or grant
+readiness. A repeat mismatch on continuation blocks. Invalid ownership, stale
+references, tampering and ambiguous matches remain hard failures.
+
 ## Intake revisions
 
 On a contract correction, Supervisor sends the affected outcomes with one text

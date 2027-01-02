@@ -384,7 +384,9 @@ def admit_report(assignment, raw_report, runtime):
     for outcome in outcomes:
         for criterion in outcome["acceptance"]:
             criterion_owners.setdefault(criterion["id"], set()).add(outcome["id"])
+    from supervisor.sprint_runtime import UnmatchedEngineeringCheck
     command_ids = set()
+    rejected = {}
     for check in report["checks"]:
         if "command_id" in check:
             if check["command_id"] in command_ids or check["result"] == "not_run":
@@ -406,14 +408,37 @@ def admit_report(assignment, raw_report, runtime):
             if check.get("evidence_ref"):
                 _ref(check["evidence_ref"], assignment, runtime)
             # The host can narrow a claim to the measured action on this copy.
-            receipt = runtime.measure_engineering_check(check, assignment)
+            try:
+                receipt = runtime.measure_engineering_check(check, assignment)
+            except UnmatchedEngineeringCheck as exc:
+                # Keep the original claim in the raw report, never in admitted checks.
+                # Give retained work one ordinary continuation for fresh evidence.
+                if (assignment["instruction"]["action"] not in ("implement", "repair")
+                        or report["status"] not in ("candidate_ready", "in_progress")
+                        or not report.get("candidate") or check.get("evidence_ref")):
+                    raise
+                _ids(check["outcome_ids"], allowed, "check.outcome_ids")
+                rejected[check["command_id"]] = exc.invocation
+                continue
             if not receipt:
                 raise ValueError("Executed Engineering check lacks verified event evidence")
             _ref(receipt, assignment, runtime)
             check["evidence_ref"] = receipt
     _retain_failed_checks(report, assignment)
+    if rejected:
+        report["checks"] = [c for c in report["checks"] if c.get("command_id") not in rejected]
+        report["status"] = "in_progress"
+        report.pop("feedback_criterion", None)
+        step = report.setdefault("next_step", dict(description="", progress_evidence_refs=[]))
+        step["description"] = ("Unverified command claims " + ", ".join(rejected)
+                               + ". Run fresh checks with matching tags and actual exit status. "
+                               + step["description"]).strip()
+        step["progress_evidence_refs"].append(next(iter(rejected.values())))
     validate_result(assignment, report, runtime)
-    return _capture_report(report, runtime, assignment, raw_report)
+    outcome = _capture_report(report, runtime, assignment, raw_report)
+    if rejected:
+        outcome["unverified_checks"] = list(rejected)
+    return outcome
 
 
 def execute(assignment, runtime):

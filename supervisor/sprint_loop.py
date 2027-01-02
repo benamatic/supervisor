@@ -604,10 +604,10 @@ def _engineering_result(contract, state, pending, outcome, cycle, cfg=None):
         sprint["disposition"] = "engineering"
         instruction = decision["instruction"]
         if (instruction["action"] == "continue" and result["status"] == "in_progress"
-                and any(c["result"] == "failed" for c in result.get("checks", []))):
+                and (outcome.get("unverified_checks") or any(c["result"] == "failed" for c in result.get("checks", [])))):
             failed = dict(result_ref=state["last_result"], next_step=result["next_step"])
             instruction = dict(instruction, prior_attempts=[*instruction["prior_attempts"], failed],
-                message="Resolve the previous failed checks and recheck the retained candidate before readiness.")
+                message="Resolve failed or unverified checks and recheck the retained candidate before readiness.")
         state["pending_operation"] = operation("engineering", pending["sprint_id"], instruction=instruction)
     return state
 
