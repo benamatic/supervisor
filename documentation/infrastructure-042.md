@@ -1,5 +1,16 @@
 # Infrastructure and final testing
 
+## Locating Windows text controls
+
+When a guest exposes multiple text regions, a protected visual call can classify
+their initial roles from the foreground image. Each planner in that batch gets the
+same role numbers and rectangles. The hints contain no measured values. Missing
+or uncertain classifications leave the original planning path available.
+A conflicting initial locator goes through the existing pre-input correction step.
+Every scenario still needs its own guest measurements and independent review.
+Screen transcription receives the locator and image without the owner's brief.
+A failed interaction or inconclusive reading never earns credit through the map.
+
 ## Launcher readings before restart
 The paired guest accepts the same launcher assertion between a closing click and the next reserved launcher click. Keep the screen observation, the measured process exit before the restart and the actual launch response. A new session needs its own live readout. If a launcher observation ends the entire script, capture the exit after the closing click. A visible button on its own proves neither exit nor relaunch.
 

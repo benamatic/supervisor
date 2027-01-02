@@ -93,6 +93,37 @@ class ReviewTests(unittest.TestCase):
                 self.assertIn(literal, page)
                 self.assertNotIn("R1234abcd-1", page)
 
+    def test_ui_meaning_and_verbatim_text(self):
+        scope = intake_draft()
+        scope["project"]["qa_policy"] = "verification_required"
+        goal = "Build Day Pass. Display the $9 daily rate and a button labeled Buy."
+        criterion = scope["requirements"][0]["acceptance"][0]
+        criterion.update(target=dict(capability="browser", platform="web"), expected=goal)
+        source = [dict(kind="request", source_ref_or_request_excerpt="brief", description=goal)]
+        reply = agent_review(scope, ["brief"], [])
+        fields = reply["criteria"]["CA"]
+        del fields["literals"]
+        fields["ui_text"] = [dict(text=text, requires_verbatim_text=exact) for text, exact in
+                             [("Day Pass", False), ("$9", False), ("Buy", True)]]
+        digest = ia.scope_digest(scope)
+        with patch.object(intake.adoption, "codex_request", return_value=reply):
+            result = qa.prepare_intake(scope, digest, source, self.control)
+        plan = ia.behavior_plan(scope, digest, result, source)["criteria"][0]
+        self.assertEqual(plan["literals"], ["Buy"])
+        self.assertEqual(plan["required_observations"][0]["description"], goal)
+        # Full rendered labels are measurable. Required exact button text cannot drift.
+        scenario = dict(method="browser", criterion_keys=[dict(criterion_id="CA", target_key=plan["target_key"])],
+            actions=[dict(operation="navigate", path="/"),
+                     dict(operation="assert", selector="#heading", operator="equal", expected="DAY PASS"),
+                     dict(operation="assert", selector="#fee", operator="equal", expected="$9 per day"),
+                     dict(operation="assert", selector="#purchase", operator="equal", expected="Buy"),
+                     dict(operation="click", selector="#purchase"),
+                     dict(operation="assert", selector="#fee", operator="equal", expected="Paid")])
+        qa._behavior_selection(plan, scenario, False)
+        scenario["actions"][3]["expected"] = "Maybe buy"
+        with self.assertRaisesRegex(ValueError, "Buy"):
+            qa._behavior_selection(plan, scenario, False)
+
     def test_nonsequential_review_ids(self):
         scope = intake_draft()
         scope["project"]["qa_policy"] = "final_with_disclosed_gaps"

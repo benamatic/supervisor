@@ -1032,7 +1032,8 @@ class Runtime:
         return self.department_seconds - (time.monotonic() - self.started_monotonic)
 
     def invoke(self, department, schema, prompt, assignment):
-        if department in ("engineering", "qa") and self.contract.get("project", {}).get("qa_policy"):
+        # Protected screen transcription gets the frame and locator, never the owner's expected answer.
+        if schema != "qa_readout" and department in ("engineering", "qa") and self.contract.get("project", {}).get("qa_policy"):
             from supervisor import acceptance_planning, intake_assurance
             prepared = hasattr(self, "_qa_python")
             if getattr(self, "_readiness_prepared", None) != prepared:

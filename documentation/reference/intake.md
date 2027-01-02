@@ -1,5 +1,14 @@
 # Intake and planning internals
 
+## Required interface wording
+
+For new browser and native reviews, indicate whether the owner requires each piece of
+interface text verbatim. A required message or explicit button label can bind exact
+wording. A rate can require the correct amount and unit while allowing surrounding
+text. The complete criterion stays in the independent observation plan in both cases.
+Only verbatim items become additional exact assertions, subject to the original
+source and criterion checks. The stored contract format and prior reviews stay intact.
+
 ## Starting state
 Supervisor fills in `project.current_state` when it creates or amends a proposal. It checks that a new source location is empty. For an existing project it points to the pinned source inventory and workflow investigation. A fresh request without files has no prior implementation checkpoint. The draft describes delivery. Supplied context or an existing source can also provide checkpoint details. Source provenance comes from the verified context entries. Temporary identity references expire with the request and belong only in structured identity fields. Exact user-supplied IDs and other product literals stay intact.
 

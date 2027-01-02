@@ -35,6 +35,40 @@ class GroupChecks(TestCase):
         row["expected"] += " Then reopen and check the restored state."
         self.assertTrue(qa_batch._reopen(dict(criterion=row)))
         self.assertEqual(account_switches("As user A, then user B, reopen separately as A and B"), 3)
+    def test_shared_readout_hints_correct_only_before_input(self):
+        from copy import deepcopy
+        self.runtime.initial_frame = "preview.png"
+        boxes = [[15, 80, 100, 50], [15, 20, 60, 15]]
+        guest = dict(profile_switch=True, untrusted_controls=[dict(role="Text", bounds=b) for b in boxes])
+        packet = dict(tools=dict(guest_ui=guest, profile_evidence="present"))
+        original = deepcopy(self.cases[0])
+        original["program"]["steps"] = [dict(verb="expect", label="readout:display:2", value="Ready")]
+        correct = deepcopy(original)
+        correct["program"]["steps"][0]["label"] = "readout:display:1"
+        for value in ("Ready", "Different"):
+            proposal = deepcopy(correct)
+            proposal["program"]["steps"][0]["value"] = value
+            self.runtime.invoke.side_effect = [dict(text="caption display"), dict(cases=[original]),
+                                               dict(cases=[proposal])]
+            result, = qa_batch.programs(self.runtime, packet, [(self.rows[0], {})])
+            locator, planner, repair = self.runtime.invoke.call_args_list[-3:]
+            self.assertNotIn("Ready", str(locator))
+            hints = planner.args[-1]["initial_readouts"]
+            self.assertEqual(hints, {"readout:caption:1":boxes[1], "readout:display:1":boxes[0]})
+            self.assertEqual(repair.args[-1]["initial_readouts"], hints)
+            self.assertEqual(result, (correct if value == "Ready" else original)["program"])
+        for invalid in (None, "display", "caption 123", "display display extra"):
+            self.runtime.invoke.side_effect = [dict(text=invalid)]
+            self.assertEqual(qa_batch._initial_readouts(self.runtime, guest), {})
+        self.assertNotIn("initial_readouts", packet)
+
+    def test_screen_reader_does_not_get_expected_answers(self):
+        from supervisor.sprint_runtime import Runtime
+        self.runtime.contract = dict(project=dict(qa_policy="verification_required"))
+        self.runtime._invoke_once = Mock(return_value={"text":None})
+        Runtime.invoke(self.runtime, "qa", "qa_readout", "Transcribe", {})
+        self.runtime._invoke_once.assert_called_once_with("qa", "qa_readout", "Transcribe", {})
+
     def test_bound_launcher_click(self):
         action = dict(operation="click", selector="point:1:1")
         reading = dict(passed=True, input_backend="guest_launcher", tool_reply="sent",

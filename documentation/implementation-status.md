@@ -1,5 +1,15 @@
 # Implementation status
 
+## Independent QA planning and control selection
+
+Ten focused checks covered verbatim UI wording, preserved criterion descriptions,
+literal and candidate binding, role hints, expectation-preserving corrections, blind
+readouts and relaunch behavior. A local metadata replay with simulated reviewer
+choices admitted both prior browser plans for measurement and changed eight
+locator references in an 18-step desktop proposal without changing actions or
+expected values. These checks establish planning behavior only. A real candidate
+still needs independent measurements and judgments for every approved target.
+
 ## Local handoff evidence and Windows launch
 
 The original web and Windows blockers were reproduced from retained command
