@@ -1,6 +1,6 @@
 # Supervisor documentation
 
-## Local reliability work
+## v0.4.10
 
 See [intake checks](reference/intake.md), [command and browser evidence](reference/execution.md), [Windows account journeys](infrastructure-042.md) and [focused evidence](implementation-status.md).
 

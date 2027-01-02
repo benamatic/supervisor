@@ -1,4 +1,13 @@
-# Supervisor v0.4.9
+# Supervisor v0.4.10
+
+- **Approve the project once.** Onboarding checks the request for coverage and feasibility, keeps requirement IDs stable through revisions and presents one local execution contract. Supervisor handles runtime discovery and carries the approved scope into planning and implementation.
+- **Choose the Engineering team.** The workflow shows the agents for the selected method, including Independent QA when enabled. Editing the team creates a custom profile.
+- **Ask QA for feedback during development.** Engineering can request a code review or a focused check. Feedback never substitutes for final acceptance. Supervisor verifies final observations against the approved criteria and candidate.
+- **Improve evidence handling.** Command checks distinguish launch instructions from expected output. Browser QA can revise a plan when a disabled control prevents a click. Windows QA checks process exit and the launcher, and can repeat a stalled text read against the same saved image without repeating guest input.
+
+Ten consecutive fresh local projects passed 53 of 53 criteria on the pre-release build after one owner approval per project. The run covered five command-line tools, three offline websites and two Windows applications on QEMU. See [verification scope and known limits](documentation/implementation-status.md#v0410-release-evidence).
+
+## Supervisor v0.4.9
 
 - Windows Sandbox now runs on a private desktop. Recheck Sandbox under Infrastructure after upgrading. A busy Sandbox is left alone and a failed private launch stops without opening a visible client.
 - Choose Windows Sandbox or Windows QEMU as the default for new checks. Explicit project policies remain pinned. Independent QA shows a read-only Sandbox preview. Guest images alone cannot approve a project.

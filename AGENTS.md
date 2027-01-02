@@ -29,7 +29,7 @@ one-active-sprint coordinator, exact approval, independent criterion-target QA,
 verified recovery and final evidence boundary. See the [sprint workflow](documentation/sprint-workflow.md) and [final testing guide](documentation/infrastructure-042.md).
 Windows QA targets one display and 38 tools. Keep Sandbox and QEMU independently selectable and honor the configured default for new checks.
 
-The current development version is v0.4.9. Complex
+The current development version is v0.4.10. Complex
 application validation focuses on Windows and Linux VMs when actual
 approved behavior requires them. Codex is the current engine; additional engine
 and broader platform qualification are deferred. Do not provision or launch

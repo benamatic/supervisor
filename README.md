@@ -5,7 +5,7 @@ Supervisor is a local agentic software-engineering system that takes a project f
 ## What Supervisor does
 
 - **Onboard a project.** Describe a new product or an existing project's remaining milestone. Supply specifications, acceptance criteria, repository locations and other relevant context. Supervisor investigates existing source and prepares a structured contract for review.
-- **Approve once, then execute.** Review the requirements, original sprints, acceptance criteria and scope. Approve the exact reviewed contract to start the authorized workflow.
+- **Approve once, then execute.** Review the requirements, acceptance criteria, permissions and scope. Engineering plans the work after approval. Approve the exact reviewed contract to start the authorized workflow.
 - **Engineer the product.** Engineering chooses an appropriate implementation approach, from a straightforward change to bounded parallel work. It follows the six-principle [Engineering constitution](supervisor/templates/engineering_constitution.md), centered on maximum required functionality with minimum necessary architectural complexity.
 - **Verify independently.** Independent QA selects the simplest sufficient trusted observation of actual approved behavior against the delivered candidate. It reports defects and missing prerequisites with evidence.
 - **Continue to completion.** The deterministic Supervisor dispatches one original sprint at a time, handles corrective steering and temporary recovery, and evaluates the final candidate against the approved contract.
@@ -15,7 +15,7 @@ Supervisor is a local agentic software-engineering system that takes a project f
 ### Prerequisites
 
 - Python and Git.
-- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.9.
+- An installed, authenticated Codex CLI. Codex is the execution engine for v0.4.10.
 - A suitable local workspace and authorized runtime for the product you want to build. Windows is the currently exercised Supervisor coordinator environment. Windows and Linux are the focus of subsequent complex application testing, with existing approved VM resources when native verification is required.
 
 Supervisor's local operator dashboard runs on a Python loopback HTTP server and requires no Docker, frontend build or VM simply to open it.
@@ -33,7 +33,7 @@ Open the private **Operator dashboard** link printed in the terminal. It is sing
 
 ### Install from a sealed local distribution
 
-Download the [v0.4.7 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.7/supervisor-v0.4.7.zip), extract it, create the control anchor as above and install into a separate directory:
+Download the [v0.4.10 release ZIP](https://github.com/benamatic/supervisor/releases/download/v0.4.10/supervisor-v0.4.10.zip), extract it, create the control anchor as above and install into a separate directory:
 
 ```powershell
 python -B tools/supervisor.py install --prefix "C:/Tools/Supervisor"
@@ -89,7 +89,9 @@ Use the [command reference](documentation/reference/cli.md) for clarification, r
 
 Engineering operates on a scoped candidate. Supervisor owns admission, promotion and state. QA independently evaluates the candidate. A failed observation returns the original sprint for repair; genuine blockers retain the work and require verified recovery or a precise operator response. Completion requires applicable independent evidence and a usable delivery record.
 
-## v0.4.9 status and scope
+## v0.4.10 status and scope
+
+Engineering can request feedback while it works. Final QA separately verifies the approved criteria. The pre-release build completed ten consecutive fresh projects on one host. See [verification scope and known limits](documentation/implementation-status.md#v0410-release-evidence).
 
 The [QA Testing Lab](documentation/qa-testing-lab.md) runs from the source checkout. Give Independent QA a task and watch its hidden Windows guest without onboarding a product.
 

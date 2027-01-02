@@ -1,5 +1,20 @@
 # Implementation status
 
+## v0.4.10 release evidence
+
+On one Windows host, build `5322482` completed ten consecutive fresh projects in 55 minutes 44 seconds. All ten used Auto mode and Independent QA, with one authenticated local owner approval per project and no further owner intervention. Three projects used interim QA feedback. Only final QA supplied acceptance evidence.
+
+| Target | Projects | Accepted criteria |
+| --- | ---: | ---: |
+| Local command line | 5 | 36 |
+| Offline browser | 3 | 10 |
+| Windows QEMU | 2 | 7 |
+| Total | 10 | 53 |
+
+The complete development campaign used 30 distinct simple requests. Across successive builds, 21 completed, eight blocked after approval and one failed during intake. The last ten ran on one unchanged build with a fresh dashboard process per project. They did not exercise long-lived service operation, complex application delivery, a final QA defect returning to Engineering or a repeat of the earlier stalled read. Focused tests cover the timeout correction.
+
+The release updates version labels, documentation and the installation inventory. The pre-release source exceeds the repository's Python complexity limits. The comparison with v0.4.9 flagged 28 definitions above 30 and 58 new definitions above 10. These groups overlap. The maximum was 81. See the [development guide](development.md#complexity-check) for the method.
+
 ## Desktop transcription
 
 One stalled text read lasted 306 seconds inside a 240 second guest script. The other 47 reads took at most 6.71 seconds each. Bounded blind reads share the existing one-time QA timeout recovery and require unchanged frame references. Focused checks cover worker selection, original and enlarged frame changes, pre-click exclusion, retry limits and answer isolation.

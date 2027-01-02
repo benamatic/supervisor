@@ -34,6 +34,7 @@ The development checkout's v0.4.0 implementation plan and acceptance matrix dist
 | v0.4.6 | Windows Sandbox, independent provider setup, persistent readiness and owner checks. |
 | v0.4.8 | Criteria-led planning, independent verification and standalone Windows QA Testing Lab. |
 | v0.4.7 | Windows WIM restore, QCOW2 reuse, guest authentication and verification improvements, compact onboarding and Engine controls. |
+| v0.4.10 | Stable intake revisions, configurable Engineering teams, optional QA feedback and independent evidence checks for final delivery. |
 | v0.4.9 | Hidden Windows Sandbox, read-only guest preview and independent Windows provider selection. |
 | Subsequent Windows/Linux qualification | Owner-led testing on actual application workloads. Fix concrete defects and verify affected behavior as needed. Preserve existing project checkpoints and approved criteria. |
 | v0.5.0 | Additional coding engines and harnesses using the established departmental interfaces. Require dynamic onboarding decisions and review continuity across supported onboarding engines (SUP-21). Retain exact scope, evidence, role isolation and acceptance requirements. |
