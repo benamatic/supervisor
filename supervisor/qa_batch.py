@@ -46,6 +46,12 @@ def _sessions(steps, launches):
 
 def _session_gap(case, steps):
     from supervisor.native_selection import account_switches
+    if case.get("behavior", {}).get("direct_exit"):
+        from supervisor.desktop_tools import require_direct_exit
+        try:
+            require_direct_exit(steps)
+        except ValueError as exc:
+            return " " + str(exc)
     required = account_switches(case["criterion"].get("expected", ""))
     launches = [i for i, step in enumerate(steps) if is_launcher(step)]
     if sum(steps[i]["label"] == "point:1:120" for i in launches) < required:
@@ -122,6 +128,8 @@ cannot fit. Preserve every required action and observation. End with expect.
 Reserve an exact readout per behavior.literals value including captions and
 buttons. A click cannot replace a reading. For combined_inspection a reviewer separately
 inspects source. Plan the live startup, environment and behavior here.
+For direct_exit observe the fresh window with readout:ROLE:N, click only the
+actual exit button, then expect launcher Relaunch. No other input.
 For requires_change, measure distinct strings under the SAME ordinal readout
 before and after an action, even for startup. A launcher reading is a separate
 exit check. It cannot replace a change on the live control. When allowed,
@@ -642,7 +650,7 @@ def execute(assignment, runtime, pairs):
                         if packet.get("tools",{}).get("profile_evidence"):
                             _preflight(program,packet["tools"])
                             if program.get("coverage") == "complete":
-                                gap = _session_gap({"criterion": row}, program["steps"])
+                                gap = _session_gap({"criterion": row, "behavior": plan}, program["steps"])
                                 if gap:
                                     raise ValueError(gap)
                         with ExitStack() as case:

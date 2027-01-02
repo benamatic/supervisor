@@ -542,6 +542,9 @@ def run_program(assignment, runtime, row, plan, stack, prepared, program, *, int
         nonlocal prepared
         if phase != "script" and original:
             preserve_expectations(original, scenario["steps"])
+        if plan.get("direct_exit"):
+            from supervisor.desktop_tools import require_direct_exit
+            require_direct_exit(scenario["steps"])
         _, check = desktop_context(assignment, scenario, runtime.config, [row])
         qa.approved_oracle_selection(assignment, check, [row])
         governance.atomic(folder / (phase + ".json"), scenario)

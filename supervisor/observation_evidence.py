@@ -443,6 +443,10 @@ def verify_plan(receipt, contract, runtime):
     _check_schema(plan, receipt, desktop_failure, runtime)
     assignment = {"criteria": rows, "test_scope": {"oracle_ref": ref}}
     request = receipt["assertion_request"]
+    behavior = next(p for p in plan["criteria"] if p["criterion_id"] == rows[0]["id"])
+    if behavior.get("direct_exit"):
+        from supervisor.desktop_tools import require_direct_exit
+        require_direct_exit(request.get("dynamic_desktop", {}).get("steps", []))
     if "dynamic_desktop" in request:
         from supervisor.final_qa import desktop_context
         _, check = desktop_context(receipt, request["dynamic_desktop"], runtime.config, rows)
@@ -452,7 +456,7 @@ def verify_plan(receipt, contract, runtime):
                            for s in request["dynamic_desktop"]["steps"])
             if switches < account_switches(rows[0]["expected"]):
                 raise ValueError("Missing approved account transition")
-            screens(receipt, next(p for p in plan["criteria"] if p["criterion_id"] == rows[0]["id"]))
+            screens(receipt, behavior)
         binding = qa.approved_oracle_selection(assignment,check,rows)
         if binding.get("oracle_observation_ids") != request["dynamic_desktop"]["oracle_observation_ids"]:
             raise ValueError("Desktop obligations changed")
@@ -468,7 +472,7 @@ def verify_plan(receipt, contract, runtime):
         _check_browser_request(request, qa, scenario, rows, receipt)
         _verify_browser_trace(request, plan, receipt, rows)
         if (receipt["status"] == "passed" and qa._command_transition(scenario)
-                and any(p["criterion_id"] == rows[0]["id"] and p.get("requires_change") for p in plan["criteria"])):
+                and behavior.get("requires_change")):
             _verify_command_logs(receipt, transition=True)
         binding = qa.oracle_selection(assignment, scenario)
     if any(receipt.get(k) != v for k, v in binding.items()):

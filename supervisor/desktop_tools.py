@@ -630,6 +630,13 @@ class DesktopTools:
         return {"passed":True,"tool_reply":"sent"}
 
 
+def require_direct_exit(steps):
+    """Only observation is allowed before closing the freshly launched window."""
+    if (len(steps)-1 not in launcher_readings(steps)
+            or any(s["verb"] not in ("expect", "wait") for s in steps[:-2])):
+        raise ValueError("Direct exit needs live readout:ROLE:N, only the exit click, then expect launcher Relaunch")
+
+
 def require_readout_change(steps):
     readings = [(i,s) for i,s in enumerate(steps) if s["verb"] == "expect"
                 and s["label"].startswith("readout")]

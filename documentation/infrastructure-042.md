@@ -1,5 +1,16 @@
 # Infrastructure and final testing
 
+## Direct closure
+
+For a Windows app that must close immediately from startup, the intake reviewer
+selects direct exit. The owner sees this in the plan. The paired desktop guest
+shows the launcher after exit. A console prompt is outside that view.
+Supervisor checks the script before execution and again on receipt replay.
+Only observations and waits may precede the single exit click. Acceptance
+requires a live control reading, a confirmed click, a measured process exit,
+the launcher screen and independent review. A journey that also requires a
+control change retains the same-control readings across input.
+
 ## Desktop review images
 
 For a Windows Python source journey, independent QA reviews one measured

@@ -114,7 +114,10 @@ WINDOWS_BUDGET = """Each Windows desktop criterion starts clean with one free au
 Budget 24 steps including at most 19 inputs. Count setup, focus, keys and each visible reading
 including verification of entered values. Each restart or account switch costs exit and launch
 plus readings in the new session. Read each session. Switches count transitions, never extra cost.
-Required final closure costs exit and a launcher reading. Avoid unrelated teardown. Separate
+The paired desktop guest observes process exit and its own launcher, not a shell prompt.
+For direct closure require the live window, exit action, disappearance and process exit.
+Do not add a console or intervening actions unless requested. Flag any unsupported explicit
+requirement. Required final closure costs exit and a launcher reading. Avoid unrelated teardown. Separate
 independent initial states and invalid input classes with their feedback and data invariants.
 Keep each required continuous sequence together. Estimates are not acceptance requirements.
 """
@@ -152,6 +155,8 @@ FINDING = record(id=TEXT, criterion_id=TEXT, target_key=TEXT, invariant=TEXT, re
 # Behavioral constraints only. QA chooses methods and assertions on the built candidate.
 BEHAVIOR = record(criterion_id=TEXT, requires_change={"type": "boolean"},
                   independent_trace={"type": "boolean"}, literals=array(TEXT))
+# Optional on protected plans so earlier reviews retain their original obligations.
+BEHAVIOR["properties"]["direct_exit"] = {"type": "boolean"}
 COVERAGE = record(source_ref_or_request_excerpt=TEXT, outcome_ids=array(TEXT),
                   criterion_ids=array(TEXT), disposition={"enum": ["covered"]}, justification=TEXT)
 REVIEW = record(scope_digest=TEXT, findings=array(FINDING), coverage=array(COVERAGE), criteria=array(BEHAVIOR))
@@ -352,6 +357,12 @@ def verify(contract):
             contract, scope_digest(contract), cc.read_json(assurance["oracle_ref"]["path"]))
 
 
+def validate_transition(item, target):
+    if item.get("direct_exit") and (item["requires_change"] or target["platform"] != "windows"
+                                    or target.get("capability") != "native"):
+        raise InvalidReview("Direct closure needs a dedicated Windows desktop criterion")
+
+
 def behavior_plan(contract, digest, result, entries):
     """Bind every criterion and deferred product invariant. Onboarding stays in the review."""
     rows = {r["id"]: r for r in cc.required_criteria(contract)}
@@ -362,6 +373,7 @@ def behavior_plan(contract, digest, result, entries):
         row = rows.pop(cid, None)
         if not row:
             raise InvalidReview("Duplicate or unknown behavior: " + cid)
+        validate_transition(item, row["target"])
         # An example calculated for a scenario is still part of the full observation.
         # Only verbatim owner text can impose an additional exact-output constraint.
         literals = [text for text in dict.fromkeys(item["literals"])

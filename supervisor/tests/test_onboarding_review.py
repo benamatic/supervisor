@@ -113,6 +113,31 @@ class ReviewTests(unittest.TestCase):
             dict(id="criterion:" + row["id"], description=row["expected"]),
             dict(id="finding:F2", description=product["invariant"])])
 
+    def test_windows_exit_obligation(self):
+        scope = intake_draft()
+        scope["project"]["qa_policy"] = "verification_required"
+        goal = "Close the freshly opened window with Finish."
+        row = scope["requirements"][0]["acceptance"][0]
+        row.update(target=dict(platform="windows", capability="native"), expected=goal)
+        source = [dict(kind="request", source_ref_or_request_excerpt="brief", description=goal)]
+        reply = agent_review(scope, ["brief"], [])
+        reply["criteria"]["CA"] = dict(transition="direct_exit", independent_trace=False,
+                                        ui_text=[dict(text="Finish", requires_verbatim_text=True)])
+        digest = ia.scope_digest(scope)
+        with patch.object(intake.adoption, "codex_request", return_value=reply):
+            review = qa.prepare_intake(scope, digest, source, self.control)
+        oracle = ia.behavior_plan(scope, digest, review, source)
+        qa.validate_intake_oracle(scope, digest, oracle)
+        plan = oracle["criteria"][0]
+        self.assertTrue(plan["direct_exit"])
+        self.assertFalse(plan["requires_change"])
+        self.assertEqual(plan["literals"], ["Finish"])
+        with self.assertRaises(ia.InvalidReview):
+            ia.validate_transition(plan, dict(platform="web", capability="browser"))
+        plan["requires_change"] = True
+        with self.assertRaises(ia.InvalidReview):
+            qa.validate_intake_oracle(scope, digest, oracle)
+
     def test_ui_meaning_and_verbatim_text(self):
         scope = intake_draft()
         scope["project"]["qa_policy"] = "verification_required"
@@ -243,7 +268,8 @@ class ReviewTests(unittest.TestCase):
             reply = agent_review(scope, data["source_ids"], [f for f in issues if f["id"] not in slots.values()])
             # The Windows response uses structured interface wording.
             del reply["criteria"]["A8"]["literals"]
-            reply["criteria"]["A8"]["ui_text"] = []
+            del reply["criteria"]["A8"]["requires_change"]
+            reply["criteria"]["A8"].update(ui_text=[], transition="control_change")
             if slots:
                 reply["dispositions"] = {key: {k: by_id[fid][k] for k in ("status", "reason", "action")}
                                          for key, fid in slots.items()}

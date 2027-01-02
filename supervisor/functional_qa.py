@@ -26,6 +26,11 @@ def _include_prior_findings(prior, result, criterion_slots, source_slots, by_id)
     criteria = []
     for key, fields in (result["criteria"] or {}).items():
         item = dict(fields, criterion_id=criterion_slots[key])
+        if "transition" in item:
+            transition = item.pop("transition")
+            item["requires_change"] = transition == "control_change"
+            if transition == "direct_exit":
+                item["direct_exit"] = True
         if "ui_text" in item:
             # Every criterion still requires its full independent observation.
             # Only owner-prescribed wording adds a whole-string assertion.
@@ -76,14 +81,18 @@ in the criteria. Use [] when there are no text requirements. Leave test design t
 """
     rows = required_criteria(contract)
     if any(row["target"]["platform"] == "windows" for row in rows):
-        prompt += ia.WINDOWS_BUDGET
+        prompt += ia.WINDOWS_BUDGET + """
+For Windows transition choose direct_exit when the only input is closing the freshly
+opened application. Choose control_change for changes on a live control, including
+changes followed by exit. Use observe only when no positive transition is required.
+"""
     by_id = {r["id"]: r for r in rows}
     sources = [e["source_ref_or_request_excerpt"] for e in source_entries]
     criterion = {"type": "string", "enum": list(by_id)}
     finding = {k: v for k, v in ia.FINDING["properties"].items() if k not in ("id", "target_key")}
     finding["criterion_id"] = criterion
     finding["status"] = {"enum": ia.allowed_statuses()}
-    behavior = ia.record(**{k: v for k, v in ia.BEHAVIOR["properties"].items() if k != "criterion_id"})
+    behavior = ia.record(**{k: v for k, v in ia.BEHAVIOR["properties"].items() if k not in ("criterion_id", "direct_exit")})
     coverage = ia.record(criterion_ids=dict(ia.array(criterion), minItems=1), justification=ia.TEXT)
     source_slots = {f"S{i}": source for i, source in enumerate(sources, 1)}
     # A positional C2 slot can refer to C11 in a reordered contract. Keep
@@ -94,10 +103,15 @@ in the criteria. Use [] when there are no text requirements. Leave test design t
         while key != cid and (key in by_id or key in criterion_slots):
             key = "_" + key
         criterion_slots[key] = cid
-    ui = ia.record(requires_change={"type": "boolean"}, independent_trace={"type": "boolean"},
-                   ui_text=ia.array(ia.record(text=ia.TEXT, requires_verbatim_text={"type": "boolean"})))
-    criteria = {slot: ui if web_capability(by_id[cid]["target"]) in ("browser", "native") else behavior
-                for slot, cid in criterion_slots.items()}
+    def constraints(target):
+        if web_capability(target) not in ("browser", "native"):
+            return behavior
+        ui = dict(independent_trace={"type": "boolean"},
+                  ui_text=ia.array(ia.record(text=ia.TEXT, requires_verbatim_text={"type": "boolean"})))
+        if target["platform"] == "windows" and target["capability"] == "native":
+            return ia.record(**ui, transition={"enum": ["observe", "control_change", "direct_exit"]})
+        return ia.record(**ui, requires_change={"type": "boolean"})
+    criteria = {slot: constraints(by_id[cid]["target"]) for slot, cid in criterion_slots.items()}
     def section(slots):
         return {"anyOf": [ia.record(**slots), {"type": "null"}]}
     fields = dict(findings=ia.array(ia.record(**finding)),
@@ -203,18 +217,19 @@ def validate_intake_oracle(contract, scope_digest, oracle):
         from supervisor.legacy_intake_plan import validate_plan
         return validate_plan(contract, scope_digest, oracle)
     if oracle.get("schema_version") == 3:
-        from supervisor.intake_assurance import BEHAVIOR
+        from supervisor.intake_assurance import BEHAVIOR, validate_transition
         from supervisor.project_contract import _validate
         expected = {r["id"]: r for r in required_criteria(contract)}
         if oracle["scope_digest"] != scope_digest:
             raise ValueError("QA behavior scope changed")
         for plan in oracle["criteria"]:
-            _validate({k: plan[k] for k in BEHAVIOR["properties"]}, BEHAVIOR)
+            _validate({k: plan[k] for k in BEHAVIOR["properties"] if k in plan}, BEHAVIOR)
             row = expected.pop(plan["criterion_id"], None)
             if (not row or governance.digest(row) != plan["expected_sha256"] or plan["owner"] != "qa"
                     or any(plan.get(k) != row.get(k) for k in ("target_key", "sprint_id", "checkpoint", "defer_until"))
                     or not plan["required_observations"]):
                 raise ValueError("Changed QA behavior or target")
+            validate_transition(plan, row["target"])
         if expected:
             raise ValueError("Incomplete QA behavior coverage")
         return oracle

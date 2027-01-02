@@ -650,6 +650,12 @@ class Reliability(unittest.TestCase):
         corrected = [live, dict(click, label="Toggle"), dict(live, value="Active"), click, end]
         qb._preflight(dict(steps=corrected), dict(guest_ui=dict(profile_switch=True)))
         dt.require_readout_change(corrected)
+        case = dict(criterion=dict(expected="Close the fresh window"), behavior=dict(direct_exit=True))
+        self.assertFalse(qb._session_gap(case, [live, click, end]))
+        for invalid in ([], [live], steps, corrected, [live, click], [live, dict(click, label="point:1:1"), end]):
+            self.assertTrue(qb._session_gap(case, invalid))
+            with self.assertRaises(ValueError):
+                dt.require_direct_exit(invalid)
 
     def test_startup_profile_review(self):
         from supervisor import qa_batch as qb

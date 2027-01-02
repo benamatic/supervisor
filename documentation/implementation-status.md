@@ -1,5 +1,13 @@
 # Implementation status
 
+## Direct Windows exit
+
+The saved three-step plan met the direct exit rule. The revision with extra
+button presses failed that rule. The existing live control change check kept
+its opposite results. Focused checks covered intake, exact text, absent and
+altered exit measurements, restarts and startup. The original blocked verdict
+is unchanged.
+
 ## Combined inspection and launch
 
 An isolated replay of six saved Engineering events reproduced one rejected

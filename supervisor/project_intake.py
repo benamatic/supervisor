@@ -939,6 +939,8 @@ def render(raw):
                 if item.get("initially_absent"):
                     body.append("<p>Measure absence first, then a positive control for "
                                 + esc(json.dumps(item["initially_absent"])) + "</p>")
+                if item.get("direct_exit"):
+                    body.append("<p>Measure a fresh window, the exit click, process exit and the launcher screen.</p>")
                 if item["requires_change"]:
                     body.append("<p>Measure the intended change before and after the action.</p>")
                 if item["independent_trace"]:
