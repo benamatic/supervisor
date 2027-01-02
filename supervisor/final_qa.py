@@ -767,8 +767,8 @@ def execute(assignment, runtime):
         results.update(desktop_results)
         qa_batch.report(assignment, runtime, desktop_rows, results, start_calls)
 
-    if not assignment["test_scope"].get("feedback"):
-        _retry_static_gaps(assignment, runtime, eligible, results, catalogue)
+    # Replanning preserves the original scope, including feedback-only restrictions.
+    _retry_static_gaps(assignment, runtime, eligible, results, catalogue)
     if policy:
         location = Path(runtime.config["state_dir"])/"native-qa"/"native.sqlite"
         if location.exists():

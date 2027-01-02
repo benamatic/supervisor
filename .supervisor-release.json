@@ -1,5 +1,5 @@
 {
-  "version": "1d792346f0ae4e9dad6a64c91fef89d6dc766e6a2803c543934940bb79ff7984",
+  "version": "3378a15b1beecfc63d418af4ebe6e253501f64e9a787de1d5dc83efb0a521617",
   "files": {
     "AGENTS.md": "2983baebfc4e8cc7d5d0a7133219c9f2190b5f65605d56387ea52ebd914ce69a",
     "LICENSE": "56e007cf0bda3bf6b8dde1a917ea27a01f23232d7c264ad4c8e64852d33fad99",
@@ -13,8 +13,8 @@
     "documentation/core-continuity.md": "1cf38258be620cc9a632afb322a6a20f5770e3546973568056419dd614f891e8",
     "documentation/development.md": "6bafd66d0f6bfdbf72a7b20c14bc705cd8f41d1c28cf85d3afc5958a1c4be7a9",
     "documentation/getting-started.md": "0d50bbd9878850a5aa58244b5d5945dcfac8697f8d7e05af63110840b7632e18",
-    "documentation/implementation-status.md": "4471cb0bd459482b314cb8552698aa1518931e2549f60dca039177dab774f6cd",
-    "documentation/infrastructure-042.md": "c82c1bce2e9321fd0e4ec201a8deb786b5075fc1c74caafab0dfaa82ca02a92b",
+    "documentation/implementation-status.md": "9192199b0d1aaf601adfb1c2e023f8af60317e8028ff5db6889fa5ce6ba029f9",
+    "documentation/infrastructure-042.md": "de69e6dd6da87fa8748b68fe98290a25218a3845f5b6a18be47a8847a72212d7",
     "documentation/native-qa.md": "005347f706cf537fcef614be048dc44dc49e5bdea93350147c1f6761ad8a53ca",
     "documentation/operations.md": "154bf61df7a59039bdab71d6d3d179bcd78abbaa64ad7e84bbc2c70b495a55f9",
     "documentation/product-goals.md": "2697663fb486cc13ee6bcf5be2ee71ff61419584b12ecea27646e9dc60ba60a1",
@@ -95,8 +95,8 @@
     "supervisor/execution_reuse.py": "1965cb9d6f60b7a0f7e525aa0fd8ca324f782dd2046e02c84a4b04151c4c8bfc",
     "supervisor/failure_probe.py": "87f28895eb348f842c8312a367e40e6a63ae54234ab5bb7a2f9fa81231d2817a",
     "supervisor/failure_reproduction.py": "5fd6c48c01b96006bb2c828846a3ce34235da988d50a50b35bf529a2f94e1ce5",
-    "supervisor/final_qa.py": "7931f14af56d6b680a038f521afafa7a30418972ef418820ef7260d4c0d6b90b",
-    "supervisor/functional_qa.py": "075731616664e60a67cdb133e6a98298c7671cda9604f4fae1d2f977c646dc1c",
+    "supervisor/final_qa.py": "4533640387ab93d56566a1ed2310996afc020fec0593a938c639c8fc27b5ccb6",
+    "supervisor/functional_qa.py": "2e0b741bdae2e2137f4b6f820790dd120ebcc1995a11dd7ff582819a4ef6eb85",
     "supervisor/github_issues.py": "49f77cd1c36fc66a91fd357424cbc8902a7bd3267a06124188cd5108efa4e8ef",
     "supervisor/governance.py": "d4d9a36c5d4420f955f13bfa05bdc3badaac868f167244d0e06b941589db28ec",
     "supervisor/infrastructure.py": "d66b6bb48d3d39d08e3bcd392a47720a286a1d8e83badf90264a5012eef6cde3",

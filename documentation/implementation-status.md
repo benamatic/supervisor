@@ -1,5 +1,12 @@
 # Implementation status
 
+## Browser feedback correction
+
+A replay of the saved withheld click requested one new feedback plan. The
+simulated repeat block stayed blocked. Focused checks covered guest feedback,
+withheld versus uncertain dispatch, repeated contradictions and final evidence
+separation. The browser supplies computed font size for visible text readings.
+
 ## Engineering check handoff
 
 In a replay of a saved in-progress report, one malformed shell marker could

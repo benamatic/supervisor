@@ -1,5 +1,14 @@
 # Infrastructure and final testing
 
+## Browser feedback
+
+Staged feedback and final QA share disabled-control instructions and one
+bounded correction for inconclusive browser measurements. A confirmed
+withheld click can be replanned after cleanup. Uncertain dispatch, a measured
+defect or a live lease cannot use that correction. The assignment keeps its
+original scope. A second inconclusive result stays blocked and feedback can
+never establish final acceptance.
+
 ## Command observation capacity
 
 Each CLI criterion must fit one measured scenario. The stateless Python intent

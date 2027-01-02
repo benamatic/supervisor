@@ -64,6 +64,29 @@ class InfrastructureTests(unittest.TestCase):
             final_qa._retry_static_gaps({},rt,rows,results,{})
             retry.assert_called_once()
 
+    def test_inconclusive_browser_feedback_stays_advisory(self):
+        row = dict(id="A", target_key="web", target=dict(platform="web", capability="browser"))
+        key = qa._target_key(row)
+        assignment = dict(purpose="sprint", sprint_id="unit", criteria=[row],
+                          test_scope=dict(feedback="Check the boundary"))
+        rt = SimpleNamespace(config={}, binding=dict(purpose="sprint"), operator_stop=lambda:False,
+                             should_stop=lambda:False)
+        withheld = "Native check blocked: inconclusive at #next | Disabled. No click sent."
+        for reason in (withheld, "Native check blocked: Unconfirmed browser input at #next"):
+            blocked = dict(row, status="blocked", observed=reason)
+            with patch.object(qa_activity, "note"), patch.object(qa, "_available", return_value=([row], {})), \
+                    patch.object(qa, "_native_policy", return_value=dict(provider="static_web")), \
+                    patch.object(qa, "observe", return_value={key:blocked}), \
+                    patch.object(qa, "report", side_effect=lambda a,r,results:results[key]), \
+                    patch.object(qa, "execute", return_value=dict(results=[blocked])) as retry:
+                self.assertEqual(final_qa.execute(assignment, rt), blocked)
+                if reason == withheld:
+                    retry.assert_called_once()
+                    self.assertEqual(retry.call_args.args[0], assignment)
+                    self.assertEqual(retry.call_args.kwargs["retry_notes"], [dict(id="A", reason=reason)])
+                else:
+                    retry.assert_not_called()
+
     def test_browser_contradiction_must_repeat(self):
         from supervisor import observation_evidence as ev
         refs = []
