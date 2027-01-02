@@ -20,6 +20,8 @@ Checks
 Test the real entry point and affected behavior. Start each dedicated shell command
 with a fresh unique comment on its own line, for example
 # supervisor-check:K1
+Use one uppercase letter followed by 1 through 9999 without leading zeros.
+Copy this exact tag into command_id, including the letter. Never renumber it.
 Put the check on the next line. Propagate native status with exit $LASTEXITCODE.
 For expected error exits use assertions on output and status that fail on mismatch.
 Never force exit 0. Name or import the candidate directly. Report each command_id

@@ -333,7 +333,7 @@ def engineering_python(config, department):
     return exe, entries
 
 
-_CHECK = re.compile(r"^[ \t]*# supervisor-check:(K[1-9]\d{0,3})[ \t]*\r?\n")
+_CHECK = re.compile(r"^[ \t]*# supervisor-check:([A-Z][1-9][0-9]{0,3})[ \t]*\r?\n")
 
 
 def _powershell_text(command):

@@ -1,5 +1,12 @@
 # Implementation status
 
+## Engineering check identity
+
+The command parser and result schema now accept the same short letter and
+number tags. A replay with three archived events rejected mismatched tags and
+bound the exact tags to a source inspection, a blocked runtime prerequisite
+and an internal check. No positional mapping or inferred success is allowed.
+
 ## Command output at intake
 
 Four archived QA selections reproduced the rejection when the launch script

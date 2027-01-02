@@ -66,6 +66,17 @@ class Reliability(unittest.TestCase):
             requests.return_value = [dict(text="Run python src/demo.py or some other command.")]
             self.assertIsNone(_windows_entry("src/demo.py", scope))
 
+    def test_command_tag_protocol(self):
+        schema = cc.read_json(Path(sr.__file__).parent / "schemas" / "engineering_result.json")
+        tag = schema["properties"]["checks"]["items"]["properties"]["command_id"]
+        for value in ("K1", "S1", "E2", "Z9999"):
+            cc._validate(value, tag)
+            self.assertEqual(sr._check_script(f"# supervisor-check:{value}\nrun"), (value, "run"))
+        for value in ("s1", "S0", "S01", "S10000", "S", "1", "A-1", "AA1"):
+            with self.assertRaises(ValueError):
+                cc._validate(value, tag)
+            self.assertIsNone(sr._check_script(f"# supervisor-check:{value}\nrun")[0])
+
     def test_command_index(self):
         with TemporaryDirectory() as d:
             root = Path(d).resolve()
@@ -98,6 +109,15 @@ class Reliability(unittest.TestCase):
                 self.assertTrue(rt.measure_engineering_check(implied,binding))
                 generic = dict(implied, description="Checked behavior through the candidate module.")
                 self.assertTrue(rt.measure_engineering_check(generic,binding))
+                original = events.read_bytes()
+                events.write_bytes(original.replace(b"check:K1", b"check:S1"))
+                renamed = dict(record, events=sr.file_ref(events), command_index=sr._command_index(events, "a"))
+                governance.atomic(invocation, renamed)
+                with self.assertRaisesRegex(ValueError, "actual matching"):
+                    rt.measure_engineering_check(generic, binding)
+                self.assertTrue(rt.measure_engineering_check(dict(generic, command_id="S1"), binding))
+                events.write_bytes(original)
+                governance.atomic(invocation, record)
                 with patch.dict(api.snapshot.return_value["files"], {"candidate.py":"e"*64}):
                     with self.assertRaises(ValueError):
                         rt.measure_engineering_check(generic,binding)
