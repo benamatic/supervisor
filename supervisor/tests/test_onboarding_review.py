@@ -115,6 +115,22 @@ class ReviewTests(unittest.TestCase):
             dict(id="criterion:" + row["id"], description=row["expected"]),
             dict(id="finding:F2", description=product["invariant"])])
 
+    def test_command_review_capacity(self):
+        from supervisor import acceptance_planning
+        scope = intake_draft()
+        scope["project"]["qa_policy"] = "verification_required"
+        row = scope["requirements"][0]["acceptance"][0]
+        row.update(target=dict(platform="any", capability="cli"), expected="Convert every valid input.")
+        with patch.object(acceptance_planning, "observer", return_value="available"):
+            checks = acceptance_planning.assess(self.control, scope)
+        limits = checks["CA"]["limits"]
+        spec = cc.read_json(intake.ROOT/"supervisor/schemas/qa_command_intent.json")
+        calls = spec["properties"]["cases"]["items"]["anyOf"][0]["properties"]["calls"]
+        self.assertEqual(limits["scenarios_per_criterion"], 1)
+        self.assertEqual(limits["stateless_examples"], calls["maxItems"])
+        self.assertLessEqual(3 * (calls["maxItems"] + 1), limits["assertions"])
+        self.assertLessEqual(calls["maxItems"] + 1, limits["commands"])
+
     def test_output_text_preserves_launch_and_quoted_filename(self):
         scope = intake_draft()
         scope["project"]["qa_policy"] = "verification_required"

@@ -106,8 +106,14 @@ process from the deliverable, constraints, prerequisites and tests. Preserve exp
 planning-only restrictions and any additional permissions or resources the work requires.
 Never infer external or destructive permission. Ask only for essential unresolved decisions.
 Use distinct requirement and criterion IDs. Scope prerequisites to IDs or [] for the project.
-Keep connected journeys intact. Split independent cases to fit observation limits.
-Report unavoidable gaps without dropping obligations. Require observations that rule out a no-op.
+Keep connected journeys intact. Preserve the general rule over the full input domain,
+all requested examples, boundaries and failure behavior. A range describes valid inputs.
+Do not introduce exhaustive enumeration, test counts or test procedures. Leave the choice
+of discriminating observations to QA. Preserve any explicit owner testing requirements.
+One CLI criterion must fit one measured scenario. Sessions cannot be pooled. Allow at
+most 32 stateless examples including controls. Split mandatory independent cases across
+criteria if necessary. Report unavoidable gaps without dropping obligations.
+Require observations that rule out a no-op.
 """
 
 WINDOWS_BUDGET = """Each Windows desktop criterion starts clean with one free automatic launch.

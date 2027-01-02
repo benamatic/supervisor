@@ -1,5 +1,12 @@
 # Implementation status
 
+## CLI feasibility
+
+Intake, correction and review now share the single-scenario limit. The
+observer lists it next to the command and assertion limits. Five focused
+checks covered capacity against the intent schema, independent challenges,
+output binding and revision. Approved obligations remain unchanged.
+
 ## Stable intake revisions
 
 An archived draft with C1 and C2 reproduced a collision when a simulated

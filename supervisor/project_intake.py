@@ -535,8 +535,8 @@ in the criteria. Leave unspecified design choices and test procedures open.
 Use browser on web, api for HTTP, cli for console results, component for callable modules
 and native on the required OS for windows opened by any launch command. Keep the exact
 launch, dependencies and related source inspection together. Separate console obligations.
-Group compatible stateless command examples by behavior and target, up to 32 cases
-including controls. Preserve inputs, outputs, exit codes and aggregate requirements.
+Group compatible stateless command examples by behavior and target.
+Preserve inputs, outputs, exit codes and aggregate requirements.
 Limit scenarios to 30 interactions. Budget 50 browser actions including navigation,
 keys, clicks, state reads, screenshots and assertions. Keep transitions with their controls.
 Describe the local work to deliver once authorized. Keep Supervisor's onboarding out of the proposal.

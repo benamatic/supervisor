@@ -1,5 +1,15 @@
 # Infrastructure and final testing
 
+## Command observation capacity
+
+Each CLI criterion must fit one measured scenario. The stateless Python intent
+allows up to 32 examples. Supervisor adds a repeat control and measures both
+streams and exit status. These observations cannot be pooled across sessions.
+The input domain defines where the rule must hold. QA chooses discriminating
+cases unless the owner has explicitly required specific tests. Preserve all
+required examples and any explicit exhaustive coverage. Split independent
+mandatory observations into criteria before approval or report a capacity gap.
+
 ## Command output
 
 During review the exact_output_text list holds the complete text the owner

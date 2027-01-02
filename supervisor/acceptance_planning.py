@@ -28,7 +28,7 @@ def limits(row):
     if target["platform"] == "web" or target.get("capability") == "browser":
         return dict(actions=50)
     if target.get("capability") in ("local", "local_command", "cli", "component"):
-        return dict(commands=50, assertions=100, stateless_examples=32)
+        return dict(scenarios_per_criterion=1, commands=50, assertions=100, stateless_examples=32)
     return {}
 
 

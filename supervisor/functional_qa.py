@@ -60,7 +60,9 @@ def prepare_intake(contract, scope_digest, source_entries, settings_root, *, fin
 Review this proposal independently.
 1. Feasibility. Can Supervisor deliver and independently observe each outcome with its
 tools, targets and permissions? Check observation_preflight and independent_desktop_branches.
-Itemize capacity gaps by session and name any missing prerequisite. Proof comes later.
+Compare required observations to capacity per criterion. Flag any added exhaustive testing
+mandate absent from the source. Never assume repeated runs can be combined to meet a limit.
+Name any missing prerequisite. Proof comes later.
 2. Coverage. Compare every source with the proposed criteria. Flag omissions, contradictions,
 added scope and success without the requested effect. Check that the criteria cover the
 requested delivery form and targets. Preserve the obligation in each finding.
